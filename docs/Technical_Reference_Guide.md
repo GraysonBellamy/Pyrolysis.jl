@@ -502,7 +502,7 @@ The physics below is absent from the model. It is ordered by its expected effect
    (Kashiwagi 1979), while a cone flame lets more than $95\,\%$ through (Rhodes
    and Quintiere 1996). The effect depends on the apparatus and its extraction
    flow, so it is left to the calibration of $h$ and $a_s$ (§12.12).
-9. **Free water and the vapour transport of wet wood.** Above the fibre saturation point (a moisture content of about 0.3, dry basis) water is free: it evaporates and condenses at $p_{\text{sat}}(T)$ through the cap of the activity law (§6.7.2), but it has no capillary flow (§1.2.2), and as one inventory with the bound water it holds its own volume (§10.2), so drying shrinkage is overstated and condensation above the cap swells a moving mesh. Below that point the drying rate is set by the vapour transport, whose coefficient is a deck input (§9.2.1), and the interior of a cracked or side-vented specimen can heat sooner than a one-dimensional model gives: no variant reproduces the early heating at 9 mm in the 20 % runs of Bilbao et al. (1996), and the bottom face of the 9 mm disks of Lee et al. (2025) heats as fast as measured at 63 kW·m⁻² only with a transfer coefficient about 200 times the measured one (§18.6.3). Wet wood is in scope below fibre saturation.
+9. **Free water and the vapour transport of wet wood.** Above the fibre saturation point (a moisture content of about 0.3, dry basis) water is free: it evaporates and condenses at $p_{\text{sat}}(T)$ through the cap of the activity law (§6.7.2), but it has no capillary flow (§1.2.2), and as one inventory with the bound water it holds its own volume (§10.2), so drying shrinkage is overstated and condensation above the cap swells a moving mesh. Below that point the drying rate is set by the vapour transport, whose coefficient is a deck input (§9.2.1), and the interior of a cracked or side-vented specimen can heat sooner than a one-dimensional model gives: the bottom face of the 9 mm disks of Lee et al. (2025) heats as fast as measured at 63 kW·m⁻² only with a transfer coefficient about 200 times the measured one (§18.6.3). Wet wood is in scope below fibre saturation.
 
 **Niche or future**
 
@@ -18146,9 +18146,12 @@ beside it.
   mass: the case under pyrolysis, with vapour driven inward against a sealed back. The
   back face passes 373 K within 1–2 min of the measurement, the later plateau at 9 mm sits
   at 380–382 K against 375–378 K measured, the moisture ahead of the front rises 1.3–1.4
-  times and the pore pressure reaches 144–158 kPa gauge. The early heating at 9 mm in the
-  20 % runs (375 K measured at 8 min, when the 1 mm record is at 440 K, against 339–343 K computed) is
-  reproduced by no one-dimensional variant (§1.8.1 item 9).
+  times and the pore pressure reaches 144–158 kPa gauge. These are computed below the 1 mm
+  thermocouple, whose record is the boundary. There the early heating at 9 mm in the 20 %
+  runs is lost (375 and 364 K measured at 8 min in the two tests, when the 1 mm record is
+  at 440 K, against 339–343 K under every variant): the boundary puts the reservoir's dry
+  nitrogen on a plane that sat in saturated vapour, and leaves out the vapour made above it.
+  On the whole slab, under the panel's flux scaled to the dry run, the model gives 360 K.
 - **Lee et al. (2025)**, disks of pressure-treated southern pine 9.0 mm thick at 6.2 %
   moisture, heated in nitrogen at 29 and 63 kW·m⁻² in the Controlled Atmosphere Pyrolysis
   Apparatus II, with the temperature of the bottom face (an IR camera on a painted copper
@@ -18561,8 +18564,8 @@ The V&V coverage above has gaps that a user should weigh:
    shoulder at both fluxes; the model builds a moisture
    bank (1.16–1.24 times the unexposed moisture) that no slice profile shows, while Fredlund's
    resistive record shows a larger and wider one (1.31–1.47 times) than the model's
-   (1.18–1.22); and the early interior heating of the wettest Bilbao runs and of the Lee
-   disks at 63 kW·m⁻² is open.
+   (1.18–1.22); and the early heating of the bottom face of the Lee disks at 63 kW·m⁻² is
+   open.
 
 8. **Cross-code coverage.** ThermaKin2Ds cannot express V-CPL-01,
    V-RX-02a/c or the pressure-driven gas cases, and its runs can be reproduced
