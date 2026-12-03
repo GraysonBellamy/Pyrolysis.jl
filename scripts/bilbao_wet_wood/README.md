@@ -38,6 +38,7 @@ julia --project=scripts/verification scripts/bilbao_wet_wood/smoke.jl y20_E fron
 julia --project=scripts/verification scripts/bilbao_wet_wood/calibrate_dry.jl tc1
 julia --project=scripts/verification scripts/bilbao_wet_wood/run_cases.jl tc1/sorption y09_E y20_E y20_E_repeat
 julia --project=scripts/verification scripts/bilbao_wet_wood/run_cases.jl tc1/gated y09_E y20_E y20_E_repeat
+julia --project=scripts/verification scripts/bilbao_wet_wood/run_cases.jl deck/sorption y09_E y20_E y20_E_repeat
 julia --project=scripts/verification scripts/bilbao_wet_wood/compare.jl tc1 [family ...]
 ```
 
@@ -117,8 +118,10 @@ runs (measured 12.7 and 12.9; the gated law 18.0 and 27.0) and the later 9 mm pl
 the measured level (380 and 382 K at the 530 K mark of the 1 mm record, measured 375 and
 378, gated 361–362), with the pore vapour at equilibrium and the moisture rising ahead of the
 front to 1.3–1.4 times its start. The 9 mm rms, set after dry-out by the thermal and
-pyrolysis model, is not improved, and the early heating of the 20 % run's interior (9 mm at
-375 K by 8 min; 339–343 K under every variant of the phase change) is not reproduced.
-Among the one-way laws gated <
+pyrolysis model, is not improved. Below the 1 mm record the early heating of the 20 % runs'
+interior is lost (9 mm at 375 and 364 K by 8 min in the two tests; 339–343 K under every
+variant of the phase change): that boundary puts the reservoir's dry nitrogen on a plane
+that sat in saturated vapour, and leaves out the vapour made above it. On the whole slab
+under the flux (`deck/sorption`) the same model gives 360 K. Among the one-way laws gated <
 Chan < Arrhenius in rms in every run, and the Arrhenius step chills the back 10–17 K below its
 start.
