@@ -239,6 +239,9 @@ struct Material{NC,NR,C<:Tuple,RT<:Tuple,LSL,Pμ,GT<:GasTransport,PC<:Tuple}
         _validate_transport_inputs(components, gas_transport, mixing)
         all(pc -> pc isa PhaseChange, phase_changes) ||
             throw(ArgumentError("phase changes must be resolved"))
+        all(limit_resolved, reactions) || throw(
+            ArgumentError("the vapour-pressure limits of the reactions must be resolved"),
+        )
         new{NC,NR,C,RT,LSL,Pμ,GT,PC}(
             name,
             components,
@@ -385,11 +388,15 @@ end
 
 # The reactions with their component names resolved against `components`.
 function _resolve_reactions(reactions::Tuple, components::Tuple)
-    any(r -> r isa PendingReaction, reactions) || return reactions
     names = map(c -> c.name, components)
-    allunique(names) ||
+    any(names_components, reactions) &&
+        !allunique(names) &&
         throw(ArgumentError("the component names of a material must differ"))
-    return map(r -> resolve_reaction(r, names), reactions)
+    if any(r -> r isa PendingReaction, reactions)
+        reactions = map(r -> resolve_reaction(r, names), reactions)
+    end
+    # The vapour-pressure limits, whose gas and molar mass come from the components.
+    return map(r -> r isa Reaction ? resolve_limit(r, components, names) : r, reactions)
 end
 
 # ============================================================================

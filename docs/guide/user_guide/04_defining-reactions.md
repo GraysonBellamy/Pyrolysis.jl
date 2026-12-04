@@ -57,7 +57,7 @@ Reference §6.1 for the derivation.
 `Reaction` is exported by `using Pyrolysis`. It has one constructor:
 
 ```
-Reaction(name, reactant => products; A, E, h, yields=(1.0,), n=1.0, T_min=0.0, T_max=Inf, gate_width=1.0, basis=nothing)
+Reaction(name, reactant => products; A, E, h, yields=(1.0,), n=1.0, T_min=0.0, T_max=Inf, gate_width=1.0, basis=nothing, limit=nothing)
 ```
 
 `reactant` is one component. `products` is one component or a tuple of any length,
@@ -130,6 +130,7 @@ Reaction(:charring, :virgin => (:char, :tar, :gas); A = 1e15, E = 200e3, h = 500
 | `T_min` | Lower temperature gate | K | `0.0` |
 | `T_max` | Upper temperature gate | K | `Inf` |
 | `gate_width` | Width of the tanh ramp of both gates (finite, > 0) | K | `1.0` |
+| `limit` | A `VapourPressureLimit` on the rate, from the partial pressure of a gas the reaction gives off (§4.15) | – | `nothing` |
 
 `A`, `E`, and `h` are **required** keyword arguments — there are no defaults, and
 omitting any of them is an error. `yields` is required for more than one product.
@@ -139,8 +140,8 @@ accepts trailing keyword arguments either way.
 
 The reaction you get back holds its data in the fields `rxn.reactant` (an `Int`),
 `rxn.order` (a `Float64`), `rxn.products` (a `(component, yield)` tuple per
-product), `rxn.A`, `rxn.E`, `rxn.heat`, `rxn.T_min`, `rxn.T_max`, `rxn.gate_width`
-and `rxn.basis` (`nothing` when none was given).
+product), `rxn.A`, `rxn.E`, `rxn.heat`, `rxn.T_min`, `rxn.T_max`, `rxn.gate_width`,
+`rxn.basis` and `rxn.limit` (each `nothing` when none was given).
 
 ---
 
@@ -178,7 +179,7 @@ product carrying `+yield · r_i`. See Technical Reference §6.5.
 
 - `A` (pre-exponential factor) and `E` (activation energy, J·mol⁻¹) are stored as
   plain scalars (`Float64`). They are **temperature-independent**: a
-  temperature-dependent `A(T)` is not supported directly (see §4.15).
+  temperature-dependent `A(T)` is not supported directly (see §4.16).
 - `A` is in s⁻¹ for every reaction order: the rate constant `A·exp(−E/R_gT)` has
   units s⁻¹ and the rate `r` comes out in kg·m⁻³·s⁻¹ because it carries one
   concentration, the reactant's at first order and its reference at any other.
@@ -809,7 +810,87 @@ admissible only while its rate at the ambient temperature is negligible over the
 
 ---
 
-## 4.15 Summary and limitations
+## 4.15 A reaction held back by its gas: the vapour-pressure limit
+
+A hydrate that gives off water vapour, or a carbonate that gives off carbon dioxide,
+slows as that gas builds up in its pores and stops at the reaction's equilibrium
+pressure. A `VapourPressureLimit`, passed as a reaction's `limit`, multiplies the
+rate by a factor of the gas's partial pressure in the cell's pores:
+
+```
+r = r_T · (p_ref / max(p, p_floor))^m · f(1 − (p / p_eq(T))^n)
+
+p = ξ_g R T / (φ M),    p_eq(T) = exp(a − b/T),    p_ref = 101325 Pa
+```
+
+with `r_T` the rate without the limit (Arrhenius, order, depletion limiter and
+gates), `ξ_g` the gas's bulk concentration, `φ` the pore fraction (the one the gas
+transport uses, so liquid in the pores reduces it), `M` the gas's molar mass, `m` the
+pressure order, `n` the equilibrium order and `f` a smooth clamp to `[0, 1]` with
+corners of width `w`. The clamp is 1 with no gas, about `w·log 2` at `p_eq` (0.014 at
+the default width), and falls as `exp((1 − (p/p_eq)^n)/w)` above it.
+
+### 4.15.1 Declaring it
+
+```julia
+# Dihydrate of calcium sulfate giving off steam; p_eq is 1 atm at 99 °C
+dehydration = Reaction(:dihydrate, :gypsum => (:hemihydrate, :steam);
+                       A = 6.17e9, E = 90.8e3, h = 5.73e5, yields = (0.85, 0.15),
+                       limit = VapourPressureLimit(:steam; a = 29.6212, b = 6738.4))
+```
+
+| Argument | Meaning | Default |
+|---|---|---|
+| `gas` (first, positional) | the gas, by name or index: a `GaseousComponent` with a molar mass that the reaction produces | required |
+| `a` | `log p_eq` at infinite temperature [log Pa] | required |
+| `b` | the slope of `log p_eq` against `1/T` [K], `≥ 0` | required |
+| `width` | the clamp's corner width `w`, in `(0, 0.1]` | `0.02` |
+| `pressure_order` | `m`, `≥ 0` | `0` |
+| `equilibrium_order` | `n`, `> 0` | `1` |
+| `p_floor` | the pressure [Pa] below which the pressure factor is held | required when `m > 0` |
+
+An equilibrium line given as its temperature `T_eq` at 1 atm and its slope `b` has
+`a = log(101325) + b / T_eq`. Building the `Material` resolves the gas and copies in
+its molar mass; it refuses a limit on a component that is not a gas, on a gas the
+reaction does not produce, or by a name two components share.
+
+### 4.15.2 The plain limit and the accommodation function
+
+With the defaults `m = 0` and `n = 1` the factor is `f(1 − p/p_eq)`, never above 1:
+the reaction runs at its own rate in a dry pore and stops at `p_eq`. Other orders give
+the accommodation function of Koga and co-workers, `(P°/p)^m [1 − (p/P_eq)^n]`
+(Iwasaki, Zushi and Koga 2022, eqns 9 and 17), whose orders for the dehydration of
+calcium sulfate hydrates were fitted to water vapour pressures of 0.18–11.13 kPa, each
+step over a narrower range. With them:
+
+- For `m > 0` the factor exceeds 1 at low pressure, up to `(101325/p_floor)^m` at
+  `p = 0`. `A` is then the rate constant at 1 atm of the gas, not the rate without it,
+  so a deck fitted with the orders must keep them.
+- `(p_ref/p)^m` grows without bound as `p → 0`, so below `p_floor` it is held at its
+  value there, and the factor's slope in `p` jumps at the floor. Take `p_floor` as the
+  lowest pressure of the data the orders came from. It is part of the fitted model: a
+  fit and the simulation that uses its parameters need the same floor.
+- For `n ≠ 1` the corner width is a fraction of `(p/p_eq)^n`, about `w·p_eq/n` in
+  pressure.
+
+### 4.15.3 Where it acts, and what it leaves out
+
+The factor is read where the reaction kernel evaluates the rates, from the cell's trial
+temperature, pore fraction and gas concentration, so the Jacobian couples a limited step
+to its gas and, through the pore fraction, to every condensed mass of its cell. Steam
+beside liquid water sits near the water's saturation pressure: a dehydration whose
+`p_eq` is below that waits for the water to go, and above the temperature where the
+two curves cross it runs beside the liquid.
+
+The limit leaves out the reverse reaction (above `p_eq` the step stops but does not
+take the gas back up: no rehydration on cooling, no recarbonation), any equilibrium
+curve but `exp(a − b/T)`, and a second gas: a limit reads one gas, so a decomposition
+whose equilibrium involves two gases at once is outside it. Technical Reference §6.1.3
+gives the factor's numerics.
+
+---
+
+## 4.16 Summary and limitations
 
 - A `Reaction` is `A·exp(−E/R_gT)·ξ` at first order and
   `A·exp(−E/R_gT)·ξ_ref·xⁿ` on the conversion otherwise, `A` in s⁻¹ for every order,
@@ -822,8 +903,12 @@ admissible only while its rate at the ambient temperature is negligible over the
   to ThermaKin; flip the sign when porting ThermaKin parameters.
 - Only **single-reactant** reactions are supported; build multi-step schemes as
   chains of single-reactant reactions. Multi-reactant (e.g. O₂-dependent)
-  kinetics, temperature-dependent `A`, and pressure-dependent rates are not
-  supported (Technical Reference §6.11).
+  kinetics, temperature-dependent `A`, and pressure-dependent rate constants are
+  not supported (Technical Reference §6.11).
+- A rate can depend on the partial pressure of a gas the reaction gives off,
+  through a **`VapourPressureLimit`** (§4.15): plain, it stops the step at its
+  equilibrium pressure; with orders, it is Koga's accommodation function, and a
+  pressure order needs a `p_floor`. It has no reverse reaction and reads one gas.
 - The **depletion limiter** (default `threshold = 1.0` kg·m⁻³, and
   `conversion_threshold = 1e-3` for orders other than one) is applied
   automatically: each reactant's rate factor is exactly zero at and below zero

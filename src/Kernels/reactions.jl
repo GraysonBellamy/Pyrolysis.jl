@@ -14,6 +14,11 @@ concentration is never consumed whatever the reaction order, and every rate is
 finite with a finite derivative at any real state; a cell in which every
 reaction lacks a reactant contributes nothing and is not evaluated.
 
+A reaction with a [`VapourPressureLimit`](@ref) has its rate multiplied by the
+limit's factor at the cell's trial temperature, pore fraction `φ` and vapour
+concentration ([`apply_vapour_limits!`](@ref Pyrolysis.Physics.apply_vapour_limits!));
+the rates of reactions without one are not touched.
+
 A reaction of order other than one is evaluated on the conversion of its reactant
 against its reference: `reference` holds each reaction's lineage inventory in each
 cell [kg] (reactions × cells). A cell keeps its material, so the reference stays
@@ -65,6 +70,7 @@ function contribute!(
         V = ds.V_eval[i]
         ξ_ref = _references(kernel, i, V, Val(NR))
         evaluate_reactions!(c.rates, c.heats, ξ, T, material, kernel.limiter, ξ_ref)
+        apply_vapour_limits!(c.rates, material.reactions, ξ, T, ds.φ[i])
         species_source_terms!(c.species, c.rates, material)
         for j = 1:NC
             c.S_mass[j, i] += c.species[j] * V

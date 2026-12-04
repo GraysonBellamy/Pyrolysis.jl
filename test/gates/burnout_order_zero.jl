@@ -57,6 +57,7 @@ function cone(N)
                 r.T_max,
                 r.gate_width,
                 r.basis,
+                r.limit,
             ),
         ),
         mixing = p.material.mixing,

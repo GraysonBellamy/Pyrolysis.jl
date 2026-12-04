@@ -466,7 +466,7 @@ for the complete inputs.
 stable, user-facing API. The top-level exports cover:
 
 - **Materials:** `Material`, `SolidComponent`, `GaseousComponent`,
-  `LiquidComponent`, `Reaction`, `DepletionLimiter`, the gas-transport models
+  `LiquidComponent`, `Reaction`, `DepletionLimiter`, `VapourPressureLimit`, the gas-transport models
   (`LumpedTransfer`, `DustyGas`, `LumpedEndpoint`, `DustyEndpoint`), the mixing rules
   (`MixingRule`, `PARALLEL`, `SERIES`, `WEIGHTED`, `BRUGGEMAN`, `CARMAN_KOZENY`),
   `MixingSpec`, `MaterialMixing`, and the phase predicates (`is_solid`, `is_gas`,

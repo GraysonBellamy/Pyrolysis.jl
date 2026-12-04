@@ -25,6 +25,7 @@ include("phase_change.jl")
 
 # Exports
 export reaction_rate, evaluate_reactions!, species_source_terms!, reaction_heat_source
+export vapour_pressure_factor, vapour_pressure_limit_factor, apply_vapour_limits!
 export DepletionLimiter, one_sided_factor
 export molar_wall_flux, pore_half_flux, interface_flux, lumped_interface_flux
 export volume_change_rate

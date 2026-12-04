@@ -27,7 +27,8 @@ using ..Physics:
     implicit_transport_root,
     primal,
     TransportFailure
-using ..Physics: evaluate_reactions!, species_source_terms!, reaction_heat_source
+using ..Physics:
+    evaluate_reactions!, species_source_terms!, reaction_heat_source, apply_vapour_limits!
 using ..Physics: moisture_content, phase_change_rate, phase_change_heat
 using ..Meshes
 using ..States

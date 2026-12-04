@@ -128,7 +128,7 @@ using .Integration: StructuredKLU
 export Material, SolidComponent, GaseousComponent, LiquidComponent
 export LumpedTransfer, DustyGas, LumpedEndpoint, DustyEndpoint
 export phase, molar_mass, is_gas, is_solid, is_liquid
-export Reaction, DepletionLimiter
+export Reaction, DepletionLimiter, VapourPressureLimit
 export MixingRule, PARALLEL, SERIES, WEIGHTED, BRUGGEMAN, CARMAN_KOZENY
 export MixingSpec, MaterialMixing
 
