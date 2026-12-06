@@ -247,7 +247,7 @@ events;
 the near-threshold band then defaults to `0.1`. Otherwise (a fixed mesh, deactivation off,
 or a charring layer whose residue stays above the threshold) the solve has no correction
 and a moving mesh moves with the solid. A reaction of order other than one gets no
-correction and refuses one (§4.15).
+correction and refuses one (§4.16).
 
 | Keyword | Effect |
 |---|---|

@@ -144,6 +144,112 @@ end
     return r
 end
 
+"""
+	vapour_pressure_factor(u, width) -> f
+
+The smooth clamp to `[0, 1]` of a [`VapourPressureLimit`](@ref), applied to
+`u = 1 − (p/p_eq)^n`:
+
+	f(u) = (s(u) − s(u − 1))/(s(1) − s(0)),   s(x) = w·log(1 + exp(x/w)),
+
+with `w = width`: exactly 1 at `u = 1` (no vapour), `u/(1 − w·log 2)` between the corners,
+`w·log 2/(1 − w·log 2)` to within `e^{−1/w}` at `u = 0` (vapour at `p_eq`) and
+falling as `exp(u/w)` below. Above `u = 1`, where a trial state with negative vapour
+lands, it rises to `1/(1 − w·log 2)`, again to within `e^{−1/w}`. Nondecreasing in `u`,
+smooth, finite for every real `u`.
+"""
+@inline function vapour_pressure_factor(u::Real, width::Real)
+    # Above u = 1 the numerator is written 1 − (s(1 − u) − s(−u)), equal to
+    # s(u) − s(u − 1) since s(x) − s(−x) = x: that form cancels to zero once u
+    # passes 2^53.
+    num =
+        u > 1 ? 1 - (_softplus(1 - u, width) - _softplus(-u, width)) :
+        _softplus(u, width) - _softplus(u - 1, width)
+    den = _softplus(one(width), width) - _softplus(zero(width), width)
+    return num / den
+end
+
+# w·log(1 + exp(x/w)), without overflow for large x/w.
+@inline function _softplus(x::Real, w::Real)
+    y = x / w
+    return y > 35 ? x + w * exp(-y) : w * log1p(exp(y))
+end
+
+# Reference pressure of the pressure order (the standard pressure, Pa).
+const VAPOUR_P_REF = 101325.0
+# The guard δ of the power (p/p_eq)^n near p = 0, a fraction of p_eq.
+const _VAPOUR_POWER_GUARD = 1e-9
+# The cap on log (p/p_eq)^n: at u = 1 − e^4 the clamp is below 1e-230 for any width.
+const _VAPOUR_POWER_LOG_CAP = 4.0
+# The bound on |log p_eq| [log Pa], which keeps p_eq and 1/p_eq finite.
+const _VAPOUR_LOG_P_EQ_BOUND = 700.0
+
+"""
+	vapour_pressure_limit_factor(limit, ξ, T, φ) -> f
+
+The factor of a resolved [`VapourPressureLimit`](@ref) on its reaction's rate in a
+cell of bulk concentrations `ξ` [kg/m³], temperature `T` [K] and pore fraction
+`φ`:
+
+	f = (p_ref/max(p, p_floor))^m · vapour_pressure_factor(1 − (p/p_eq)^n, width),
+	p = ξ_g R T/(φ M),   p_eq = exp(a − b/T),
+
+with `p_ref` = 101325 Pa, `m` the `pressure_order` (the first factor is 1 at `m = 0`)
+and `n` the `equilibrium_order`. The power is odd in `p`, so negative trial vapour
+gives a negative power. Above `p_eq` it is evaluated in logarithms and capped at
+`e^4`, past which the clamp is zero to within 1e-230. Below `p_eq` it is
+`x (x² + δ²)^((n − 1)/2)` with `x = p/p_eq` and `δ = 1e-9`, which keeps its slope at
+`p = 0` finite for `n < 1` and differs from `|x|^n` by a relative `|n − 1| δ²/(2x²)`.
+`log p_eq` is held within ±700, and `x` is formed as `p·exp(−log p_eq)`. One for no
+limit (`nothing`).
+"""
+@inline vapour_pressure_limit_factor(::Nothing, ξ, T, φ) = true
+@inline function vapour_pressure_limit_factor(limit::VapourPressureLimit{Int}, ξ, T, φ)
+    @inbounds ξ_g = ξ[limit.gas]
+    p = ξ_g * R_GAS * T / (φ * limit.molar_mass)
+    log_p_eq = clamp(limit.a - limit.b / T, -_VAPOUR_LOG_P_EQ_BOUND, _VAPOUR_LOG_P_EQ_BOUND)
+    m = limit.pressure_order
+    # A limit without a pressure order may have no floor: its factor is one.
+    pressure = iszero(m) ? one(p) : (VAPOUR_P_REF / max(p, limit.p_floor))^m
+    u = 1 - _equilibrium_power(p, log_p_eq, limit.equilibrium_order)
+    return pressure * vapour_pressure_factor(u, limit.width)
+end
+
+# (p/p_eq)^n with p_eq = exp(log_p_eq), odd in p, as `vapour_pressure_limit_factor`
+# describes it.
+@inline function _equilibrium_power(p, log_p_eq, n)
+    log_x = log(abs(p)) - log_p_eq
+    if log_x > 0
+        power = exp(min(n * log_x, _VAPOUR_POWER_LOG_CAP))
+        return p > 0 ? power : -power
+    end
+    # A product, not a quotient: the quotient's derivative squares p_eq, which
+    # underflows for a steep equilibrium line at a low trial temperature.
+    x = p * exp(-log_p_eq)
+    return x * (x^2 + _VAPOUR_POWER_GUARD^2)^((n - 1) / 2)
+end
+
+"""
+	apply_vapour_limits!(rates, reactions, ξ, T, φ)
+
+Multiply each rate in `rates` by the [`vapour_pressure_limit_factor`](@ref) of
+its reaction's limit at the cell state `ξ`, `T`, `φ`; reactions without a limit
+are left exactly as they are. Unrolled over the reactions, allocation-free.
+"""
+@inline apply_vapour_limits!(rates, reactions::Tuple, ξ, T, φ) =
+    _apply_vapour_limits!(rates, reactions, ξ, T, φ, 1)
+@inline _apply_vapour_limits!(rates, ::Tuple{}, ξ, T, φ, i) = nothing
+@inline function _apply_vapour_limits!(rates, reactions::Tuple, ξ, T, φ, i)
+    _apply_vapour_limit!(rates, first(reactions).limit, ξ, T, φ, i)
+    _apply_vapour_limits!(rates, Base.tail(reactions), ξ, T, φ, i + 1)
+    return nothing
+end
+@inline _apply_vapour_limit!(rates, ::Nothing, ξ, T, φ, i) = nothing
+@inline function _apply_vapour_limit!(rates, limit, ξ, T, φ, i)
+    @inbounds rates[i] *= vapour_pressure_limit_factor(limit, ξ, T, φ)
+    return nothing
+end
+
 @noinline _refuse_reference(name::Symbol, ξ_ref) = throw(
     ArgumentError(
         "reaction :$name needs a finite positive reference concentration, got $ξ_ref",

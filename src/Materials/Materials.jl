@@ -98,7 +98,7 @@ export GasSpecies, NITROGEN, nasa7_heat_capacity, eucken_viscosity, fuller_diffu
 export gas_property_temperature
 
 # Reactions
-export Reaction, DepletionLimiter
+export Reaction, DepletionLimiter, VapourPressureLimit
 
 # Phase changes
 export PhaseChange

@@ -47,7 +47,7 @@ package's top-level docstring and in Chapter 2; this chapter expands every optio
 
 > **A note on what is exported.** `using Pyrolysis` brings the *constructors* into
 > scope: `SolidComponent`, `LiquidComponent`, `GaseousComponent`, `Material`,
-> `Reaction`, `DepletionLimiter`, all property-function types, the `MixingRule` enum
+> `Reaction`, `DepletionLimiter`, `VapourPressureLimit`, all property-function types, the `MixingRule` enum
 > values, `MixingSpec`, and `MaterialMixing`. The various **helper and inspection
 > functions** used in this chapter are *not* part of the curated top-level surface,
 > so you reach them by qualifying through the submodule that defines them. This works

@@ -110,6 +110,7 @@ T = ds.T_trial[i]
 V = ds.V_eval[i]
 ξ_ref = ntuple(r -> kernel.reference[r, i] / V, Val(NR))
 evaluate_reactions!(c.rates, c.heats, ξ, T, material, kernel.limiter, ξ_ref)
+apply_vapour_limits!(c.rates, material.reactions, ξ, T, ds.φ[i])
 species_source_terms!(c.species, c.rates, material)
 for j = 1:NC
     c.S_mass[j, i] += c.species[j] * V
@@ -120,7 +121,9 @@ c.S_energy[i] += reaction_heat_source(c.rates, c.heats) * V
 `ξ_ref` holds the reference concentrations. A first-order reaction does not read
 its entry, and a reaction of another order with a zero reference (§6.5.5) writes
 zero rate and zero heat without reaching `reaction_rate`, whatever the limiter or
-the trial state.
+the trial state. `apply_vapour_limits!` multiplies the rate of each reaction with a
+vapour-pressure limit by its factor at the cell state (§6.1.3) and leaves the others
+as they are.
 
 The rates read the signed concentrations $\xi_{j} = m_{j}/V_{\text{eval}}$ of the
 cell (not the positive parts the property laws see: the limiter itself makes a
@@ -152,6 +155,91 @@ colored Jacobian (§15) propagate cleanly through it.
 > dispatching to the `@generated` kernel `_evaluate_reactions_gen!`,
 > src/Physics/kinetics.jl. Per-cell sources: `ReactionKernel`,
 > src/Kernels/reactions.jl.
+
+### 6.1.3 The vapour-pressure limit
+
+A reaction $i$ that gives off a gas $g$ may carry a `VapourPressureLimit`, which
+multiplies its rate by a factor of the partial pressure of $g$ in the cell's pores:
+
+$$
+r_i = r_{T,i}\,\left(\frac{p_{\text{ref}}}{\max(p,\,p_{\text{floor}})}\right)^{m}
+f\!\left(1 - \left(\frac{p}{p_{\text{eq}}(T)}\right)^{n}\right),
+\qquad
+p = \frac{\xi_g R_g T}{\phi M_g},
+\qquad
+p_{\text{eq}}(T) = e^{\,a - b/T},
+\tag{6.1a}
+$$
+
+with $r_{T,i}$ the rate (6.1) with its gates and depletion limiter, $\xi_g$ the gas's
+signed bulk concentration, $\phi$ the cell's pore fraction (§9.1.1), so that $p$ is the
+partial pressure of the pore EOS (§9.1.2), $M_g$ the gas's molar mass,
+$p_{\text{ref}} = 101325$ Pa, $m \ge 0$ the pressure order, $n > 0$ the equilibrium
+order and $a$, $b \ge 0$ the coefficients of the equilibrium line. The clamp
+
+$$
+f(u) = \frac{s(u) - s(u-1)}{s(1) - s(0)},
+\qquad
+s(x) = w \ln\!\left(1 + e^{x/w}\right),
+\tag{6.1b}
+$$
+
+with corner width $0 < w \le 0.1$, equals 1 at $u = 1$ (no gas), $u/(1 - w\ln 2)$ between
+the corners and $w\ln 2/(1 - w\ln 2)$ at $u = 0$ (the gas at $p_{\text{eq}}$), each to
+within $e^{-1/w}$, and falls as $e^{u/w}$ below. A trial state with negative gas has
+$u > 1$, where $f$ rises to $1/(s(1) - s(0)) < 1/(1 - w\ln 2)$. For $n = 1$ the width is a
+fraction of $p_{\text{eq}}$; for other $n$ it is a fraction of $(p/p_{\text{eq}})^n$,
+about $w\,p_{\text{eq}}/n$ in $p$.
+
+With $m = 0$ and $n = 1$ the factor is $f(1 - p/p_{\text{eq}}) \le 1$: the reaction
+runs at $r_{T,i}$ in a dry pore and stops at the equilibrium pressure. Other orders
+give the accommodation function of Koga and co-workers for reactions that give off a
+gas, $(P^\circ/p)^m\,[1 - (p/P_{\text{eq}})^n]$ (Iwasaki, Zushi and Koga 2022, eqns 9
+and 17), whose orders for the dehydration of calcium sulfate hydrates were fitted to
+water vapour pressures of 0.18–11.13 kPa, each step over a narrower range. The
+exponents have a physical meaning for $(m, n) = (0, 1)$ or $m = n$; other fitted
+values are empirical (ibid.). For $m > 0$ the factor exceeds 1 at low pressure, up to
+$(p_{\text{ref}}/p_{\text{floor}})^m$ at $p = 0$, and $A_i$ is the rate constant at
+$p_{\text{ref}}$ of the gas, not the rate without it. The pressure factor
+$(p_{\text{ref}}/p)^m$ is unbounded as $p \to 0$, so below $p_{\text{floor}}$ it is held
+at its value there; the factor is continuous at the floor and its slope in $p$ jumps.
+The floor has no default and is required whenever $m > 0$: it is the lowest pressure
+of the data the orders came from, below which the orders are an extrapolation, and it
+belongs to the fitted model as much as $A_i$ does. At $m = 0$ the pressure factor is 1
+exactly and the floor has no effect, so the factor is continuous in $(m, n)$ at the
+plain limit $(0, 1)$, where it equals $f(1 - p/p_{\text{eq}})$ to round-off.
+
+Three numerical guards keep the factor and its derivatives finite at any trial state;
+none is a model constant. The power is taken odd in $p$, so negative trial gas gives a
+negative power and $u > 1$. Above $p_{\text{eq}}$ it is evaluated in logarithms,
+$(p/p_{\text{eq}})^n = \exp\bigl(\min(n \ln(p/p_{\text{eq}}),\, 4)\bigr)$, which forms no
+ratio that can overflow and caps the power where $u = 1 - e^4$ leaves $f$ below
+$10^{-230}$ for every allowed width. Below $p_{\text{eq}}$ it is
+$x\,(x^2 + \delta^2)^{(n-1)/2}$ with $x = p/p_{\text{eq}}$ and $\delta = 10^{-9}$: for
+$n < 1$ the slope of $x^n$ is unbounded at $x = 0$, and the guard bounds it at
+$\delta^{n-1}$, with a relative error $|n - 1|\,\delta^2/(2x^2)$ ($5\times10^{-13}$ at
+$x = 10^{-3}$), so it acts only far below any measured pressure. $\ln p_{\text{eq}}$ is
+held within $\pm 700$, and $x$ is formed as $p\,e^{-\ln p_{\text{eq}}}$: the quotient's
+derivative squares $p_{\text{eq}}$, which underflows for a steep equilibrium line at a low
+trial temperature. Above $u = 1$ the clamp's numerator is evaluated as
+$1 - (s(1-u) - s(-u))$, equal to $s(u) - s(u-1)$ since $s(x) - s(-x) = x$; the direct
+difference cancels to zero once $u$ passes $2^{53}$.
+
+The factor is applied in the reaction kernel after the rates are evaluated and before
+the species and heat sources are formed, so the heat of reaction scales with the
+limited rate. It reads the cell's own trial temperature, gas concentration and pore
+fraction; $\phi$ depends on every condensed mass of the cell through the skeletal
+volumes (§4.2.3), and the rows of a cell reach every unknown of the cell (§15.11), so
+the colored Jacobian contains the limit's dependences. `Material` resolves the gas, by
+name or index, to a gaseous component with a molar mass that the reaction produces at
+a positive yield, and copies the molar mass in; an unresolved limit has no factor
+method, and a `Material` holding one is refused. The restrictions of the model are in
+§6.11, item 12.
+
+> **Implementation note.** `VapourPressureLimit` and its resolution
+> (`_resolve_limit`): src/Materials/reactions.jl. `vapour_pressure_factor`,
+> `vapour_pressure_limit_factor` and `apply_vapour_limits!`: src/Physics/kinetics.jl.
+> The kernel's call: src/Kernels/reactions.jl.
 
 ---
 
@@ -1288,6 +1376,10 @@ output and calls `_species_source_terms_gen!`, again unrolled to one
 `_apply_reaction_source!` per reaction. It is the single method, called by the
 reaction kernel (§6.1.2).
 
+**Vapour-pressure limits.** `apply_vapour_limits!(rates, reactions, ξ, T, φ)`
+recurses over the reaction tuple, unrolled at compile time, and multiplies each
+limited rate by its factor (6.1a); a reaction without a limit dispatches to a no-op.
+
 **Heat sum.** `reaction_heat_source` is a single `@inline` reduction over the
 pre-filled `rates`/`heats` vectors (src/Physics/kinetics.jl), promoting the
 accumulator type so dual numbers carry through.
@@ -1320,7 +1412,10 @@ and checks initial physical pore volume and gas-boundary data (§9).
 Reactions given by name are resolved to integer indices by `resolve_reaction`
 against the names of the components when the `Material` is built, so a reaction
 that names a non-existent component errors with a clear message before any solve. A
-`PhaseChange` is resolved and checked there too (§4.6.6).
+`PhaseChange` is resolved and checked there too (§4.6.6), and so is a reaction's
+`VapourPressureLimit`: its gas must be a gaseous component with a positive molar mass
+that the reaction produces at a positive yield, a name must pick out one component,
+and the `Material` constructor refuses a limit left unresolved (§6.1.3).
 
 > **Implementation note.** `_validate_stoichiometry`, `resolve_reaction`:
 > src/Materials/reactions.jl. `validate_problem`:
@@ -1509,13 +1604,15 @@ intumescent solids, moisture). Its boundaries, with the source-of-truth guards:
    its own order and mass stoichiometry. Multi-step schemes are instead built as
    **sequences** of single-reactant reactions.
 
-2. **No oxygen or pressure dependence.** The rate (6.1) depends only on $T$ and
-   condensed-phase mass concentrations. There is no $g(Y_{\mathrm{O_2}})$ (Gpyro V2)
-   or $X_{\mathrm{O_2}}^{n_{\mathrm{O_2}}}$ (FDS) factor and no partial-pressure
-   term, so oxidative pyrolysis and pressure-enhanced decomposition cannot be
-   modelled directly. Pressure effects enter the reactions only through the separate
-   gas transport/permeability block (§9), never the rate constant. The phase change of
-   a liquid (§6.7) is the one source with a partial-pressure term, $p_{\text{eq}} - p_v$.
+2. **No oxygen dependence, and pressure only through a product.** The rate (6.1)
+   depends only on $T$ and condensed-phase mass concentrations, unless the reaction
+   carries a vapour-pressure limit (6.1a), which reads the partial pressure of a gas
+   the reaction itself gives off. There is no $g(Y_{\mathrm{O_2}})$ (Gpyro V2) or
+   $X_{\mathrm{O_2}}^{n_{\mathrm{O_2}}}$ (FDS) factor and no dependence on the partial
+   pressure of a reactant gas, so oxidative pyrolysis and pressure-enhanced
+   decomposition cannot be modelled directly, and the rate constant itself never
+   depends on pressure. The phase change of a liquid (§6.7) has its own
+   partial-pressure term, $p_{\text{eq}} - p_v$.
 
 3. **Constant pre-exponential and activation energy.** $A_i$ and $E_i$ are scalar
    `Float64` fields (src/Materials/reactions.jl). There is no
@@ -1604,6 +1701,16 @@ intumescent solids, moisture). Its boundaries, with the source-of-truth guards:
    at which its onset was placed. Water held in a solid is the phase change of §6.7; a
    one-way drying step serves to transcribe another code's deck
    (`examples/08_pressure_treated_wood_cone.jl` carries ThermaKin's).
+
+12. **The vapour-pressure limit is one-way, two-parameter and one-gas.** Above
+   $p_{\text{eq}}$ a limited step stops but does not run backwards: rehydration of a
+   dehydrated solid on cooling and recarbonation of an oxide under carbon dioxide are
+   not modelled. $p_{\text{eq}}$ has only the form $e^{a - b/T}$, with no tabulated
+   curve or heat-capacity correction. A limit reads one gas, so a decomposition whose
+   equilibrium involves two gases at once (a basic carbonate giving off water and
+   carbon dioxide) is outside it. With a pressure order, the factor below
+   $p_{\text{floor}}$ is an extrapolation of the fit held constant in its pressure
+   factor, and its slope in $p$ jumps at the floor (§6.1.3).
 
 These limitations are consistent across the kinetics and materials chapters; where a richer model is required (bimolecular oxidation, oxygen-sensitive
 char burnout, DAEM), the present architecture's chief virtue is that the

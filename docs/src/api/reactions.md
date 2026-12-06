@@ -13,6 +13,10 @@ Technical Reference's
 ```@docs
 Reaction
 DepletionLimiter
+VapourPressureLimit
+Physics.vapour_pressure_factor
+Physics.vapour_pressure_limit_factor
+Physics.apply_vapour_limits!
 ```
 
 ## Phase changes

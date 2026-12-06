@@ -109,11 +109,167 @@ DepletionLimiter(;
 )
 
 # ============================================================================
+# Vapour-pressure limit of a reaction
+# ============================================================================
+
+"""
+	VapourPressureLimit{G}
+
+An optional factor on a reaction's rate that depends on the partial pressure, in
+the pores, of a gas the reaction gives off. It stops the reaction near the
+reaction's equilibrium pressure, as for a hydrate giving off water vapour or a
+carbonate giving off carbon dioxide, and with a pressure order it also scales the
+rate with the pressure below that:
+
+	r = r_T · (p_ref/max(p, p_floor))^m · f(1 − (p/p_eq(T))^n),
+	p = ξ_g R T/(φ M),   p_eq(T) = exp(a − b/T),
+
+with `r_T` the rate of the reaction without it (Arrhenius, order, depletion
+limiter and temperature gates), `ξ_g` the bulk concentration of the gas, `φ` the
+cell's pore fraction, `M` the gas's molar mass, `a` and `b` [K] the coefficients
+of the equilibrium curve (`p_eq` in Pa), `p_ref` = 101325 Pa, `m` the
+`pressure_order`, `n` the `equilibrium_order` and `f` a smooth clamp of its
+argument to `[0, 1]`:
+
+	f(u) = (s(u) − s(u − 1))/(s(1) − s(0)),   s(x) = w·log(1 + exp(x/w)),
+
+so `f = 1` at `p = 0`, `f ≈ u/(1 − w·log 2)` between, `f = w·log 2/(1 − w·log 2) + O(e^{−1/w})`
+at `p = p_eq` and `f → 0` above it, with `w` the `width`; see
+[`vapour_pressure_factor`](@ref Pyrolysis.Physics.vapour_pressure_factor). A
+trial state with negative vapour gives `f` up to `1/(1 − w·log 2)`. The width is a
+fraction of `p_eq` for `n = 1`; for other `n` it is a fraction of `(p/p_eq)^n`,
+about `w·p_eq/n` in `p`.
+
+With the defaults `m = 0` and `n = 1` the factor is `f(1 − p/p_eq)`, at most 1:
+the reaction runs at its own rate without the gas and stops at `p_eq`. Otherwise
+it is the accommodation function of Koga and co-workers for reactions that give
+off a gas, `(P°/p)^m [1 − (p/P_eq)^n]` (Iwasaki, Zushi and Koga 2022, Phys. Chem.
+Chem. Phys. 24, 9492, eqns 9 and 17; their orders for the dehydration of calcium
+sulfate hydrates come from water vapour pressures of 0.18-11.13 kPa, each step
+over a narrower range). With `m > 0` the factor exceeds 1 at low pressure, up to
+`(p_ref/p_floor)^m` at `p = 0`, and `A` is the rate constant at `p_ref` of the
+gas rather than the rate without it. Below `p_floor` the pressure factor is held
+at `(p_ref/p_floor)^m`, so the factor stays finite as `p → 0` and its slope in `p`
+jumps at `p_floor`; take `p_floor` as the lowest pressure of the data the orders
+came from.
+
+[`Material`](@ref) resolves the gas, by name or index, and copies in its molar
+mass; the gas must be a gaseous component the reaction produces. The limit is
+read where the reaction kernel evaluates the rates, from the cell's trial
+temperature, pore fraction and gas concentration. The reverse reaction (a hydrate
+taking the vapour back up above `p_eq`) is not modeled, `p_eq` has only the
+two-parameter form, and a limit reads one gas, so a decomposition whose
+equilibrium involves two gases is outside it.
+
+# Fields
+- `gas::G`: the gas, by name or index as given (`G = Union{Symbol,Int}`), or its
+  component index once `Material` resolves it (`G = Int`)
+- `a::Float64`: `log p_eq` at infinite temperature [log Pa]
+- `b::Float64`: slope of `log p_eq` against `1/T` [K]
+- `width::Float64`: the width `w` of the clamp's corners
+- `pressure_order::Float64`: the exponent `m` of `p_ref/max(p, p_floor)`
+- `equilibrium_order::Float64`: the exponent `n` of `p/p_eq`
+- `p_floor::Float64`: the pressure below which the pressure factor is held [Pa];
+  `NaN` when not given, which `m = 0` allows
+- `molar_mass::Float64`: the gas's molar mass [kg/mol] (`NaN` until resolved)
+"""
+struct VapourPressureLimit{G}
+    gas::G
+    a::Float64
+    b::Float64
+    width::Float64
+    pressure_order::Float64
+    equilibrium_order::Float64
+    p_floor::Float64
+    molar_mass::Float64
+end
+
+"""
+	VapourPressureLimit(gas; a, b, width = 0.02, pressure_order = 0, equilibrium_order = 1, p_floor)
+
+The vapour-pressure limit of a reaction on the gas component `gas` (its name or
+its index in the material's components), with the equilibrium pressure
+`p_eq(T) = exp(a − b/T)` [Pa]; see [`VapourPressureLimit`](@ref). Pass it as
+the `limit` of a [`Reaction`](@ref). `p_floor` [Pa] has no default: it is needed
+whenever `pressure_order > 0`, and has no effect at `pressure_order = 0`. Refuses
+non-finite `a` or `b`, a negative `b`, a `width` outside `(0, 0.1]`, a negative
+`pressure_order`, an `equilibrium_order` that is not positive, a missing
+`p_floor` where one is needed and a `p_floor` that is not positive.
+
+# Example
+```julia
+# Dihydrate of calcium sulfate giving off steam: 1 atm at 99 °C
+Reaction(:dihydrate, :gypsum => (:hemihydrate, :steam); A = 6.17e9, E = 90.8e3,
+         h = 5.73e5, yields = (0.85, 0.15),
+         limit = VapourPressureLimit(:steam; a = 29.6212, b = 6738.4))
+```
+"""
+function VapourPressureLimit(
+    gas::Union{Symbol,Integer};
+    a::Real,
+    b::Real,
+    width::Real = 0.02,
+    pressure_order::Real = 0.0,
+    equilibrium_order::Real = 1.0,
+    p_floor::Union{Nothing,Real} = nothing,
+)
+    (isfinite(a) && isfinite(b) && b >= 0) || throw(
+        ArgumentError(
+            "VapourPressureLimit on :$gas has a = $a, b = $b; both must be finite and " *
+            "b ≥ 0 (p_eq = exp(a − b/T) rises with temperature)",
+        ),
+    )
+    (isfinite(width) && 0 < width <= 0.1) || throw(
+        ArgumentError(
+            "VapourPressureLimit on :$gas has width = $width; the width of the clamp's " *
+            "corners must be in (0, 0.1]",
+        ),
+    )
+    (isfinite(pressure_order) && pressure_order >= 0) || throw(
+        ArgumentError(
+            "VapourPressureLimit on :$gas has pressure_order = $pressure_order; it must be " *
+            "finite and ≥ 0",
+        ),
+    )
+    (isfinite(equilibrium_order) && equilibrium_order > 0) || throw(
+        ArgumentError(
+            "VapourPressureLimit on :$gas has equilibrium_order = $equilibrium_order; it " *
+            "must be finite and > 0",
+        ),
+    )
+    if p_floor === nothing
+        pressure_order == 0 || throw(
+            ArgumentError(
+                "VapourPressureLimit on :$gas has pressure_order = $pressure_order; give " *
+                "it a p_floor [Pa], the lowest pressure of the data the order came from",
+            ),
+        )
+    else
+        (isfinite(p_floor) && p_floor > 0) || throw(
+            ArgumentError(
+                "VapourPressureLimit on :$gas has p_floor = $p_floor; it must be finite " *
+                "and > 0 [Pa]",
+            ),
+        )
+    end
+    return VapourPressureLimit{Union{Symbol,Int}}(
+        gas isa Symbol ? gas : Int(gas),
+        Float64(a),
+        Float64(b),
+        Float64(width),
+        Float64(pressure_order),
+        Float64(equilibrium_order),
+        p_floor === nothing ? NaN : Float64(p_floor),
+        NaN,
+    )
+end
+
+# ============================================================================
 # Reaction Type
 # ============================================================================
 
 """
-	Reaction{NP,Ph<:AbstractPropertyFunction}
+	Reaction{NP,Ph<:AbstractPropertyFunction,L}
 
 A single decomposition reaction with Arrhenius kinetics: one reactant and `NP`
 products.
@@ -140,6 +296,7 @@ widths approach the hard step at the cost of Jacobian stiffness near the gate.
 # Type Parameters
 - `NP`: Number of products
 - `Ph`: Heat-of-reaction property type
+- `L`: Type of the vapour-pressure limit, `Nothing` for none
 
 # Fields
 - `name::Symbol`: Reaction identifier
@@ -156,12 +313,13 @@ widths approach the hard step at the cost of Jacobian stiffness near the gate.
   point's initial condensed mass, on the cells the reactant's lineage can reach, in
   place of the lineage rules; `nothing` for the lineage rules. Only for orders other
   than one.
+- `limit::L`: A [`VapourPressureLimit`](@ref) on the rate, or `nothing`
 
 # Heat of Reaction Convention
 - `h > 0`: Endothermic (absorbs heat, cools material)
 - `h < 0`: Exothermic (releases heat, heats material)
 """
-struct Reaction{NP,Ph<:AbstractPropertyFunction}
+struct Reaction{NP,Ph<:AbstractPropertyFunction,L}
     name::Symbol
     reactant::Int
     order::Float64
@@ -173,6 +331,7 @@ struct Reaction{NP,Ph<:AbstractPropertyFunction}
     T_max::Float64
     gate_width::Float64
     basis::Union{Nothing,Float64}
+    limit::L
 end
 
 # ============================================================================
@@ -282,7 +441,8 @@ end
 
 """
 	Reaction(name, reactant => products; A, E, h, yields = (1.0,), n = 1.0,
-	         T_min = 0.0, T_max = Inf, gate_width = 1.0, basis = nothing)
+	         T_min = 0.0, T_max = Inf, gate_width = 1.0, basis = nothing,
+	         limit = nothing)
 
 A reaction of `reactant` into one product or a tuple of them, each named by its
 index in the material's components or, on both sides of the pair, by its
@@ -300,6 +460,8 @@ component name, which [`Material`](@ref) resolves.
 - `T_max=Inf`: Maximum temperature [K]
 - `gate_width=1.0`: Width of the smooth tanh temperature gates [K] (> 0)
 - `basis=nothing`: The reference as a fraction of the initial condensed mass (`n ≠ 1`)
+- `limit=nothing`: A [`VapourPressureLimit`](@ref) on the rate; `nothing` leaves
+  the rate as it is
 
 # Example
 ```julia
@@ -320,6 +482,7 @@ function Reaction(
     T_max::Real = Inf,
     gate_width::Real = 1.0,
     basis::Union{Nothing,Real} = nothing,
+    limit::Union{Nothing,VapourPressureLimit} = nothing,
 )
     products = _products(pair.second)
     length(products) == length(yields) || throw(
@@ -345,6 +508,7 @@ function Reaction(
         Float64(T_max),
         Float64(gate_width),
         basis === nothing ? nothing : Float64(basis),
+        limit,
     )
 end
 
@@ -388,3 +552,70 @@ function _component_place(names, component::Symbol, reaction::Symbol)
     )
     return j
 end
+
+# The reaction with its vapour-pressure limit resolved against `components`
+# (names `names`): the gas as an index, checked to be a gaseous component with a
+# positive molar mass that the reaction produces; its molar mass is copied in.
+resolve_limit(rxn::Reaction, components, names) =
+    _resolve_limit(rxn, rxn.limit, components, names)
+_resolve_limit(rxn::Reaction, ::Nothing, components, names) = rxn
+function _resolve_limit(rxn::Reaction, lim::VapourPressureLimit, components, names)
+    j = lim.gas isa Symbol ? findfirst(==(lim.gas), names) : lim.gas
+    (j === nothing || !(1 <= j <= length(components))) && throw(
+        ArgumentError(
+            "reaction :$(rxn.name): the vapour-pressure limit names component " *
+            "$(repr(lim.gas)), not in the material's components",
+        ),
+    )
+    M = molar_mass(components[j])
+    (is_gas(components[j]) && isfinite(M) && M > 0) || throw(
+        ArgumentError(
+            "reaction :$(rxn.name): the vapour-pressure limit's component " *
+            ":$(names[j]) is not a GaseousComponent with a positive molar mass",
+        ),
+    )
+    any(((k, y),) -> k == j && y > 0, rxn.products) || throw(
+        ArgumentError(
+            "reaction :$(rxn.name): the vapour-pressure limit's gas :$(names[j]) is not " *
+            "a product of the reaction",
+        ),
+    )
+    resolved = VapourPressureLimit{Int}(
+        Int(j),
+        lim.a,
+        lim.b,
+        lim.width,
+        lim.pressure_order,
+        lim.equilibrium_order,
+        lim.p_floor,
+        Float64(M),
+    )
+    return Reaction(
+        rxn.name,
+        rxn.reactant,
+        rxn.order,
+        rxn.products,
+        rxn.A,
+        rxn.E,
+        rxn.heat,
+        rxn.T_min,
+        rxn.T_max,
+        rxn.gate_width,
+        rxn.basis,
+        resolved,
+    )
+end
+
+# Whether a reaction's vapour-pressure limit, if it has one, is resolved.
+limit_resolved(rxn::Reaction) = _limit_resolved(rxn.limit)
+limit_resolved(rxn) = true
+_limit_resolved(::Nothing) = true
+_limit_resolved(lim::VapourPressureLimit{Int}) =
+    isfinite(lim.molar_mass) && lim.molar_mass > 0
+_limit_resolved(::VapourPressureLimit) = false
+
+# Whether a reaction names a component: its reactant and products, or its limit's gas.
+names_components(::PendingReaction) = true
+names_components(rxn::Reaction) =
+    rxn.limit isa VapourPressureLimit && rxn.limit.gas isa Symbol
+names_components(rxn) = false
