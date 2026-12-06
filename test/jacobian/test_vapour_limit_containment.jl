@@ -2,9 +2,9 @@
 limits, with liquid water condensing in its pores: under lumped and dusty-gas
 transport, on fixed and moving meshes in both energy forms, its pattern contains
 the dense Jacobian's nonzeros and it equals the dense Jacobian per entry. On the
-fixed mesh in the temperature form the dense Jacobian also equals central
-differences. The limits read the vapour and, through the pore fraction, every
-condensed mass of their cell."""
+fixed mesh the dense Jacobian also equals central differences. The limits read
+the vapour and, through the pore fraction, every condensed mass of their
+cell."""
 
 using Test
 using ForwardDiff
@@ -54,12 +54,21 @@ end
 
 # Central differences of the residual over every column, the step a fixed
 # fraction of each unknown: a trace of vapour, 1e-7 kg in a cell, needs a step
-# far below any absolute floor to resolve the curvature of (p/p_eq)^n.
+# far below any absolute floor to resolve the curvature of (p/p_eq)^n. A mass
+# step is at least 1e-11 of its cell's solid mass, so that in the enthalpy form
+# it moves the temperature recovered from the cell's inventory by many units of
+# round-off.
 function _central_difference_jacobian(cp, u; t = 1.0)
+    layout = cp.def.layout
+    steps = [iszero(x) ? 1e-9 : 1e-6 * abs(x) for x in u]
+    for i = 1:n_cells(layout), k in eachindex(cp.def.setup.material.components)
+        j = mass_index(layout, i, k)
+        steps[j] = max(steps[j], 1e-11 * cp.def.setup.reference.solid_mass[i])
+    end
     J = zeros(length(u), length(u))
     du_p, du_m, v = similar(u), similar(u), copy(u)
     for j in eachindex(u)
-        h = iszero(u[j]) ? 1e-9 : 1e-6 * abs(u[j])
+        h = steps[j]
         v[j] = u[j] + h
         residual!(du_p, v, cp.def, t, cp.ws)
         v[j] = u[j] - h
@@ -268,9 +277,8 @@ end
             end
         end
     end
-    # the dense Jacobian against central differences, in the temperature form,
-    # where the residual reads the state without an inner solve
-    if !moving && energy === :temperature
+    # the dense Jacobian against central differences
+    if !moving
         for state in (:wet, :liquid)
             @testset "central differences, $state" begin
                 u = states[state]
