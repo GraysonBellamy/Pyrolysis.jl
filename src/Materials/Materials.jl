@@ -94,7 +94,7 @@ export get_emissivity, get_absorptivity, surface_absorptivity  # Radiative surfa
 # Blowing models (evaluated in BoundaryConditions/blowing.jl)
 export AbstractBlowingModel,
     NoBlowing, CouetteFilm, PropertyRatioFilm, PoolingFilm, FunctionBlowing
-export GasSpecies, NITROGEN, nasa7_heat_capacity, eucken_viscosity, fuller_diffusivity
+export GasSpecies, NITROGEN, AIR, OXYGEN, ARGON, CARBON_DIOXIDE, WATER_VAPOUR, nasa7_heat_capacity, eucken_viscosity, fuller_diffusivity
 export gas_property_temperature
 
 # Reactions

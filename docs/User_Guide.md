@@ -515,7 +515,8 @@ stable, user-facing API. The top-level exports cover:
   the container `BoundaryConditionSet`; the blowing models of `ConvectiveBC`
   (`AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`,
   `PoolingFilm`, `FunctionBlowing`) with the gas data and helpers they read
-  (`GasSpecies`, `NITROGEN`, `nasa7_heat_capacity`, `eucken_viscosity`,
+  (`GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`,
+  `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`,
   `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`,
   `blowing_factor`); and `background_gas_concentration` for pore-air
   initialization in lumped gas transport problems.
@@ -3563,7 +3564,8 @@ with a solved film they accept nitrogen diffusing in against the outflow,
 provided the reservoir holds their free-stream gas alone.
 
 The free stream is a `GasSpecies` (molar mass, `c_p(T)`, `k(T)`, Fuller
-diffusion volume, optional viscosity); `NITROGEN` ships, and
+diffusion volume, optional viscosity); `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`,
+`CARBON_DIOXIDE` and `WATER_VAPOUR` ship, and
 `nasa7_heat_capacity` builds a heat capacity from NASA-7 coefficients. Each
 convective member of a combined BC applies its own model. The solution
 records the applied ratio `R_b` and, for the pooling model, `ψ`, the face fraction
@@ -11548,7 +11550,7 @@ The 118 top-level exports, by group:
 | Mass conditions | `ImpermeableBC`, `MassFluxBC`, `AmbientGasBC`, `GasReservoir`, `MassTransferFilm`, `AnalogyFilm` | 16.4.2 |
 | Pressure conditions | `NeumannPressureBC`, `ConvectivePressureBC` | 16.4.3 |
 | Condition set and pore air | `BoundaryConditionSet`, `background_gas_concentration` | 16.4.5, 16.4.6 |
-| Blowing models and gas data | `AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`, `PoolingFilm`, `FunctionBlowing`, `GasSpecies`, `NITROGEN`, `nasa7_heat_capacity`, `eucken_viscosity`, `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`, `blowing_factor` | 16.4.7 |
+| Blowing models and gas data | `AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`, `PoolingFilm`, `FunctionBlowing`, `GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`, `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`, `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`, `blowing_factor` | 16.4.7 |
 | Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
 | Problem and solve | `PyrolysisProblem`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
 | Correction | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` | 16.11 |
@@ -12209,6 +12211,11 @@ The gas data the models read:
 |---|---|
 | `GasSpecies` | `GasSpecies(name; M, c, k, μ = nothing, V_D = NaN, D = nothing, T_range = (200.0, 3000.0))`: molar mass [kg/mol], heat capacity and conductivity (numbers or property functions), viscosity (`nothing` is the Eucken estimate), Fuller diffusion volume, binary diffusivity into the free stream (overrides Fuller), and the temperature range the laws are evaluated on |
 | `NITROGEN` | nitrogen as a free stream: NASA-7 heat capacity, polynomial conductivity and viscosity, `V_D = 18.5`, range 200–1250 K |
+| `AIR` | dry air as one gas (name `:AIR`): NASA-7 heat capacity, conductivity and viscosity at 1 atm fitted to CoolProp's reference air, `V_D = 19.7`, range 200–1250 K |
+| `OXYGEN` | oxygen (`:O2`): the chamber CFD's oxygen block, within 0.8 % of CoolProp, `V_D = 16.3`, range 200–1250 K |
+| `ARGON` | argon (`:Ar`): `c_p = 5R/(2M)`, conductivity and viscosity fitted to CoolProp, `V_D = 16.2`, range 200–1250 K |
+| `CARBON_DIOXIDE` | carbon dioxide (`:CO2`): NASA-7 heat capacity, conductivity and viscosity fitted to CoolProp, `V_D = 26.9`, range 220–1250 K |
+| `WATER_VAPOUR` | water vapour (`:H2O`): the chamber CFD's water block, within 0.5 % of CoolProp at 1 atm from 400 K, `V_D = 13.1`, range 200–1250 K |
 | `nasa7_heat_capacity` | `nasa7_heat_capacity(a, M)` or `nasa7_heat_capacity(a_low, a_high, M; T_common = 1000.0)`: `c_p` [J/(kg·K)] from five NASA-7 coefficients per range |
 | `eucken_viscosity` | `eucken_viscosity(k, cp, M)`: `μ = k/(c_p + 5R/(4M))` [Pa·s] |
 | `fuller_diffusivity` | `fuller_diffusivity(T, M_a, V_a, M_b, V_b; P = P_REF)`: the Fuller binary diffusivity [m²/s] in the correlation's original form, `10⁻³ T^1.75 √(1/M_a + 1/M_b)/(P (V_a^⅓ + V_b^⅓)²)` cm²/s with `P` in atm and `M` in g/mol (0.2 % above Poling's Eq. 11-4.4); arguments in kg/mol and Pa |

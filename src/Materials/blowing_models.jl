@@ -195,6 +195,177 @@ const NITROGEN = GasSpecies(
     T_range = (200.0, 1250.0),
 )
 
+"""
+	AIR
+
+Dry air as one gas: one NASA-7 heat-capacity set (ideal-gas part) and the
+conductivity and viscosity at 1 atm as 4th-order polynomials, fitted over
+200–1250 K to CoolProp 8.1's reference air (equation of state
+Lemmon-JPCRD-2000, transport Lemmon-IJT-2004 in CoolProp's source keys); fit
+error at most 0.22 % (heat capacity), 0.14 % (conductivity) and 0.18 %
+(viscosity). Fuller diffusion volume 19.7. Property range 200–1250 K.
+"""
+const AIR = GasSpecies(
+    :AIR;
+    M = 0.02896546,
+    c = nasa7_heat_capacity(
+        (3.66387865441, -1.4945800845e-03, 3.88410952907e-06, -2.70943502592e-09, 6.3144161132e-13),
+        0.02896546,
+    ),
+    k = PolynomialProperty((
+        -2.23491084405e-04,
+        1.06253387897e-04,
+        -7.07395484967e-08,
+        4.34850895122e-11,
+        -1.10869085871e-14,
+    )),
+    μ = PolynomialProperty((
+        4.66447327346e-07,
+        7.48761811804e-08,
+        -5.89510852695e-11,
+        3.61091426174e-14,
+        -9.2121281386e-18,
+    )),
+    V_D = 19.7,
+    T_range = (200.0, 1250.0),
+)
+
+"""
+	OXYGEN
+
+Oxygen as a free stream: the chamber CFD's oxygen block of the air-purge case
+(one NASA-7 heat-capacity set; conductivity and viscosity as 4th-order
+polynomials), within 0.6 % (heat capacity), 0.5 % (conductivity) and 0.8 %
+(viscosity) of CoolProp 8.1's reference oxygen at 1 atm over 200–1250 K.
+Fuller diffusion volume 16.3. Property range 200–1250 K.
+"""
+const OXYGEN = GasSpecies(
+    :O2;
+    M = 0.0319988,
+    c = nasa7_heat_capacity(
+        (3.5913962367, -1.5427119196e-03, 6.0254562739e-06, -5.5297591473e-09, 1.6515365355e-12),
+        0.0319988,
+    ),
+    k = PolynomialProperty((
+        -3.637310706e-04,
+        1.028603077e-04,
+        -5.225165524e-08,
+        2.7429851208e-11,
+        -6.1331804911e-15,
+    )),
+    μ = PolynomialProperty((
+        7.2392271572e-07,
+        8.0344065792e-08,
+        -5.4610505831e-11,
+        2.9286136751e-14,
+        -6.6319586826e-18,
+    )),
+    V_D = 16.3,
+    T_range = (200.0, 1250.0),
+)
+
+"""
+	ARGON
+
+Argon as a free stream: heat capacity 5/2 R per mole (a monatomic ideal gas),
+conductivity and viscosity at 1 atm as 4th-order polynomials fitted over
+200–1250 K to CoolProp 8.1's reference argon (transport Lemmon-IJT-2004), fit
+error at most 0.11 %. Fuller diffusion volume 16.2. Property range 200–1250 K.
+"""
+const ARGON = GasSpecies(
+    :Ar;
+    M = 0.039948,
+    c = nasa7_heat_capacity((2.5, 0.0, 0.0, 0.0, 0.0), 0.039948),
+    k = PolynomialProperty((
+        -3.12930514577e-04,
+        7.35769138675e-05,
+        -5.18046683881e-08,
+        2.92442876211e-11,
+        -7.1168062313e-15,
+    )),
+    μ = PolynomialProperty((
+        -3.28852480389e-07,
+        9.33766252549e-08,
+        -6.53250355886e-11,
+        3.70069255348e-14,
+        -9.03663371126e-18,
+    )),
+    V_D = 16.2,
+    T_range = (200.0, 1250.0),
+)
+
+"""
+	CARBON_DIOXIDE
+
+Carbon dioxide as a gas: one NASA-7 heat-capacity set (ideal-gas part) and the
+conductivity and viscosity at 1 atm as 4th-order polynomials, fitted over
+220–1250 K to CoolProp 8.1's reference carbon dioxide (equation of state
+Span-JPCRD-1996, viscosity Laesecke-JPCRD-2017-CO2, conductivity
+Huber-JPCRD-2016-CO2 in CoolProp's source keys); fit error at most 0.12 %
+(heat capacity), 0.58 % (conductivity) and 0.25 % (viscosity). Fuller
+diffusion volume 26.9. Property range 220–1250 K (the gas sublimes at 195 K at
+1 atm).
+"""
+const CARBON_DIOXIDE = GasSpecies(
+    :CO2;
+    M = 0.0440098,
+    c = nasa7_heat_capacity(
+        (2.22898622377, 9.96860883445e-03, -9.69976515017e-06, 5.24613744144e-09, -1.21176526883e-12),
+        0.0440098,
+    ),
+    k = PolynomialProperty((
+        -1.76140515382e-03,
+        4.03350421746e-05,
+        9.76585026224e-08,
+        -9.4412949994e-11,
+        2.89053471956e-14,
+    )),
+    μ = PolynomialProperty((
+        -9.5154275864e-07,
+        5.871307702e-08,
+        -1.8335151745e-11,
+        -3.72638210889e-16,
+        2.11750991485e-18,
+    )),
+    V_D = 26.9,
+    T_range = (220.0, 1250.0),
+)
+
+"""
+	WATER_VAPOUR
+
+Water vapour: the chamber CFD's water block (the NASA-7 low-temperature set;
+conductivity and viscosity as 4th-order polynomials), the gas data the blowing
+models were checked against. Within 0.5 % of CoolProp 8.1's reference water at
+1 atm from 400 to 1250 K; below the boiling point, as a dilute vapour, the
+conductivity reads 6 % low and the viscosity 3 % high at 300 K. Fuller
+diffusion volume 13.1. Property range 200–1250 K.
+"""
+const WATER_VAPOUR = GasSpecies(
+    :H2O;
+    M = 0.0180153,
+    c = nasa7_heat_capacity(
+        (3.9677872019, -0.00045567811047, 2.674206457e-06, -1.5241823097e-09, 3.0155465519e-13),
+        0.0180153,
+    ),
+    k = PolynomialProperty((
+        -0.010726753419,
+        0.00010493612203,
+        -6.3041297194e-08,
+        1.011413797e-10,
+        -3.6459810842e-14,
+    )),
+    μ = PolynomialProperty((
+        7.606206286e-06,
+        -1.8920862849e-08,
+        1.1670130357e-10,
+        -9.4505713056e-14,
+        2.6753982374e-17,
+    )),
+    V_D = 13.1,
+    T_range = (200.0, 1250.0),
+)
+
 # ----------------------------------------------------------------------------
 # Models
 # ----------------------------------------------------------------------------

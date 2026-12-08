@@ -332,6 +332,50 @@ _blowing_bytes(model::M, face::F, h, T) where {M,F} =
         # Two-set NASA-7: continuous to the sets' agreement at the common temperature.
         @test NITROGEN.heat_capacity(999.999) ≈ NITROGEN.heat_capacity(1000.001) rtol = 1e-3
         @test NITROGEN.heat_capacity(1200.0) > NITROGEN.heat_capacity(1000.0)
+
+        # The shipped staple gases against CoolProp 8.1's reference fluids at 1 atm
+        # (ideal-gas heat capacity, conductivity, viscosity), within each fit's error.
+        reference = (
+            (AIR, :AIR, 0.02896546, 19.7, (200.0, 1250.0), (
+                (300.0, 1004.776, 0.026384, 1.853734e-05),
+                (600.0, 1050.884, 0.046011, 3.076871e-05),
+                (1000.0, 1140.905, 0.067677, 4.327984e-05),
+            )),
+            (OXYGEN, :O2, 0.0319988, 16.3, (200.0, 1250.0), (
+                (300.0, 918.316, 0.026486, 2.065242e-05),
+                (600.0, 1002.953, 0.047663, 3.472683e-05),
+                (1000.0, 1089.952, 0.071546, 4.911612e-05),
+            )),
+            (ARGON, :Ar, 0.039948, 16.2, (200.0, 1250.0), (
+                (300.0, 520.333, 0.017837, 2.274096e-05),
+                (600.0, 520.333, 0.030573, 3.899661e-05),
+                (1000.0, 520.333, 0.043581, 5.568581e-05),
+            )),
+            (CARBON_DIOXIDE, :CO2, 0.0440098, 26.9, (220.0, 1250.0), (
+                (300.0, 845.846, 0.016774, 1.500320e-05),
+                (600.0, 1075.450, 0.040960, 2.787541e-05),
+                (1000.0, 1234.103, 0.070780, 4.118231e-05),
+            )),
+        )
+        for (gas, name, M, V_D, T_range, rows) in reference
+            @test gas.name == name
+            @test gas.molar_mass == M
+            @test gas.diffusion_volume == V_D
+            @test gas.T_range == T_range
+            for (T, cp, k, μ) in rows
+                @test gas.heat_capacity(T) ≈ cp rtol = 0.006
+                @test gas.thermal_conductivity(T) ≈ k rtol = 0.006
+                @test gas.viscosity(T) ≈ μ rtol = 0.008
+            end
+        end
+        @test ARGON.heat_capacity(700.0) ≈ 2.5 * Pyrolysis.Materials.R_GAS / 0.039948 rtol = 1e-14
+        # Water vapour ships the calculator's data the reference ratios below use.
+        @test WATER_VAPOUR.name == :H2O && WATER_VAPOUR.diffusion_volume == 13.1
+        for T in (300.0, 650.0, 1100.0)
+            @test WATER_VAPOUR.heat_capacity(T) == WATER.heat_capacity(T)
+            @test WATER_VAPOUR.thermal_conductivity(T) == WATER.thermal_conductivity(T)
+            @test WATER_VAPOUR.viscosity(T) == WATER.viscosity(T)
+        end
     end
 
     # ========================================================================
