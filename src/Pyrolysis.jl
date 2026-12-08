@@ -155,7 +155,16 @@ export ImpermeableBC, MassFluxBC, GasReservoir, AmbientGasBC, MassTransferFilm, 
 # Blowing models for ConvectiveBC and the gas data they read
 export AbstractBlowingModel,
     NoBlowing, CouetteFilm, PropertyRatioFilm, PoolingFilm, FunctionBlowing
-export GasSpecies, NITROGEN, AIR, OXYGEN, ARGON, CARBON_DIOXIDE, WATER_VAPOUR, nasa7_heat_capacity, eucken_viscosity, fuller_diffusivity
+export GasSpecies,
+    NITROGEN,
+    AIR,
+    OXYGEN,
+    ARGON,
+    CARBON_DIOXIDE,
+    WATER_VAPOUR,
+    nasa7_heat_capacity,
+    eucken_viscosity,
+    fuller_diffusivity
 export BlowingFace, blowing_state, blowing_ratio, blowing_factor
 export NeumannPressureBC, ConvectivePressureBC
 export BoundaryConditionSet
