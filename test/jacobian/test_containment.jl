@@ -516,14 +516,14 @@ const _radial_configurations = (
 
 # The problem with its mesh's node positions read as radii in `coordinates`.
 _on(p, coordinates) = PyrolysisProblem(
-    line_mesh(first.(p.mesh.positions); coordinates),
-    p.material,
-    p.bc_set,
-    p.T_initial,
-    p.ξ_initial,
-    p.tspan,
-    p.dt_initial,
-    p.output_times,
+    mesh = line_mesh(first.(p.mesh.positions); coordinates),
+    material = p.material,
+    bc_set = p.bc_set,
+    T_initial = p.T_initial,
+    ξ_initial = p.ξ_initial,
+    tspan = p.tspan,
+    dt_initial = p.dt_initial,
+    output_times = p.output_times,
 )
 
 @testset "radial $(nameof(typeof(coords))), $(name): $(energy) form" for coords in (

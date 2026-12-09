@@ -58,29 +58,6 @@ struct PyrolysisProblem{M,Mat,BCS,FT,Fξ,R,I}
     interfaces::I
 end
 
-# A problem without regions or interfaces, from its other fields.
-PyrolysisProblem(
-    mesh,
-    material,
-    bc_set,
-    T_initial,
-    ξ_initial::Vector,
-    tspan::Tuple{Float64,Float64},
-    dt_initial::Float64,
-    output_times::Vector{Float64},
-) = PyrolysisProblem(
-    mesh,
-    material,
-    bc_set,
-    T_initial,
-    ξ_initial,
-    tspan,
-    dt_initial,
-    output_times,
-    nothing,
-    nothing,
-)
-
 """
 	resolve_axis(problem) -> PyrolysisProblem
 
