@@ -189,7 +189,10 @@ end
 A planar mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
 node positions (`SVector{D}` each) and, per cell, its `2^D` node ids in the
 tensor order of the reference cell `[0, 1]^D`, the first axis fastest (in 2D
-`(0, 0), (1, 0), (0, 1), (1, 1)`). Every cell must be positively oriented.
+`(0, 0), (1, 0), (0, 1), (1, 1)`). Every cell must be valid: the Jacobian
+determinant of its multilinear map positive at each of its corners
+([`corner_jacobians`](@ref)), which on a quadrilateral makes it positive
+throughout the cell.
 
 Faces are the cells' sides, matched by their node sets. A side two cells
 share is one interior face owned by the lower-numbered cell, its normal
@@ -225,8 +228,13 @@ function cell_mesh(
             throw(ArgumentError("cell $i names a node outside 1:$nn"))
         allunique(c) || throw(ArgumentError("cell $i repeats a node"))
         p = ntuple(a -> SVector{D,Float64}(positions[c[a]]), K)
-        cell_volume_quadrature(p) > 0 ||
-            throw(ArgumentError("cell $i is not positively oriented"))
+        a = invalid_corner(p)
+        a == 0 || throw(
+            ArgumentError(
+                "cell $i is not valid: the Jacobian of its map is not positive at its " *
+                "corner node $(c[a])",
+            ),
+        )
     end
 
     KF = K ÷ 2

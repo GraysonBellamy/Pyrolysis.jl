@@ -13017,7 +13017,7 @@ faces name an interface the problem does not hold; with deactivation, a
 | `callback` | callback, recorder, tuple or `nothing` | `nothing` | An OrdinaryDiffEq callback or `CallbackSet` (each discrete callback a read-only observer), a `ConservationRecorder`, or a tuple of recorders and callbacks |
 | `progress` | `Bool` | `false` | Draw a progress bar, a read-only observer |
 | `use_ale` | `Bool` | `false` | Move the mesh: the node positions and velocities join the state, `w = v_s + c` |
-| `min_thickness` | `Real` | `1e-6` | On a moving mesh, end with `:Terminated` and outcome `:min_thickness` when the live thickness falls below it [m]; must be positive |
+| `min_thickness` | `Real` | `1e-6` | On a moving mesh, end with `:Terminated` and outcome `:min_thickness` when the live thickness falls below it [m]: on a line the distance from the back node to the outermost live one, on a mesh of two or three dimensions the smallest extent of a live cell, which must start above it; must be positive |
 | `radiation_model` | `RadiationModel` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER` (§16.2.6) |
 | `integrator_policy` | `IntegratorPolicy` | `default_policy()` | The integrator with its restart and observer-flag rules and its linear solver (§16.8) |
 | `sources` | sources object | `NoSources()` | External volumetric sources for verification: `Pyrolysis.Assembly.VolumetricSources(mass, energy)` |
@@ -13083,7 +13083,7 @@ How a solve ends:
 |---|---|---|
 | `:Success` | `:none` | reached `tspan[2]` (cells may have been deactivated on the way) |
 | `:Terminated` | `:burned_out` | the last live cell was deactivated |
-| `:Terminated` | `:min_thickness` | a moving mesh thinned below `min_thickness` |
+| `:Terminated` | `:min_thickness` | a moving mesh thinned below `min_thickness`; on a mesh of two or three dimensions `solve` warns, naming the cell |
 | `:Terminated` | `:interior` | a cell below the threshold lies beneath live cells it cannot leave through, a cavity; `solve` warns, naming the cell and the time |
 | `:Terminated` | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | a cell reached the end of its transport domain (§7.5.2); the solve ends at the crossing and warns, naming the cell |
 | `:Terminated` | `:none` | a callback of yours called `terminate!` |
@@ -13091,6 +13091,7 @@ How a solve ends:
 | `:MaxIters` | `:none` | `maxiters` steps before the end |
 | `:DtLessThanMin` | `:none` | the step fell below `dtmin` |
 | `:DtLessThanMin` | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the step fell below `dtmin` while the domain test rejected a cell under gas transport; `solve` warns naming the cell (§8.3, §10.7) |
+| `:DtLessThanMin` | `:invalid_cell` | on a moving mesh of two or three dimensions the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner; `solve` warns naming the cell and the corner node |
 
 A solve that stops early ends on the last state it accepted, which is saved.
 `succeeded` and `completed` combine the two fields (§16.5.3). Chapter 15

@@ -256,6 +256,104 @@ function cell_volume_quadrature(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) whe
     return V
 end
 
+# ============================================================================
+# Validity and extents of a cell
+# ============================================================================
+
+"""
+	corner_jacobians(p) -> NTuple
+
+The Jacobian determinant of the multilinear map of the cell with corners `p`
+(`SVector{D}` each, in the tensor order of the reference cell, the first
+axis fastest) at each of its `2^D` corners: column `k` of the Jacobian at a
+corner is the edge from the corner without to the corner with axis `k` set.
+On a line both values are `x₁ − x₀`. On a quadrilateral the determinant is
+affine in each reference coordinate, so the four corners bound it over the
+whole cell; on a hexahedron the eight corners do not.
+"""
+@inline function corner_jacobians(p::NTuple{K,SVector{D,T}}) where {K,D,T}
+    return ntuple(Val(K)) do a
+        J = SMatrix{D,D,T}(ntuple(Val(D * D)) do e
+            r, k = (e - 1) % D + 1, (e - 1) ÷ D + 1
+            lo = a - (_corner(a, k) << (k - 1))
+            p[lo+(1<<(k-1))][r] - p[lo][r]
+        end)
+        det(J)
+    end
+end
+
+"""
+	invalid_corner(p) -> Int
+
+The first corner of the cell with corners `p` ([`corner_jacobians`](@ref))
+at which the Jacobian determinant of its map is not positive, zero where
+every corner's is. Zero exactly where the map of a line's cell or of a
+quadrilateral is invertible; a hexahedron with no invalid corner may still
+fold inside.
+"""
+@inline function invalid_corner(p::NTuple{K,SVector{D,T}}) where {K,D,T}
+    J = corner_jacobians(p)
+    for a = 1:K
+        J[a] > 0 || return a
+    end
+    return 0
+end
+
+"""
+	cell_valid(p) -> Bool
+
+Whether the cell with corners `p` has a positive Jacobian determinant at
+every corner ([`invalid_corner`](@ref)).
+"""
+@inline cell_valid(p::NTuple{K,SVector{D,T}}) where {K,D,T} = invalid_corner(p) == 0
+
+# The area vector of side `s ∈ (0, 1)` of axis `k` of the cell with corners `p`
+# in the planar metric of unit cross-section measure, up to its sign: one on a
+# line, the edge's area vector on a quadrilateral, the bilinear face's on a
+# hexahedron.
+@inline _side_area(p::NTuple{2,SVector{1,T}}, k::Int, s::Int) where {T} = SVector(one(T))
+@inline function _side_area(p::NTuple{4,SVector{2,T}}, k::Int, s::Int) where {T}
+    a, b = k == 1 ? (1 + s, 3 + s) : (1 + 2s, 2 + 2s)
+    return _rot(p[b] - p[a])
+end
+@inline function _side_area(p::NTuple{8,SVector{3,T}}, k::Int, s::Int) where {T}
+    q = ntuple(Val(4)) do c
+        # the corners of the side in the tensor order of the other two axes
+        rest = k == 1 ? (2, 3) : k == 2 ? (1, 3) : (1, 2)
+        bits = ((c - 1) & 1) << (rest[1] - 1) | (((c - 1) >> 1) & 1) << (rest[2] - 1)
+        p[1+(bits|(s<<(k-1)))]
+    end
+    return sum(_face_sweeps(q))
+end
+
+"""
+	cell_extents(p) -> SVector{D}
+
+The extent of the cell with corners `p` along each coordinate direction `k`,
+its mean chord `|Ω|/P_k`: `|Ω|` the cell's measure and `P_k = ½ Σ_f |S_f·e_k|`
+its projected area normal to `e_k`, `S_f` its faces' area vectors, both in
+the planar metric of unit cross-section measure whatever the coordinate
+system, so the extent is a length. The node distance on a line, `Δx` and
+`Δy` on a rectangle.
+"""
+@inline function cell_extents(p::NTuple{K,SVector{D,T}}) where {K,D,T}
+    V = cell_volume_quadrature(p)
+    P = zero(SVector{D,T})
+    for k = 1:D, s = 0:1
+        P += abs.(_side_area(p, k, s))
+    end
+    return V ./ (P ./ 2)
+end
+
+"""
+	cell_corners(x, topology, i) -> NTuple
+
+The corner positions of cell `i` in its node order, from the flat vector `x`
+of the `D` coordinates of every node in turn.
+"""
+@inline cell_corners(x::AbstractVector, topo::MeshTopology{D}, i::Int) where {D} =
+    map(nd -> SVector{D}(ntuple(k -> x[D*(nd-1)+k], Val(D))), topo.cells[i].nodes)
+
 """
 	cell_distance(g, topology, f)
 

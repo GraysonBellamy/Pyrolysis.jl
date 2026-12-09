@@ -1071,7 +1071,9 @@ default), one multiplier per cell with the node velocities of minimum
 lumped-volume norm that satisfy every cell's volume balance
 ([`PotentialClosure`](@ref)), the pinned nodes at rest and on each `tag => k`
 of `slip` the component `k` zero; or `:balance`, the balance rows of a single
-column of cells. `tensor` is each cell's dimensionless conductivity tensor,
+column of cells; the potential closure is meant for a slab between slip walls with
+one free surface, not for a body shrinking freely on several sides. `tensor`
+is each cell's dimensionless conductivity tensor,
 an `SMatrix{D,D}` for every cell or a function of the centroid returning one
 (the identity by default): the conductivity is `k` times it. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid

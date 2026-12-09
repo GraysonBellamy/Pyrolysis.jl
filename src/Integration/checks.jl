@@ -7,11 +7,12 @@
 
 Whether the state `u` lies outside the physical domain: a live component mass
 more negative than its absolute tolerance, a live cell at or below absolute
-zero ([`below_absolute_zero`](@ref)), or on a moving mesh a live cell whose
-nodes have crossed (a non-positive volume) or a non-positive cross-section
-area. Read from the raw state, never through a guard: the trial temperatures
-keep a state outside the domain evaluable, and this test keeps it from being
-accepted.
+zero ([`below_absolute_zero`](@ref)), or on a moving mesh a live cell that is
+not valid, the Jacobian determinant of its map not positive at one of its
+corners ([`invalid_corner`](@ref Pyrolysis.Meshes.invalid_corner); on a line,
+crossed nodes), or a non-positive cross-section area. Read from the raw
+state, never through a guard: the trial temperatures keep a state outside the
+domain evaluable, and this test keeps it from being accepted.
 
 Each live cell is held to its own tolerances, a merge's receiver included:
 it holds the merged cells' masses against its own `abstol`, which is what the
@@ -25,6 +26,7 @@ function inadmissible(
     setup,
     abstol::Vector{Float64},
 ) where {NC}
+    topo = setup.topology
     @inbounds for i = 1:n_cells(layout)
         layout.mask[energy_index(layout, i)] || continue
         for j = 1:NC
@@ -32,11 +34,38 @@ function inadmissible(
             u[k] < -abstol[k] && return true
         end
         if is_moving(layout)
-            u[position_index(layout, i+1)] <= u[position_index(layout, i)] && return true
+            invalid_corner(_state_corners(u, layout, topo, i)) == 0 || return true
         end
     end
     has_chi(layout) && u[area_index(layout)] <= 0 && return true
     return below_absolute_zero(u, layout, setup) != 0
+end
+
+# The corner positions of cell `i` in the state `u` of a moving mesh.
+@inline _state_corners(u, layout::StateLayout, topo::MeshTopology{D}, i::Int) where {D} =
+    map(
+        nd -> SVector{D}(ntuple(k -> u[position_index(layout, nd, k)], Val(D))),
+        topo.cells[i].nodes,
+    )
+
+# On a mesh of more than one dimension, the domain monitor records the first
+# live cell of `u` that is not valid and its corner, as it records a cell at or
+# below absolute zero: the outcome `:invalid_cell` and a message naming them. A
+# line's crossed nodes are reported as they are, with no outcome.
+_record_invalid_cell!(m, u, layout, topo::MeshTopology{1}) = nothing
+function _record_invalid_cell!(m, u, layout, topo::MeshTopology)
+    is_moving(layout) || return nothing
+    for i = 1:n_cells(layout)
+        layout.mask[energy_index(layout, i)] || continue
+        a = invalid_corner(_state_corners(u, layout, topo, i))
+        a == 0 && continue
+        m.outcome = :invalid_cell
+        m.message =
+            "cell $i is not valid: the Jacobian of its map is not positive at its " *
+            "corner node $(topo.cells[i].nodes[a])"
+        return nothing
+    end
+    return nothing
 end
 
 """
@@ -356,6 +385,7 @@ function (check::DomainCheck)(u, p, t)
     if inadmissible(u, layout, setup, check.abstol)
         m.cold = below_absolute_zero(u, layout, setup)
         m.cold_t = t
+        _record_invalid_cell!(m, u, layout, setup.topology)
         return _reject!(m)
     end
     m.cold = 0
@@ -519,16 +549,32 @@ end
 
 The largest scaled residual `|r| / (rtol · S + a)` over the live algebraic
 rows, at the derived state `ds` and contributions `c` of the residual just
-evaluated into `check.du`:
+evaluated into `check.du`, `S` the row's own equation scale and `a` the
+absolute tolerance of its unknown in the residual's units. The closure's
+rows, by closure:
 
-- a balance row of cell `k`: `S = |θₖ| Vₖ + |θ_A| Vₖ + Σ_f A_f |w_f| + Σ_f A_f |c_f|`,
+- on a line, a balance row of cell `k`: `S = |θₖ| Vₖ + |θ_A| Vₖ + Σ_f A_f |w_f| + Σ_f A_f |c_f|`,
   the last the sweep of the node corrections, `a` the velocity tolerance of
-  its node times its face area;
-- the pinned node's row and a prescribed-velocity row: `S = |wₙ|`, `a` the
-  node's velocity tolerance;
-- a radiation row: `S` its own flux; `a` its tolerance;
-- the area row: `S = |A|`; the lateral-rate row: `S = |θ_A|` plus the
-  volume-weighted mean `|θ|`; `a` their tolerances.
+  its node times its face area; the pinned node's row and a
+  prescribed-velocity row: `S = |wₙ|`, `a` the node's velocity tolerance;
+- on a mesh of more dimensions, the balance row of cell `k` of a single
+  column: `S = (|θₖ| + |θ_A|) Vₖ + Σ_f Σ_q |s_{q,f} · w_q|`, `a` the velocity
+  tolerance of its node times the derivative of the row along a change of
+  the velocity of the nodes the cell adds to the column, which keeps their
+  ties (the area of its top face on a flat-topped column); every other
+  velocity row, lateral, pinned, tied or prescribed: `S = |w|`, `a` its
+  tolerance;
+- the potential closure's multiplier row of each live cell: `S` as the
+  column's balance row, `a` the multiplier's tolerance times the row's
+  derivative in its own multiplier, `Σ_n Σ_k (Σ_f σ s_{q(n),f})_k² / W_n` over
+  the cell's nodes `n` of positive lumped volume `W_n` and their free
+  components `k`; where that sum is not positive and finite, the velocity
+  tolerance of the cell's size, the multiplier's tolerance over the cell's
+  size, times the sum of its face areas.
+
+Besides the closure's: a radiation row: `S` its own flux; `a` its
+tolerance; the area row: `S = |A|`; the lateral-rate row: `S = |θ_A|` plus
+the volume-weighted mean `|θ|`; `a` their tolerances.
 
 A value above one fails the check.
 """
@@ -536,30 +582,7 @@ function constraint_residual(check::DomainCheck, ds, c, t)
     layout = check.def.layout
     du, tol, rtol = check.du, check.abstol, check.reltol
     mask = layout.mask
-    worst = 0.0
-    if is_moving(layout)
-        g = ds.geometry
-        topo = check.def.setup.topology
-        @inbounds for nd = 1:n_nodes(layout)
-            row = velocity_index(layout, nd)
-            mask[row] || continue
-            k = check.balance_cell[nd]
-            if k == 0
-                S, a = abs(ds.w[nd]), tol[row]
-            else
-                S = (abs(c.θ[k]) + abs(ds.θ_A[])) * ds.V_eval[k]
-                for f in topo.cells[k].faces
-                    S += g.face_area[f] * abs(ds.w[topo.faces[f].nodes[1]])
-                end
-                for f in topo.cells[k].faces
-                    S += g.face_area[f] * abs(ds.c[topo.faces[f].nodes[1]])
-                end
-                # The face at node `nd` (face `f` sits at node `f` in 1D).
-                a = tol[row] * g.face_area[nd]
-            end
-            worst = max(worst, abs(du[row]) / (rtol * S + a))
-        end
-    end
+    worst = _closure_residual(check, check.def.closure, check.def.setup.topology, ds, c)
     @inbounds for f = 1:n_nodes(layout), k = 1:radiation_rows(layout)
         row = radiation_index(layout, f, k)
         mask[row] || continue
@@ -571,6 +594,138 @@ function constraint_residual(check::DomainCheck, ds, c, t)
         L = lateral_rate_index(layout)
         θ̄ = sum(i -> abs(c.θ[i]) * ds.V_eval[i], 1:n_cells(layout)) / sum(ds.V_eval)
         worst = max(worst, abs(du[L]) / (rtol * (abs(ds.θ_A[]) + θ̄) + tol[L]))
+    end
+    return worst
+end
+
+"""
+	_closure_residual(check, closure, topology, ds, c) -> Float64
+
+The largest scaled residual of the closure's rows ([`constraint_residual`](@ref)):
+zero on a fixed mesh.
+"""
+_closure_residual(check::DomainCheck, ::Nothing, topo, ds, c) = 0.0
+
+function _closure_residual(
+    check::DomainCheck,
+    ::BalanceRowClosure,
+    topo::MeshTopology{1},
+    ds,
+    c,
+)
+    layout = check.def.layout
+    du, tol, rtol = check.du, check.abstol, check.reltol
+    mask = layout.mask
+    worst = 0.0
+    g = ds.geometry
+    @inbounds for nd = 1:n_nodes(layout)
+        row = velocity_index(layout, nd)
+        mask[row] || continue
+        k = check.balance_cell[nd]
+        if k == 0
+            S, a = abs(ds.w[nd]), tol[row]
+        else
+            S = (abs(c.θ[k]) + abs(ds.θ_A[])) * ds.V_eval[k]
+            for f in topo.cells[k].faces
+                S += g.face_area[f] * abs(ds.w[topo.faces[f].nodes[1]])
+            end
+            for f in topo.cells[k].faces
+                S += g.face_area[f] * abs(ds.c[topo.faces[f].nodes[1]])
+            end
+            # The face at node `nd` (face `f` sits at node `f` in 1D).
+            a = tol[row] * g.face_area[nd]
+        end
+        worst = max(worst, abs(du[row]) / (rtol * S + a))
+    end
+    return worst
+end
+
+# The scale of the volume balance of cell `k` of a mesh of more than one
+# dimension at the node velocities `w`: `(|θₖ| + |θ_A|) Vₖ + Σ_f Σ_q |s_{q,f} · w_q|`.
+@inline function _balance_scale(ds, c, topo::MeshTopology{D}, k::Int) where {D}
+    g = ds.geometry
+    S = (abs(c.θ[k]) + abs(ds.θ_A[])) * ds.V_eval[k]
+    @inbounds for f in topo.cells[k].faces
+        nodes = topo.faces[f].nodes
+        for q in eachindex(nodes)
+            S += abs(dot(g.face_sweep[q, f], Closures._node_vector(ds.w, Val(D), nodes[q])))
+        end
+    end
+    return S
+end
+
+function _closure_residual(
+    check::DomainCheck,
+    cl::BalanceRowClosure,
+    topo::MeshTopology{D},
+    ds,
+    c,
+) where {D}
+    layout = check.def.layout
+    du, tol, rtol = check.du, check.abstol, check.reltol
+    mask = layout.mask
+    worst = 0.0
+    g = ds.geometry
+    @inbounds for nd = 1:n_nodes(layout), k = 1:D
+        row = velocity_index(layout, nd, k)
+        mask[row] || continue
+        cell = k == D ? check.balance_cell[nd] : 0
+        if cell == 0
+            S, a = abs(ds.w[D*(nd-1)+k]), tol[row]
+        else
+            S = _balance_scale(ds, c, topo, cell)
+            slope = zero(eltype(g.face_area))
+            for n in Closures._new_nodes(cl, cell)
+                slope += Closures._coefficient(g, topo, cell, n, D)
+            end
+            a = tol[row] * abs(slope)
+        end
+        worst = max(worst, abs(du[row]) / (rtol * S + a))
+    end
+    return worst
+end
+
+function _closure_residual(
+    check::DomainCheck,
+    cl::PotentialClosure,
+    topo::MeshTopology{D},
+    ds,
+    c,
+) where {D}
+    layout = check.def.layout
+    du, tol, rtol = check.du, check.abstol, check.reltol
+    mask = layout.mask
+    worst = 0.0
+    g = ds.geometry
+    thickness = check.def.setup.reference.thickness
+    @inbounds for i = 1:n_cells(layout)
+        row = multiplier_index(layout, i)
+        mask[row] || continue
+        S = _balance_scale(ds, c, topo, i)
+        # The row's derivative in its own multiplier, from the free components
+        # and the node weights the closure's velocities read.
+        slope = zero(eltype(g.face_area))
+        for nd in topo.cells[i].nodes
+            W = Closures._node_weight(cl, g, ds.active, nd)
+            W > 0 || continue
+            G = zero(eltype(g.face_sweep))
+            for (j, f, q, σ) in cl.sweeps[nd]
+                j == i && (G += σ * g.face_sweep[q, f])
+            end
+            for k = 1:D
+                cl.free[D*(nd-1)+k] && (slope += G[k]^2 / W)
+            end
+        end
+        a = if slope > 0 && isfinite(slope)
+            tol[row] * slope
+        else
+            perimeter = zero(eltype(g.face_area))
+            for f in topo.cells[i].faces
+                perimeter += g.face_area[f]
+            end
+            tol[row] / thickness[i] * perimeter
+        end
+        worst = max(worst, abs(du[row]) / (rtol * S + a))
     end
     return worst
 end

@@ -145,12 +145,13 @@ The solution at the saved times:
   deactivated cell
 - `m`: component masses per cell, `NC × n_cells × n_times` [kg], zero in a
   deactivated cell
-- `z`: node positions, `n_nodes × n_times` [m] on a moving mesh, `0 × 0` on a
-  fixed one; on a line, `NaN` beyond the outermost live node
+- `z`: node positions, `n_nodes × n_times` [m] on a moving line, `NaN` beyond
+  the outermost live node; `0 × 0` on a fixed mesh and on a mesh of more
+  dimensions
 - `correction_velocity`: the node corrections `c = w − vₛ`, the mesh velocity
-  relative to the solid's, `n_nodes × n_times` [m/s] on a moving mesh (zero
-  without a correction), `0 × 0` on a fixed one; on a line, `NaN` beyond the
-  outermost live node
+  relative to the solid's, `n_nodes × n_times` [m/s] on a moving line (zero
+  without a correction), `NaN` beyond the outermost live node; `0 × 0` on a
+  fixed mesh and on a mesh of more dimensions
 - `cell_centers`: cell-center positions, `n_cells × n_times` [m], `NaN` in a
   deactivated cell
 - `boundary_T`: per boundary tag, the area-weighted surface temperature of
@@ -175,7 +176,9 @@ The solution at the saved times:
   stop (`:min_thickness`) or the end of the transport domain
   (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); or the domain test
   was rejecting a gas-bearing cell when the integrator stopped (`:pore_closure`,
-  `:negative_gas_pressure`, `:negative_surface_pressure`). An event that
+  `:negative_gas_pressure`, `:negative_surface_pressure`), or on a moving mesh
+  of more than one dimension a cell that is not valid (`:invalid_cell`, the
+  Jacobian of its map not positive at a corner). An event that
   leaves the state inadmissible or the node velocities inconsistent ends the
   solve with a warning and `retcode` `:Failure`, the outcome `:none`
 - `retcode`: the integrator's return code
@@ -383,8 +386,12 @@ function PyrolysisSolution(
     T = zeros(n, nt)
     ξ = zeros(NC, n, nt)
     m = zeros(NC, n, nt)
-    z = is_moving(layout) ? zeros(n_nodes(layout), nt) : zeros(0, 0)
-    correction = is_moving(layout) ? zeros(n_nodes(layout), nt) : zeros(0, 0)
+    line = topo isa MeshTopology{1}
+    # A line's node positions and corrections per saved time; none on a mesh
+    # of more dimensions.
+    nodal = line && is_moving(layout)
+    z = nodal ? zeros(n_nodes(layout), nt) : zeros(0, 0)
+    correction = nodal ? zeros(n_nodes(layout), nt) : zeros(0, 0)
     centers = zeros(n, nt)
     tags = boundary_tags(topo)
     boundary_T = Dict(tag => zeros(nt) for tag in tags)
@@ -409,7 +416,6 @@ function PyrolysisSolution(
     has_back = back !== nothing
     exposed = has_surface ? boundary_faces(topo, surface) : Int[]
     exposed_area = has_surface ? sum(g0.face_area[f] for f in exposed) : NaN
-    line = topo isa MeshTopology{1}
     ext = _extension(def)
     for (k, u) in enumerate(states)
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
@@ -446,7 +452,7 @@ function PyrolysisSolution(
         x.min_cell_thickness[k] = isfinite(thinnest) ? thinnest : NaN
         x.live_cells[k] = count(ds.active)
         top_node = line ? live_face(topo, ds.active, n_faces(topo)) : n_nodes(layout)
-        if is_moving(layout)
+        if nodal
             @views z[:, k] .= ds.x
             @views z[(top_node+1):end, k] .= NaN
             @views correction[:, k] .= ds.c

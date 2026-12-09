@@ -8,11 +8,11 @@ concrete types `setup` builds, on a fixed mesh with and without a collimated
 heater under radiative transfer, a moving mesh with radiative transfer (an
 open back, and a cone heater) and lumped wall and Darcy transport, a
 moving mesh under the
-equidistribution correction, a moving mesh with a phase change, and
+equidistribution correction, a moving mesh with a phase change,
 boundary parameters of position on a moving mesh (a gas boundary with a
-resistance) and under radiative transfer on a fixed one, in both energy
-forms. Reports are limited to the
-package's own modules.
+resistance) and under radiative transfer on a fixed one, and a planar mesh of
+quadrilaterals, fixed and moving between slip walls, in both energy forms.
+Reports are limited to the package's own modules.
 """
 
 using Test
@@ -96,6 +96,50 @@ function _wet()
         ),
     )
 end
+
+# A char-forming solid whose gas does not move, for a mesh of two dimensions.
+function _char()
+    wood = SolidComponent(
+        :wood,
+        ρ = 500.0,
+        c = (1500.0, 0.5),
+        k = 0.15,
+        ε = 0.9,
+        λ = 0.0,
+        ρ_intrinsic = 1500.0,
+    )
+    char = SolidComponent(
+        :char,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 0.0,
+        ρ_intrinsic = 1800.0,
+    )
+    gas = GaseousComponent(:pyrgas, M = 0.06, c = 1800.0, k = 0.03)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3),
+        A = 1e10,
+        E = 150e3,
+        h = -300e3,
+        yields = (0.25, 0.75),
+    )
+    return Material(name = :char, components = (wood, char, gas), reactions = (rxn,))
+end
+
+# A 2 cm × 1 cm slab of 4 × 4 quadrilaterals heated on top.
+_slab() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
+    material = _char(),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(50e3) + RadiativeBC(T_inf = 300.0),),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.0],
+    tspan = (0.0, 100.0),
+)
 
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
     mesh = stretch === nothing ? uniform_mesh(0.01, 8) : stretched_mesh(0.01, 8, stretch),
@@ -203,6 +247,11 @@ const _configurations = (
             tspan = (0.0, 100.0),
         ),
         options = (use_ale = true,),
+    ),
+    planar_fixed = (problem = _slab, options = (;)),
+    planar_moving = (
+        problem = _slab,
+        options = (use_ale = true, slip = (:left => 1, :right => 1)),
     ),
 )
 
