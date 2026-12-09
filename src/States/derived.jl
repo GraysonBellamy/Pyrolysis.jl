@@ -37,10 +37,11 @@ import ..Materials: GasTransport, NoGasTransport
 using ..Physics: POROSITY_FLOOR, pore_state
 using ..Properties: transport_coefficients
 
-# Smooth floor on the cell conductivity [W/(m·K)], far below any material's:
-# a trial state with no mass left has none, and on a line the face
-# temperatures of the boundary conditions divide by it. The tensor paths of
-# more dimensions read the unfloored conductivity.
+# Smooth floor on the cell conductivity [W/(m·K)], far below any material's,
+# read by the gas transport's face conductivity and by the gas-bearing
+# boundary, whose face temperature divides by it: a trial state with no mass
+# left has no conductivity. Conduction and the thermal boundary read the
+# unfloored conductivity on every mesh.
 const CONDUCTIVITY_FLOOR = 1e-6
 
 # ============================================================================
@@ -158,9 +159,10 @@ automatic differentiation):
   deformation gradient)
 - `geometry`: the mesh metrics at `x`
 - `k`: cell thermal conductivities, smoothly floored at `CONDUCTIVITY_FLOOR`
-  (the line's conduction and boundary conditions)
-- `k_physical`: the same conductivities unfloored, the factor of the complete
-  tensor `k A` on a mesh of more than one dimension
+  (the gas transport and the gas-bearing boundary)
+- `k_physical`: the same conductivities unfloored (conduction and the thermal
+  boundary; the factor of the complete tensor `k A` on a mesh of more than
+  one dimension)
 - `ε`, `a`: cell surface emissivities and absorptivities (the mixing-weighted
   sums, which stay in `[0, 1]`)
 - `q`, `α`: the radiation rows of every face as stored, row `k` of face `f`

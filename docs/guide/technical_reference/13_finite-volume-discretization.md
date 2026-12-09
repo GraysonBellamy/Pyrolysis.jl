@@ -702,8 +702,8 @@ to it to a relative $\eta/k_f$, it goes to zero continuously, with a finite
 derivative, as either cell's conductivity vanishes. On a uniform mesh it is the
 harmonic mean $2k_ok_n/(k_o+k_n)$. The cell conductivities $k_i$ are the effective
 conductivities at the positive-part concentrations and the trial temperature (the
-mixing rule of §5), smoothly floored at $10^{-6}$ W m⁻¹ K⁻¹ (`CONDUCTIVITY_FLOOR`)
-on a line; the temperatures in the difference are the cell temperatures themselves. With
+mixing rule of §5), unfloored (`k_physical`), so a cell with no conducting mass
+conducts nothing; the temperatures in the difference are the cell temperatures themselves. With
 constant $k$ on a uniform mesh this is the textbook central difference; with a
 conductivity jump on a face the steady profile is nodally exact (V-HC-04); with
 $k(T)$ it carries a genuine second-order discretization error (V-HC-05). On a face of

@@ -48,7 +48,7 @@ gradient, so a linear field's flux is exact; the surface balance solves for
 `T_s` with the cross part folded into the cell temperature. Where `n·K·n`
 vanishes the face is insulated: it conducts nothing, and its temperature is
 the cell's (a prescribed temperature stays prescribed). On a line the cross
-part vanishes and `n·K·n` is the cell's floored conductivity.
+part vanishes and `n·K·n` is the cell's unfloored conductivity.
 
 A condition with [`AtFace`](@ref) parameters is bound at each face it applies
 on, at the face's centre and the time: on a fixed mesh (`fixed`, `Val(true)`)
@@ -208,9 +208,9 @@ end
 
 # The normal conductivity `n·K·n` of boundary face `f`'s cell `i` and the cross
 # part `t·∇T_i` of the flux conducted from the face into the cell: the cell's
-# floored conductivity and nothing on a line.
+# unfloored conductivity and nothing on a line.
 @inline _boundary_conduction(::Nothing, c, ds, topo, f, i, d) =
-    (ds.k[i], zero(eltype(ds.T)))
+    (ds.k_physical[i], zero(eltype(ds.T)))
 @inline function _boundary_conduction(
     A::AbstractVector,
     c,
@@ -236,8 +236,9 @@ end
 	boundary_conductivity(kernel::ThermalBoundaryKernel, c, ds, topology, f) -> Real
 
 The conductivity normal to boundary face `f` [W/(m·K)] that the flux conducted
-into its cell uses: the cell's floored conductivity on a line, `n·K·n` of its
-complete tensor otherwise.
+into its cell uses: the cell's unfloored conductivity on a line, `n·K·n` of its
+complete tensor otherwise; zero where the cell holds no conducting mass, the
+face then insulated.
 """
 function boundary_conductivity(kernel::ThermalBoundaryKernel, c::Contributions, ds, topo, f)
     i, d = _boundary_cell(kernel, ds, topo, f)

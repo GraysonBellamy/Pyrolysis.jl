@@ -3545,13 +3545,16 @@ resolves it (§8).
 The state mapping evaluates `k_i = effective_conductivity(ξ⁺_i, T_trial,i,
 material)` and keeps it twice: smoothly floored at
 `CONDUCTIVITY_FLOOR = 1e-6` W·m⁻¹·K⁻¹ ($k$, `src/States/derived.jl`), far below
-any material's conductivity, and unfloored (`k_physical`). A line reads the
-floored value: a trial state with no mass left has no conductivity, and the
-surface-temperature solve of its boundary faces divides by the cell
-conductivity (§12). A mesh of more dimensions reads the unfloored value as the
-factor of the complete tensor $k_i\mathbf A_i$: a floor on the factor alone would
-make the fluxes depend on how a conductivity is split between $k_i$ and
-$\mathbf A_i$, and its insulating limit is the operator's own (§7.1.3). The parallel, series and weighted rules
+any material's conductivity, and unfloored (`k_physical`). Conduction and the
+thermal boundary conditions read the unfloored value on every mesh, on a mesh of
+more dimensions as the factor of the complete tensor $k_i\mathbf A_i$: a floor on
+the factor alone would make the fluxes depend on how a conductivity is split
+between $k_i$ and $\mathbf A_i$, and the insulating limit is the operator's own
+(§7.1.2, §7.1.3). A cell with no mass left, which only a trial state has,
+conducts nothing, and a boundary face of it is insulated (§12). The gas
+transport's face conductivity and the gas-bearing boundary, whose
+surface-temperature solve divides by the cell conductivity, read the floored
+value. The parallel, series and weighted rules
 do not evaluate the conductivity law of a component whose volume fraction is
 exactly zero (its partials included, under automatic differentiation); the
 result is the same for every finite conductivity.
@@ -6178,8 +6181,8 @@ conductivities $k_j(T)$ by the chosen mixing rule (PARALLEL / SERIES / WEIGHTED 
 on the **solid** volume-fraction basis; its construction is the subject of §5 (Effective
 Properties & Mixing Rules). The state mapping evaluates it once per cell, at the cell's
 positive-part concentrations and trial temperature, and keeps it both as it is and smoothly
-floored at $10^{-6}$ W·m⁻¹·K⁻¹: a line reads the floored value (§5.5, §5.13), the tensor
-conduction of more dimensions the unfloored one (§7.1.3). Only its *face value* enters here.
+floored at $10^{-6}$ W·m⁻¹·K⁻¹: conduction reads the unfloored value on every mesh, the
+gas transport the floored one (§5.5). Only its *face value* enters here.
 
 ### 7.1.2 Discrete face flux: distance-weighted harmonic mean
 
@@ -6254,10 +6257,9 @@ keeps the steady flux through a sharp interface at the face exact, at no extra c
 
 **Vanishing conductivity.** The guard makes (7.2) go to zero continuously, with a finite
 derivative, as either cell's conductivity vanishes, instead of cutting the face off below a
-threshold. On a line the cell conductivity itself is floored at $10^{-6}$ W·m⁻¹·K⁻¹ in the
-state mapping (§5.13), so the guard only matters on trial states; the tensor conduction of
-more dimensions reads the unfloored conductivity, and there the guard alone gives the
-insulating limit (§7.1.3).
+threshold. The cell conductivities are unfloored on every mesh (§5.5), so the guard alone
+gives the insulating limit: no floor gives a cell with no conducting mass, which only a trial
+state has, a heat leak, on a line as on a mesh of more dimensions (§7.1.3).
 
 **Contact conductance.** A face of an interface between two regions with a finite contact
 conductance $h_c$ [W·m⁻²·K⁻¹] (§12.8.4) adds the contact resistance $R_c=1/h_c$ in series
@@ -13029,8 +13031,8 @@ to it to a relative $\eta/k_f$, it goes to zero continuously, with a finite
 derivative, as either cell's conductivity vanishes. On a uniform mesh it is the
 harmonic mean $2k_ok_n/(k_o+k_n)$. The cell conductivities $k_i$ are the effective
 conductivities at the positive-part concentrations and the trial temperature (the
-mixing rule of §5), smoothly floored at $10^{-6}$ W m⁻¹ K⁻¹ (`CONDUCTIVITY_FLOOR`)
-on a line; the temperatures in the difference are the cell temperatures themselves. With
+mixing rule of §5), unfloored (`k_physical`), so a cell with no conducting mass
+conducts nothing; the temperatures in the difference are the cell temperatures themselves. With
 constant $k$ on a uniform mesh this is the textbook central difference; with a
 conductivity jump on a face the steady profile is nodally exact (V-HC-04); with
 $k(T)$ it carries a genuine second-order discretization error (V-HC-05). On a face of

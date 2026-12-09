@@ -30,8 +30,9 @@ const INSULATING_NEIGHBOUR = 1e-12
 Fourier conduction across the interior faces between live cells, with `d_o`,
 `d_n` the distances of the owner's and the neighbour's centers from the face
 along its normal and `δ = d_o + d_n`. On a line the face conductivity `k_f` is
-the distance-weighted harmonic mean of the cell conductivities with the smooth
-face-mean guard and `q_f = −k_f (T_nb − T_o) / δ`.
+the distance-weighted harmonic mean of the cells' unfloored conductivities with
+the smooth face-mean guard and `q_f = −k_f (T_nb − T_o) / δ`, which vanishes
+with either cell's conductivity.
 
 On a mesh of more than one dimension every cell has the complete tensor
 `K_i = k_i A_i`, `A_i` its dimensionless conductivity tensor (`tensor`, one
@@ -195,7 +196,8 @@ end
 # The two-point flux of the harmonic face conductivity on a line.
 @inline function _face_flux(kernel, ::Nothing, c, ds, g, f, o, nb, d_o, d_n)
     n = g.face_normal[f]
-    k_f = face_conductivity(kernel.contact, f, ds.k[o], ds.k[nb], d_o, d_n)
+    k_f =
+        face_conductivity(kernel.contact, f, ds.k_physical[o], ds.k_physical[nb], d_o, d_n)
     return -(k_f * n[1] * n[1] * (ds.T[nb] - ds.T[o]) / (d_o + d_n))
 end
 

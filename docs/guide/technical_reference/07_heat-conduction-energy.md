@@ -59,8 +59,8 @@ conductivities $k_j(T)$ by the chosen mixing rule (PARALLEL / SERIES / WEIGHTED 
 on the **solid** volume-fraction basis; its construction is the subject of §5 (Effective
 Properties & Mixing Rules). The state mapping evaluates it once per cell, at the cell's
 positive-part concentrations and trial temperature, and keeps it both as it is and smoothly
-floored at $10^{-6}$ W·m⁻¹·K⁻¹: a line reads the floored value (§5.5, §5.13), the tensor
-conduction of more dimensions the unfloored one (§7.1.3). Only its *face value* enters here.
+floored at $10^{-6}$ W·m⁻¹·K⁻¹: conduction reads the unfloored value on every mesh, the
+gas transport the floored one (§5.5). Only its *face value* enters here.
 
 ### 7.1.2 Discrete face flux: distance-weighted harmonic mean
 
@@ -135,10 +135,9 @@ keeps the steady flux through a sharp interface at the face exact, at no extra c
 
 **Vanishing conductivity.** The guard makes (7.2) go to zero continuously, with a finite
 derivative, as either cell's conductivity vanishes, instead of cutting the face off below a
-threshold. On a line the cell conductivity itself is floored at $10^{-6}$ W·m⁻¹·K⁻¹ in the
-state mapping (§5.13), so the guard only matters on trial states; the tensor conduction of
-more dimensions reads the unfloored conductivity, and there the guard alone gives the
-insulating limit (§7.1.3).
+threshold. The cell conductivities are unfloored on every mesh (§5.5), so the guard alone
+gives the insulating limit: no floor gives a cell with no conducting mass, which only a trial
+state has, a heat leak, on a line as on a mesh of more dimensions (§7.1.3).
 
 **Contact conductance.** A face of an interface between two regions with a finite contact
 conductance $h_c$ [W·m⁻²·K⁻¹] (§12.8.4) adds the contact resistance $R_c=1/h_c$ in series

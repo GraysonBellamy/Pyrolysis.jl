@@ -2256,7 +2256,8 @@ What the solver evaluates is the same functions, called by its state mapping at
 each cell's trial temperature and at the positive part of each concentration
 (a smooth one-sided guard that is exactly the concentration on physical states),
 with smooth floors where a trial state could make them vanish: the conductivity
-at 1e-6 W·m⁻¹·K⁻¹, the pore fraction at 1e-12, the gas viscosity at `MU_FLOOR`
+at 1e-6 W·m⁻¹·K⁻¹ where the gas transport reads it (conduction reads it
+unfloored, so a cell with no mass left conducts nothing), the pore fraction at 1e-12, the gas viscosity at `MU_FLOOR`
 (§3.6.1), and the cell's heat capacity `Σ_j m_j c_{p,j}(T)` at `RHO_CP_FLOOR`
 (1e3 J·m⁻³·K⁻¹) times the cell's initial volume.
 
@@ -13595,7 +13596,7 @@ Technical Reference chapter.
 | pore-fraction divisor floor (both gas models) | `1e-12` | `POROSITY_FLOOR` (`Physics`) | §9 |
 | admissible pore margin | raw porosity greater than twice the divisor floor plus mass/thermal/geometry uncertainty | initial, proposed and post-event checks | §9 |
 | smooth floor on a cell's heat capacity `Σ_j m_ij c_p,j` | `RHO_CP_FLOOR · Vᵢ(0)`, `RHO_CP_FLOOR = 1e3` J·m⁻³·K⁻¹ | `RHO_CP_FLOOR` (`Materials`) | §5 |
-| cell-conductivity floor | `1e-6` W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` (`States`) | §5 |
+| cell-conductivity floor of the gas transport and the gas-bearing boundary (conduction reads the unfloored conductivity) | `1e-6` W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` (`States`) | §5 |
 | cell-volume floor | `1e-8 · Vᵢ(0)` | `VOLUME_FLOOR_FRACTION` (`States`) | §13 |
 | gas-viscosity floor | `1e-12` Pa·s | `MU_FLOOR` (`Properties`) | §5 |
 | temperature floor of the Chapman–Enskog diffusivity (the blowing models) | `100` K | `T_GAS_PROPERTY_FLOOR` (`Properties`) | §12 |

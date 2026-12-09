@@ -297,13 +297,16 @@ resolves it (§8).
 The state mapping evaluates `k_i = effective_conductivity(ξ⁺_i, T_trial,i,
 material)` and keeps it twice: smoothly floored at
 `CONDUCTIVITY_FLOOR = 1e-6` W·m⁻¹·K⁻¹ ($k$, `src/States/derived.jl`), far below
-any material's conductivity, and unfloored (`k_physical`). A line reads the
-floored value: a trial state with no mass left has no conductivity, and the
-surface-temperature solve of its boundary faces divides by the cell
-conductivity (§12). A mesh of more dimensions reads the unfloored value as the
-factor of the complete tensor $k_i\mathbf A_i$: a floor on the factor alone would
-make the fluxes depend on how a conductivity is split between $k_i$ and
-$\mathbf A_i$, and its insulating limit is the operator's own (§7.1.3). The parallel, series and weighted rules
+any material's conductivity, and unfloored (`k_physical`). Conduction and the
+thermal boundary conditions read the unfloored value on every mesh, on a mesh of
+more dimensions as the factor of the complete tensor $k_i\mathbf A_i$: a floor on
+the factor alone would make the fluxes depend on how a conductivity is split
+between $k_i$ and $\mathbf A_i$, and the insulating limit is the operator's own
+(§7.1.2, §7.1.3). A cell with no mass left, which only a trial state has,
+conducts nothing, and a boundary face of it is insulated (§12). The gas
+transport's face conductivity and the gas-bearing boundary, whose
+surface-temperature solve divides by the cell conductivity, read the floored
+value. The parallel, series and weighted rules
 do not evaluate the conductivity law of a component whose volume fraction is
 exactly zero (its partials included, under automatic differentiation); the
 result is the same for every finite conductivity.
