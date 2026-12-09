@@ -105,6 +105,7 @@ To set expectations up front, the model does **not** support:
 | 1D condensed-phase heat conduction | Always on | TR §7 |
 | Multi-component materials (solid / liquid / gas) | `SolidComponent`, `LiquidComponent`, `GaseousComponent` | TR §4 |
 | Temperature-dependent properties | `LinearProperty`, `PolynomialProperty`, `TableProperty`, … | TR §4 |
+| Conductivity, permeability and transfer per material axis (one wood along or across the grain) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)` | UG 3.3.4, TR §4.4.11 |
 | Multi-step Arrhenius kinetics | A tuple of `Reaction`s on the `Material` | TR §6 |
 | Moisture: two-way evaporation, condensation and sorption toward equilibrium | A tuple of `PhaseChange`s on the `Material`, with `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid` or `ActivityFunction` | UG 4.14, TR §6.7 |
 | Effective (mixture) properties, mixing rules | `MixingSpec`, `MaterialMixing` | TR §5 |
@@ -115,6 +116,9 @@ To set expectations up front, the model does **not** support:
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
 | Planar, cylindrical, or spherical geometry | `coordinates` keyword of the mesh constructors | UG 6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
+| Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
+| Boundary parameters of position and time | `AtFace((x, t) -> …)` in place of a number | UG 5.9, TR §12.7.5 |
+| Any boundary tags; a line heated at both ends | `line_mesh`'s `bottom`/`top`; `solve(...; surface, back)` | UG 5.1, UG 9.2, TR §12.9.1 |
 | Temperature or enthalpy as the energy state | `solve(...; energy_state = :enthalpy)` | UG 8, TR §3 |
 | Integrator and linear solver | `solve(...; integrator_policy = …)`, the linear solver being the policy's argument | UG 11, TR §15 |
 | Mass and energy conservation audit | `callback = ConservationRecorder()`, `conservation_audit` | UG 9, TR §16 |
@@ -126,8 +130,9 @@ appear:
 
 - The radiation models you can pass to `solve` are `SURFACE_ABSORPTION`, the
   default, and `RADIATIVE_TRANSFER`. `RADIATIVE_TRANSFER` needs a planar line and
-  a radiative condition on the exposed face, and refuses some inputs that surface
-  absorption takes (§5.6; Technical Reference §8.4.4).
+  a radiative condition on an end of the line, where the radiation enters, and
+  refuses some inputs that surface absorption takes (§5.6; Technical Reference
+  §8.4.4).
 - **Burnout** (`deactivation = true`) removes cells whose condensed mass falls
   below a fraction of their initial condensed mass, in events located inside
   the step. The state keeps its size; an event is a discrete change of the
@@ -146,8 +151,8 @@ binding across both guides (see Technical Reference §1 and §2 for the full
 nomenclature).
 
 - The spatial coordinate is **`z`** (axial, through-thickness), in metres.
-- **`z = 0` is the bottom / substrate** (boundary tag `:bottom`).
-- **`z = L` is the top / exposed surface** (boundary tag `:top`).
+- **`z = 0` is the bottom / substrate** (boundary tag `:bottom` by default).
+- **`z = L` is the top / exposed surface** (boundary tag `:top` by default).
 - Heat enters from the **top**; charring materials shrink **downward**.
 - Cell 1 is at `z ≈ 0` (bottom); cell `n` is at `z ≈ L` (top).
 - Positive flux means transport in the **+z** direction (bottom → top).
@@ -483,19 +488,24 @@ stable, user-facing API. The top-level exports cover:
   `AdiabaticBC`), the mass conditions (`ImpermeableBC`, `MassFluxBC`,
   `AmbientGasBC`, `GasReservoir`, `MassTransferFilm`, `AnalogyFilm`), the
   pressure conditions (`NeumannPressureBC`, `ConvectivePressureBC`),
-  the container `BoundaryConditionSet`; the blowing models of `ConvectiveBC`
+  the container `BoundaryConditionSet` with `thermal_condition` and
+  `mass_condition`, which read the condition of any tag, and `AtFace`, a
+  parameter of the face position and time; the blowing models of `ConvectiveBC`
   (`AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`,
   `PoolingFilm`, `FunctionBlowing`) with the gas data and helpers they read
-  (`GasSpecies`, `NITROGEN`, `nasa7_heat_capacity`, `eucken_viscosity`,
+  (`GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`,
+  `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`,
   `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`,
   `blowing_factor`); and `background_gas_concentration` for pore-air
   initialization in lumped gas transport problems.
+- **Properties per material axis:** `PerAxis` and `along_axis` (§3.3.4).
 - **Radiation models:** `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`; the
   heater distributions `AngularDistribution`, `Diffuse`, `Collimated`, `Cone`.
 - **The mesh:** `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`,
   `cell_mesh`, the coordinate systems `Planar`, `Cylindrical`, `Spherical`, and
   the mesh's parts `MeshTopology`, `MeshGeometry`.
-- **Problem and solve:** `PyrolysisProblem`, `PyrolysisSolution`,
+- **Problem and solve:** `PyrolysisProblem`, its `Region`s and the `Contact`s
+  between them, `PyrolysisSolution`,
   `SolverStatistics`, `validate_problem`, `solve`, `setup`, `integrate`,
   `PreparedProblem` (the set-up problem `setup` returns and `integrate` runs, for
   custom loops, UG 11), and `parameter_sweep`.

@@ -10,8 +10,8 @@ BC live in the Technical Reference §12 (and the radiation models in §8); this
 chapter is about *how to specify them correctly*.
 
 > **Coordinate and sign reminders** (see Technical Reference §2). The axial
-> coordinate is `z`. `z = 0` is the **bottom / substrate** (tag `:bottom`);
-> `z = L` is the **top / exposed surface** (tag `:top`). Heat normally enters from the top. For *all* BCs in this package the
+> coordinate is `z`. `z = 0` is the **bottom / substrate** (tag `:bottom` by
+> default); `z = L` is the **top / exposed surface** (tag `:top` by default). Heat normally enters from the top. For *all* BCs in this package the
 > sign convention is: **positive flux = into the domain** (heating, or mass
 > entering). A gas escaping out of the top therefore has a *negative* boundary
 > mass flux in the BC's own convention.
@@ -22,8 +22,8 @@ chapter is about *how to specify them correctly*.
 
 All boundary conditions are bundled in a single tag-keyed container,
 `BoundaryConditionSet`. It holds exactly two kinds of BC — **thermal** and
-**mass** — each as a `NamedTuple` keyed by boundary tag (`:top`, `:bottom` in
-1-D):
+**mass** — each as a `NamedTuple` keyed by the mesh's boundary tags (`:top`
+and `:bottom` on a line built with the default tags):
 
 ```julia
 using Pyrolysis
@@ -36,29 +36,38 @@ bc_set = BoundaryConditionSet(
 )
 ```
 
-Both keyword arguments default to fully-insulated, impermeable boundaries:
+The set holds exactly the tags it names. A boundary tag of the mesh that it
+does not name is **adiabatic** (`AdiabaticBC()`) and **impermeable**
+(`ImpermeableBC()`), so the set above is the same as
 
 ```julia
-# Equivalent to the explicit defaults below
-bc_set = BoundaryConditionSet()
-#   thermal = (top = AdiabaticBC(),   bottom = AdiabaticBC())
-#   mass    = (top = ImpermeableBC(), bottom = ImpermeableBC())
+bc_set = BoundaryConditionSet(
+    thermal = (top = HeatFluxBC(50e3) + RadiativeBC(ε = 0.9, T_inf = 300.0),),
+    mass    = (top = AmbientGasBC(GasReservoir(P=0., T=300.)),),
+)
 ```
+
+(note the trailing comma: a one-element `NamedTuple` needs it), and
+`BoundaryConditionSet()` leaves every face of the mesh insulated and
+gas-tight.
 
 Key facts about the constructor:
 
-- **Partial specification is allowed.** Whatever you supply is merged over the
-  defaults, so `BoundaryConditionSet(thermal = (top = HeatFluxBC(50e3),))`
-  leaves the bottom adiabatic and both mass faces impermeable. (Note the
-  trailing comma — a one-element `NamedTuple` needs it.)
+- **Read a condition by tag with `thermal_condition` and `mass_condition`.**
+  A named condition is a field of its kind (`bc_set.thermal.top`), but a
+  field read fails on a tag the set does not name. `thermal_condition(bc_set,
+  tag)` and `mass_condition(bc_set, tag)` return the condition of any tag,
+  named or not: `thermal_condition(bc_set, :bottom)` is `AdiabaticBC()` for
+  the second set above.
 - **Type checking is enforced at construction.** Passing a mass BC into a
   thermal slot (or vice-versa) throws an `ArgumentError` immediately.
 - **It is type-stable.** Each tag's condition is a concrete type, so the
   residual specializes on it statically.
-- **The tags are the mesh's.** A line mesh has `:top` and `:bottom`; validation
-  requires a thermal condition for every tag of the mesh (the merged defaults
-  supply them), and `setup` refuses a set that names a tag the mesh does not have
-  with an `ArgumentError`.
+- **The tags are the mesh's.** A line has the tags its constructor gives its
+  two end faces, `:bottom` and `:top` unless you name others (§6.2); no tag
+  is required. `validate_problem` and `setup` refuse a set that names a tag
+  the mesh does not have, with an `ArgumentError` naming it and the mesh's
+  tags.
 
 The set is then handed to `PyrolysisProblem` via the `bc_set` keyword:
 
@@ -208,7 +217,8 @@ with a solved film they accept nitrogen diffusing in against the outflow,
 provided the reservoir holds their free-stream gas alone.
 
 The free stream is a `GasSpecies` (molar mass, `c_p(T)`, `k(T)`, Fuller
-diffusion volume, optional viscosity); `NITROGEN` ships, and
+diffusion volume, optional viscosity); `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`,
+`CARBON_DIOXIDE` and `WATER_VAPOUR` ship, and
 `nasa7_heat_capacity` builds a heat capacity from NASA-7 coefficients. Each
 convective member of a combined BC applies its own model. The solution
 records the applied ratio `R_b` and, for the pooling model, `ψ`, the face fraction
@@ -266,7 +276,8 @@ That is the condition under `SURFACE_ABSORPTION`. Under `RADIATIVE_TRANSFER` a
 the solid at the exposed cell's `ε_eff`, and the solid's own emission leaves through
 the same face from the radiation rows. Its `ε` must then be `nothing`; `setup`
 refuses one given explicitly, since the face transmits the cell's emissivity in
-both directions (§5.6). On `:bottom` it makes the back an open gray face.
+both directions (§5.6). On the back of the column, the end of the line the
+radiation does not enter (§5.6), it makes the back an open gray face.
 
 ### 5.2.5 `DirichletThermalBC` — prescribed temperature
 
@@ -328,8 +339,8 @@ Under `RADIATIVE_TRANSFER` the diffuse members of a condition add to the diffuse
 radiation and each beam member adds its own beams. `absorptivity` belongs to beams: a diffuse member with its
 own `absorptivity`, or any diffuse member on a material where a component sets
 `absorptivity`, is refused, since diffuse radiation crosses the face at the
-emissivity. Beams enter through `:top` only; a diffuse member on `:bottom` makes the
-back an open gray face, and a radiative member on any other tag is refused. For a
+emissivity. Beams enter through one end of the line, the column's entry (§5.6); a
+diffuse member on the other end, the back, makes it an open gray face. For a
 beam, `absorptivity` is the fraction of the flux that enters the material (one minus
 the surface reflectance, 0.92–0.96 for PMMA), not the opaque absorptivity; under
 surface absorption it is the absorptivity to the heater's spectrum, which for wood
@@ -540,26 +551,41 @@ thermal slot (§5.2.6), and the surface's own emission a `RadiativeBC` (§5.2.4)
 | `radiation_model` | Where radiation is absorbed and emitted | Requirements |
 |---|---|---|
 | `SURFACE_ABSORPTION` (default) | at the face: the `RadiativeFluxBC` and the `RadiativeBC` act in the surface balance of their face (opaque material) | — |
-| `RADIATIVE_TRANSFER` | through the solid: the radiation crosses the exposed face at the exposed cell's `ε_eff` both ways and every cell absorbs and emits at its `α` | a `RadiativeBC` or `RadiativeFluxBC` on `:top`; a planar line (a component with `α = 0` is transparent; nothing checks it) |
+| `RADIATIVE_TRANSFER` | through the solid: the radiation crosses the exposed face at the exposed cell's `ε_eff` both ways and every cell absorbs and emits at its `α` | a `RadiativeBC` or `RadiativeFluxBC` on an end of the line; a planar line (a component with `α = 0` is transparent; nothing checks it) |
 
 Under `RADIATIVE_TRANSFER` the radiation field is two hemispherical fluxes per face,
 toward the back and toward the exposed face, plus one beam per direction of a
 collimated or cone heater, all unknowns of the state solved with it; each is tied to
 its neighbour by the exact transfer across one cell, so the Jacobian stays banded
-(Technical Reference §8.3). How each face behaves:
+(Technical Reference §8.3).
+
+The radiation enters the line at one end, the column's **entry**, chosen by the
+conditions of the two ends whatever their tags:
+
+1. the end whose condition carries beams (a `RadiativeFluxBC` with a
+   `Collimated()` or `Cone` distribution);
+2. without beams, the one end whose condition has a `RadiativeBC` or a
+   `RadiativeFluxBC` member;
+3. with both ends radiating diffusely, the line's last face, the face at its
+   last node (`:top` on a line built with the default tags).
+
+The other end is the **back**. On a line with the default tags heated at `:top`
+the entry is `:top` and the back `:bottom`; a line tagged otherwise, or heated
+at its first face, follows the same rule. How each end behaves:
 
 | Face | Its condition | What the radiation rows do |
 |---|---|---|
-| `:top`, the exposed face | must hold a `RadiativeBC` or a `RadiativeFluxBC` | a gray interface at the exposed cell's `ε_eff` both ways, open to the diffuse radiation of its members (`F·σ·T_∞⁴` per `RadiativeBC`, the flux of each `Diffuse()` `RadiativeFluxBC`); beams enter there |
-| `:bottom`, the back | no `RadiativeBC` or `RadiativeFluxBC` | a mirror: it reflects everything that reaches it, beams included, which travel back up as diffuse radiation |
-| `:bottom` | a `RadiativeBC` and/or a `Diffuse()` `RadiativeFluxBC` | an open gray face at the last cell's `ε_eff`, facing the radiation of its members |
+| the entry, the exposed face | holds a `RadiativeBC` or a `RadiativeFluxBC` | a gray interface at the exposed cell's `ε_eff` both ways, open to the diffuse radiation of its members (`F·σ·T_∞⁴` per `RadiativeBC`, the flux of each `Diffuse()` `RadiativeFluxBC`); beams enter there |
+| the back | no `RadiativeBC` or `RadiativeFluxBC` | a mirror: it reflects everything that reaches it, beams included, which travel back up as diffuse radiation |
+| the back | a `RadiativeBC` and/or a `Diffuse()` `RadiativeFluxBC` | an open gray face at the last cell's `ε_eff`, facing the radiation of its members |
 
-`setup` refuses, under `RADIATIVE_TRANSFER`: a `:top` condition with neither member;
-a `RadiativeBC` with its own `ε` on any tag; a diffuse `RadiativeFluxBC` with its own
-`absorptivity`, or on a material where a component sets `absorptivity`; a collimated
-or cone `RadiativeFluxBC` on any tag other than `:top`; a radiative member on a tag
-other than `:top` and `:bottom`; more than one `:top` face; and a mesh of more than
-one dimension or non-planar coordinates. A substrate under the sample (an insulation
+`setup` refuses, under `RADIATIVE_TRANSFER`: a line neither of whose ends has a
+radiative member; beams on both ends (give one end's `RadiativeFluxBC` a
+`Diffuse()` distribution); a `RadiativeBC` with its own `ε` on any tag; a diffuse
+`RadiativeFluxBC` with its own `absorptivity`, or on a material where a component
+sets `absorptivity`; with `deactivation = true`, an entry at the line's first face,
+since cells leave a line at its last face (§8.9); and a mesh of more than one
+dimension or non-planar coordinates. A substrate under the sample (an insulation
 board, a holder) is best modelled as cells of its own material, which then absorb and
 emit through the same rows.
 
@@ -631,7 +657,7 @@ in the 300–360 K range are common and used in the shipped examples.
 
 ---
 
-## 5.9 Time-dependent parameters
+## 5.9 Parameters of time and position
 
 Any BC parameter shown above as "constant or function of `t`" accepts a
 single-argument function. The solver evaluates it at the current time. Examples:
@@ -657,6 +683,46 @@ MassFluxBC(fluxes = (MMA = t -> t < 50 ? 0.0 : 1e-3,), inflow_temperature = (MMA
 > exposed face's rows read `q_inc(t)` at that time. A ramped or modulated
 > flux is therefore always tracked. You do not need to do anything special —
 > just supply `t -> …` as the flux.
+
+A parameter that depends on **where** the face is as well as on the time is
+written `AtFace(f)`, with `f(x, t)`: `x` the centre of the face the condition
+applies on, at the current node positions (a number on a line, an `SVector` on
+a mesh of more dimensions), and `t` the time [s]. `AtFace` is accepted wherever a
+parameter may be a number or a function of time: `HeatFluxBC`'s `flux`,
+`ConvectiveBC`'s `h` and `T_inf`, `RadiativeBC`'s `ε`, `T_inf` and `F`,
+`DirichletThermalBC`'s `T`, `RadiativeFluxBC`'s `flux` and `absorptivity`,
+`GasReservoir`'s `P`, `T` and `mole_fractions`, `NeumannPressureBC`'s `gradient`,
+`T` and `mole_fractions`, the entries of `MassFluxBC`'s `fluxes` and
+`inflow_temperature`, a `MassTransferFilm`'s conductance and
+`ConvectivePressureBC`'s `resistance`.
+
+```julia
+# On a moving mesh, a heater flux that falls as the surface recedes from its
+# initial position z = L (x is the surface position [m] on a line)
+L = 0.01
+heater = RadiativeFluxBC(AtFace((x, t) -> 50e3 * (0.025 / (0.025 + L - x))^2))
+
+# On a mesh of more dimensions, a flux map over the faces of one tag
+flux_map = HeatFluxBC(AtFace((x, t) -> 5e4 * (1 - 0.1 * (x[1] - 0.05)^2 / 0.05^2)))
+
+# A reservoir whose composition varies along the face: one AtFace returns the
+# whole named tuple of mole fractions
+reservoir = GasReservoir(P = 101325.0, T = 300.0,
+                         mole_fractions = AtFace((x, t) -> (N2 = 1 - 0.1x, steam = 0.1x)))
+```
+
+Each face of a tag reads its own value. On a fixed mesh the face centre is
+that of the mesh you built; on a moving mesh it is the centre the state gives,
+so the value follows the face as it moves, and the Jacobian carries its
+derivative with respect to the node positions. An emissivity, a film
+conductance or a hydraulic resistance given as `AtFace` depends on the face and
+the time in place of the surface temperature, which their plain functions read.
+`validate_problem` and `setup` check a mass condition with `AtFace` parameters
+face by face, at the face centres of the mesh you built and the start of the
+time span, so a reservoir pressure that is negative on one face is refused
+there. Under `RADIATIVE_TRANSFER` the condition of the column's entry and its
+beams read the exposed face's centre, and an open back's condition the back
+face's (§5.6).
 
 ---
 
@@ -745,7 +811,11 @@ reads, `m_{dry,i} = V_i · Σ_{solid} ξ_{j,i}(0)` over the
 starts with one layer's composition. `setup` finds the layer interfaces from
 which condensed components each cell starts with, and on a moving mesh with
 deactivation it keeps those nodes with the solid (Chapter 10); the `lagrangian`
-keyword of `solve` names them explicitly.
+keyword of `solve` names them explicitly. A layered sample can also be written
+by layer: `regions` of `Region`s, each the cells it covers and its initial
+concentrations by component name, take the place of `ξ_initial`, and the
+regions can name the components their cells hold and the interfaces between
+them (§7.1.4).
 
 ### 5.10.3 Profile helper functions
 
@@ -882,6 +952,26 @@ This permits both ingress and escape through the twin of the convective film;
 puts the reservoir in direct contact. Use `ConvectivePressureBC` with a named
 flow measure when the exterior instead has a hydraulic resistance.
 
+### 5.11.5 A line heated at both ends
+
+Each end takes the condition of its tag, so a sample exposed on both faces needs
+no special input; naming the ends after the experiment keeps the deck readable:
+
+```julia
+mesh = line_mesh(collect(range(0.0, 0.02; length = 41)); bottom = :rear, top = :front)
+heated = RadiativeFluxBC(3e4) + RadiativeBC(T_inf = 300.0) +
+         ConvectiveBC(h = 10.0, T_inf = 300.0)
+bc_set = BoundaryConditionSet(thermal = (front = heated, rear = heated))
+# … problem = PyrolysisProblem(mesh = mesh, bc_set = bc_set, …)
+solution = solve(problem; surface = :front, back = :rear)
+```
+
+The mesh has no `:top` or `:bottom`, so `solve` names the faces its surface and
+back series read (§9.2); without them those series are `NaN`. Under
+`RADIATIVE_TRANSFER` with both ends radiating diffusely the radiation enters at the
+line's last face, `:front` here, and the `:rear` end is an open back facing the
+radiation of its own condition (§5.6).
+
 ---
 
 ## 5.12 Caveats and pitfalls
@@ -900,9 +990,9 @@ flow measure when the exterior instead has a hydraulic resistance.
 - **`radiation_model` defaults to `SURFACE_ABSORPTION`.** A `RadiativeFluxBC` is
   always applied: under the default it is absorbed at the surface (the absorbed
   flux is applied as a boundary heat flux). Choose `RADIATIVE_TRANSFER`
-  (semi-transparent) to carry radiation through the solid; the exposed face then
-  needs a `RadiativeBC` or `RadiativeFluxBC`, a `RadiativeBC` takes no `ε`, and a
-  diffuse `RadiativeFluxBC` no `absorptivity` (§5.6).
+  (semi-transparent) to carry radiation through the solid; an end of the line
+  then needs a `RadiativeBC` or `RadiativeFluxBC`, a `RadiativeBC` takes no `ε`,
+  and a diffuse `RadiativeFluxBC` no `absorptivity` (§5.6).
 
 - **Only thermal and mass BCs go in the set.** `BoundaryConditionSet` accepts
   only `AbstractThermalBC` and `AbstractMassBC` payloads — a wrong-kind BC

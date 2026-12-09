@@ -107,7 +107,9 @@ read; a radiation row reaches its own family at its face and at the next face
 upstream along its direction, a hemispherical row also the other hemispherical
 flux at its face, the upward row at the back face every beam arriving there, and
 every radiation row the cells on either side of its face. Every row holds its
-diagonal. The pattern
+diagonal. The mass row and column of a component a cell does not hold (regions
+that hold different components, §7.1.4) keep their diagonal only, which also
+lowers the color count. The pattern
 is fixed for the solve: deactivation masks rows without changing it
 (Chapter 10).
 
@@ -419,7 +421,7 @@ up once and integrate it several times, or drive the integration yourself.
 
 | `setup` (what the problem is) | `integrate` (how it is run) |
 |---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from) |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface` and `back` (the tags of the solution's surface and back series, §9.2) |
 
 `setup` returns a `PreparedProblem`: the problem, the definition the residual
 reads (`cp.def`), its buffers (`cp.ws`), the consistent initial state
@@ -522,7 +524,9 @@ cross section, the correction and deactivation are refused there.
 A `PreparedProblem`'s definition `cp.def` holds the state layout (`layout`), the
 state setup (`setup`: the mesh topology with its pinned and Lagrangian
 nodes, the material, its caloric laws, the per-cell reference data, the
-caloric extension and the gas transport `setup` chose from the material),
+caloric extension, the gas transport `setup` chose from the material, and
+`mask`, the `ComponentMask` of the components each cell holds, `nothing`
+when every cell holds every component, §7.1.4),
 the kernels in assembler order (`kernels`), the mesh closure (`closure`,
 `nothing` on a fixed mesh; its `correction` is the bound correction of
 Chapter 10) and the external sources (`sources`).

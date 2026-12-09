@@ -13,8 +13,8 @@ a quantity, follow the Technical Reference pointers.
 
 The whole API assumes four conventions (Technical Reference §2 and §3):
 
-- `z = 0` is the **back face** (boundary tag `:bottom`), `z = L` the **exposed
-  surface** (tag `:top`). Heat enters from the top.
+- `z = 0` is the **back face** (boundary tag `:bottom` by default), `z = L` the
+  **exposed surface** (tag `:top` by default). Heat enters from the top.
 - The fluxes a boundary condition applies are **positive into the domain**. The
   solution reports the mass leaving the sample as a positive outflow
   (`mass_loss_rate`, `boundary_mass_flux`).
@@ -59,15 +59,15 @@ The 118 top-level exports, by group:
 | Reactions | `Reaction`, `DepletionLimiter` | 16.2.3, 16.2.5 |
 | Phase changes | `PhaseChange`, `CASTIsotherm`, `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid`, `ActivityFunction`, `WATER_SATURATION`, `equilibrium_vapour_pressure`, `equilibrium_vapour_concentration` | 16.2.7 |
 | Mixing | `MixingRule`, `PARALLEL`, `SERIES`, `WEIGHTED`, `BRUGGEMAN`, `CARMAN_KOZENY`, `MixingSpec`, `MaterialMixing` | 16.2.4 |
-| Property functions | `ConstantProperty`, `LinearProperty`, `PolynomialProperty`, `SutherlandProperty`, `ArrheniusProperty`, `TableProperty`, `CallableProperty`, `StateDependentProperty` | 16.2.2 |
+| Property functions | `ConstantProperty`, `LinearProperty`, `PolynomialProperty`, `SutherlandProperty`, `ArrheniusProperty`, `TableProperty`, `CallableProperty`, `StateDependentProperty`, `PerAxis`, `along_axis` | 16.2.2, 16.2.5 |
 | Radiation models | `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`, `AngularDistribution`, `Diffuse`, `Collimated`, `Cone` | 16.2.6 |
 | Thermal conditions | `AdiabaticBC`, `HeatFluxBC`, `ConvectiveBC`, `RadiativeBC`, `RadiativeFluxBC`, `DirichletThermalBC`, `CombinedThermalBC` | 16.4.1 |
 | Mass conditions | `ImpermeableBC`, `MassFluxBC`, `AmbientGasBC`, `GasReservoir`, `MassTransferFilm`, `AnalogyFilm` | 16.4.2 |
 | Pressure conditions | `NeumannPressureBC`, `ConvectivePressureBC` | 16.4.3 |
-| Condition set and pore air | `BoundaryConditionSet`, `background_gas_concentration` | 16.4.5, 16.4.6 |
-| Blowing models and gas data | `AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`, `PoolingFilm`, `FunctionBlowing`, `GasSpecies`, `NITROGEN`, `nasa7_heat_capacity`, `eucken_viscosity`, `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`, `blowing_factor` | 16.4.7 |
+| Condition set, face parameters and pore air | `BoundaryConditionSet`, `thermal_condition`, `mass_condition`, `AtFace`, `background_gas_concentration` | 16.4.5, 16.4.1, 16.4.6 |
+| Blowing models and gas data | `AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`, `PoolingFilm`, `FunctionBlowing`, `GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`, `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`, `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`, `blowing_factor` | 16.4.7 |
 | Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
-| Problem and solve | `PyrolysisProblem`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
+| Problem and solve | `PyrolysisProblem`, `Region`, `Contact`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
 | Correction | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` | 16.11 |
 | Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU` | 16.8 |
 | Solution and accessors | `PyrolysisSolution`, `SolverStatistics`, `succeeded`, `completed`, `get_profile`, `interior_events`, `displaced_residue`, `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange` | 16.5 |
@@ -79,10 +79,10 @@ them by name, for example `using Pyrolysis.Problem: initial_fields`.
 
 | Names | Submodule |
 |---|---|
-| `initial_fields`, `step_profile`, `linear_profile`, `gaussian_profile`, `tanh_profile` | `Pyrolysis.Problem` |
-| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `is_fixed`, `geometry!` | `Pyrolysis.Meshes` |
-| `n_components`, `n_reactions`, `n_phase_changes`, `activity`, `sorption_heat`, `R_GAS`, `STEFAN_BOLTZMANN`, `T_REF`, `P_REF`, `T_PROPERTY_MIN`, `T_PROPERTY_MAX`, `RHO_CP_FLOOR`, `Phase` (`SOLID`, `LIQUID`, `GAS`) | `Pyrolysis.Materials` |
-| `SolutionExtras`, `ledger_rates`, `live_inventories` | `Pyrolysis.Outputs` |
+| `initial_fields`, `step_profile`, `linear_profile`, `gaussian_profile`, `tanh_profile`, `held_components` | `Pyrolysis.Problem` |
+| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `is_fixed`, `geometry!` | `Pyrolysis.Meshes` |
+| `n_components`, `n_reactions`, `n_phase_changes`, `per_axis`, `activity`, `sorption_heat`, `R_GAS`, `STEFAN_BOLTZMANN`, `T_REF`, `P_REF`, `T_PROPERTY_MIN`, `T_PROPERTY_MAX`, `RHO_CP_FLOOR`, `Phase` (`SOLID`, `LIQUID`, `GAS`) | `Pyrolysis.Materials` |
+| `SolutionExtras`, `ledger_rates`, `live_inventories`, `series_tags` | `Pyrolysis.Outputs` |
 | `DeactivationEvent`, `CellDeactivation`, `replay_events!`, `top_live_cell`, `threshold_margin` | `Pyrolysis.Deactivation` |
 | `residual!`, `ResidualDefinition`, `ResidualWorkspace`, `NoSources`, `VolumetricSources` | `Pyrolysis.Assembly` |
 | `jac_prototype`, `jacobian!`, `jacobian_pattern`, `color_count`, `dense_jacobian`, `missing_entries`, `compare_entries` | `Pyrolysis.ColoredJacobian` |
@@ -172,7 +172,9 @@ resolved positive pore volume. A gas component has no matrix transport
 coefficient and never enters the volume-change law.
 
 Numeric properties become `ConstantProperty`; tuples, callables and explicit
-property objects follow the conversion rules in §16.2.2. The phase predicates
+property objects follow the conversion rules in §16.2.2. A solid's or a liquid's
+`k`, `κ` and `λ` may also be `PerAxis(a₁, a₂, a₃)`, one value per material axis
+(§16.2.2); every other property, and every property of a gas, takes one. The phase predicates
 `is_solid`, `is_liquid`, `is_gas`, `phase` and `molar_mass` are exported.
 
 ---
@@ -182,7 +184,9 @@ property objects follow the conversion rules in §16.2.2. The phase predicates
 Every property field takes a number or one of these callable objects. They
 implement `p(T)`, and `p(T, ξ)` for the state-dependent one; the Jacobian
 differentiates through them by forward-mode automatic differentiation
-(Technical Reference §4.5).
+(Technical Reference §4.5). `PerAxis`, the last row, is not a law of its own but
+one law per material axis, accepted by a solid's or a liquid's `k`, `κ` and `λ`
+only.
 
 | Type | Constructor | Value `p(T)` |
 |---|---|---|
@@ -194,6 +198,7 @@ differentiates through them by forward-mode automatic differentiation
 | `CallableProperty` | `CallableProperty(f)` | `f(T)` |
 | `SutherlandProperty` | `SutherlandProperty(μ_ref, T_ref, S)`; `SutherlandProperty()` is air (`1.716e-5` Pa·s at `273.15` K, `S = 110.4` K) | `μ_ref (T/T_ref)^1.5 (T_ref + S)/(T + S)` |
 | `StateDependentProperty` | `StateDependentProperty(f)` | `f(T, ξ)`, `ξ` the concentration tuple (calling it as `p(T)` is an error) |
+| `PerAxis` | `PerAxis(a₁, a₂, a₃)`, each entry a number, `(a, b)`, a function or a property object (not a `PerAxis`) | none of its own (calling it is an error): a line along material axis `a` reads entry `a` (`k`, `κ` and `λ` of a solid or liquid only; Chapter 3, §3.3.4) |
 
 Every type except `ConstantProperty` evaluates its law at `T` clamped to the
 property bracket `[200, 3000]` K (`T_PROPERTY_MIN`, `T_PROPERTY_MAX` in
@@ -339,6 +344,17 @@ finite on `[−0.001, 1.001]` and equal one at zero conversion, for example
 `χ̄ -> 1 - 0.3χ̄` for 30 % lateral shrinkage at full conversion.
 
 ```julia
+along_axis(material, axis) -> Material
+```
+
+returns `material` along the material axis `axis` (`1`, `2` or `3`): every `PerAxis`
+property replaced by its entry along it, every other part as it is; a material without
+per-axis properties is returned itself (`Pyrolysis.Materials.per_axis(material)` says
+whether it has one). `setup`, `validate_problem` and `solve` use the material along
+the axis the problem's line declares (`material_axis`, §16.3.1) and refuse a material
+with a per-axis property on a line that declares none or on a mesh of more dimensions.
+
+```julia
 pmma = Material(
     name = :PMMA,
     components = (
@@ -462,12 +478,13 @@ stretched_mesh(L::Real, n_cells::Integer, stretch::Real;
                stretch_from = :top, options...)
 
 line_mesh(x::AbstractVector{<:Real}; coordinates = Planar(), cross_section = <default>,
-          bottom = :bottom, top = :top, fixed = false, lagrangian = Int[])
+          bottom = :bottom, top = :top, fixed = false, lagrangian = Int[],
+          material_axis = nothing)
 
-box_mesh(coordinates...; transform = identity, pinned = (:bottom,), fixed = false,
+box_mesh(coordinates...; transform = identity, pinned = nothing, fixed = false,
          lagrangian = Int[])
 
-cell_mesh(positions, cells; tag, pinned = (:bottom,), fixed = false, lagrangian = Int[])
+cell_mesh(positions, cells; tag, pinned = nothing, fixed = false, lagrangian = Int[])
 ```
 
 The `options` of `uniform_mesh` and `stretched_mesh` are `line_mesh`'s keywords.
@@ -481,14 +498,18 @@ The `options` of `uniform_mesh` and `stretched_mesh` are `line_mesh`'s keywords.
 | `x` | node positions, finite and strictly increasing [m], non-negative radii in cylindrical and spherical coordinates | required |
 | `coordinates` | `Planar()`, `Cylindrical()` or `Spherical()`; positions are radii in the last two | `Planar()` |
 | `cross_section` | the cross-section measure `A₀`: the face area of a planar column [m²], the axial length of a cylinder [m], the solid angle of a sphere | `1.0`, `1.0`, `4π` |
-| `bottom`, `top` | the tags of the first and last faces | `:bottom`, `:top` |
+| `bottom`, `top` | the tags of the first and last faces, two different symbols other than `:interior` | `:bottom`, `:top` |
+| `pinned` (`box_mesh`, `cell_mesh`) | the tags whose faces' nodes are pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no node otherwise | `nothing` |
 | `fixed` | pin every node | `false` |
 | `lagrangian` | the nodes that always move with the solid | `Int[]` |
+| `material_axis` | the material axis the line runs along, `1`, `2` or `3`, read by per-axis properties (§16.2.2); `box_mesh` and `cell_mesh` declare none | `nothing` |
 
 Each line constructor returns a `Mesh{1}` (type `Pyrolysis.Meshes.Mesh`) with two
 fields: `topology`, a `MeshTopology`, and `positions`, the node positions (one
 `SVector{1}` per node). Cell 1 lies at the back; the first face carries the
-tag `:bottom` and the last face the tag `:top`; the back node is pinned.
+tag `bottom` and the last face the tag `top` (`:bottom` and `:top` by
+default); the back node is pinned. No tag is required of a mesh: the boundary
+conditions are keyed by the tags it has (§16.4.5).
 A mesh holds no component count and no initial state: `setup` evaluates the
 problem's `T_initial` and `ξ_initial` at the cell centres (§16.4.6). `solve`
 never modifies the mesh, so one mesh can serve many problems.
@@ -511,8 +532,10 @@ sample  = uniform_mesh(0.01, 50; cross_section = 0.01)        # a 100 cm² face
 
 The accessors take the topology (`mesh.topology`) and live in
 `Pyrolysis.Meshes`: `n_cells`, `n_nodes`, `n_faces`, `boundary_tags` (sorted),
-`boundary_faces(topology, tag)` (an `ArgumentError` for an unknown tag) and
-`is_fixed` (every node pinned). The cell centres and volumes at the reference
+`boundary_faces(topology, tag)` (an `ArgumentError` for an unknown tag),
+`interior_tags` (the tags of interior faces other than `:interior`, sorted: the
+interfaces of a problem with regions, §16.5.1), `interior_faces(topology, tag)`
+(the interior faces carrying `tag`, in order) and `is_fixed` (every node pinned). The cell centres and volumes at the reference
 positions are `cell_centers(mesh)` and `cell_volumes(mesh)` of
 `Pyrolysis.Problem` (imported by name; they are not exported).
 
@@ -580,10 +603,13 @@ and `BoundaryConditionSet` are top-level exports.
 
 Notes:
 
-- `h`, `T_inf`, `F`, `flux` and `absorptivity` take a number or a function of
-  `t`; `RadiativeBC`'s `ε` takes a number or a function of the surface
-  temperature. A constant value is always checked: `h ≥ 0`, `T_inf > 0`, and `ε`,
-  `F` and `absorptivity` in `[0, 1]`.
+- `h`, `T_inf`, `F`, `flux`, `absorptivity` and `DirichletThermalBC`'s `T` take
+  a number, a function of `t`, or `AtFace(f)` with `f(x, t)` a function of the
+  face centre `x` (a number on a line, an `SVector` on a mesh of more
+  dimensions) and the time (Chapter 5, §5.9); `RadiativeBC`'s `ε` takes a number,
+  a function of the surface temperature, or an `AtFace`. A constant value is
+  always checked: `h ≥ 0`, `T_inf > 0`, and `ε`, `F` and `absorptivity` in
+  `[0, 1]`.
 - `blowing` is a blowing model (§16.4.7) that reduces `h` with the outward gas
   flux at the face.
 - The effective absorptivity is the composition-weighted mean of the
@@ -595,10 +621,13 @@ Notes:
   enter the surface balance; under `RADIATIVE_TRANSFER` both contribute zero to the
   surface balance and feed the radiation rows instead: a diffuse flux and the
   surroundings' `F σ T_∞⁴` cross the face at the cell's `ε_eff`, a collimated or cone
-  flux enters as beams at `a`. Radiative
+  flux enters as beams at `a`. The radiation enters the line at one end: the one whose
+  condition carries beams, otherwise the one end whose condition radiates, and with both
+  ends radiating diffusely the line's last face. Radiative
   transfer refuses a `RadiativeBC` with its own `ε`, a diffuse `RadiativeFluxBC` with
-  its own `absorptivity` or on a material where a component sets one, a beam on a tag
-  other than `:top`, and a `:top` condition with no radiative member (Chapter 5, §5.6).
+  its own `absorptivity` or on a material where a component sets one, beams on both
+  ends, a line neither of whose ends radiates, and with deactivation an entry at the
+  line's first face (Chapter 5, §5.6).
 - An adiabatic face, a `HeatFluxBC` alone, or a `DirichletThermalBC` alone, is
   applied in closed form. Any other condition sets the surface temperature `T_s` by a Newton
   solve of the surface energy balance `q_BC(T_s) = k_eff (T_s − T_cell)/d`
@@ -624,6 +653,13 @@ Notes:
 
 Mass conditions are complete closures and do not add with `+`. Reservoir
 fractions are normalized named gas fractions; explicit vacuum may omit them.
+`GasReservoir`'s `P`, `T` and `mole_fractions`, a `MassTransferFilm`'s
+conductance and the entries of `MassFluxBC`'s `fluxes` and `inflow_temperature`
+take a number (a named tuple for `mole_fractions`), a function of `t`, or an
+`AtFace` (one `AtFace` returning the whole named tuple of mole fractions);
+`validate_problem` and `setup` check a condition with `AtFace` parameters at
+each face of its tag, at the start of the time span. A film conductance given as
+`AtFace` depends on the face and the time in place of the surface temperature.
 
 ---
 
@@ -634,8 +670,10 @@ fractions are normalized named gas fractions; explicit vacuum may omit them.
 | `ConvectivePressureBC` | `ConvectivePressureBC(reservoir;resistance=...,flow=:mass,film=AnalogyFilm())` | pressure drop proportional to selected flow |
 
 The hydraulic flow selector is `:darcy_velocity` or `:mass`. Resistance units
-match that selector; the resistance is finite, nonnegative, and a constant or
-a law of the surface temperature. These conditions work with either material
+match that selector; the resistance is finite, nonnegative, and a constant, a
+law of the surface temperature, or an `AtFace` of the face position and time.
+`NeumannPressureBC`'s `gradient`, `T` and `mole_fractions` take a number, a
+function of `t` or an `AtFace`. These conditions work with either material
 gas model.
 
 ---
@@ -650,15 +688,20 @@ correction, `w = v_s + c`, the velocities being algebraic rows of the state
 ### 16.4.5 `BoundaryConditionSet`
 
 ```julia
-BoundaryConditionSet(; thermal::NamedTuple = (top = AdiabaticBC(), bottom = AdiabaticBC()),
-                       mass::NamedTuple    = (top = ImpermeableBC(), bottom = ImpermeableBC()))
+BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;))
+thermal_condition(bc_set, tag) -> AbstractThermalBC
+mass_condition(bc_set, tag) -> AbstractMassBC
 ```
 
-The conditions are keyed by the mesh's boundary tags. A partial NamedTuple is
-merged with the defaults, so `thermal = (top = HeatFluxBC(50e3),)` leaves the
-bottom adiabatic. `validate_problem` requires a thermal condition for every
-tag of the mesh, and `setup` refuses a condition keyed by a tag the mesh does
-not have.
+The conditions are keyed by the mesh's boundary tags, and the set holds
+exactly the tags it names: `thermal = (top = HeatFluxBC(50e3),)` names `:top`
+alone. A boundary tag of the mesh that the set does not name is adiabatic and
+impermeable. `thermal_condition(bc_set, tag)` returns the thermal condition of
+any tag, the one the set names or `AdiabaticBC()`, and `mass_condition(bc_set,
+tag)` the mass condition, or `ImpermeableBC()`; a field read such as
+`bc_set.thermal.bottom` works for a named tag only. `validate_problem` and
+`setup` refuse a set that names a tag the mesh does not have; no tag is
+required.
 
 ```julia
 bcs = BoundaryConditionSet(
@@ -683,7 +726,9 @@ component. Without `ξ_initial` the first component, if it is a solid, starts at
 its density at 300 K and every other component at zero. `setup` evaluates the
 functions at the cell centres of the reference mesh, `Tᵢ = T_initial(zᵢ)` and
 `m_ij = ξ_j(zᵢ) Vᵢ` (`initial_fields(problem)` returns
-both fields). The profile helpers of `Pyrolysis.Problem` build such functions:
+both fields). A problem with `regions` (§16.5.1) takes no `ξ_initial`: each
+region gives its cells' concentrations by component name. The profile helpers
+of `Pyrolysis.Problem` build such functions:
 
 | Helper | Signature |
 |---|---|
@@ -726,6 +771,11 @@ The gas data the models read:
 |---|---|
 | `GasSpecies` | `GasSpecies(name; M, c, k, μ = nothing, V_D = NaN, D = nothing, T_range = (200.0, 3000.0))`: molar mass [kg/mol], heat capacity and conductivity (numbers or property functions), viscosity (`nothing` is the Eucken estimate), Fuller diffusion volume, binary diffusivity into the free stream (overrides Fuller), and the temperature range the laws are evaluated on |
 | `NITROGEN` | nitrogen as a free stream: NASA-7 heat capacity, polynomial conductivity and viscosity, `V_D = 18.5`, range 200–1250 K |
+| `AIR` | dry air as one gas (name `:AIR`): NASA-7 heat capacity, conductivity and viscosity at 1 atm fitted to CoolProp's reference air, `V_D = 19.7`, range 200–1250 K |
+| `OXYGEN` | oxygen (`:O2`): the chamber CFD's oxygen block, within 0.8 % of CoolProp, `V_D = 16.3`, range 200–1250 K |
+| `ARGON` | argon (`:Ar`): `c_p = 5R/(2M)`, conductivity and viscosity fitted to CoolProp, `V_D = 16.2`, range 200–1250 K |
+| `CARBON_DIOXIDE` | carbon dioxide (`:CO2`): NASA-7 heat capacity, conductivity and viscosity fitted to CoolProp, `V_D = 26.9`, range 220–1250 K |
+| `WATER_VAPOUR` | water vapour (`:H2O`): the chamber CFD's water block, within 0.5 % of CoolProp at 1 atm from 400 K, `V_D = 13.1`, range 200–1250 K |
 | `nasa7_heat_capacity` | `nasa7_heat_capacity(a, M)` or `nasa7_heat_capacity(a_low, a_high, M; T_common = 1000.0)`: `c_p` [J/(kg·K)] from five NASA-7 coefficients per range |
 | `eucken_viscosity` | `eucken_viscosity(k, cp, M)`: `μ = k/(c_p + 5R/(4M))` [Pa·s] |
 | `fuller_diffusivity` | `fuller_diffusivity(T, M_a, V_a, M_b, V_b; P = P_REF)`: the Fuller binary diffusivity [m²/s] in the correlation's original form, `10⁻³ T^1.75 √(1/M_a + 1/M_b)/(P (V_a^⅓ + V_b^⅓)²)` cm²/s with `P` in atm and `M` in g/mol (0.2 % above Poling's Eq. 11-4.4); arguments in kg/mol and Pa |
@@ -735,7 +785,7 @@ The gas data the models read:
 | `blowing_factor` | `blowing_factor(x) = x/(e^x − 1)`, the film factor `F_b`, smooth for every real `x`, one at `x = 0` |
 
 The solution records the applied ratio per boundary tag
-(`boundary_blowing_ratio`) and, for the `:top` faces, the ratio, the pooling
+(`boundary_blowing_ratio`) and, for the surface faces, the ratio, the pooling
 factor, the face fraction and the face buoyancy in `extras` (§16.5.4).
 
 ---
@@ -752,6 +802,8 @@ exports.
 PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
                    T_initial = z -> 300.0,
                    ξ_initial = nothing,
+                   regions = nothing,
+                   interfaces = nothing,
                    tspan::Tuple{Real,Real},
                    dt_initial::Real = 1e-4,
                    output_times::Vector{<:Real} = Float64[])
@@ -764,13 +816,41 @@ PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
 | `bc_set` | a `BoundaryConditionSet` | required |
 | `T_initial` | initial temperature `z -> T` [K] | `z -> 300.0` |
 | `ξ_initial` | initial concentrations: a vector of functions `z -> ξ_j` [kg·m⁻³], one per component, or one function for every component | `nothing`: the first component, if a solid, at its density at 300 K, the others zero |
+| `regions` | a named tuple of `Region`s, which give the initial concentrations in place of `ξ_initial` | `nothing` |
+| `interfaces` | a named tuple of `Contact`s between regions, by interface name | `nothing` |
 | `tspan` | `(t_start, t_end)` [s] | required |
 | `dt_initial` | the first step `solve` takes by default (its `dt`), and the step behind the automatic output count | `1e-4` s |
 | `output_times` | the saved times `solve` uses by default | `Float64[]`: `min(101, max(11, round((t_end − t_start)/dt_initial/100)))` evenly spaced times over `tspan`, both ends included |
 
 The fields are `mesh`, `material`, `bc_set`, `T_initial`, `ξ_initial` (always a
-vector of functions), `tspan` (a `Float64` tuple), `dt_initial` and
-`output_times`.
+vector of functions, composed from the regions when there are regions), `tspan`
+(a `Float64` tuple), `dt_initial`, `output_times`, `regions` and `interfaces`.
+With interfaces, `mesh` is the given mesh with each interface's interior faces
+tagged with its name. A problem rebuilt from the fields of another passes
+`regions = p.regions` and `interfaces = p.interfaces` in place of `ξ_initial`;
+`setup` refuses a mesh whose interior faces name an interface the problem does
+not hold.
+
+```julia
+Region(; cells, ξ_initial = (;), components = :all)
+Contact(a, b; conductance = Inf, gas = :open)
+```
+
+| Name | Argument | Meaning |
+|---|---|---|
+| `Region` | `cells` | `x -> Bool` of the cell centre at the reference positions (a number on a line, an `SVector` on more dimensions); every cell lies in exactly one region |
+| | `ξ_initial` | initial concentrations [kg·m⁻³] by component name, each a number or a function of the position; unnamed components start at zero |
+| | `components` | `:all`, or the tuple of component names the region's cells hold, closed under the reactions and phase changes and holding every gas or none; a component a cell does not hold has no mass there |
+| `Contact` | `a`, `b` | the names of the two regions; the interface is the interior faces between them, tagged with the interface's name |
+| | `conductance` | contact conductance `h` [W·m⁻²·K⁻¹] in series with the two half cells, `q = (T_o − T_n)/(d_o/k_o + d_n/k_n + 1/h)`; `Inf` is perfect contact |
+| | `gas` | `:open`, or `:sealed` for an interface that carries no gas |
+
+Faces between regions that no interface names are in perfect contact and open.
+A finite conductance and a seal are supported on a line only, and refused with
+deactivation and under a `PrescribedCorrection`; so are regions that hold
+different components, which are also refused with external mass sources. A
+region holding gas meets one holding none only across a sealed interface
+(Chapter 7, §7.1.4).
 
 ```julia
 problem = PyrolysisProblem(
@@ -785,7 +865,8 @@ problem = PyrolysisProblem(
 
 `validate_problem(problem)` checks the mesh positions, the material's components
 and reaction indices, the boundary tags and conditions, the time span, the number
-of initial-concentration functions and, under gas transport, the initial porosity;
+of initial-concentration functions and, under gas transport, the initial porosity
+of every cell that holds gas;
 it returns `true`, or collects every error and throws them in one message (an
 `ErrorException`). `solve` always runs it (Chapter 7, §7.9).
 
@@ -802,14 +883,15 @@ filled at every saved time.
 | `T` | `Matrix{Float64}` | cell temperatures, `n_cells × n_t` [K]; `NaN` in a deactivated cell |
 | `ξ` | `Array{Float64,3}` | concentrations, `NC × n_cells × n_t` [kg·m⁻³]; `NaN` in a deactivated cell |
 | `m` | `Array{Float64,3}` | component masses per cell, `NC × n_cells × n_t` [kg]; zero in a deactivated cell |
-| `z` | `Matrix{Float64}` | node positions, `n_nodes × n_t` [m] on a moving mesh, `0 × 0` on a fixed one; `NaN` beyond the outermost live node |
-| `correction_velocity` | `Matrix{Float64}` | node corrections `c = w − v_s` [m/s], `n_nodes × n_t` on a moving mesh (zero without a correction), `0 × 0` on a fixed one; `NaN` beyond the outermost live node |
+| `z` | `Matrix{Float64}` | node positions, `n_nodes × n_t` [m] on a moving mesh, `0 × 0` on a fixed one; on a line, `NaN` beyond the outermost live node (that of the line's last face) |
+| `correction_velocity` | `Matrix{Float64}` | node corrections `c = w − v_s` [m/s], `n_nodes × n_t` on a moving mesh (zero without a correction), `0 × 0` on a fixed one; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | cell-centre positions, `n_cells × n_t` [m]; `NaN` in a deactivated cell |
 | `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per boundary tag, the area-weighted face temperature [K]; after deactivation, of the face bounding the live cells on that side |
-| `surface_T` | `Vector{Float64}` | temperature of the `:top` faces [K] |
-| `mass_loss_rate` | `Vector{Float64}` | mass leaving through every boundary face, per unit current area of the `:top` faces [kg·m⁻²·s⁻¹] |
+| `surface_T` | `Vector{Float64}` | temperature of the surface faces [K]; `NaN` without a surface |
+| `mass_loss_rate` | `Vector{Float64}` | mass leaving through every boundary face, per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
 | `boundary_mass_flux` | `Dict{Symbol,Vector{Float64}}` | per tag, the outward mass flux of every component summed, area-weighted [kg·m⁻²·s⁻¹] |
 | `boundary_blowing_ratio` | `Dict{Symbol,Vector{Float64}}` | per tag, the area-weighted ratio `h/h₀` its convective condition applied (1 without outflow, without a blowing model, or on a face fixed in closed form) |
+| `surface`, `back` | `Union{Nothing,Symbol}` | the boundary tags whose faces the surface and back series read: `solve`'s `surface` and `back` keywords, by default `:top` and `:bottom` where the mesh has them, `nothing` where it does not |
 | `extras` | `SolutionExtras` | the secondary series (§16.5.4) |
 | `events` | `Vector{DeactivationEvent}` | the deactivation events, in order (§16.5.4) |
 | `outcome` | `Symbol` | `:none` unless the deactivation or the thickness stop ended the solve: `:burned_out`, `:interior` or `:min_thickness` |
@@ -829,8 +911,8 @@ inadmissible or the node velocities inconsistent ends the solve with a warning,
 sol = solve(problem)
 times    = sol.t
 Tsurf    = sol.surface_T                       # K, per saved time
-mlr      = sol.mass_loss_rate                  # kg/(m² s), per current top area
-mlrgauge = sol.extras.MLR_gauge                # kg/(m² s), per initial top area
+mlr      = sol.mass_loss_rate                  # kg/(m² s), per current surface area
+mlrgauge = sol.extras.MLR_gauge                # kg/(m² s), per initial surface area
 Tprofile = sol.T[:, end]                       # final temperature profile
 ξvirgin  = sol.ξ[1, :, end]                    # final virgin concentration profile
 ```
@@ -862,28 +944,29 @@ adds the time range, the live cells, the invocations and the accepted steps.
 ### 16.5.4 The `extras` series, the events and the statistics
 
 `sol.extras` is a `SolutionExtras` (`Pyrolysis.Outputs`), a typed NamedTuple
-whose keys are always present, one value per saved time unless noted.
-Quantities of the `:top` or `:bottom` faces are `NaN` without that tag or once
-no live cell borders it; per-area quantities divide by the current area of the
-faces they name unless noted.
+whose keys are always present, one value per saved time unless noted. The
+surface and back faces are those of the tags `sol.surface` and `sol.back`
+(§16.5.2); their quantities are `NaN` without such a tag or once no live cell
+borders it; per-area quantities divide by the current area of the faces they
+name unless noted.
 
 | Key | Units | Meaning |
 |---|---|---|
-| `gas_generation_rate` | kg·m⁻²·s⁻¹ | gas the reactions of the live cells produce, per unit initial `:top` area |
-| `back_temperature` | K | temperature of the `:bottom` faces |
-| `total_mass` | kg·m⁻² | summed component masses, per unit initial `:top` area |
-| `thickness_history` | m | distance from the first node to the outermost live node |
+| `gas_generation_rate` | kg·m⁻²·s⁻¹ | gas the reactions of the live cells produce, per unit initial surface area |
+| `back_temperature` | K | temperature of the back faces |
+| `total_mass` | kg·m⁻² | summed component masses, per unit initial surface area |
+| `thickness_history` | m | on a line, distance from the first node to the outermost live node; `NaN` on more dimensions |
 | `min_cell_thickness` | m | thickness of the thinnest live cell |
-| `surface_mass_flux` | kg·m⁻²·s⁻¹ | outward mass flux of the `:top` faces |
-| `surface_heat_flux_net` | W·m⁻² | heat flux the `:top` condition applies, positive into the domain (under a prescribed temperature, the conducted flux); holds no radiation under `RADIATIVE_TRANSFER` |
+| `surface_mass_flux` | kg·m⁻²·s⁻¹ | outward mass flux of the surface faces |
+| `surface_heat_flux_net` | W·m⁻² | heat flux the surface condition applies, positive into the domain (under a prescribed temperature, the conducted flux); holds no radiation under `RADIATIVE_TRANSFER` |
 | `surface_heat_flux_absorbed` | W·m⁻² | incident radiation absorbed at the face |
 | `surface_heat_flux_reradiation`, `surface_heat_flux_convection` | W·m⁻² | re-radiative and convective losses, positive leaving |
-| `surface_heat_flux_conduction` | W·m⁻² | flux conducted from the `:top` faces into their cells, `k (T_s − T_cell)/d` |
-| `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | blowing diagnostics of the `:top` balance (1, 1, 0 and 1 without outflow or without a blowing model) |
+| `surface_heat_flux_conduction` | W·m⁻² | flux conducted from the surface faces into their cells, `k (T_s − T_cell)/d` |
+| `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | blowing diagnostics of the surface balance (1, 1, 0 and 1 without outflow or without a blowing model) |
 | `radiation_absorbed`, `radiation_emitted`, `radiation_back` | W·m⁻² | radiation crossing the exposed face inward and outward, and the net radiation leaving through the back face (zero at a mirror), per unit face area; their balance is what the cells take in (zero without `RADIATIVE_TRANSFER`) |
-| `surface_emissivity`, `surface_conductivity` | –, W·m⁻¹·K⁻¹ | emissivity and conductivity of the cell under the `:top` faces |
-| `back_heat_flux` | W·m⁻² | heat flux the `:bottom` condition applies, positive into the domain |
-| `MLR_gauge` | kg·m⁻²·s⁻¹ | mass-loss rate per unit initial `:top` area, `mass_loss_rate · A(t)/A₀` |
+| `surface_emissivity`, `surface_conductivity` | –, W·m⁻¹·K⁻¹ | emissivity and conductivity of the cell under the first surface face |
+| `back_heat_flux` | W·m⁻² | heat flux the back condition applies, positive into the domain |
+| `MLR_gauge` | kg·m⁻²·s⁻¹ | mass-loss rate per unit initial surface area, `mass_loss_rate · A(t)/A₀` |
 | `cross_section_area_history` | m² | the cross-section measure `A(t)` |
 | `live_cells` | – | number of live cells |
 | `deactivation_times` | s | time of every deactivation, one entry per deactivated cell, in order (not indexed by saved time) |
@@ -929,7 +1012,10 @@ match.
 | Energy state | `energy_state` | `:temperature`, `:enthalpy` | `:temperature` |
 | Deactivation | `deactivation` | off, on | off |
 | Correction | `correction`, or by rule | `NoCorrection()`; `EquidistributionCorrection()` where the mesh moves, deactivation is on and some cell can vanish (its components, converted completely, leave less condensed mass than `threshold` of its initial condensed mass); `PrescribedCorrection(w)` | by rule |
-| Layer interfaces | `lagrangian`, or by rule | node ids moving with the solid; under the equidistribution correction the interior nodes between cells that start with different condensed components | by rule |
+| Layer interfaces | `lagrangian`, or by rule | node ids moving with the solid; under the equidistribution correction the interior nodes between cells that start with different condensed components, and under any correction the nodes of an interface with a finite contact conductance or a seal and between regions that hold different components | by rule |
+| Held components | the problem's `regions` | every cell holds every component; or, where the regions name their `components`, a mask whose rows of the components a cell does not hold are identity rows | every component |
+| Contact and seals | the problem's `interfaces` | perfect, open contact; a finite contact conductance in series with the half cells; a seal against gas | perfect, open |
+| Material axis | the line's `material_axis` | `along_axis(material, axis)` where a component has a `PerAxis` property; refused without a declared axis | none declared |
 
 The coordinate system and the cross-section measure are the mesh's.
 
@@ -952,12 +1038,19 @@ Choosing for common scenarios:
 A combination that is not implemented is refused by `setup` with an
 `ArgumentError` before anything is integrated: a lateral shrinkage law without
 `use_ale` or on a non-planar mesh; `RADIATIVE_TRANSFER` on a non-planar mesh,
-without a radiative condition on `:top`, with a `RadiativeBC` that gives its own `ε`,
+without a radiative condition on either end of the line, with beams on both ends,
+with a `RadiativeBC` that gives its own `ε`,
 with a diffuse `RadiativeFluxBC` that gives its own `absorptivity` (or on a material
-where a component sets one), or with a beam on a tag other than `:top`; a correction without
+where a component sets one), or with deactivation and an entry at the line's first
+face; a correction without
 `use_ale`; a `PrescribedCorrection` with a reacting material or with deactivation;
 an explicit `lagrangian` list that omits a
-layer interface under the equidistribution correction; with deactivation, a
+layer interface under the equidistribution correction, or under any correction a
+node of an interface with a finite contact conductance or a seal or between regions
+that hold different components; such interfaces and regions with deactivation or a
+`PrescribedCorrection`, and such interfaces on a mesh of more dimensions; regions
+that hold different components with external mass sources; a mesh whose interior
+faces name an interface the problem does not hold; with deactivation, a
 `band` outside `[threshold, 1)`; an `energy_state` other than `:temperature` or `:enthalpy`
 (Chapter 15, §15.2).
 
@@ -988,7 +1081,9 @@ layer interface under the equidistribution correction; with deactivation, a
 | `deactivation` | `Bool` | `false` | Deactivate cells whose condensed mass, or at an order other than one whose reactive inventory, falls below `threshold` of its reference (§16.11) |
 | `band` | `Real` or `nothing` | `nothing`, which is `max(threshold, 0.1)` when the equidistribution correction moves a layer and `threshold` otherwise | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it |
 | `correction` | `Correction` or `nothing` | `nothing`, which is the rule of §16.6 | `NoCorrection()`, `EquidistributionCorrection(...)` or `PrescribedCorrection(w)` (§16.11) |
-| `lagrangian` | vector of node ids or `nothing` | `nothing`, which is the layer interfaces | Nodes that always move with the solid, beside the mesh's own |
+| `lagrangian` | vector of node ids or `nothing` | `nothing`, which is the layer interfaces (and, under a correction, the nodes of §16.6's interfaces and held components) | Nodes that always move with the solid, beside the mesh's own |
+| `surface` | `Symbol` or `nothing` | `nothing`, which is `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; a tag the mesh lacks is refused; it changes nothing in the solve |
+| `back` | `Symbol` or `nothing` | `nothing`, which is `:bottom` where the mesh has it | The boundary tag whose faces the back series read (`back_temperature`, `back_heat_flux`) |
 
 An unknown keyword is an ordinary Julia `MethodError`. Chapter 8 explains each
 keyword in context.
@@ -1031,7 +1126,7 @@ solution; it is a local-error budget, not a global pressure bound.
 The domain test rejects invalid masses, temperatures or geometry and checks
 algebraic constraints. Every gas-bearing state, including sealed gas, must
 have physical pore volume above twice the divisor floor plus its mass,
-thermal and geometric uncertainty margin. The solve ends where a cell
+thermal and geometric uncertainty margin, in every cell that holds gas. The solve ends where a cell
 reaches the end of the declared transport domain, and a post-event state
 outside it fails. Repeated constraint rejections or an invalid fixed step
 terminate with a diagnosed failure.
@@ -1102,8 +1197,8 @@ integrate(cp::PreparedProblem; kwargs...) -> PyrolysisSolution
 
 | `integrate` keyword | Default | Meaning |
 |---|---|---|
-| `u0` | `cp.u0` | initial state; its algebraic rows must be consistent (`Pyrolysis.Integration.consistent_state!(u, cp.def, cp.ws, t)`), and an inadmissible one is refused |
-| `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress` | as in §16.7, with `dt = cp.problem.dt_initial` and `saveat = cp.problem.output_times` | as in §16.7 |
+| `u0` | `cp.u0` | initial state; its algebraic rows must be consistent (`Pyrolysis.Integration.consistent_state!(u, cp.def, cp.ws, t)`), and an inadmissible one is refused, as is one with mass of a component in a cell whose region does not hold it |
+| `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `surface`, `back` | as in §16.7, with `dt = cp.problem.dt_initial` and `saveat = cp.problem.output_times` | as in §16.7 |
 | `started` | `time()` | the wall-clock time the reported `solve_time` counts from |
 
 Every call of `integrate` starts with every cell live, the layer times not yet
@@ -1263,6 +1358,10 @@ end
 
 results = parameter_sweep(problem, grid; modify, extract)
 ```
+
+A problem with regions is rebuilt with `regions = problem.regions` and
+`interfaces = problem.interfaces` in place of `ξ_initial` (§16.5.1): its mesh
+carries the interfaces' tags, and `setup` refuses it without them.
 
 ---
 
@@ -1469,7 +1568,8 @@ Technical Reference chapter.
 | `deactivation` | `false` |
 | `band` | `max(threshold, 0.1)` under a correction that moves a layer, else `threshold` |
 | `correction` | `EquidistributionCorrection()` where the mesh moves, deactivation is on and a cell can vanish; else `NoCorrection()` |
-| `lagrangian` | the layer interfaces under the equidistribution correction; else none |
+| `lagrangian` | the layer interfaces under the equidistribution correction, and under a correction the nodes of interfaces with a finite contact conductance or a seal and between regions holding different components; else none |
+| `surface`, `back` | `:top`, `:bottom` where the mesh has them; else `nothing` |
 | `setup`'s `time_scale` | `problem.dt_initial` |
 
 ### 16.13.2 Components, materials and reactions
@@ -1500,7 +1600,7 @@ Technical Reference chapter.
 | `RadiativeFluxBC` `absorptivity` | `nothing` (the effective absorptivity, the effective emissivity unless a component sets `absorptivity`) |
 | `RadiativeFluxBC` `distribution` | `Diffuse()` |
 | `Cone` `directions` | `3` |
-| `BoundaryConditionSet` `thermal` / `mass` | `(top = AdiabaticBC(), bottom = AdiabaticBC())` / `(top = ImpermeableBC(), bottom = ImpermeableBC())` |
+| `BoundaryConditionSet` `thermal` / `mass` | `(;)` / `(;)`: a tag the set does not name is `AdiabaticBC()` and `ImpermeableBC()` |
 | `background_gas_concentration` `P` | `101325.0` Pa |
 | `AmbientGasBC` `film` | `AnalogyFilm()` |
 | `LumpedTransfer` `endpoint`, `blend` | `nothing`, `(1e-4,1e-3)` |
@@ -1515,11 +1615,15 @@ Technical Reference chapter.
 |---|---|
 | `PyrolysisProblem` `T_initial` | `z -> 300.0` |
 | `PyrolysisProblem` `ξ_initial` | the first component, if a solid, at its density at 300 K; the others zero |
+| `PyrolysisProblem` `regions`, `interfaces` | `nothing`, `nothing` |
+| `Region` `ξ_initial`, `components` | `(;)` (every component zero), `:all` |
+| `Contact` `conductance`, `gas` | `Inf` (perfect contact), `:open` |
 | `PyrolysisProblem` `dt_initial` | `1e-4` s |
 | `PyrolysisProblem` `output_times` | `min(101, max(11, round((t_end − t_start)/dt_initial/100)))` evenly spaced times over `tspan` |
 | mesh `coordinates` | `Planar()` |
 | mesh `cross_section` | `1.0` (planar, m²), `1.0` (cylindrical, m), `4π` (spherical) |
-| mesh `bottom`, `top`, `fixed`, `lagrangian` | `:bottom`, `:top`, `false`, `Int[]` |
+| mesh `bottom`, `top`, `fixed`, `lagrangian`, `material_axis` | `:bottom`, `:top`, `false`, `Int[]`, `nothing` |
+| `box_mesh`, `cell_mesh` `pinned` | `nothing`: the faces tagged `:bottom` where the mesh has that tag, else none |
 | `stretched_mesh` `stretch_from` | `:top` |
 
 ### 16.13.5 Correction, integrator and linear solver
@@ -1566,17 +1670,17 @@ Technical Reference chapter.
 
 | You want | Reach it through |
 |---|---|
-| components, `Material`, `Reaction`, `DepletionLimiter`, property types, mixing rules, `RadiationModel` | top level (`using Pyrolysis`) |
+| components, `Material`, `Reaction`, `DepletionLimiter`, property types, `PerAxis`, `along_axis`, mixing rules, `RadiationModel` | top level (`using Pyrolysis`) |
 | `PhaseChange`, the activity laws, `WATER_SATURATION`, `equilibrium_vapour_pressure`, `equilibrium_vapour_concentration` | top level |
-| condition types, `BoundaryConditionSet`, blowing models, `GasSpecies`, `background_gas_concentration` | top level |
+| condition types, `BoundaryConditionSet`, `thermal_condition`, `mass_condition`, `AtFace`, blowing models, `GasSpecies`, `background_gas_concentration` | top level |
 | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `Planar`, `Cylindrical`, `Spherical` | top level |
-| `PyrolysisProblem`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | top level |
+| `PyrolysisProblem`, `Region`, `Contact`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | top level |
 | `PyrolysisSolution`, `SolverStatistics`, the accessors, `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | top level |
 | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU` | top level |
 | `UMFPACKFactorization`, `KLUFactorization` | `LinearSolve` (`using LinearSolve: …`) |
-| `initial_fields`, the profile helpers | `Pyrolysis.Problem` |
-| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `geometry!` | `Pyrolysis.Meshes` |
-| `n_components`, `n_phase_changes`, `activity`, `sorption_heat`, the physical constants, `T_PROPERTY_MIN`, `T_PROPERTY_MAX` | `Pyrolysis.Materials` |
+| `initial_fields`, the profile helpers, `held_components` | `Pyrolysis.Problem` |
+| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `geometry!` | `Pyrolysis.Meshes` |
+| `n_components`, `n_phase_changes`, `per_axis`, `activity`, `sorption_heat`, the physical constants, `T_PROPERTY_MIN`, `T_PROPERTY_MAX` | `Pyrolysis.Materials` |
 | `moisture_content`, `phase_change_rate`, `phase_change_heat` | `Pyrolysis.Physics` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories` | `Pyrolysis.Outputs` |
 | `DeactivationEvent`, `replay_events!`, `top_live_cell` | `Pyrolysis.Deactivation` |

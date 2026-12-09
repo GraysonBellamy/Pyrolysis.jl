@@ -27,6 +27,14 @@ concentrations $\xi^{+}_{j,i}$ and the trial temperature $T_{\text{trial}}$ (§5
 equal $\xi_{j,i}$ and $T_i$ on every physical state the tolerances can
 distinguish.
 
+A component law given per material axis (`PerAxis`, §4.4.11) enters this chapter
+along the axis its line runs along: the solve works with the material along that axis,
+whose conductivity, permeability and transfer coefficient are the scalar entries of
+the axis, and every rule below applies to those entries exactly as to any scalar law.
+The mixing is therefore along the line: a column along the grain of a wood mixes the
+along-grain conductivities of its components, a column across it the across-grain
+ones.
+
 ---
 
 ## 5.1 Inventory and property-weighting bases
@@ -94,7 +102,8 @@ Trial concentrations are nonnegative extensions of raw inventories and the
 porosity divisor has a C¹ floor at $10^{-12}$. A physical state must lie above
 twice that floor plus its mass/temperature/geometry uncertainty margin.
 Initial validation, step acceptance and post-deactivation checks enforce this
-condition; smoothing does not legalize a filled pore volume.
+condition in every cell that holds gas (a cell whose region holds no gas has no
+pore state, §12.8.4); smoothing does not legalize a filled pore volume.
 
 ### 5.3.2 Porosity derivatives
 

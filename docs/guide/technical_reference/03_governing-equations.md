@@ -24,9 +24,9 @@ them:
 1. **Flux positivity.** A face flux is the transport of its quantity per unit face
    area along the face normal, and the normal points from the face's owner cell to its
    neighbour, out of the domain on a boundary face. On a line every interior face and
-   the top face ($z=L$, tag `:top`) have their normal along $+z$, so a positive flux
+   the top face ($z=L$, tag `:top` by default) have their normal along $+z$, so a positive flux
    moves the quantity from the bottom/substrate toward the exposed surface; the bottom
-   face ($z=0$, tag `:bottom`) has its normal along $-z$, so a positive flux there is
+   face ($z=0$, tag `:bottom` by default) has its normal along $-z$, so a positive flux there is
    an outflow through the back.
 2. **Divergence positivity.** The discrete divergence
    $(\nabla\cdot\boldsymbol F)_i = (1/V_i)\sum_{f\in\partial i} s_{if}A_f F_f$, with

@@ -94,6 +94,11 @@ Every solid is part of the gas-transport matrix, so under `LumpedTransfer` it
 requires explicit superficial transfer `λ`. Zero `λ` closes wall transfer independently of `κ`; zero permeability closes
 Darcy flow. Neither coefficient is inferred from gas loading.
 
+`k`, `κ` and `λ` may take one value per material axis, `PerAxis(a₁, a₂, a₃)`, for
+a material whose conductivity and permeability depend on the direction, as wood's do
+along and across the grain; the line then declares the axis it runs along (§3.3.4).
+Every other property takes one value.
+
 `ε` accepts a temperature law; `absorptivity` sets a constant incident-radiation
 absorptivity, with `nothing` applying Kirchhoff's relation. `α` is the mass-based
 absorption coefficient of radiative transfer in the solid, read only under
@@ -233,8 +238,9 @@ matrix = SolidComponent(:matrix; ρ=500., ρ_intrinsic=1500.,
 
 For the actual initialized composition, pore volume is
 `φ = 1 - sum(ξ[j]/ρ_intrinsic[j](T) for condensed j)`. It must be resolved and
-positive in every gas-bearing cell, even for sealed gas and zero permeability.
-A missing intrinsic density defaults to bulk density; a partially filled cell
+positive in every gas-bearing cell, even for sealed gas and zero permeability;
+a cell whose region holds no gas (§7.1.4) has no pore state and no such
+requirement. A missing intrinsic density defaults to bulk density; a partially filled cell
 can therefore still be admissible. A name search cannot determine admissibility.
 A liquid outside the transport matrix still counts in skeletal occupancy.
 For dense melts, an explicit nominal pore volume requires joint porosity,
@@ -391,6 +397,73 @@ polynomial and tabulated heat capacities are integrated in closed form; any othe
 law (a function, an Arrhenius or Sutherland law) is integrated once when the
 problem is set up, on a 1 K grid over the bracket, and interpolated by cubic
 Hermite polynomials, so its derivative is exact to that interpolant.
+
+### 3.3.4 One value per material axis: `PerAxis`
+
+A solid's or a liquid's conductivity `k`, permeability `κ` and gas transfer
+coefficient `λ` may take one value per material axis, `PerAxis(a₁, a₂, a₃)`, in the
+material's axis order (for wood: longitudinal, along the grain; radial; tangential).
+Each entry is anything a scalar property accepts: a number, an `(a, b)` linear law, a
+function of temperature or a property object. A line declares the material axis it
+runs along, `line_mesh(x; material_axis = 1, 2 or 3)` (also a keyword of
+`uniform_mesh` and `stretched_mesh`, §6.2), and its problem is solved with every
+per-axis property replaced by its entry along that axis. One material then serves a
+sample along each axis:
+
+```julia
+using Pyrolysis
+
+wood = SolidComponent(:wood; ρ = 450.0, ρ_intrinsic = 1500.0, c = 1500.0, ε = 0.9,
+                      k = PerAxis(0.30, 0.13, 0.12),        # W/(m·K)
+                      κ = PerAxis(1e-13, 1e-16, 1e-16),     # m²
+                      λ = PerAxis(1.5e-5, 1.5e-6, 1.5e-6))  # m²/s
+char = SolidComponent(:char; ρ = 120.0, ρ_intrinsic = 1800.0, c = 1100.0, k = 0.08,
+                      κ = 1e-12, λ = 1e-5)
+gas  = GaseousComponent(:gas; M = 0.03, c = 1100.0, k = 0.03)
+material = Material(name = :wood, components = (wood, char, gas),
+    reactions = (Reaction(:pyrolysis, :wood => (:char, :gas);
+                          A = 5e9, E = 1.4e5, h = 3e5, yields = (0.25, 0.75)),))
+
+ξ_gas = background_gas_concentration(material, :gas, (450.0, 0.0, 0.0), 300.0)
+bc_set = BoundaryConditionSet(
+    thermal = (top = RadiativeFluxBC(4e4) + ConvectiveBC(h = 10.0, T_inf = 300.0),),
+    mass = (top = AmbientGasBC(GasReservoir(P = 101325.0, T = 300.0,
+                                            mole_fractions = (gas = 1.0,))),),
+)
+deck(mesh) = PyrolysisProblem(mesh = mesh, material = material, bc_set = bc_set,
+                              ξ_initial = [z -> 450.0, z -> 0.0, z -> ξ_gas],
+                              tspan = (0.0, 60.0))
+
+along  = solve(deck(uniform_mesh(0.02, 40; material_axis = 1)))  # the grain along the line
+across = solve(deck(uniform_mesh(0.02, 40; material_axis = 2)))  # radially across it
+along.surface_T[end], across.surface_T[end]    # ≈ 1073 K and 1208 K
+```
+
+The surface of the across-grain sample runs hotter, its conductivity being the
+smaller. `along_axis(material, 2)` is the material that sample solves with: the wood
+rebuilt with `k = 0.13`, `κ = 1e-16` and `λ = 1.5e-6`, the char, the gas and the
+reaction as they are. A line along axis `a` with the per-axis material gives exactly
+the solution of the same line with that scalar material, and the mixing rules (§3.5)
+apply to the entries along the line's axis as to any scalar property. The solution keeps
+the problem as you built it (`along.problem.material` is the per-axis material).
+
+What is refused, with an `ArgumentError`:
+
+- a `PerAxis` for `ρ`, `ρ_intrinsic`, `c` or `ε`, or for any property of a gas
+  (`component :w: ρ takes one value; a solid's or a liquid's k, κ and λ take one per
+  material axis`), and a `PerAxis` entry that is itself a `PerAxis`;
+- an entry that fails the property check on the bracket, named by its axis
+  (`component :w: thermal conductivity along axis 2 is -0.1 W/(m·K) at T = 200.0 K`);
+- a material with a per-axis property on a line that declares no axis
+  (`component :wood of material wood has a property per material axis, and the line
+  declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`) or on a mesh of
+  more than one dimension, by `validate_problem`, `setup` and `solve`;
+- evaluating a per-axis property itself: `wood.thermal_conductivity(300.0)` throws, so
+  read a value through `along_axis` first.
+
+A liquid's membership in the gas-transport matrix follows the entries along the line:
+a liquid with no `λ` whose permeability is zero along the grain and positive across it
+takes no part in the transport of a column along the grain.
 
 ---
 
@@ -870,8 +943,8 @@ Component and material construction validate transport inputs, including explici
 lumped matrix coefficients, named gas species and endpoint geometry. The
 problem check validates mesh geometry, boundary tags and complete reservoir
 states, initial-condition dimensions, the time span and initial step. Every
-gas-bearing initial state must leave positive skeletal pore volume, including
-sealed materials. Setup then checks the pore margin against the actual solver
+gas-bearing initial state must leave positive skeletal pore volume in each cell
+that holds gas, including sealed materials. Setup then checks the pore margin against the actual solver
 tolerances, reachable matrix support and endpoint assumptions. Proposed and
 post-event states undergo the same pore-volume and pressure checks; a solve
 ends where a cell leaves the transport domain (§8.3). An explicitly zero
@@ -892,6 +965,7 @@ transport channel is valid; an omitted required coefficient is an error.
 | `α` (absorption) | `0.0` | `0.0` | `0.0` |
 | `λ` (superficial matrix transfer) | explicit under lumped transport | `nothing`; declaring it (or `κ`) joins the transport matrix | not a gas input |
 | `κ` (permeability) | `0.0` | `0.0` | n/a (no field) |
+| one value per material axis (`PerAxis`) | `k`, `κ`, `λ` | `k`, `κ`, `λ` | none |
 | `ρ_intrinsic` | `= ρ` | `= ρ` | n/a |
 | density | required `ρ` | required `ρ` | ideal gas from `M` |
 

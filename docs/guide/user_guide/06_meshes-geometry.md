@@ -16,8 +16,8 @@ finite-volume discretization see Technical Reference §13; for the moving-mesh (
 formulation, Technical Reference §11.
 
 > **Coordinate convention (read this first).** Throughout Pyrolysis.jl, `z = 0` is the
-> **back** face (boundary tag `:bottom`, the substrate side) and `z = L` is the **exposed
-> surface** (tag `:top`). Heat enters from the top; a receding material recedes toward the
+> **back** face (boundary tag `:bottom` by default, the substrate side) and `z = L` is the
+> **exposed surface** (tag `:top` by default). Heat enters from the top; a receding material recedes toward the
 > back, whose node is pinned. Cell indices increase from the back (cell 1, next to `z = 0`)
 > to the surface (cell `n`, next to `z = L`). The normal of an interior face points toward
 > increasing `z`, and the normal of a boundary face points out of the domain.
@@ -42,9 +42,10 @@ A line mesh consists of:
 - **Faces**, the points through which fluxes pass. In one dimension a face sits at a node,
   so there are also `n + 1` faces, face `f` at node `f`. Each face records its two cells,
   `(owner, neighbour)`: interior face `f` has owner `f − 1` and neighbour `f`; boundary
-  face 1 is owned by cell 1 and tagged `:bottom`; boundary face `n + 1` is owned by cell `n`
-  and tagged `:top`. Conduction and gas fluxes are evaluated at the faces, the boundary
-  conditions on the tagged faces.
+  face 1 is owned by cell 1 and tagged `:bottom` by default; boundary face `n + 1` is owned
+  by cell `n` and tagged `:top` by default. Conduction and gas fluxes are evaluated at the
+  faces, the boundary conditions on the tagged faces. An interior face carries the tag
+  `:interior`, or the name of the interface between two regions it lies on (§7.1.4).
 
 The mesh type is `Mesh{1}`. It holds two things:
 
@@ -85,15 +86,16 @@ Three mesh constructors build a line (`using Pyrolysis` makes them available):
 | `line_mesh(x; ...)` | Nodes at any strictly increasing positions you give. |
 
 All three return a `Mesh{1}` with the tags `:bottom` (at the first node) and `:top` (at the
-last node) and node 1 pinned. The `options` of the first two are `line_mesh`'s keywords:
+last node) unless the `bottom` and `top` keywords name others, and node 1 pinned. The `options` of the first two are `line_mesh`'s keywords:
 
 | Keyword | Default | Meaning |
 |---|---|---|
 | `coordinates` | `Planar()` | The coordinate system: `Planar()`, `Cylindrical()` or `Spherical()` (§6.4.1). |
 | `cross_section` | `1.0`, `1.0`, `4π` | The cross-section measure `A₀`: the face area of a planar column [m²], the axial length of a cylinder [m], the solid angle of a sphere [sr] (§6.4.2). Must be finite and positive. |
-| `bottom`, `top` | `:bottom`, `:top` | The tags of the first and last faces. A solve needs `:top` and `:bottom` (§7.9). |
+| `bottom`, `top` | `:bottom`, `:top` | The tags of the first and last faces, any two different symbols other than `:interior`. No tag is required: the conditions are keyed by whatever tags the mesh has (§5.1), and the solution's surface and back series read `:top` and `:bottom` unless `solve` names other tags (§9.2). |
 | `fixed` | `false` | Pin every node, so that the geometry never changes. |
 | `lagrangian` | `Int[]` | The nodes that always move with the solid. |
+| `material_axis` | `nothing` | The material axis the line runs along, `1`, `2` or `3`: a property given per axis (`PerAxis`, §3.3.4) takes its entry along it. A line that declares none takes no per-axis property. |
 
 ### 6.2.1 Uniform meshes
 
@@ -145,7 +147,7 @@ The arguments beyond the uniform case:
 | Argument | Default | Meaning |
 |---|---|---|
 | `stretch` (positional) | — | The ratio of successive cell sizes away from the refined end. `stretch = 1` is uniform (any value within `1e-10` of one is treated as exactly uniform); `stretch > 1` makes each cell that factor larger than its neighbour on the refined side. A value below one throws an `ArgumentError`: choose the refined end with `stretch_from`, never with `stretch < 1`. |
-| `stretch_from` (keyword) | `:top` | The end that gets the finest cell: `:top`, the exposed surface at `z = L`, or `:bottom`, the back at `z = 0`. Any other value throws an `ArgumentError`. |
+| `stretch_from` (keyword) | `:top` | The end that gets the finest cell: `:top`, the end at `z = L` (the exposed surface), or `:bottom`, the end at `z = 0` (the back), whatever the `top` and `bottom` keywords tag them. Any other value throws an `ArgumentError`. |
 
 The cell sizes follow a geometric series from the refined end, the finest cell's size
 chosen so that the cells sum exactly to `L`:
@@ -182,7 +184,8 @@ cells it is about a hundredth of the uniform cell.
 line_mesh(x::AbstractVector{<:Real};
           coordinates = Planar(),
           cross_section = <default for the coordinates>,
-          bottom = :bottom, top = :top, fixed = false, lagrangian = Int[]) -> Mesh{1}
+          bottom = :bottom, top = :top, fixed = false, lagrangian = Int[],
+          material_axis = nothing) -> Mesh{1}
 ```
 
 builds a line with nodes at the positions `x` [m], which must be finite and increase
@@ -334,7 +337,8 @@ mesh = uniform_mesh(0.01, 100; cross_section = 1e-2)
 
 In cylindrical and spherical coordinates the measure is not a gauge in the same sense: the
 face area varies with the radius, and `A` is the axial length or the solid angle that scales
-it. The per-area outputs divide by the current area of the `:top` faces.
+it. The per-area outputs divide by the current area of the surface faces (`:top` by
+default, §9.2).
 
 ### 6.4.3 The variable cross section (lateral shrinkage)
 
@@ -355,7 +359,7 @@ positive and finite on `[−0.001, 1.001]`, and equal to one at zero conversion;
 cross section needs a moving, planar mesh (`use_ale = true`).
 
 The area history is reported in `sol.extras.cross_section_area_history` [m²]. With a
-variable area, `sol.mass_loss_rate` is per unit **current** area of the `:top` faces and
+variable area, `sol.mass_loss_rate` is per unit **current** area of the surface faces and
 `sol.extras.MLR_gauge` per unit **initial** area, which keeps the latter comparable with a
 fixed-area run and with a load-cell measurement on the original sample face. See Technical
 Reference §10 for the model.
@@ -378,6 +382,8 @@ them by name from `Pyrolysis.Meshes`, or bring in every submodule's exports with
 | `n_faces(topo)` | Number of faces (`n + 1`). |
 | `boundary_tags(topo)` | The boundary tags, sorted: `[:bottom, :top]`. |
 | `boundary_faces(topo, tag)` | The face ids carrying `tag` (an `ArgumentError` for an unknown tag). |
+| `interior_tags(topo)` | The tags of interior faces other than `:interior`, sorted: the interfaces of a problem's mesh (§7.1.4). |
+| `interior_faces(topo, tag)` | The interior faces carrying `tag`, in order. |
 | `is_fixed(topo)` | Whether every node is pinned. |
 
 ```julia
@@ -395,7 +401,15 @@ topo.pinned                                    # [1], the back node
 ```
 
 The boundary conditions are keyed by these tags (Chapter 5): the `top` entries of a
-`BoundaryConditionSet` apply on the faces tagged `:top`, the `bottom` entries on `:bottom`.
+`BoundaryConditionSet` apply on the faces tagged `:top`, the `bottom` entries on `:bottom`,
+and a tag the set does not name is adiabatic and impermeable. A line built with
+`line_mesh(x; bottom = :rear, top = :front)` has the tags `[:front, :rear]`, and its
+conditions are keyed `front` and `rear`.
+
+The interior faces carry the tag `:interior`, except those on an interface between two
+regions of a problem, which carry the interface's name (§7.1.4). `interior_tags(topo)`
+lists the interface names a mesh carries (sorted, `:interior` left out) and
+`interior_faces(topo, tag)` the interior faces of one of them, in order.
 
 ### 6.5.2 Node positions, cell centres and volumes
 
@@ -533,8 +547,10 @@ moving mesh with `deactivation = true` and a layer that can burn out, the equidi
 correction, which thins a vanishing layer's cells together so that the layer leaves in one
 deactivation event; otherwise none (§7.3.3, Chapter 10). Under the equidistribution
 correction the interior nodes between cells that start with different condensed components,
-the layer interfaces, are Lagrangian nodes that always move with the solid; the `lagrangian`
-keyword of `solve` names them explicitly.
+the layer interfaces, are Lagrangian nodes that always move with the solid, and so are, under
+any correction, the nodes of an interface with a finite contact conductance or a seal and the
+nodes between regions that hold different components (§7.1.4); the `lagrangian` keyword of
+`solve` names them explicitly.
 
 ```julia
 sol = solve(problem; use_ale = true)         # the mesh follows the solid
@@ -579,13 +595,16 @@ solution object and its interpolation.
 ## 6.8 Meshes of more than one dimension
 
 Two constructors build planar meshes of quadrilaterals and hexahedra:
-`box_mesh(xs, ys[, zs]; transform, pinned = (:bottom,), fixed, lagrangian)` on the tensor
+`box_mesh(xs, ys[, zs]; transform, pinned = nothing, fixed, lagrangian)` on the tensor
 product of strictly increasing node coordinates, each node optionally moved by
 `transform(x::SVector) -> SVector`, with the sides tagged `:left`/`:right` along x,
 `:bottom`/`:top` along the last axis and, in 3D, `:front`/`:back` along y; and
 `cell_mesh(positions, cells; tag, pinned, fixed, lagrangian)` from node positions and each
-cell's corner nodes, the faces found by matching node sets. They return a `Mesh{2}` or
-`Mesh{3}` whose metrics `geometry!` computes exactly for the multilinear cells.
+cell's corner nodes, the faces found by matching node sets, each boundary face tagged by
+`tag(i, k, s)` (cell `i`, axis `k`, side `s`). They return a `Mesh{2}` or `Mesh{3}` whose
+metrics `geometry!` computes exactly for the multilinear cells. `pinned` lists the tags
+whose faces' nodes are pinned; the default, `nothing`, pins the faces tagged `:bottom` where
+the mesh has that tag and no node otherwise.
 
 ```julia
 using Pyrolysis
@@ -597,8 +616,8 @@ boundary_tags(slab.topology)        # [:bottom, :left, :right, :top]
 
 These meshes are building blocks at the level of the residual, not a supported path for
 full solves. `setup` accepts them for conduction (with an anisotropic conductivity tensor),
-reactions and per-tag thermal conditions (a `BoundaryConditionSet` with a thermal entry for
-every tag), on a fixed mesh or a moving one closed by one multiplier per cell (or, for a
+reactions and per-tag thermal conditions (a tag the `BoundaryConditionSet` does not name is
+adiabatic), on a fixed mesh or a moving one closed by one multiplier per cell (or, for a
 single column of cells, by the balance rows); cells leave such a mesh by element death
 (`Pyrolysis.Deactivation.element_death!`) applied to the set-up layout. `setup` refuses what
 is a line's alone: gas transport, in-depth radiation, the variable cross section, the
@@ -613,8 +632,9 @@ from §6.2. Technical Reference §13 describes the multi-dimensional geometry an
   `stretched_mesh(L, n_cells, stretch; stretch_from = :top, ...)` or
   `line_mesh(x; ...)`. Each returns a `Mesh{1}`: a topology and the reference
   node positions, with no component count and no initial state.
-- `z = 0` is the back face (`:bottom`, node 1, pinned), `z = L` the exposed surface
-  (`:top`); cells number from the back to the surface.
+- `z = 0` is the back face (node 1, pinned, tagged `:bottom` by default), `z = L` the
+  exposed surface (`:top` by default); cells number from the back to the surface. The
+  `bottom` and `top` keywords tag the two ends otherwise, and no tag is required.
 - Choose `n_cells` by resolving the near-surface front and confirm with a convergence study
   (§6.3; `examples/convergence_douglas_fir.jl`; Technical Reference §18). Stretch toward
   `:top` to concentrate cells at the exposed surface.

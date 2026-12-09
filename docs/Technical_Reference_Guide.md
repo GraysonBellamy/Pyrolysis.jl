@@ -106,6 +106,8 @@ The organizing principle of Pyrolysis.jl is a **single generalized model with op
 | Gas transport | material model and mass conditions | `LumpedTransfer` or `DustyGas`; sealed gas retains its pore EOS |
 | Cross section | the material's `lateral_shrinkage_law` | the conversion-history pair per cell and the global rows of $A$ and $\theta_A$ (`LateralShrinkage`, §10); needs `use_ale = true` |
 | Burnout | `deactivation`, `threshold`, `band` | `CellDeactivation`: an event that removes cells whose reactive inventory falls below the threshold (§14) |
+| Material axis | the line's `material_axis` | a material with per-axis $k$, $\kappa$ or $\lambda$ (`PerAxis`) is solved along that axis (`along_axis`, §4.4.11); refused without one |
+| Regions and interfaces | the problem's `regions` and `interfaces` | the `ComponentMask` of the components each cell holds (identity rows for the others), the per-face contact resistances of `ConductionKernel`, the faces `GasTransportKernel` closes to gas, and the Lagrangian nodes of such interfaces under a correction (§12.8.4) |
 
 The kernels run in a fixed order, each present only when its physics is: `ReactionKernel`, `PhaseChangeKernel`, `GasTransportKernel`, `RadiativeTransferKernel`, `ConductionKernel`, `ThermalBoundaryKernel`, `RelativeFluxKernel` (`_kernels`, `src/Integration/setup.jl`). The order matters where one kernel reads another's output: the surface energy balance of the thermal boundary kernel reads the outward gas fluxes of the gas transport for its blowing models and for the enthalpy those fluxes carry (§7.6, §15.3).
 
@@ -286,14 +288,14 @@ All quantities are SI (see §2 for the complete table). Three conventions are re
 
 The single spatial coordinate is the **axial / through-thickness coordinate $z$** [m]:
 
-- $z=0$ is the **bottom / substrate**, the boundary tag `:bottom`, at face 1 and the pinned node 1;
-- $z=L$ is the **top / exposed surface**, the boundary tag `:top`, at face $n+1$.
+- $z=0$ is the **bottom / substrate**, at face 1 and the pinned node 1, tagged `:bottom` by default;
+- $z=L$ is the **top / exposed surface**, at face $n+1$, tagged `:top` by default.
 
-Heat enters from the **top** (the irradiated face); a charring/receding material shrinks **downward** toward the substrate. The lateral plane carries the cross-sectional area $A$. Boundary conditions are keyed by tag; there are no numeric boundary ids. Cells are numbered $i=1,\dots,n$ from bottom to top, and the state vector interleaves node and cell blocks in the order node 1, cell 1, node 2, …, cell $n$, node $n+1$ (§3.1.2, §15.1); a user who needs a field should read it through the solution (`sol.T`, `get_profile`, User Guide §9) rather than index the state.
+Heat enters from the **top** (the irradiated face); a charring/receding material shrinks **downward** toward the substrate. The lateral plane carries the cross-sectional area $A$. Boundary conditions are keyed by tag, any symbol the mesh gives a boundary face; there are no numeric boundary ids. Cells are numbered $i=1,\dots,n$ from bottom to top, and the state vector interleaves node and cell blocks in the order node 1, cell 1, node 2, …, cell $n$, node $n+1$ (§3.1.2, §15.1); a user who needs a field should read it through the solution (`sol.T`, `get_profile`, User Guide §9) rather than index the state.
 
 ### 1.5.2 Flux and divergence sign conventions
 
-- **A face flux is the transport per unit face area along the face normal**, and the normal points from the face's owner cell to its neighbour, out of the domain on a boundary face. On a line every interior face and the `:top` face therefore have their normal along $+z$ (positive flux = transport bottom → top), and the `:bottom` face along $-z$ (positive flux = outflow through the back). Fourier's law $q_f=-k_f(T_n-T_o)/(d_o+d_n)$ gives $q_f>0$ on an interior face when $T_o>T_n$: heat flows upward, from hot to cold, opposite the gradient.
+- **A face flux is the transport per unit face area along the face normal**, and the normal points from the face's owner cell to its neighbour, out of the domain on a boundary face. On a line every interior face and the last face ($z=L$) therefore have their normal along $+z$ (positive flux = transport bottom → top), and the first face ($z=0$) along $-z$ (positive flux = outflow through the back). Fourier's law $q_f=-k_f(T_n-T_o)/(d_o+d_n)$ gives $q_f>0$ on an interior face when $T_o>T_n$: heat flows upward, from hot to cold, opposite the gradient.
 - **The discrete divergence is outflow-positive**: $(\nabla\!\cdot F)_i = (1/V_i)\sum_{f\in\partial i} s_{if}A_f F_f$ is positive when the quantity flows *out* of cell $i$. The rows are extensive (W, kg·s⁻¹): the energy right-hand side (1.4) carries $-\sum_f s_{if}A_fF^E_f$, so a net conductive outflow cools the cell, as physically required.
 
 ### 1.5.3 Heat-of-reaction sign convention
@@ -491,7 +493,7 @@ The physics below is absent from the model. It is ordered by its expected effect
 **Relevant to near-term applications**
 
 4. **Oxidative pyrolysis and char oxidation with O₂ ingress** (about 32.8 MJ per kg of carbon). It dominates at sub-critical fluxes, after flameout, and in smoldering, and it controls the late-time MLR tail and the residue mass of the Douglas-fir case. It needs multi-reactant kinetics (item 2) and an explicit reservoir composition supplied by `GasReservoir`. The upwind Darcy outflow suppresses ingress at high MLR.
-5. **Backing layer and contact resistance at the back face.** There is no contact-resistance or substrate model. An adiabatic back face over-predicts late-time back-half temperatures (the missing loss is about 0.7–3 kW·m⁻² for 25 mm of wood over 10–20 min); a lumped Robin condition on the bottom face (radiative + convective, as in example `06_cone_calorimeter.jl`) is the available approximation. A contact conductance plus a semi-infinite-substrate $h(t)$ would close the gap. The back face is also taken gas-tight (`ImpermeableBC`), which the standard foil wrap is not at the pore pressures pyrolysis generates; a leaky back is represented by `ConvectivePressureBC` with a board or leak resistance, and a predicted pore pressure is a mean over a cracked char, credible to about 2 bar overpressure (§9.4.3).
+5. **Backing layer and contact resistance at the back face.** A substrate is modelled as cells of its own region, meeting the sample through a finite contact conductance and, where it holds no gas, across a sealed interface (§12.8.4); its thickness is part of the mesh, and no semi-infinite-substrate $h(t)$ closes the column at a boundary face. An adiabatic back face over-predicts late-time back-half temperatures (the missing loss is about 0.7–3 kW·m⁻² for 25 mm of wood over 10–20 min); a lumped Robin condition on the bottom face (radiative + convective, as in example `06_cone_calorimeter.jl`) is the approximation without a substrate in the mesh. The contact conductance itself is an input: no model derives it from the pressure, roughness or interstitial gas of the joint. The back face is also taken gas-tight (`ImpermeableBC`), which the standard foil wrap is not at the pore pressures pyrolysis generates; a leaky back is represented by `ConvectivePressureBC` with a board or leak resistance, and a predicted pore pressure is a mean over a cracked char, credible to about 2 bar overpressure (§9.4.3).
 6. **Kinetics expressiveness.** A $T^n$ pre-factor and DAEM-style stacking are absent. Any real order $n \ge 0$ acts on the conversion of the reactant against its lineage inventory, on fixed and moving meshes alike (§6.4); a lineage fed through the gas is refused, and a lineage whose reference would depend on the rates needs an explicit `basis` (§6.5.5).
 7. **Transport-closure accuracy** (item 5 above). The gas viscosity is a material curve without composition-dependent mixing. Binary diffusivity and pore geometry must be supplied for the dusty-gas model. Both closures exclude thermal diffusion and gravity; donor advection is first order. A matrix endpoint supplies finite porous resistance, not a free-flow momentum model (§9).
 
@@ -511,7 +513,7 @@ The physics below is absent from the model. It is ordered by its expected effect
 - Species-pair-dependent molecular diffusivities and thermal-transpiration effects beyond the declared common-diffusivity dusty-gas closure.
 - Liquid free-water capillarity (relevant only above the fiber-saturation point, about 30 % moisture content). Bound-water diffusion is carried by the vapour transfer coefficient as a constant (§9.2.1); a coefficient that rises with the moisture content would be a property law on the existing transport.
 - Flux-dependent swelling: strain is a function of composition alone, so a product density fitted at one heat flux does not predict the expansion of an intumescent or foaming material at another (§10.2).
-- Mechanics (char cracking, delamination, spalling), anisotropic conductivity (about 2× along the wood grain), melting and dripping, and 2-D/3-D edge burning (about a 10–20 % effect on late-time MLR in cone tests; item 1 above).
+- Mechanics (char cracking, delamination, spalling), anisotropic conduction and transport within a column (a line takes the conductivity, permeability and transfer coefficient along the one material axis it declares, §4.4.11, so heat and gas leaving a sample sideways or through its end grain are not modeled), melting and dripping, and 2-D/3-D edge burning (about a 10–20 % effect on late-time MLR in cone tests; item 1 above).
 
 ---
 
@@ -526,16 +528,16 @@ binding. Conflicts and overloads are called out explicitly in the
 
 Conventions:
 - The spatial coordinate is **z** (axial, through-thickness). $z = 0$ is the
-  **back / bottom / substrate** (boundary tag `:bottom`, face 1, at the pinned
-  node 1); $z = L$ is the **exposed surface / top** (boundary tag `:top`, face
-  $n + 1$). Heat enters from the top; the material shrinks downward. The
+  **back / bottom / substrate** (face 1, at the pinned node 1, boundary tag
+  `:bottom` by default); $z = L$ is the **exposed surface / top** (face $n + 1$,
+  boundary tag `:top` by default). Heat enters from the top; the material shrinks downward. The
   transverse/lateral plane carries the cross-sectional area $A$. Boundary
   conditions are keyed by tag; there are no numeric boundary ids.
 - Sign convention for fluxes: a face flux $F_f$ is the transport **per unit face
   area along the face normal**, and the normal points from the face's owner cell
   to its neighbour, out of the domain on a boundary face. On a line every
-  interior face and the `:top` face therefore have their normal along **+z**
-  (positive flux = transport bottom → top), and the `:bottom` face along **−z**
+  interior face and the last face ($z=L$) therefore have their normal along **+z**
+  (positive flux = transport bottom → top), and the first face ($z=0$) along **−z**
   (positive flux = outflow through the back). The discrete divergence
   $(1/V_i) \sum_f s_{if} A_f F_f$ is positive when the quantity flows *out* of cell
   $i$.
@@ -669,7 +671,7 @@ Conventions:
 | $N_R$ (`NR`) | Number of reactions (type parameter) | – |
 | $N_{\text{state}}$ | Length of the state vector (§3.1.2, §15.1.1) | – |
 | $N_{\text{node}}$, $N_{\text{cell}}$, $N_{\text{blk}}$ | Rows of a node block / of a cell block of the interleaved state on a line, and their sum, the stride (§15.1.1) | – |
-| $N_{\text{rad}}$, $N_{\text{beam}}$ | Radiation rows per face under radiative transfer, $2 + N_{\text{beam}}$ / beam directions of the `:top` heaters (§8.1.2, §8.7.1) | – |
+| $N_{\text{rad}}$, $N_{\text{beam}}$ | Radiation rows per face under radiative transfer, $2 + N_{\text{beam}}$ / beam directions of the heaters at the column's entry (§8.1.2, §8.7.1) | – |
 | $\mathsf{N}_i$ | Normal matrix of the least-squares gradient of cell *i*, $\sum_k w_k \mathbf{d}_k \mathbf{d}_k^{T}$ (§13.6.4) | – |
 | $n$ | Number of finite-volume cells | – |
 | $n_c$ | Number of colors of the colored Jacobian (§15.6) | – |
@@ -1189,9 +1191,9 @@ them:
 1. **Flux positivity.** A face flux is the transport of its quantity per unit face
    area along the face normal, and the normal points from the face's owner cell to its
    neighbour, out of the domain on a boundary face. On a line every interior face and
-   the top face ($z=L$, tag `:top`) have their normal along $+z$, so a positive flux
+   the top face ($z=L$, tag `:top` by default) have their normal along $+z$, so a positive flux
    moves the quantity from the bottom/substrate toward the exposed surface; the bottom
-   face ($z=0$, tag `:bottom`) has its normal along $-z$, so a positive flux there is
+   face ($z=0$, tag `:bottom` by default) has its normal along $-z$, so a positive flux there is
    an outflow through the back.
 2. **Divergence positivity.** The discrete divergence
    $(\nabla\cdot\boldsymbol F)_i = (1/V_i)\sum_{f\in\partial i} s_{if}A_f F_f$, with
@@ -2260,7 +2262,9 @@ compiler folds it to a constant. The runtime `Phase` enum (`SOLID=1`,
 heat capacity, conductivity, optional superficial matrix transfer,
 permeability, emissivity, incident absorptivity and absorption.
 Property laws have concrete type parameters. Every participant in the lumped
-transport matrix requires explicit transfer (§4.1.5).
+transport matrix requires explicit transfer (§4.1.5). The conductivity, the
+transfer coefficient and the permeability may each hold one law per material
+axis (`PerAxis`, §4.4.11); every other field holds one law.
 
 `GaseousComponent` stores molar mass, reference-density law, heat capacity,
 conductivity, emissivity and absorption. It has no matrix transfer,
@@ -2442,9 +2446,10 @@ properties; matrix transfer belongs to the gas model and condensed components.
 
 A *property function* is a callable object $p$ such that $p(T)$ (or, for
 state-dependent properties, $p(T,\xi)$) returns the property value at the given
-state. All eight concrete types subtype `AbstractPropertyFunction` and implement
+state. The eight concrete laws below subtype `AbstractPropertyFunction` and implement
 both the `(p)(T)` and `(p)(T, ξ)` call signatures (the latter ignoring $\xi$ for
-all but `StateDependentProperty`). This uniformity lets a single component field
+all but `StateDependentProperty`); a ninth subtype, `PerAxis`, holds one law per
+material axis and is never evaluated itself (§4.4.11). This uniformity lets a single component field
 hold any property law, and lets the kinetics evaluator pass $\xi$ to a heat-of-
 reaction property without knowing whether it is composition-dependent.
 
@@ -2478,7 +2483,8 @@ into a perfect insulator once it reaches that temperature. Hold a fit constant
 outside its measured range (`T -> law(clamp(T, T_lo, T_hi))`) or pass
 `validate_properties = false` for laws built programmatically from search
 parameters, where an unphysical value should reach the objective function
-instead of throwing.
+instead of throwing. A per-axis law (§4.4.11) is validated along each axis, the error
+naming the axis ("thermal conductivity along axis 2").
 
 ### 4.4.1 `ConstantProperty`
 
@@ -2672,6 +2678,51 @@ heat-capacity law (`enthalpy_law`, collected in `CaloricLaws`):
 > `enthalpy_law`, `TabulatedEnthalpy`, `CaloricLaws` and `component_enthalpies`
 > are in `src/States/caloric.jl`.
 
+### 4.4.11 `PerAxis`: one law per material axis
+
+A solid's or a liquid's thermal conductivity $k$, permeability $\kappa$ and gas
+transfer coefficient $\lambda$ may take one law per material axis,
+`PerAxis(a₁, a₂, a₃)`, in the material's axis order (for wood: longitudinal, radial,
+tangential). Each entry is anything a scalar property accepts and is converted by
+`to_property` (§4.4.9); an entry that is itself a `PerAxis` is refused. A component's
+density, intrinsic density, heat capacity and emissivity, and every property of a gas
+component, take one law: a `PerAxis` there is refused by the constructor
+("component :w: ρ takes one value"). `identically_zero` holds for a `PerAxis` whose
+three entries are identically zero.
+
+A line runs along one material axis, which its mesh declares
+(`line_mesh(x; material_axis = 1, 2 or 3)`, §13.9.1), and its problem is solved with
+every per-axis law replaced by its entry along that axis:
+
+$$
+k^{(a)} = k_a,\qquad \kappa^{(a)} = \kappa_a,\qquad \lambda^{(a)} = \lambda_a,
+\qquad a \in \{1,2,3\}\ \text{the line's material axis}.
+$$
+
+`along_axis(material, a)` builds that material: each component with a per-axis law is
+rebuilt from the same property objects with the entries along $a$, the other
+components, the reactions, the mixing rules, the phase changes and the rest of the
+material are kept as they are, and a material without per-axis laws is returned itself
+(`per_axis(material)` says whether it has one). The material along an axis has scalar
+laws only, so everything downstream (the mixing rules of Chapter 5, the transport of
+Chapter 9, the Jacobian) sees an ordinary material, and a line along axis $a$ with the
+per-axis material gives, bit for bit, the solution of the same line with the scalar
+material of axis $a$. One material therefore serves decks along different axes, an
+along-grain and an across-grain sample of one wood among them. A `PerAxis` is not a law
+of temperature: calling it throws, so a material-level utility evaluated on the per-axis
+material itself, rather than along an axis, is refused.
+
+`setup` and `validate_problem` work on the problem with its material along its line's
+axis (`resolve_axis`); the prepared problem and the solution keep the problem as given,
+with its per-axis material. A material with a per-axis law is refused on a line that
+declares no axis and on a mesh of more than one dimension, the message naming the
+component ("component :wood of material wood has a property per material axis, and the
+line declares no material axis").
+
+> **Implementation note.** `PerAxis` is in `src/Materials/property_functions.jl`,
+> `along_axis` and `per_axis` in `src/Materials/materials.jl`, `resolve_axis` in
+> `src/Problem/pyrolysis_problem.jl`.
+
 ---
 
 ## 4.5 Property derivatives and their role in the Jacobian
@@ -2800,6 +2851,11 @@ $0\le\beta\le1$ and, for `CARMAN_KOZENY`, requires a finite positive
 `length_scale`, failing fast otherwise. The semantics of each rule (PARALLEL,
 SERIES, WEIGHTED, BRUGGEMAN, CARMAN_KOZENY), the BRUGGEMAN rejection for $\lambda$
 and $\kappa$, and the Newton solve for BRUGGEMAN, are all developed in Chapter 5.
+
+A material whose components hold per-axis laws (§4.4.11) is the material of every
+axis at once: `along_axis(material, a)` returns it along axis $a$, with the same
+parameters and component order and scalar laws only, and `per_axis(material)` says
+whether it has a per-axis law. The solve uses the material along its line's axis.
 
 The `depletion_limiter` field carries the material's own `DepletionLimiter`
 (defaults `threshold = 1.0` kg·m⁻³, `join = 1.0`, `base_scale = 1e-8` kg·m⁻³,
@@ -3042,6 +3098,15 @@ This bypasses the `param(T)` dynamic-dispatch hop and reads the value field
 directly — measurable in tight loops where the same constant property is queried
 per cell per step.
 
+**Parameters of position and time.** A boundary parameter given as `AtFace(g)`,
+$g(\mathbf x,t)$, is bound at each face before either helper sees it: the kernel
+replaces it by a `FaceValue` holding $g(\mathbf x_f,t)$ at the face centre
+$\mathbf x_f$ (§12.7.5), and both helpers return that value as they return a
+constant, so an emissivity or a film conductance given this way is not a function of
+the surface temperature. On a moving mesh the value carries the dual parts of the
+face position, which is how its dependence on the node positions reaches the
+Jacobian.
+
 > **Implementation note.** `evaluate_param`, `evaluate_param_T`, and the
 > `ConstantProperty` fast path in `src/Materials/property_functions.jl`.
 
@@ -3210,6 +3275,14 @@ concentrations $\xi^{+}_{j,i}$ and the trial temperature $T_{\text{trial}}$ (§5
 equal $\xi_{j,i}$ and $T_i$ on every physical state the tolerances can
 distinguish.
 
+A component law given per material axis (`PerAxis`, §4.4.11) enters this chapter
+along the axis its line runs along: the solve works with the material along that axis,
+whose conductivity, permeability and transfer coefficient are the scalar entries of
+the axis, and every rule below applies to those entries exactly as to any scalar law.
+The mixing is therefore along the line: a column along the grain of a wood mixes the
+along-grain conductivities of its components, a column across it the across-grain
+ones.
+
 ---
 
 ## 5.1 Inventory and property-weighting bases
@@ -3277,7 +3350,8 @@ Trial concentrations are nonnegative extensions of raw inventories and the
 porosity divisor has a C¹ floor at $10^{-12}$. A physical state must lie above
 twice that floor plus its mass/temperature/geometry uncertainty margin.
 Initial validation, step acceptance and post-deactivation checks enforce this
-condition; smoothing does not legalize a filled pore volume.
+condition in every cell that holds gas (a cell whose region holds no gas has no
+pore state, §12.8.4); smoothing does not legalize a filled pore volume.
 
 ### 5.3.2 Porosity derivatives
 
@@ -6065,11 +6139,11 @@ contrasted with ThermaKin2Ds, Gpyro V2, and FDS.
 Index conventions for this chapter follow §2 overload note I1: **$i$ is the cell index**
 ($1\le i\le n$) and **$r$ is the reaction index**; the component/species index is $j$
 ($1\le j\le N_C$). The spatial coordinate is $z$ with $z=0$ the bottom/substrate
-(boundary tag `:bottom`) and $z=L$ the top/exposed surface (tag `:top`); heat enters
-from the top. Every face flux $F_f$ is a transport per unit face area **along the face
-normal**, which points from the face's owner cell to its neighbour and out of the
-domain on a boundary face: on a line the interior faces and the `:top` face have their
-normal along $+z$, the `:bottom` face along $-z$. The orientation of face $f$ relative
+(boundary tag `:bottom` by default) and $z=L$ the top/exposed surface (tag `:top` by
+default); heat enters from the top. Every face flux $F_f$ is a transport per unit face
+area **along the face normal**, which points from the face's owner cell to its neighbour
+and out of the domain on a boundary face: on a line the interior faces and the last face
+have their normal along $+z$, the first face along $-z$. The orientation of face $f$ relative
 to cell $i$ is $s_{if} = +1$ when the normal points out of $i$ (cell $i$ owns the face)
 and $-1$ otherwise.
 
@@ -6186,15 +6260,40 @@ state mapping (§5.13), so the guard only matters on trial states; the tensor co
 more dimensions reads the unfloored conductivity, and there the guard alone gives the
 insulating limit (§7.1.3).
 
+**Contact conductance.** A face of an interface between two regions with a finite contact
+conductance $h_c$ [W·m⁻²·K⁻¹] (§12.8.4) adds the contact resistance $R_c=1/h_c$ in series
+with the two half cells. The flux is (7.1) with the face conductivity
+
+$$
+\boxed{\;
+k_f \;=\; \frac{(d_o+d_n)\,k_o\,k_n}{d_o\,k_n + d_n\,k_o + \eta\,(d_o+d_n) + R_c\,k_o\,k_n},
+\qquad
+q_f \;=\; -\,\frac{T_n-T_o}{d_o/k_o + d_n/k_n + R_c}
+\;}
+$$
+
+(the second up to the guard), and $R_c=0$ on every other face, where this is (7.2). The
+derivation above holds with the contact as a third resistance in the chain: the two half-cell
+traces at the face then differ by $q_fR_c$, the jump of the imperfect contact, while the flux
+is continuous. On two equal slabs of thickness $L$ and conductivity $k$ in imperfect
+contact the cell temperatures converge at second order to the exact solution, whose
+spatial modes satisfy $\lambda L\tan(\lambda L)=2h_cL/k$. An interface in perfect contact,
+$h_c=\infty$, takes the plain path, so a deck with only perfect, open interfaces is the
+deck without them, bit for bit.
+The gas enthalpy flux reads the same $k_f$ (§7.4.2). A finite contact conductance is supported
+on a line only: on more dimensions the gradient fits would have to treat the face as a
+boundary, and `setup` refuses it.
+
 The kernel evaluates (7.1) at the cell temperatures $T_i$ themselves, not at their trial
 clamp, and with the center-to-face distances of the current geometry, each smoothly floored
 at $10^{-8}$ of its reference value so that an inverted trial mesh keeps a finite flux.
 
 > **Implementation note.** The interior face fluxes are added by `ConductionKernel`
 > (`src/Kernels/conduction.jl`) to the face energy fluxes of the contributions (§7.7),
-> with the face conductivity from `guarded_harmonic_mean`
-> (`src/Properties/effective_properties.jl`) and the distance floors
-> `DISTANCE_FLOOR_FRACTION = 1e-8`.
+> with the face conductivity from `face_conductivity`: `guarded_harmonic_mean`
+> (`src/Properties/effective_properties.jl`) where the face has no contact resistance, the
+> series conductivity above where it has (the kernel's `contact`, each face's $R_c$, or `nothing` without a finite
+> contact), and the distance floors `DISTANCE_FLOOR_FRACTION = 1e-8`.
 
 ### 7.1.3 Interior faces and boundary faces
 
@@ -6614,7 +6713,8 @@ mass flux, each with the face temperature of its own flux:
   a_i=(d_o+d_n)\,\frac{\sum_jF_{j,f}\bigl[h_j(T_f)-h_j(T_i)\bigr]}{T_n-T_o},
   $$
 
-  with $k_f$ the face conductivity of conduction (7.1). $a_o$ and $a_n$ are the
+  with $k_f$ the face conductivity of conduction (7.1), across an interface of finite
+  contact conductance the series conductivity with the contact resistance (§7.1.2). $a_o$ and $a_n$ are the
   heat-capacity flux leaving the owner and the neighbour through the face times their
   center-to-face distances, from the enthalpy secants between $T_f$ and the cell
   temperatures; for constant heat capacities $a_o = C\,d_o$ and $a_n = -C\,d_n$, with
@@ -7029,14 +7129,16 @@ a heater may arrive diffuse or as beams. Where a docstring or textbook form dive
 from the code, **the code is authoritative**.
 
 Throughout, the spatial coordinate is $z$ (axial, through-thickness), with $z=0$
-the back face (tag `:bottom`) and $z=L$ the exposed surface (tag `:top`). Heat
-enters from the top. A face flux is stored per unit face area along the face
-normal, which points from the face's owner cell to its neighbour and out of the
-domain on a boundary face: on a line the interior faces and the `:top` face have
-their normal along $+z$, the `:bottom` face along $-z$ (§2). The radiative fluxes
+the back face (tag `:bottom` by default) and $z=L$ the exposed surface (tag `:top`
+by default). Heat enters from the top. A face flux is stored per unit face area along
+the face normal, which points from the face's owner cell to its neighbour and out of
+the domain on a boundary face: on a line the interior faces and the last face have
+their normal along $+z$, the first face along $-z$ (§2). The radiative fluxes
 are stored as non-negative magnitudes instead: $I^-_f$ travels toward the back
 ($-z$), $I^+_f$ toward the exposed face ($+z$), and a beam $I_{h,f}$ toward the
-back along its direction. A cell's upstream face $u$ is the one toward the exposed
+back along its direction; these directions are those of a column entering at the
+line's last face, and a column entering at its first face is their mirror image
+(§8.4.1). A cell's upstream face $u$ is the one toward the exposed
 face, its downstream face $d$ the one toward the back. The radiative source of a
 cell is **positive = heating**. The cell index is $i$ ($1\le i\le n$), the component
 index $j$ ($1\le j\le N_C$). The Stefan–Boltzmann constant is
@@ -7316,9 +7418,25 @@ least $\varepsilon_e$ and so at least $10^{-3}$ for every state (§8.4.1).
 
 ### 8.4.1 The exposed face
 
-The exposed face $e$ is the upstream face of the first live cell from the `:top`
-boundary (`exposed_face`): the `:top` face itself while no cell is dead, and the face
-of the next live cell once cells beyond it are deactivated (Chapter 14). It is a
+The radiation enters the line at one of its two ends, the column's **entry**, chosen
+by the thermal conditions of the two ends whatever their tags (`entry_face`):
+
+1. the end whose condition carries beams (a `RadiativeFluxBC` with a `Collimated()`
+   or `Cone` distribution, §8.4.2);
+2. without beams, the one end whose condition has a `RadiativeBC` or a
+   `RadiativeFluxBC` member;
+3. with both ends radiating diffusely, the line's last face, the face at node $n+1$.
+
+The other end is the back (§8.4.3). The cells are ordered from the entry into the
+depth, so a column entering at the first face is the mirror image of one entering at
+the last: its residual and Jacobian agree with those of the reflected column, row for
+row, to round-off.
+On a line with the default tags, heated at `:top`, the entry is `:top` and the back
+`:bottom`.
+
+The exposed face $e$ is the upstream face of the first live cell from the entry
+(`exposed_face`): the entry face itself while no cell is dead, and the face of the
+next live cell once cells beyond it are deactivated (Chapter 14). It is a
 **gray interface** that transmits the fraction $\varepsilon_e$ in both directions,
 
 $$
@@ -7335,7 +7453,7 @@ $\varepsilon_e I^+_e$. Using one $\varepsilon_e$ both ways is what makes the
 interface satisfy detailed balance (§8.5.2); a condition-level emissivity would break
 it, so `setup` refuses a `RadiativeBC` with its own `ε` under this model.
 
-The diffuse radiation arriving from outside is the sum over the `:top` condition's
+The diffuse radiation arriving from outside is the sum over the entry condition's
 radiative members (`incoming_radiation`),
 
 $$
@@ -7345,10 +7463,12 @@ $$
 
 each `RadiativeBC` the surroundings at $T_\infty$ over the fraction $F$ of the
 hemisphere, each diffuse `RadiativeFluxBC` a heater's diffuse flux; several members
-add. A `:top` condition with neither member is refused: radiation enters and leaves
-the solid through the exposed face, and a reflecting exposed face over a transparent
-column and a mirror back would make the thermal rows singular. A beam-only `:top` faces
-surroundings at 0 K unless a `RadiativeBC` is added.
+add. A line neither of whose ends has a radiative member is refused: radiation enters
+and leaves the solid through the exposed face, and a reflecting exposed face over a
+transparent column and a mirror back would make the thermal rows singular. A beam-only
+entry faces surroundings at 0 K unless a `RadiativeBC` is added. Parameters of position
+and time (`AtFace`, §12.7.5) of the entry's condition and of its beams are read at the
+exposed face $e$, at its current centre on a moving mesh.
 
 The smooth floor bounds the thermal rows' determinant away from zero for every state:
 a gas-filled first cell (gases default to $\varepsilon = 0$, §5.8.1) or a depleting
@@ -7391,18 +7511,22 @@ of a `RadiativeBC` is in the solid's own band and always enters at $\varepsilon_
 
 ### 8.4.3 The back face
 
-The back face is the downstream face of the last cell, the `:bottom` face at node 1;
-deactivation compacts the live cells toward it, so it never moves (Chapter 14). Its
-row (the last of (8.5)) transmits $\varepsilon_b$ of what arrives on either side and
-reflects the rest:
+The back face is the downstream face of the last cell, the end of the line opposite the
+entry: node 1 when the radiation enters at the last face. Cells leave a line at its last
+face and deactivation compacts the live cells toward node 1, so with deactivation the
+entry must be the last face (a column entering at the first face is refused there,
+§8.4.4) and the back never moves (Chapter 14). Its row (the last of (8.5)) transmits
+$\varepsilon_b$ of what arrives on either side and reflects the rest:
 
-| `:bottom` condition | back | $\varepsilon_b$ |
+| back condition | back | $\varepsilon_b$ |
 |---|---|---|
-| no `RadiativeBC` or `RadiativeFluxBC` member (adiabatic, convective, prescribed flux, Dirichlet) | mirror (`MirrorBack`): exchanges no radiation | 0 |
+| no `RadiativeBC` or `RadiativeFluxBC` member (adiabatic, convective, prescribed flux, Dirichlet, or a tag the condition set does not name) | mirror (`MirrorBack`): exchanges no radiation | 0 |
 | a `RadiativeBC` and/or a diffuse `RadiativeFluxBC` | gray interface (`OpenBack`) | $\varepsilon_l$, the last cell's $\varepsilon_{\text{eff}}$ |
-| a collimated or cone `RadiativeFluxBC` | refused | |
 
-$q^{\text{in}}_b$ is the diffuse sum of the `:bottom` members, as at the exposed face.
+A collimated or cone `RadiativeFluxBC` on the back would make it an entry too; beams on
+both ends are refused (§8.4.4). $q^{\text{in}}_b$ is the diffuse sum of the back
+condition's members, as at the exposed face, with its parameters of position and time
+read at the back face.
 An open back is the back of a sample facing open surroundings or an opaque holder at
 $T_\infty$; a substrate (Kaowool, a holder) modelled as cells is part of the column,
 its cells absorbing and emitting through the same rows, usually optically thick.
@@ -7423,10 +7547,13 @@ Under `RADIATIVE_TRANSFER`, `setup` and the kernel's constructor refuse, with an
 - a mesh of more than one dimension, and coordinates other than planar (the rows
   carry fluxes per unit face area and the sources read the face areas, which agree
   only where the areas are equal);
-- a `:top` condition with no `RadiativeBC` or `RadiativeFluxBC` member, and a `:top`
-  tag of more than one face;
-- a radiative member on a tag other than `:top` and `:bottom`, and a collimated or cone
-  `RadiativeFluxBC` on a tag other than `:top`;
+- a line neither of whose ends has a `RadiativeBC` or `RadiativeFluxBC` member
+  (`radiative transfer needs a RadiativeBC or a RadiativeFluxBC on an end of the
+  line`);
+- collimated or cone `RadiativeFluxBC` members on both ends;
+- with deactivation, an entry at the line's first face: cells leave a line at its last
+  face, and the column takes every cell past its first live one as live
+  (`_check_transfer_entry`);
 - a `RadiativeBC` with its own `ε` on any tag;
 - a diffuse `RadiativeFluxBC` with its own `absorptivity`, and any diffuse
   `RadiativeFluxBC` on a material where a component sets `absorptivity`.
@@ -7487,8 +7614,8 @@ and the cells under `RADIATIVE_TRANSFER`.
 
 | Condition | `SURFACE_ABSORPTION` | `RADIATIVE_TRANSFER` |
 |---|---|---|
-| `RadiativeFluxBC` at `:top` | $a\,q_{\text{inc}}$ in the surface balance | zero in the surface balance; diffuse into $q^{\text{in}}_e$, beams into their rows |
-| `RadiativeFluxBC` at `:bottom` | $a\,q_{\text{inc}}$ in that face's balance | zero there; diffuse into $q^{\text{in}}_b$ (an open back); beams refused |
+| `RadiativeFluxBC` at the entry | $a\,q_{\text{inc}}$ in the surface balance | zero in the surface balance; diffuse into $q^{\text{in}}_e$, beams into their rows |
+| `RadiativeFluxBC` at the back | $a\,q_{\text{inc}}$ in that face's balance | zero there; diffuse into $q^{\text{in}}_b$ (an open back); beams there refused alongside beams at the entry |
 | `RadiativeBC` | $\varepsilon\sigma(F\,T_\infty^4-T_s^4)$ in the surface balance | zero in the surface balance; $F\sigma T_\infty^4$ into $q^{\text{in}}$ of its face; its `ε` refused |
 | `ConvectiveBC`, `HeatFluxBC`, … | unchanged | unchanged |
 
@@ -7593,7 +7720,8 @@ is not resolved by the rows and stays in $k_j$ (§5.5).
 
 The $N_{\text{rad}}$ radiation rows of face $f$ are the last rows of the node block of
 its node (on a line face $f$ sits at node $f$), $N_{\text{rad}} = 2 + N_{\text{beam}}$ for
-the one gray band:
+the one gray band, $N_{\text{beam}}$ the beam directions of the condition of the entry
+(the larger of the two ends' counts, `radiative_transfer_rows(bc_set, topology)`):
 
 ```
 node block of node f:  [z (moving) | w (moving, velocities) | radiation rows 1 … N_rad]
@@ -7646,7 +7774,8 @@ $$
 
 with $q^{\text{arr}}$ the radiation arriving from outside at the exposed face and at an
 open back (diffuse members, $F\sigma T_\infty^4$ and the full flux of every beam
-member), sampled at 101 times over the time span, and $T_{\text{rad}}$ the largest
+member), sampled at 101 times over the time span with parameters of position read at
+the faces' initial centres (§12.7.5), and $T_{\text{rad}}$ the largest
 initial cell temperature. The surroundings enter at their view factor, through
 $q^{\text{arr}}$ only, so surroundings out of view add nothing. The scale reads the whole
 time span: a run extended to a later end can take a larger $q_{\text{scale}}$, and its
@@ -7922,9 +8051,10 @@ are the open issues most likely to matter in practice.
    emits at its centre temperature (§8.6); keep $\alpha_i\Delta z_i\le0.5$ where the
    in-depth emission matters, and grade toward the surface.
 
-5. **One exposed face on a planar line.** Beams enter through the single `:top` face
-   only; radiative transfer is refused off planar coordinates and on meshes of more
-   than one dimension, where the two-stream does not generalize.
+5. **One exposed face on a planar line.** Beams enter through one end of the line
+   only, the column's entry; radiative transfer is refused off planar coordinates and
+   on meshes of more than one dimension, where the two-stream does not generalize. With
+   deactivation the entry must be the line's last face.
 
 6. **Beams at the back continue as diffuse radiation** (§8.4.3), not as reflected
    beams.
@@ -7959,7 +8089,8 @@ much sensible energy they carry with them. As the material chars, shrinks or
 swells, both the available pore volume and the resistance to transport change.
 
 Pyrolysis.jl describes this coupled process by storing the mass of each gas in
-every cell, calculating its pressure from the available pore volume and
+every cell that holds gas (a region may hold none, §12.8.4), calculating its
+pressure from the available pore volume and
 temperature, and using pressure differences to determine transport. The
 material selects one of two pore-transport laws. `LumpedTransfer()`, the
 default, represents transfer through the matrix with a common effective
@@ -8270,7 +8401,11 @@ $\mathcal T$ has zero matrix weight but still occupies physical volume. Gas
 components have zero matrix weight and carry neither $\lambda$ nor $\kappa$.
 
 For every component of $\mathcal T$, the lumped model requires explicit
-$\lambda$ data; $\kappa$ defaults to zero. In wet wood the virgin component's
+$\lambda$ data; $\kappa$ defaults to zero. Both may be given per material axis
+(`PerAxis`, §4.4.11), and the column then uses their entries along its line's axis.
+Membership in $\mathcal T$ follows those entries: a liquid whose permeability is zero
+along the line's axis and positive across it, with no $\lambda$, takes no part in the
+transport of a column along that axis and does in one across it. In wet wood the virgin component's
 $\lambda$ stands for the bound-water diffusion along the column, across the grain or along
 it, with the measured sizes
 of §9.2.1; the char's is its own. For either coefficient $a_j$, the mixture
@@ -8734,6 +8869,18 @@ implemented in `src/Physics/interface_transport.jl` and
 `src/Kernels/gas_transport.jl`; the next two sections explain how the half-path
 laws and interface states are evaluated reliably.
 
+**Faces closed to gas.** Two kinds of interior face carry no gas, and the kernel
+skips them: the faces of an interface declared sealed between two regions
+(`Contact(a, b; gas = :sealed)`, §12.8.4), and every face beside a cell whose region
+holds no gas. There $J_{j,f}=0$ and no gas enthalpy crosses; conduction still does,
+through the conductivity of §7.1.2, with the contact resistance across an interface
+of finite contact conductance. Across an open interface of finite contact
+conductance the gas flux crosses as on any face, and the added conductivity of
+§7.4.2 reads the series face conductivity. A cell that holds no gas is closed at its boundary
+faces as well (§12.4), so it neither stores nor passes gas: a region holding gas meets
+one holding none only across a sealed interface, which the problem's constructor
+enforces. An open interface in perfect contact is an ordinary face.
+
 ## 9.7 Stable evaluation of the constitutive law
 
 ### 9.7.1 Reducing the coupled friction equations
@@ -8926,7 +9073,11 @@ divisor in a numerical expression is not sufficient to establish that the
 material state is physically admissible. Initial states, accepted steps and
 states after deactivation must retain positive pore volume:
 $\phi\geq2\times10^{-12}$, together with a resolved uncertainty margin from
-condensed masses, temperature and geometry.
+condensed masses, temperature and geometry. The requirement is that of a cell that
+holds gas: a cell whose region holds no gas (§12.8.4) has no pore state, and the
+initial pore validation, the domain test's pore and transport-domain checks, the
+pressure-error norm of §9.10.2 and the transport-support check of §9.3.3 skip it, so
+a substrate with no pore volume under a gas-bearing sample is admissible.
 
 During a nonlinear solve, trial masses can be negative and trial geometry can
 be distorted. Finite extensions of the property expressions allow Newton to
@@ -9692,7 +9843,7 @@ $$
 \tag{10.17}
 $$
 
-> **Implementation note.** The solution assembly (`src/Outputs/solution.jl`) sums, at every saved time, the outward mass flux through every live boundary face times its current area, $\dot m_{\mathrm{total}}=\sum_f A_f\sum_jF_{j,f}$ [kg/s] — the top face and, when a permeable back-face condition vents, the bottom face too — and stores `sol.mass_loss_rate` $=\dot m_{\mathrm{total}}$ over the current area of the `:top` faces and `sol.extras.MLR_gauge` $=\dot m_{\mathrm{total}}$ over their initial area, exactly (10.17). The top-face flux alone is `sol.extras.surface_mass_flux`, and the area is `sol.extras.cross_section_area_history`. For a constant cross section the two flavors coincide. In the solve of §10.5.2 the ratio `MLR_gauge ./ mass_loss_rate` equals $A/A_0$ to round-off (a relative $10^{-16}$) at $t=10, 20, 30$ s (both rates are zero at $t=0$, where the ratio is `NaN`). This gauge normalization is what makes a shrinking or intumescing sample's predicted MLR directly comparable to a cone measurement, which always reports per nominal specimen area. The conservation ledgers use the current face areas (Chapter 16).
+> **Implementation note.** The solution assembly (`src/Outputs/solution.jl`) sums, at every saved time, the outward mass flux through every live boundary face times its current area, $\dot m_{\mathrm{total}}=\sum_f A_f\sum_jF_{j,f}$ [kg/s] — the top face and, when a permeable back-face condition vents, the bottom face too — and stores `sol.mass_loss_rate` $=\dot m_{\mathrm{total}}$ over the current area of the surface faces (the tag `sol.surface`, `:top` by default, §12.9.1) and `sol.extras.MLR_gauge` $=\dot m_{\mathrm{total}}$ over their initial area, exactly (10.17). The surface-face flux alone is `sol.extras.surface_mass_flux`, and the area is `sol.extras.cross_section_area_history`. For a constant cross section the two flavors coincide. In the solve of §10.5.2 the ratio `MLR_gauge ./ mass_loss_rate` equals $A/A_0$ to round-off (a relative $10^{-16}$) at $t=10, 20, 30$ s (both rates are zero at $t=0$, where the ratio is `NaN`). This gauge normalization is what makes a shrinking or intumescing sample's predicted MLR directly comparable to a cone measurement, which always reports per nominal specimen area. The conservation ledgers use the current face areas (Chapter 16).
 
 ---
 
@@ -9901,8 +10052,9 @@ section), `src/Kernels/relative_flux.jl` (the relative fluxes),
 metrics) and `src/Assembly/residual.jl` (the residual).
 
 The coordinate convention is fixed by the nomenclature (Chapter 2): $z$ is the
-through-thickness axial coordinate, $z=0$ is the back/substrate (tag `:bottom`),
-$z=L$ is the exposed surface (tag `:top`), heat enters from the top, and the
+through-thickness axial coordinate, $z=0$ is the back/substrate (tag `:bottom` by
+default), $z=L$ is the exposed surface (tag `:top` by default), heat enters from the
+top, and the
 material shrinks downward. Cell index $i$ increases from bottom to top; on a line
 cell $i$ lies between nodes $i$ and $i+1$, and face $f$ sits at node $f$, so the
 *left* node and face of a cell are at lower $z$, the *right* at higher $z$. The flux
@@ -10726,7 +10878,15 @@ The Lagrangian nodes are those of the mesh plus the solve's `lagrangian` keyword
 Under an equidistribution correction every interior node between cells that start
 with different condensed components must be among them, or the correction would mix
 the layers' compositions: `setup` refuses a correction that would move such a node,
-and by default (`lagrangian = nothing`) takes exactly those nodes.
+and by default (`lagrangian = nothing`) takes exactly those nodes. The interfaces of a
+problem's regions add theirs (`_interface_lagrangian`, §12.8.4): under any correction
+the nodes of an interface with a finite contact conductance or a seal, and of every face
+between cells that hold different components, move with the solid, so that no
+inventory crosses them relative to the mesh: the contact and the seal stay on their
+faces, and no cell receives a component it does not hold. They are added to the
+default list; an explicit `lagrangian` list without them is refused (`lagrangian lacks
+[…]`). Without a correction the mesh moves with the solid already and nothing is
+added.
 
 With `layers = :vanishing` (the default) only the layers that deactivation can remove
 move; the others keep their mesh with the solid. A layer can vanish when some of its
@@ -10888,8 +11048,10 @@ $0 = w_i - w(z_i, t)$ and the correction is the node velocity itself,
 $\mathbf c = \mathbf w$, so the mesh moves over a solid at rest, $\mathbf v_s = 0$.
 Every inventory then crosses every face, the boundary faces included, at $-\mathbf w$
 through the relative fluxes. The material must not react (a reacting solid would
-move), cells are not deactivated, and the correction needs `use_ale = true`. V-MMS-02
-and V-MMS-03 use it (§11.5.2).
+move), cells are not deactivated, and the correction needs `use_ale = true`. It is
+refused with an interface of finite contact conductance or a seal and with regions
+that hold different components (§12.8.4), whose faces it would move over the solid.
+V-MMS-02 and V-MMS-03 use it (§11.5.2).
 
 ---
 
@@ -11042,8 +11204,8 @@ The principal limitations and open issues are:
 
 This chapter specifies how Pyrolysis.jl closes the coupled energy, species, and
 gas-pressure equations at the boundary faces of the 1D column ($z=0$
-substrate / `:bottom`, $z=L$ exposed surface / `:top`) and how it seeds the
-initial state. It derives the surface energy balance and the Newton iteration
+substrate, tagged `:bottom` by default; $z=L$ exposed surface, tagged `:top` by
+default) and how it seeds the initial state. It derives the surface energy balance and the Newton iteration
 that solves for the surface temperature $T_s$ in a cell-centered
 finite-volume scheme, and the closed forms of the adiabatic, prescribed-flux and
 prescribed-temperature faces; documents every concrete thermal, mass, pressure, and
@@ -11105,12 +11267,19 @@ Every face of the mesh has an owner and a neighbour, and its normal points from
 the owner to the neighbour; a boundary face has no neighbour, so its normal points
 out of the domain (`src/Meshes/topology.jl`). On a line, cell $i$ lies between
 nodes $i$ and $i+1$, face $f$ sits at node $f$, and the generator tags the two end
-faces (`line_mesh`, `src/Meshes/generators.jl`):
+faces (`line_mesh`, `src/Meshes/generators.jl`), with the tags its `top` and
+`bottom` keywords name:
 
-| Tag | Position | Face | Its cell | Outward normal |
+| Tag (default) | Position | Face | Its cell | Outward normal |
 |---|---|---|---|---|
 | `:top` | $z=L$, exposed surface | last node ($n+1$) | $n$ | $+\hat z$ |
 | `:bottom` | $z=0$, substrate | first node ($1$) | $1$ | $-\hat z$ |
+
+On a line a tag carries no meaning of its own: the conditions are read by tag
+through the condition set (§12.7), and what depends on an end reads it by its
+position, the line's first or last face. The names `:top` and `:bottom` are
+defaults only, of the generators' tags and of the faces the solution's surface
+and back series read (§12.9).
 
 Every boundary flux — energy and mass — is stored per unit area along the outward
 normal, so it is positive when the quantity leaves the domain, at both ends; the
@@ -11193,7 +11362,9 @@ and iteration counts; `BoundaryState` records thermal diagnostics.
 
 This section derives each concrete thermal BC, its physical meaning, and how it
 plugs into §12.2. All flux laws are signed **positive into the domain**; the kernel
-stores their negative along the outward normal (§12.1.3).
+stores their negative along the outward normal (§12.1.3). A parameter written below
+as a constant or a function of time may also depend on the face's position,
+$p(\mathbf x_f,t)$, given as `AtFace` (§12.7.5).
 
 ### 12.3.1 `AdiabaticBC`
 
@@ -11394,8 +11565,8 @@ the flux; a cone flux set with a water-cooled gauge at ambient already reads
 $G-\sigma T_\infty^4$ over the full hemisphere, so the cone calorimeter is
 modelled with $F=1$ — the **emissivity** $\varepsilon$
 (either a supplied constant or function of the surface temperature, evaluated at the
-trial clamp of the iterate, or, when `nothing`, the composition-weighted
-$\varepsilon_{\text{eff}}$ of §5.8.1), and the surroundings temperature
+trial clamp of the iterate, an `AtFace` of the face position and time (§12.7.5), or,
+when `nothing`, the composition-weighted $\varepsilon_{\text{eff}}$ of §5.8.1), and the surroundings temperature
 $T_\infty$. This term is the surface's own re-radiation to and absorption from a
 gray environment; it is the dominant cooling mechanism for a hot pyrolyzing
 surface. Its quartic temperature dependence is why the face temperature, not the
@@ -11450,10 +11621,10 @@ Under `RADIATIVE_TRANSFER` the diffuse members of a condition add to the arrivin
 diffuse radiation and each collimated or cone member adds its own beams.
 `setup` refuses, under `RADIATIVE_TRANSFER`: an `absorptivity` on a diffuse member, and
 any diffuse member on a material where a component sets `absorptivity` (diffuse
-radiation enters at the emissivity, §8.4.2); a collimated or cone member on a tag
-other than `:top`; a radiative member on a tag other than `:top` and `:bottom`;
-cylindrical and spherical coordinates (§8.4.4). A diffuse member on `:bottom` makes
-the back an open gray interface (§8.4.3).
+radiation enters at the emissivity, §8.4.2); collimated or cone members on both
+ends of the line; cylindrical and spherical coordinates (§8.4.4). The beams enter at
+the end whose condition carries them, the column's entry (§8.4.1); a diffuse member
+on the other end, the back, makes it an open gray interface (§8.4.3).
 
 A note on consistency. The surface balance applies $a_s q_{\text{inc}}$ as a
 boundary flux under `SURFACE_ABSORPTION`, and no volumetric source exists under that
@@ -11471,9 +11642,10 @@ reflectance ($0.04$–$0.08$ for PMMA, $n\approx1.49$), the absorption coefficie
 §5.8.3 doing the absorbing.
 
 > **Implementation note.** `RadiativeTransferKernel(topology, geometry, bc_set,
-> material)` (`src/Kernels/radiative_transfer.jl`) collects the `:top` condition's
+> material)` (`src/Kernels/radiative_transfer.jl`) collects the entry condition's
 > diffuse members (`incoming_radiation`) and its beam members (`BeamSource`, one row
-> per direction) and evaluates them at the time of each residual evaluation. The
+> per direction) and evaluates them at the time of each residual evaluation, bound at
+> the exposed face (§12.7.5). The
 > surface balance receives the radiation model from the thermal boundary kernel, which
 > `setup` builds with the solve's `radiation_model`.
 
@@ -11546,8 +11718,10 @@ inflow_temperature=(gas=...,...))` prescribes named outward mass fluxes in
 kg/(m² s); each negative flux needs its incoming temperature.
 
 `GasReservoir(P=...,T=...,mole_fractions=(gas=...,...))` defines pressure [Pa],
-incoming temperature [K] and normalized named gas mole fractions. Time-dependent
-values are permitted and checked when evaluated. Only an explicit vacuum
+incoming temperature [K] and normalized named gas mole fractions. Values that
+depend on the time, or on the face position and the time (`AtFace`, §12.7.5; one
+`AtFace` returns the whole named tuple of mole fractions), are permitted and
+checked when evaluated, at the start of the time span at each face of the tag. Only an explicit vacuum
 `P=0` may omit composition. `AmbientGasBC(reservoir;film=AnalogyFilm())`
 connects the complete state to the pore path through the mass film of §9.4.2
 and permits both ingress and escape.
@@ -11556,7 +11730,8 @@ and permits both ingress and escape.
 face's `ConvectiveBC` by the heat–mass transfer analogy; where the face has no
 convective condition, or the reservoir is a vacuum, it is absent and the
 reservoir is in direct contact. `MassTransferFilm(g)` gives the conductance
-explicitly in kg/(m² s), as a number or temperature law: zero conductance
+explicitly in kg/(m² s), as a number, a temperature law, or an `AtFace` of the
+face position and time: zero conductance
 permits only donor bulk flow, infinite conductance fixes composition.
 `film=nothing` selects direct contact. Pressure, species and thermal equations
 are solved consistently. These conditions do not combine with `+`; one closure
@@ -11570,6 +11745,12 @@ reservoir of an open condition (`AmbientGasBC`, `ConvectivePressureBC`) on such 
 does not name it, since the face is then a perfectly dry sink. A reservoir that names it
 at a mole fraction of zero is dry on purpose.
 
+A boundary face whose cell holds no gas (§12.8.4) exchanges none, whatever its mass
+condition: it takes its thermal condition alone, as an impermeable face does, and
+solves no surface composition (`solved_surface_fractions` returns `nothing` there).
+A tag may therefore span cells that hold gas and cells that do not, its open faces
+exchanging and its closed ones not.
+
 ---
 
 ## 12.5 Pressure-gradient and hydraulic-resistance boundaries
@@ -11582,9 +11763,9 @@ nonnegative.
 
 `ConvectivePressureBC(reservoir;resistance=...,flow=:darcy_velocity,film=AnalogyFilm())`
 solves $P_s-P_\infty=R_h f$. The flow is Darcy velocity [m/s] or total mass
-flux [kg/(m² s)] for `:mass`. Resistance is finite and nonnegative, a constant
-or a law of the surface temperature, with units pressure divided by the chosen
-flow. A zero resistance fixes surface pressure. The complete reservoir and
+flux [kg/(m² s)] for `:mass`. Resistance is finite and nonnegative, a constant,
+a law of the surface temperature, or an `AtFace` of the face position and time,
+with units pressure divided by the chosen flow. A zero resistance fixes surface pressure. The complete reservoir and
 the film provide species and energy closures in either direction. These
 pressure conditions are valid with either transport model.
 
@@ -11628,39 +11809,51 @@ struct BoundaryConditionSet{TT<:NamedTuple,MT<:NamedTuple}
 end
 ```
 
-Each boundary tag maps to exactly one thermal BC and one mass BC. A line uses
-`:top` ($z=L$) and `:bottom` ($z=0$); meshes of more dimensions, at the residual
-level, carry their own tags, and the same container serves them. Storing the BCs in a
-typed `NamedTuple` (rather than, say, a `Dict`) means a symbol lookup compiles to a
-direct field read and every condition's type is known statically.
+Each boundary tag the set names maps to exactly one thermal BC and one mass BC;
+the set holds exactly the tags it names. A boundary tag of the mesh that it does
+not name is adiabatic and impermeable:
+
+$$
+\texttt{thermal\_condition}(\mathcal B,\tau) =
+\begin{cases} \mathcal B.\texttt{thermal}[\tau] & \tau \text{ named},\\ \texttt{AdiabaticBC()} & \text{otherwise},\end{cases}
+\qquad
+\texttt{mass\_condition}(\mathcal B,\tau) =
+\begin{cases} \mathcal B.\texttt{mass}[\tau] & \tau \text{ named},\\ \texttt{ImpermeableBC()} & \text{otherwise}.\end{cases}
+$$
+
+The kernels read a tag's conditions through these two functions, so no tag is
+privileged: a line tagged `:front` and `:rear`, a quadrilateral mesh tagged
+`:hot` and `:cold`, and a line with the default `:bottom` and `:top` are keyed
+the same way. Storing the BCs in a typed `NamedTuple` (rather than, say, a
+`Dict`) means a symbol lookup compiles to a direct field read and every
+condition's type is known statically; the lookup of an unnamed tag returns a
+constant of a known type as well.
 
 ### 12.7.2 Constructor, defaults, and validation
 
-The keyword constructor (`boundary_conditions.jl`) merges the
-user-supplied partial NamedTuples with the 1D defaults
-
-$$
-\texttt{thermal} = (\,\texttt{top}=\texttt{AdiabaticBC()},\ \texttt{bottom}=\texttt{AdiabaticBC()}\,),
-\qquad
-\texttt{mass} = (\,\texttt{top}=\texttt{ImpermeableBC()},\ \texttt{bottom}=\texttt{ImpermeableBC()}\,),
-$$
-
-so a caller may specify only the slots it cares about. After merging it
-**validates** that every thermal payload is an `AbstractThermalBC` and every mass
-payload is an `AbstractMassBC`, throwing an `ArgumentError` if a BC was placed in
-the wrong slot. The default — adiabatic and
-impermeable on both faces — is the inert closure: a column with no defined BCs
-neither gains energy nor loses mass. The set is checked against the mesh when the
-problem is set up (§12.1.2): a tag the mesh does not have is refused, and
-`validate_problem` requires `:top` and `:bottom` and a thermal condition for every
-tag of the mesh, and binds reservoir species names to the material gas components.
+The keyword constructor (`boundary_conditions.jl`),
+`BoundaryConditionSet(; thermal = (;), mass = (;))`, stores the given
+NamedTuples as they are. It **validates** that every thermal payload is an
+`AbstractThermalBC` and every mass payload is an `AbstractMassBC`, throwing an
+`ArgumentError` if a BC was placed in the wrong slot. The empty set is the inert
+closure: every face adiabatic and impermeable, a column that neither gains
+energy nor loses mass. The set is checked against the mesh by
+`check_condition_tags` in `validate_problem` and in `setup` (the thermal boundary
+kernel's constructor): a tag either kind names that is not a boundary tag of the
+mesh is refused, the message naming it and the mesh's tags (`:interior`, the tag
+of the interior faces, is not a boundary tag). No tag is required of a mesh.
+`validate_problem` also binds reservoir species names to the material's gas
+components and checks every gas boundary complete at the start of the time span,
+a condition with face parameters at each face of its tag (§12.7.5).
 
 ### 12.7.3 Typed bindings and patches
 
-`bc_set.thermal[tag]` and `bc_set.mass[tag]` provide the assigned conditions.
-Setup binds their gas species names and molar masses once. Boundary patches
-follow the live face of each tag after deactivation; flux orientation is
-converted to the stored mesh-face orientation before the row scatter.
+The thermal boundary kernel holds one patch per boundary tag of the mesh, with
+the condition `thermal_condition(bc_set, tag)`, and, for a material with gas, one
+gas binding per tag with `mass_condition(bc_set, tag)`. Setup binds the gas
+species names and molar masses once. Boundary patches follow the live face of
+each tag after deactivation; flux orientation is converted to the stored
+mesh-face orientation before the row scatter.
 
 ---
 
@@ -11672,7 +11865,66 @@ $\varepsilon\in[0,1]$, $F\in[0,1]$, $a_s\in[0,1]$. Gas boundary constructors
 validate their own nonnegative pressure and conductance, positive temperature,
 and normalized composition; positive-pressure reservoirs require composition.
 Function-valued parameters cannot be checked at construction and are skipped
-(`_get_scalar_value` returns `nothing` for functions and property functions).
+(`_get_scalar_value` returns `nothing` for functions, property functions and
+`AtFace` parameters).
+
+### 12.7.5 Parameters of position and time
+
+A boundary parameter may depend on the position of its face as well as on the
+time: `AtFace(g)` (`src/BoundaryConditions/face_parameters.jl`) holds a function
+$g(\mathbf x,t)$ of the face centre $\mathbf x$ at the current node positions (a
+number on a line, an `SVector` on a mesh of more dimensions) and the time $t$. It
+is accepted wherever a parameter may be a number or a function of time:
+`HeatFluxBC`'s `flux`; `ConvectiveBC`'s `h` and `T_inf`; `RadiativeBC`'s `ε`,
+`T_inf` and `F`; `DirichletThermalBC`'s `T`; `RadiativeFluxBC`'s `flux` and
+`absorptivity`; `GasReservoir`'s `P`, `T` and `mole_fractions` (one `AtFace`
+returning the whole named tuple); `NeumannPressureBC`'s `gradient`, `T` and
+`mole_fractions`; the entries of `MassFluxBC`'s `fluxes` and
+`inflow_temperature`; a `MassTransferFilm`'s conductance; and
+`ConvectivePressureBC`'s `resistance`. An emissivity, a film conductance or a
+hydraulic resistance given as `AtFace` depends on the face and the time in place
+of the surface temperature $T_s$, which their plain laws read, so its
+$\partial/\partial T_s$ in the surface balance is zero.
+
+**Binding.** At every face $f$ a condition applies on, the kernel binds it before
+evaluating it: `bind_face(bc, x_f, t)` rebuilds the condition with every `AtFace`
+replaced by a `FaceValue` holding $g(\mathbf x_f,t)$, which `evaluate_param` and
+`evaluate_param_T` (§4.7) return as they return a number. Whether a condition
+holds an `AtFace` is a constant of its type (`face_dependent`), so a condition
+without one is passed on unread and its residual is the plain one, bit for bit.
+On a fixed mesh $\mathbf x_f$ is the plain centre of the face at the reference
+positions. On a moving mesh it is the centre the state's node positions give,
+so in the Jacobian passes it carries the derivatives of the node positions, and
+the derivative of the bound value,
+
+$$
+\frac{\partial g(\mathbf x_f,t)}{\partial x_k}
+= \nabla_{\mathbf x} g(\mathbf x_f,t)\cdot\frac{\partial \mathbf x_f}{\partial x_k},
+$$
+
+enters the face's rows with every other dependence on the node positions $x_k$.
+The local surface solves (§12.2) find their primal root with the condition's
+plain values (`primal_face`) and differentiate the converged equations with the
+dual ones, so the implicit derivative of §12.2.3 holds this term too. The
+diagnostic heat-flux decomposition of the solution binds each face the same way
+(§12.9.1).
+
+Under radiative transfer the entry's condition and its beam sources are bound
+at the exposed face, and an open back's condition at the back face (§8.4); the
+tolerance scale of the radiation rows samples them at the faces' initial
+centres (§8.7.3).
+
+**Validation.** A mass condition with `AtFace` parameters is checked face by
+face: `mass_conditions_at(mesh, bc_set, tag, t)` binds it at each face of the tag,
+at the face's reference centre and the start of the time span, and
+`validate_problem` and `setup` validate each binding as they validate a constant
+condition (a complete reservoir, a non-negative pressure, named species of the
+material). The warning for a reservoir that does not name the vapour of a phase
+change reads each face too.
+
+**Time.** A condition that holds an `AtFace` counts as reading the time
+(`reads_time`), whether or not $g$ reads $t$: the time derivative of the
+right-hand side is then the finite difference of §15.5.1, not zero.
 
 ---
 
@@ -11765,6 +12017,71 @@ solid) and at deactivation events (it goes to the receiver), and its column tota
 conserved (§10.3.2, §10.3.4). Like every unknown it is differentiated by the colored
 Jacobian.
 
+### 12.8.4 Regions, interfaces and held components
+
+A problem may give its initial composition by **regions** in place of
+$\xi_{j,\text{initial}}$ (`src/Problem/regions.jl`). A region,
+`Region(; cells, ξ_initial, components)`, is the set of cells whose reference
+centre satisfies the predicate `cells`$(\mathbf x_i^c)$; every cell lies in
+exactly one region, which the constructor checks. Its `ξ_initial` gives
+concentrations by component name, each a number or a function of the position,
+zero for a component it does not name. The problem's initial concentration of
+component $j$ at $\mathbf x$ is that of the region containing $\mathbf x$, and
+the seed of §12.8.1 applies to it unchanged; `problem.ξ_initial` holds these composed
+functions, and a problem with regions takes no `ξ_initial` of its own.
+
+**Held components.** `components` names the set $\mathcal H_R$ of components the
+cells of region $R$ hold (all of them by default); `held_components(problem)`
+returns $H_{ji}=[\,j\in\mathcal H_{R(i)}\,]$, components × cells, or `nothing`
+when every cell holds every component. The constructor requires $\mathcal H_R$ to
+be closed under the material's changes:
+
+1. $\xi_{j,\text{initial}}=0$ in $R$ for every $j\notin\mathcal H_R$;
+2. a held reactant's products are held: $j_r\in\mathcal H_R$ implies
+   $k\in\mathcal H_R$ for every product $k$ of reaction $r$ with a positive yield;
+3. the liquid and the vapour of each phase change are held together;
+4. every gas of the material is held, or none is.
+
+A reaction contributes nothing in a cell that does not hold its reactant, and a
+phase change nothing in a cell that does not hold its liquid, whatever their
+rates at zero reactant or moisture (§13.5.1–§13.5.2). With rules 2 and 3 no source
+of a cell creates a component it does not hold; with rule 4 and the closed faces
+beside a cell that holds no gas (§9.6) no transport carries one in; and under a
+correction the nodes between cells that hold different components move with the
+solid (§11.7.4), so no relative flux crosses them. The masses
+$m_{j,i}\equiv0$, $j\notin\mathcal H_{R(i)}$, are therefore an invariant of the
+equations. The solver makes them exact: the state mapping reads them as zero, their
+rows are identity rows, and the Jacobian pattern keeps only their diagonals
+(§13.10.2, §15.3.2, §15.11). A cell that holds no gas has no pore state: the
+initial pore-volume validation, the domain test's pore and transport-domain checks,
+the pressure-error norm and the transport-support check skip it (§9.10), so a
+sample on a substrate with no pore volume is a supported deck. Held components that
+differ between regions are refused with deactivation, under a prescribed mesh
+velocity (§11.7.7) and with external mass sources; `integrate` refuses an initial
+state with mass in a row a cell does not hold.
+
+**Interfaces.** `Contact(a, b; conductance = Inf, gas = :open)` is the interface
+between regions $a$ and $b$, keyed in the problem's `interfaces` by its name. The
+constructor tags the interior faces between a cell of $a$ and a cell of $b$ with
+that name (`retag_interior`), so the problem's mesh is the given one with its
+interfaces tagged (§13.1.2), and refuses an interface named as a boundary tag or
+`:interior`, one naming a missing region, two between the same regions, regions
+that share no face, and interfaces without regions. A finite conductance $h$ adds
+the contact resistance $1/h$ in series with the two half cells (§7.1.2); `gas =
+:sealed` closes the faces to gas (§9.6). Faces between regions no interface names
+are in perfect contact and open, as are the faces of an interface with
+$h=\infty$ and `gas = :open`, whose kernels take the plain path. A region that
+holds gas and one that holds none meet only across a sealed interface: the
+constructor refuses them otherwise, naming the `Contact(…; gas = :sealed)` to
+declare. A finite conductance and a seal are supported on a line, and refused with
+deactivation and under a prescribed mesh velocity.
+
+A problem rebuilt from the fields of another passes `regions = problem.regions`
+and `interfaces = problem.interfaces` in place of `ξ_initial`. Its mesh already
+carries the interface tags, and `setup` refuses a mesh whose interior faces carry
+a tag that names no interface of the problem, the tagged mesh of a problem
+rebuilt without them.
+
 ---
 
 ## 12.9 Boundary-flux diagnostics
@@ -11807,15 +12124,39 @@ from the components. Consequences of the model dispatch:
   leaving through the back (§8.5.2; §8.8 works the numbers for a slab).
 
 The solution evaluates the decomposition at every saved time
-(`src/Outputs/solution.jl`): at the face temperature of each live `:top` face, with
-the boundary cell's emissivity and absorptivity and the face's outward mass fluxes,
-area-weighted over the faces, into `sol.extras.surface_heat_flux_net`,
-`surface_heat_flux_absorbed`, `surface_heat_flux_reradiation` and
-`surface_heat_flux_convection`, and the conducted flux $k(T_s - T_{\text{cell}})/d$
-(`conducted_flux`) into `surface_heat_flux_conduction`. The face temperatures are
-`sol.surface_T` (the `:top` faces) and `sol.boundary_T[tag]` per tag (after
-deactivation, of the live face), with `sol.extras.back_temperature` and
-`sol.extras.back_heat_flux` for the `:bottom` condition.
+(`src/Outputs/solution.jl`): at the face temperature of each live surface face,
+with its condition bound at the face (§12.7.5), the boundary cell's emissivity and
+absorptivity and the face's outward mass fluxes, area-weighted over the faces, into
+`sol.extras.surface_heat_flux_net`, `surface_heat_flux_absorbed`,
+`surface_heat_flux_reradiation` and `surface_heat_flux_convection`, and the
+conducted flux $k(T_s - T_{\text{cell}})/d$ (`conducted_flux`) into
+`surface_heat_flux_conduction`. The face temperatures are `sol.surface_T` (the
+surface faces) and `sol.boundary_T[tag]` per tag (after deactivation, of the live
+face), with `sol.extras.back_temperature` and `sol.extras.back_heat_flux` for the
+back condition.
+
+**The surface and the back.** The surface and back series read the faces of two
+declared tags: `solve(problem; surface, back)` and `integrate(cp; surface, back)`
+name them, `series_tags(topology; surface, back)` resolves them, and the solution
+keeps them as `sol.surface` and `sol.back`. By default they are `:top` and
+`:bottom` where the mesh has them and `nothing` where it does not; a given tag
+that is not a boundary tag of the mesh is refused. The surface series are
+`surface_T`, `mass_loss_rate`, `extras.surface_mass_flux`, the heat-flux
+decomposition above, the surface blowing diagnostics, `surface_emissivity` and
+`surface_conductivity`, and the area that normalises the per-area series:
+`mass_loss_rate` divides the outflow through every live boundary face by the
+current area of the live surface faces, `MLR_gauge`, `total_mass`,
+`gas_generation_rate`, `evaporation_rate` and `condensation_rate` by their initial
+area $A_{s,0}$. The back series are `back_temperature` and `back_heat_flux`. Without
+a surface tag or a live face of it they read `NaN`, as do the back series without a
+back. The two keywords change nothing in the solve. A line heated at both ends,
+tagged `:front` and `:rear`, solved with `surface = :front, back = :rear` reports
+its `:front` end as the surface; with the two swapped, the surface and back series
+swap and the fields $T$, $m$ are unchanged. On a line the node positions `z`, the
+corrections `correction_velocity` and `extras.thickness_history` are masked
+(`NaN`) beyond the outermost live node of the line's last face, the face at its
+last node, in node order whatever its tag; on a mesh of more dimensions
+`thickness_history` is `NaN`.
 
 ### 12.9.2 Energy-balance check
 
@@ -12012,9 +12353,9 @@ exploits.
 
 Conventions (binding, from §2, Nomenclature):
 
-- The spatial coordinate is $z$; $z=0$ is the back (tag `:bottom`) and $z=L$ the
-  exposed surface (tag `:top`). Heat enters from the top and the material recedes
-  downward.
+- The spatial coordinate is $z$; $z=0$ is the back (tag `:bottom` by default) and
+  $z=L$ the exposed surface (tag `:top` by default). Heat enters from the top and the
+  material recedes downward.
 - $i$ is a cell index, $j$ a component index, $f$ a face index, $n$ a node index
   (and, where it is a count, the number of cells), $r$ a reaction index (overload
   I1). $N_C$ is the number of components.
@@ -12024,8 +12365,8 @@ Conventions (binding, from §2, Nomenclature):
   the face's owner and neighbour cells ($d_o$, $T_n$, …).
 - A face flux $F_f$ (energy, W m⁻²) or $F_{j,f}$ (mass of component $j$,
   kg m⁻² s⁻¹) is the transport per unit face area along the normal: along $+z$ on
-  every interior face and on the `:top` face, along $-z$ (outward) on the
-  `:bottom` face.
+  every interior face and on the last face, along $-z$ (outward) on the first
+  face.
 - Heat of reaction: $h>0$ endothermic, $Q_\mathrm{rxn}=-\sum_r h_r r_r$.
   $h_j(T)$ is the sensible enthalpy of component $j$ on the $T_\mathrm{ref}$ datum.
 - A tilde marks a guarded trial-state quantity (§13.10.3): $\tilde T_i$ the trial
@@ -12055,9 +12396,10 @@ $$
   and the geometry is computed once.
 - **Face** $f$ (`Face{1,1}`) sits at node $f$ and carries its nodes, its two cells
   `cells = (owner, neighbour)`, the neighbour `0` on a boundary face, and a tag:
-  face 1 has cells `(1, 0)` and tag `:bottom`; interior face $f$ ($2\le f\le n$)
-  has cells `(f − 1, f)` and tag `:interior`; face $n+1$ has cells `(n, 0)` and
-  tag `:top`.
+  face 1 has cells `(1, 0)` and the tag `bottom` (`:bottom` by default); interior
+  face $f$ ($2\le f\le n$) has cells `(f − 1, f)` and the tag `:interior`, or the name
+  of the interface between two regions it lies on (§13.1.2); face $n+1$ has cells
+  `(n, 0)` and the tag `top` (`:top` by default).
 - **Cell** $i$ (`Cell{1,2,2}`) lies between nodes $i$ and $i+1$ and is bounded by
   faces $i$ and $i+1$.
 
@@ -12071,7 +12413,9 @@ boundary face carries it out of the domain.
 > (`src/Meshes/topology.jl`). `MeshTopology{D,C,FT,CT}` holds the coordinate
 > system, the faces, the cells, the node count, the boundary tags (tag → face
 > ids), the pinned nodes, the Lagrangian nodes (layer interfaces that always move
-> with the solid, §11.7.4) and the cross-section measure $A_0$. `Mesh{D}` is the
+> with the solid, §11.7.4), the cross-section measure $A_0$ and, on a line, the
+> material axis it runs along (`material_axis`, 1, 2 or 3, or `nothing`; §4.4.11),
+> kept through a moving mesh's setup and through interface retagging. `Mesh{D}` is the
 > topology plus the reference positions of the nodes, the positions at which
 > `setup` evaluates the problem's `T_initial` and `ξ_initial` (at the cell
 > centres, §12.8). The mesh carries no component count, no initial state and no
@@ -12085,17 +12429,29 @@ Boundary conditions are keyed by tag; there are no numeric boundary
 identifiers. `line_mesh` tags face 1 `:bottom` and face $n+1$ `:top` (other names
 through its `bottom` and `top` keywords); `boundary_tags(topology)` returns the
 sorted tags and `boundary_faces(topology, tag)` the face ids that carry one, an
-unknown tag being an `ArgumentError`. The thermal boundary kernel and the
-gas-transport kernel hold one patch per tag (§13.7.5), and `setup` refuses a
-boundary-condition set that names a tag the mesh does not have.
+unknown tag being an `ArgumentError`. No tag is required: the thermal boundary
+kernel and the gas-transport kernel hold one patch per boundary tag of the mesh
+(§13.7.5), with the condition the set names, adiabatic and impermeable for a tag
+it does not name (§12.7), and `setup` refuses a boundary-condition set that names
+a tag the mesh does not have.
+
+An interior face carries the tag `:interior`, or the name of the interface it lies
+on: a problem with interfaces between regions (§12.8.4) tags the interior faces
+between two regions with the interface's name (`retag_interior`). `interior_tags`
+lists the tags of interior faces other than `:interior`, sorted, and
+`interior_faces(topology, tag)` the interior faces carrying one, in order. The
+kernels read the interface properties by face, from tables `setup` builds from
+these tags: the contact resistance of the conduction (§13.7.1) and the faces closed
+to gas (§13.7.3). `setup` refuses a mesh whose interior faces carry a tag that
+names no interface of the problem.
 
 A patch is applied on the face that bounds the live cells on its side,
 `live_face(topology, active, f)`: $f$ while its owner is live; otherwise, walking
 inward across the block of dead cells, the first face whose owner is live; zero
 when no live cell remains on that side. After cells are deactivated, the dead
-slots are the outermost ones, so the `:top` condition applies at the upper face of
-the outermost live cell, an interior face whose $+z$ normal points out of the live
-region (§14.3.1).
+slots are the outermost ones, so the condition of the line's last face (`:top` by
+default) applies at the upper face of the outermost live cell, an interior face
+whose $+z$ normal points out of the live region (§14.3.1).
 
 ### 13.1.3 What a cell-centered scheme means for accuracy
 
@@ -12458,8 +12814,12 @@ $$
 
 With the limiter enabled, a cell in which every reaction has a reactant at or
 below zero concentration is skipped: its rates and every derivative of them are
-exactly zero. The mass sources are also what the mesh closure reads for the strain
-rates (§11.3.1).
+exactly zero. Where the regions hold different components (§12.8.4), a reaction
+whose reactant a cell does not hold contributes nothing there, whatever its rate at
+zero reactant: the kernel holds the table of the cells in which each reaction may
+run (reactions × cells, `nothing` when every cell holds every component) and sets
+the other rates to zero before forming the sources. The mass sources are also what
+the mesh closure reads for the strain rates (§11.3.1).
 
 ### 13.5.2 Phase-change sources
 
@@ -12478,19 +12838,23 @@ S_{E,i}\mathrel{-}=h_{\text{pc}}\,r_{\text{pc}}\tilde V_i .
 $$
 
 The signed liquid and vapour make both ends restoring (§6.7.3); a dead cell
-contributes nothing. The kernel holds no per-cell table. Its mass sources are
-the liquid's mass source is a condensed source, which the strain rate of a moving mesh
+contributes nothing, nor does a phase change in a cell that does not hold its liquid
+(§12.8.4), whatever its activity at zero moisture. The kernel holds the table of the
+cells in which each phase change may run (phase changes × cells), `nothing` when
+every cell holds every component. The liquid's mass source is a condensed source,
+which the strain rate of a moving mesh
 reads like a reaction's (§10.2), and the heat is built from the same $h_w$, $h_v$ that the formation
 term of the inventory form uses, which cancels them (§6.7.4). `phase_change_exchange`
-reads the gross evaporation and condensation of a cell through the kernel's own rate,
-for the solution's `evaporation_rate` and `condensation_rate` extras.
+reads the gross evaporation and condensation of a cell through the kernel's own rate
+and table, for the solution's `evaporation_rate` and `condensation_rate` extras.
 
 ### 13.5.3 Radiative transfer: the face fluxes
 
 Under `RADIATIVE_TRANSFER` the radiation field is carried as algebraic unknowns of the state:
 the two hemispherical fluxes $I^-_f$, $I^+_f$ of every face and one beam $I_{h,f}$ per
 direction of a collimated or cone heater (§8.7.1). `RadiativeTransferKernel` orders the
-cells from the exposed face (the single `:top` face) into the depth and, for each cell
+cells from the exposed face (the line's end at which the radiation enters, §8.4.1) into
+the depth and, for each cell
 $i$, records its upstream face $u$ (toward the exposed face) and its downstream face $d$.
 Its rows (8.5) are, for each live cell,
 
@@ -12670,7 +13034,14 @@ mixing rule of §5), smoothly floored at $10^{-6}$ W m⁻¹ K⁻¹ (`CONDUCTIVIT
 on a line; the temperatures in the difference are the cell temperatures themselves. With
 constant $k$ on a uniform mesh this is the textbook central difference; with a
 conductivity jump on a face the steady profile is nodally exact (V-HC-04); with
-$k(T)$ it carries a genuine second-order discretization error (V-HC-05).
+$k(T)$ it carries a genuine second-order discretization error (V-HC-05). On a face of
+an interface with a finite contact conductance $h_c$ (§12.8.4) the contact resistance
+$R_c=1/h_c$ joins the series,
+$k_f=(d_o+d_n)k_ok_n/(d_ok_n+d_nk_o+\eta(d_o+d_n)+R_ck_ok_n)$, so that
+$q_f=-(T_n-T_o)/(d_o/k_o+d_n/k_n+R_c)$ up to the guard (`face_conductivity`, §7.1.2);
+the kernel holds each face's $R_c$, zero off such interfaces, and is built without the
+table when no interface has a finite conductance. The contact is supported on a line
+only.
 
 On a mesh of more than one dimension the flux is the transmission flux (7.2a) of
 the two cells' complete tensors $\mathbf K_i=k_i\mathbf A_i$, with the unfloored
@@ -12712,6 +13083,11 @@ Pressure increments retain resolved gradients near equilibrium without
 subtracting reconstructed absolute pressures. Chapter 9 gives degeneracies,
 donor assumptions and root acceptance criteria.
 
+A face closed to gas carries no gas flux and no gas enthalpy: a face of a sealed
+interface (`Contact(…; gas = :sealed)`, §12.8.4) and a face beside a cell that holds
+no gas. The gas-transport kernel skips them (its `sealed` table, built only when some
+face is closed), and `face_peclet` reports zero there. Conduction still crosses them.
+
 ---
 
 ### 13.7.4 Carried enthalpy
@@ -12737,7 +13113,10 @@ heat, donor enthalpy and imposed heat enter directly (§9.5).
 The mass and thermal residuals are coupled only when their constitutive
 closures require it. The solve reports its residual and iterations, and
 implicit differentiation includes all local couplings. The boundary state
-is a diagnostic, not a hidden solution-history input.
+is a diagnostic, not a hidden solution-history input. A boundary face whose cell
+holds no gas exchanges none: it takes its thermal condition alone, whatever its
+mass condition (§12.4). A condition with face parameters is bound at each face
+before it is evaluated (§12.7.5).
 
 ---
 
@@ -12787,11 +13166,18 @@ the node positions at every evaluation, so the discrete GCL holds identically
 ### 13.9.1 Line meshes
 
 `line_mesh(x; coordinates = Planar(), cross_section, bottom = :bottom, top = :top,
-fixed = false, lagrangian = Int[])` (`src/Meshes/generators.jl`) builds a line with
+fixed = false, lagrangian = Int[], material_axis = nothing)` (`src/Meshes/generators.jl`)
+builds a line with
 nodes at the strictly increasing, finite positions `x` (non-negative radii in
 cylindrical and spherical coordinates), cell $i$ between nodes $i$ and $i+1$, face
-$f$ at node $f$, and the topology of §13.1. It pins node 1 (every node with
-`fixed = true`) and records the Lagrangian nodes. The cross section must be finite
+$f$ at node $f$, and the topology of §13.1: face 1 is tagged `bottom` and face
+$n+1$ `top`, two different symbols other than `:interior`, and every other face
+`:interior`. It pins node 1 (every node with `fixed = true`) and records the
+Lagrangian nodes. `material_axis` (1, 2 or 3, or
+`nothing`, the default) declares the material axis the line runs along: a component
+law given per axis takes its entry along it (§4.4.11), and a line that declares none
+takes no per-axis law; `uniform_mesh` and `stretched_mesh` pass it through, and
+`cell_mesh` and `box_mesh` declare none. The cross section must be finite
 and positive and defaults to 1, 1 and $4\pi$ in planar, cylindrical and spherical
 coordinates. The three user constructors below build on it; each returns a
 `Mesh{1}`.
@@ -12822,9 +13208,10 @@ $$
 
 The series is built from the finest cell at $z=0$, $z_k=z_{k-1}+\Delta z_0\,s^{k-2}$
 ($k=2,\dots,n+1$), and scaled by $L/z_{n+1}$ to end at $L$. `stretch_from` names the
-boundary that receives the finest cell: with the default `:top` the positions are
-reflected, $\tilde z_k=L-z_{n+2-k}$, so the finest cell lies at the exposed surface;
-`:bottom` keeps the finest cell at the back. The end positions are then set to $0$
+end that receives the finest cell: with the default `:top`, the end at $z=L$, the
+positions are reflected, $\tilde z_k=L-z_{n+2-k}$, so the finest cell lies at the
+exposed surface; `:bottom`, the end at $z=0$, keeps the finest cell at the back, whatever
+the `top` and `bottom` keywords tag the two ends. The end positions are then set to $0$
 and $L$ exactly. For $|s-1|<10^{-10}$ the mesh is the uniform range. The constructor
 refuses $s<1$ and any `stretch_from` other than `:top` and `:bottom`: the
 orientation is chosen by `stretch_from` alone, never by a ratio below one.
@@ -12874,13 +13261,17 @@ and the two distances of face 2 are the half-widths of cells 1 and 2.
 
 ### 13.9.6 Quadrilaterals and hexahedra (residual level)
 
-`box_mesh(xs, ys[, zs]; transform = identity, pinned = (:bottom,), fixed = false,
+`box_mesh(xs, ys[, zs]; transform = identity, pinned = nothing, fixed = false,
 lagrangian = Int[])` builds a structured planar mesh of quadrilaterals or hexahedra
 on the tensor product of the node coordinates, each node then moved by `transform`;
 its sides are tagged `:left` and `:right` along $x$, `:front` and `:back` along $y$
 (3D), and `:bottom` and `:top` along the last axis. `cell_mesh(positions, cells; tag,
-…)` builds one from node positions and per-cell node lists, matching faces by their
-node sets. These meshes serve the residual-level machinery of §13.2.5.
+pinned = nothing, …)` builds one from node positions and per-cell node lists,
+matching faces by their node sets and tagging each boundary face `tag(i, k, s)` for
+side $s$ of axis $k$ of cell $i$. `pinned` lists the tags whose faces' nodes are
+pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no
+node otherwise, and whether a moving mesh without a pinned node is determined is its
+closure's to decide (§11.3.5). These meshes serve the residual-level machinery of §13.2.5.
 
 ---
 
@@ -12928,6 +13319,8 @@ order:
 4. per cell, the signed volume $V_i$ and $\tilde V_i=\mathrm{smooth\_floor}(V_i,10^{-8}V_i(0))$,
    the masses, the concentrations $\xi_{j,i}=m_{j,i}/\tilde V_i$ and the positive-part
    concentrations $\xi^+_{j,i}=(m_{j,i})^+/\tilde V_i$ at the cell's scale $\delta_i$;
+   the mass of a component the cell does not hold (§12.8.4) is read as exactly zero,
+   not from its row, so that no row depends on that column;
 5. the temperatures: the stored temperature, or the inversion of the enthalpy
    inventory (§13.10.4);
 6. per cell, the trial temperature $\tilde T_i$, the floored heat-capacity sum $C_i$,
@@ -13223,13 +13616,20 @@ describes resolution studies; time-integration differences follow in §15.14.
 
 4. **Radiative transfer on planar lines only.** `setup` refuses `RADIATIVE_TRANSFER`
    off planar coordinates and on meshes of more dimensions, where the two-stream rows
-   do not generalize; beams enter through the single `:top` face (§8.4, §8.10).
+   do not generalize; beams enter through one end of the line (§8.4, §8.10).
 
 5. **More dimensions at the residual level.** Meshes of quadrilaterals and
    hexahedra are assembled and differentiated (§13.2.5, §13.6.4) but are not a
    supported path for full solves: gas transport, in-depth radiation, the variable
    cross section, deactivation and the equidistribution correction are a line's, and
    the relative fluxes are first-order there (§11.6.5).
+
+6. **Interfaces and masks on a line, without deactivation.** A finite contact
+   conductance and a gas seal between regions are supported on a line only, where
+   the contact is a third resistance in the two-point flux; on more dimensions the
+   least-squares gradients would have to treat such a face as a boundary. They, and
+   regions that hold different components, are refused with deactivation and under a
+   prescribed mesh velocity (§12.8.4, §14.3).
 
 For the temporal integration and the Jacobian that consume the rows of this chapter,
 see §15 (Temporal Integration, the DAE, and the Colored Jacobian); for deactivation
@@ -13257,8 +13657,8 @@ and trust the code.
 Conventions used in this chapter (binding, from §2, Nomenclature):
 
 - The spatial coordinate is $z$ (axial, through-thickness). **$z=0$ is the
-  bottom/substrate** (tag `:bottom`); **$z=L$ is the top/exposed surface** (tag
-  `:top`). Heat enters from the top. On a line, cell
+  bottom/substrate** (tag `:bottom` by default); **$z=L$ is the top/exposed
+  surface** (tag `:top` by default). Heat enters from the top. On a line, cell
   $i$ lies between nodes $i$ and $i+1$, which are also its faces; the pinned
   node of a moving mesh is node 1, the back face.
 - $i$ is a cell index, $j$ a component index, $n$ a node index. The receiver of
@@ -13511,6 +13911,17 @@ than one, what the threshold reads there (§14.3.2). `integrate` resets it at th
 start of every integration (`reset_cells!`: every row live, every cell in its
 initial slot with the tables as set up, no events, outcome `:none`), so repeated
 integrations of one set-up problem are bit-identical.
+
+Cells leave a line at its last face: the live cells are always the slots
+$1,\dots,\texttt{top}$, and the condition of the line's last face applies at the face of
+the outermost live cell (§13.1.2). `setup` therefore refuses, with deactivation, a
+radiative-transfer column whose radiation enters at the line's first face (§8.4.4).
+It also refuses deactivation with an interface of finite contact conductance or a seal
+and with regions that hold different components (§12.8.4): a merge moves a dead
+cell's inventories into its receiver and the live cells between slots, which would carry
+a component into a cell that does not hold it or move cells across such a face. Regions
+that hold every component and meet in perfect, open contact change nothing in the
+burnout path.
 
 Every table a solve reads by cell, node, face or row is held in two forms
 (`SlotTables`, `src/Deactivation/slots.jl`): its copy as set up, indexed by the
@@ -14020,7 +14431,8 @@ neighbouring column, so it leaves by **element death** instead
   with a live one stays live and moves with it;
 - a face between a live cell and a dead one becomes a boundary face of the live
   cell, its normal turned out of it, carrying the condition of the exposed tag
-  (the thermal boundary kernel's `exposed` condition);
+  (the thermal boundary kernel's `exposed` condition, that of `:top` where the mesh
+  has the tag; without it such a face is insulated);
 - the mesh closure balances the live cells alone; the potential closure's rank
   check takes the live cells (`rank_check(…; active)`);
 - no node moves and no inventory is transferred: the dead cells' inventories
@@ -14362,11 +14774,12 @@ trust the code over any idealized form.
 Conventions used in this chapter (binding, from §2, Nomenclature):
 
 - The spatial coordinate is $z$. **$z=0$ is the bottom/substrate** (tag
-  `:bottom`); **$z=L$ is the top/exposed surface** (tag `:top`). On a line, cell
+  `:bottom` by default); **$z=L$ is the top/exposed surface** (tag `:top` by
+  default). On a line, cell
   $i$ lies between nodes $i$ and $i+1$, which are also its faces.
 - A face flux $F_f$ is the transport per unit area along the face normal, which
   points from the face's owner cell to its neighbour ($+z$ on every interior
-  face and on `:top`, out of the domain, $-z$, on `:bottom`); it is scattered as
+  face and on the last face, out of the domain, $-z$, on the first); it is scattered as
   $\mp F_fA_f$ into the owner and the neighbour, and $s_{if}=\pm1$ is the
   orientation of face $f$ relative to cell $i$ ($+1$ when $i$ owns it).
 - Heat of reaction: $h>0$ endothermic, $Q_{\rm rxn}=-\sum_r h_r r_r$ (overload
@@ -14445,7 +14858,9 @@ and zero on the algebraic ones (§15.5.1).
 integration; deactivation (§14.3.1) and element death (§14.5) clear rows, and
 the assembly writes each dead row as an identity row of the system: a zero
 derivative on a differential row, $0=u_r$ on an algebraic one. The state length
-never changes during a solve.
+never changes during a solve. The mass rows of the components a cell does not hold
+(§12.8.4) are identity rows of the same kind for the whole solve; they are not in the
+mask, which deactivation alone changes, but in the setup's `ComponentMask` (§15.3.2).
 
 ---
 
@@ -14461,7 +14876,9 @@ residual!(du, u, def::ResidualDefinition, t, ws::ResidualWorkspace) -> nothing
 - `def::ResidualDefinition` (`src/Assembly/definition.jl`) holds the state layout;
   the state setup (the topology, the material, the caloric laws of its
   components, the per-cell reference data, the caloric extension of the
-  enthalpy form, and the gas transport the problem needs); the kernels, a tuple
+  enthalpy form, the gas transport the problem needs, and the `ComponentMask` of
+  the components each cell holds, `nothing` when every cell holds every component,
+  §12.8.4); the kernels, a tuple
   in assembler order; the mesh closure (`nothing` on a fixed mesh); and the
   external sources (`NoSources()`, or `VolumetricSources` for manufactured
   solutions).
@@ -14569,7 +14986,13 @@ their transfer equations (8.5); the history rows take their sources and face
 fluxes; the area and lateral-rate rows take the residuals of the lateral rows
 at the column sums of the live cells' history pairs and their rates; the
 deformation-gradient rows (more dimensions) are $dF_i/dt=(\nabla v_s)_iF_i$.
-The dead rows come last (§15.1.2).
+The dead rows come last (§15.1.2), and after them the masked rows: where the
+regions hold different components (§12.8.4), the mass row of a component a cell
+does not hold is $dm_{j,i}/dt=0$, so its row of $W$ (§15.5.2) is a scaled identity
+row, $-\mathsf M_{rr}/(\gamma_{\rm RK}\Delta t)$ on the diagonal and nothing else, and the state mapping
+reads that mass as exactly zero (§13.10.2). The mass is zero at every state:
+`integrate` refuses an initial state with a nonzero mass in such a row, and no
+kernel writes a source or a flux there (§12.8.4).
 
 ### 15.3.3 Order dependencies
 
@@ -14681,8 +15104,9 @@ callback machinery raises before every discrete callback's `affect!`.
 `ls` is the linear solver, by default `default_linear_solver()` (§15.10). Every policy takes the Jacobian from the
 colored one. The time derivative of the right-hand side, which a Rosenbrock method
 reads on every step, is exactly zero for a residual that does not read the time:
-no boundary condition holds a function, there is no external source and no
-prescribed mesh velocity. Any other residual takes the forward difference of step
+no boundary-condition parameter is a function of the time or an `AtFace` of the
+face position and time (a function of the surface temperature does not count;
+`reads_time`), there is no external source and no prescribed mesh velocity. Any other residual takes the forward difference of step
 $\max(\sqrt{\epsilon}\,|t|,\sqrt{\epsilon})$, backward within the state's
 resolution of the end of the time span. The restarts:
 `:solver_chosen` keeps the integrator's own proposal; `:forced_dt` proposes
@@ -14792,7 +15216,8 @@ controller's smallest factor, when
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
   trial divisor floor plus its mass/thermal/geometry uncertainty, or violates
   its current negative-gas-pressure budget, or a reconstructed boundary pressure
-  is negative;
+  is negative (a cell whose region holds no gas, §12.8.4, has no pore state and is
+  not tested);
 - an algebraic row's scaled residual exceeds one (`constraint_residual`):
 
   $$
@@ -15159,7 +15584,13 @@ conductivities of the neighbours' neighbours), one otherwise.
   pair, the area and the lateral rate.
 
 Every row holds its diagonal. The pattern is fixed for a solve: dead rows keep
-their entries and take zero values (§15.12). Radial meshes (cylindrical and
+their entries and take zero values (§15.12). The mass row and the mass column of a
+component a cell does not hold (§12.8.4) keep their diagonal only: the state mapping
+reads that mass as exactly zero, so no row depends on its column, and its row is an
+identity row (§15.3.2). The connectivity pattern is built first and these entries are
+then removed from it, which also removes them from the coloring: an inert substrate
+that holds one component of a sample's several carries one coupled mass row per cell.
+Radial meshes (cylindrical and
 spherical coordinates) share the planar mesh's pattern, colors and bandwidth.
 For two components on 12 cells the half-bandwidth is 5 on a fixed mesh, 7 under
 radiative transfer with a diffuse heater, 9 on a moving mesh, 13 on a moving mesh
@@ -15227,8 +15658,14 @@ prescribed mesh velocity; the states after a deactivation; the boundary mass
 flux on the energy row; and a surface absorptivity and an emissivity that depend
 on temperature. `test/jacobian/test_radiative_containment.jl` adds the radiation
 rows with diffuse, collimated and cone heaters, mirror and open backs, on fixed and
-moving meshes, and their allocations. The dense reference itself equals central differences
-(§15.8). The pattern tests (`test/jacobian/test_pattern.jl`) check the color
+moving meshes, and their allocations. The interfaces of a problem are covered beside
+their kernels: a finite contact conductance and a seal at physical and trial states
+(`test/kernels/test_contact.jl`), regions that hold different components, whose masked
+pattern still contains the reference (`test/integration/test_component_masks.jl`), face
+parameters of position and time along a moving face (`test/boundary_conditions/test_at_face.jl`),
+and a radiative-transfer column entering at the line's first face, whose residual and
+Jacobian mirror those of one entering at its last (`test/integration/test_both_ends.jl`).
+The dense reference itself equals central differences (§15.8). The pattern tests (`test/jacobian/test_pattern.jl`) check the color
 counts and the per-entry comparison's behaviour on a stiff row above a small
 one.
 
@@ -15437,7 +15874,7 @@ chapter `i` is the **cell index**, `j` the **component index** (1…$N_C$), `r`
 the **reaction index** and `f` the **face index**. The three binding sign
 conventions are in force: a face flux is the transport per unit area along the
 face normal, which points from the owner cell to the neighbour ($+z$ on every
-interior face and on `:top`, out of the domain on `:bottom`); the discrete
+interior face and on the last face, out of the domain on the first); the discrete
 divergence $(1/V_i)\sum_{f\in\partial i}s_{if}A_fF_f$, with $s_{if}=+1$ when the
 normal of face $f$ points out of cell $i$ and $-1$ otherwise, is positive for
 *outflow*; and $h>0$ is endothermic, with the volumetric heat source
@@ -15963,11 +16400,13 @@ use for reservoir-control-surface accounting.
 
 The solution exposes the components of the exposed face's flux at every saved
 time (`sol.extras`, §9 of the User Guide; per unit current face area):
-`surface_heat_flux_net` (the applied flux of the `:top` condition, positive
-into the domain; the conducted flux under a prescribed temperature),
+`surface_heat_flux_net` (the applied flux of the surface condition, that of the
+tag `sol.surface`, `:top` by default (§12.9.1), positive into the domain; the
+conducted flux under a prescribed temperature),
 `surface_heat_flux_absorbed`, `surface_heat_flux_reradiation` and
 `surface_heat_flux_convection` (its members), `surface_heat_flux_conduction`
-($k(T_s-T_\mathrm{cell})/d$), and `back_heat_flux` for the `:bottom` condition.
+($k(T_s-T_\mathrm{cell})/d$), and `back_heat_flux` for the back condition (the tag
+`sol.back`, `:bottom` by default).
 Under `RADIATIVE_TRANSFER` radiation is not part of the net surface flux: it
 crosses the exposed face and the back through the radiation rows, reported per unit
 face area as `radiation_absorbed` (inward through the exposed face),
@@ -17156,7 +17595,7 @@ where a formula appears it is the one the code evaluates.
 All symbols conform to the nomenclature of §2; the binding conventions are reused
 throughout: (i) a face flux is the transport per unit area along the face normal,
 which points from the owner cell to the neighbour ($+z$ on interior faces and on
-`:top`, out of the domain on `:bottom`); (ii) the discrete divergence
+the last face, out of the domain on the first); (ii) the discrete divergence
 $(1/V_i)\sum_fs_{i,f}A_fF_f$ is positive for net outflow; (iii) heat of reaction
 $h>0$ is endothermic, with the volumetric source $Q_\mathrm{rxn}=-\sum_rh_rr_r$.
 
@@ -18169,8 +18608,9 @@ quantitative agreement and are themselves verified:
   requires this solved value, not the boundary cell's temperature; V-HC-01, V-HC-02
   and V-RX-04b verify it against exact solutions.
 - **MLR normalization.** `sol.extras.surface_mass_flux` is the outward mass flux of
-  the `:top` faces per unit current face area, and `sol.extras.MLR_gauge` the mass
-  leaving the live boundary faces per unit *initial* area of the `:top` faces, the
+  the surface faces (`:top` by default, §12.9.1) per unit current face area, and
+  `sol.extras.MLR_gauge` the mass leaving the live boundary faces per unit *initial*
+  area of the surface faces, the
   cone gauge convention. Under a lateral-shrinkage law the two differ by $A(t)/A_0$
   (§10), and a prediction compared with a measurement reported per initial sample
   area uses the gauge series.
@@ -18227,7 +18667,10 @@ beside it.
   wood $\lambda = 1.5\times10^{-6}$ m²·s⁻¹ across
   the grain and ten times that along it, Siau's ratio near 20 % moisture (§9.2.1), with
   the along-grain densities of Diarra et al. (2026) and conductivities of Flity et al.
-  (2024).
+  (2024). Each species is one wood whose conductivity, permeability and $\lambda$ take
+  one value per material axis (`PerAxis`), the longitudinal from the along-grain deck and
+  the others from the across-grain one, and each run's line declares the axis it runs
+  along.
   - *Across the grain*, on the eleven long runs, the thermocouples are matched to 5.6 K
     rms (5.8 K on all 22 runs), the passage from 85 to 115 °C comes 4.9 min late on
     average, the ratio of the heating rates at 100 and 70 °C is the measured 0.30, and

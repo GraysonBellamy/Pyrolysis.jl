@@ -14,7 +14,8 @@ theory behind global/variance-based (Sobol) sensitivity built on top of this
 harness, see Technical Reference §17.
 
 > **Coordinate and symbol conventions.** `z = 0` is the back face (tag
-> `:bottom`), `z = L` the exposed surface (tag `:top`); heat enters from the top.
+> `:bottom` by default), `z = L` the exposed surface (tag `:top` by default); heat
+> enters from the top.
 > Arrhenius parameters are the pre-exponential `A_i` [s⁻¹], the activation energy
 > `E_i` [J·mol⁻¹], and the heat of reaction `h` [J·kg⁻¹] with the **`h > 0`
 > endothermic** convention (see Technical Reference §2 and §6).
@@ -126,7 +127,7 @@ you rebuild the pieces you want to change and reuse the rest by reading the
 struct's fields. The relevant fields:
 
 - `PyrolysisProblem`: `mesh`, `material`, `bc_set`, `T_initial`, `ξ_initial`,
-  `tspan`, `dt_initial`, `output_times`.
+  `tspan`, `dt_initial`, `output_times`, `regions`, `interfaces`.
 - `Material`: `name`, `components` (a tuple), `reactions` (a tuple), `mixing`,
   `lateral_shrinkage_law`, `depletion_limiter`, `gas_viscosity`, `gas_transport`.
 - `Reaction`: `name`, `reactant`, `order`, `products`, `A`, `E`, `heat`, `T_min`,
@@ -136,7 +137,10 @@ The constructors you rebuild with are the standard keyword constructors (Chapter
 3–5):
 
 - `PyrolysisProblem(; mesh, material, bc_set, T_initial, ξ_initial, tspan,
-  dt_initial, output_times)`.
+  dt_initial, output_times)`; a problem with regions passes `regions =
+  prob.regions` and `interfaces = prob.interfaces` in place of `ξ_initial`
+  (§7.1.4). Its mesh carries the interfaces' tags, and `setup` refuses it
+  without the interfaces that name them.
 - `Material(; name, components, reactions, mixing, lateral_shrinkage_law,
   depletion_limiter, gas_viscosity, gas_transport)`. Pass every field you do not
   change explicitly: a field left out takes its default (for example the air
@@ -258,10 +262,12 @@ end
 
 To sweep an *applied* quantity rather than a material property, rebuild only the
 `bc_set`. A `BoundaryConditionSet` has two `NamedTuple` fields, `thermal` and
-`mass`, each keyed by the mesh's boundary tags (`:top` and `:bottom` on a line).
-The example below sweeps the incident radiant flux delivered by a
-`RadiativeFluxBC` at the top surface (the cone-heater flux), keeping the bottom
-thermal condition and both mass conditions unchanged:
+`mass`, each holding the tags it names; `thermal_condition(bcs, tag)` and
+`mass_condition(bcs, tag)` read the condition of any tag, named or not (a tag
+the set leaves unnamed is adiabatic and impermeable). The example below sweeps
+the incident radiant flux delivered by a `RadiativeFluxBC` at the top surface
+(the cone-heater flux), keeping the bottom thermal condition and both mass
+conditions unchanged:
 
 ```julia
 function modify_flux(prob, q_incident)            # point is a scalar flux [W/m²]
@@ -272,7 +278,7 @@ function modify_flux(prob, q_incident)            # point is a scalar flux [W/m�
         ConvectiveBC(h = 7.2, T_inf = 330.0)
 
     new_bc_set = BoundaryConditionSet(
-        thermal = (top = new_top_thermal, bottom = bcs.thermal.bottom),
+        thermal = (top = new_top_thermal, bottom = thermal_condition(bcs, :bottom)),
         mass    = bcs.mass,
     )
 
@@ -312,16 +318,16 @@ The default is `identity` (the full solution). For real sweeps, return a small
 | `sol.t` | Saved times [s] |
 | `sol.T` | Cell temperatures, `n_cells × n_times` [K], `NaN` in a deactivated cell |
 | `sol.ξ` | Concentrations, `NC × n_cells × n_times` [kg/m³], `NaN` in a deactivated cell |
-| `sol.surface_T` | Surface temperature of the `:top` faces at each saved time [K] |
-| `sol.mass_loss_rate` | Mass leaving through every boundary face, per unit *current* area of the `:top` faces [kg/(m²·s)] |
+| `sol.surface_T` | Surface temperature of the surface faces (`:top` by default) at each saved time [K] |
+| `sol.mass_loss_rate` | Mass leaving through every boundary face, per unit *current* area of the surface faces [kg/(m²·s)] |
 | `sol.retcode` | Integrator return code (`:Success`, `:Terminated`, `:Failure`, …) |
 | `sol.outcome` | `:none` unless deactivation or the thickness stop ended the solve (`:burned_out`, `:interior`, `:min_thickness`) |
 | `sol.statistics` | Solver counters (`accepted`, `rejected`, `domain_rejections`, `invocations`, …) |
 | `sol.solve_time` | Wall-clock solve time [s] |
-| `sol.extras.total_mass` | Summed component masses per unit initial `:top` area [kg/m²] |
+| `sol.extras.total_mass` | Summed component masses per unit initial surface area [kg/m²] |
 | `sol.extras.thickness_history` | Distance from the first node to the outermost live one [m] |
-| `sol.extras.MLR_gauge` | Mass-loss rate per unit *initial* `:top` area [kg/(m²·s)] |
-| `sol.extras.gas_generation_rate` | Gas the reactions of the live cells produce, per unit initial `:top` area [kg/(m²·s)] |
+| `sol.extras.MLR_gauge` | Mass-loss rate per unit *initial* surface area [kg/(m²·s)] |
+| `sol.extras.gas_generation_rate` | Gas the reactions of the live cells produce, per unit initial surface area [kg/(m²·s)] |
 | `sol.extras.live_cells` | Number of live cells at each saved time |
 
 A typical scalar-summary `extract`:
@@ -657,7 +663,7 @@ function modify_flux(prob, q_incident)
         RadiativeBC(ε = 0.96, T_inf = 330.0) +
         ConvectiveBC(h = 7.2, T_inf = 330.0)
     new_bc_set = BoundaryConditionSet(
-        thermal = (top = new_top, bottom = bcs.thermal.bottom),
+        thermal = (top = new_top, bottom = thermal_condition(bcs, :bottom)),
         mass    = bcs.mass,
     )
     return PyrolysisProblem(
@@ -720,7 +726,7 @@ of the whole layer, and the solve runs to the end of its time span
 
 On a variable cross section and a moving mesh, use `sol.extras.MLR_gauge` rather
 than `sol.mass_loss_rate` when comparing across grid points: `mass_loss_rate` is
-per *current* `:top` area, whereas `MLR_gauge` is per *initial* `:top` area
+per *current* surface area, whereas `MLR_gauge` is per *initial* surface area
 `A_0`, the like-for-like quantity for cone comparisons (Chapter 9, Technical
 Reference §10).
 

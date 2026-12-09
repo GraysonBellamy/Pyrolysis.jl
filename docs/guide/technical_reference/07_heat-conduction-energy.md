@@ -19,11 +19,11 @@ contrasted with ThermaKin2Ds, Gpyro V2, and FDS.
 Index conventions for this chapter follow §2 overload note I1: **$i$ is the cell index**
 ($1\le i\le n$) and **$r$ is the reaction index**; the component/species index is $j$
 ($1\le j\le N_C$). The spatial coordinate is $z$ with $z=0$ the bottom/substrate
-(boundary tag `:bottom`) and $z=L$ the top/exposed surface (tag `:top`); heat enters
-from the top. Every face flux $F_f$ is a transport per unit face area **along the face
-normal**, which points from the face's owner cell to its neighbour and out of the
-domain on a boundary face: on a line the interior faces and the `:top` face have their
-normal along $+z$, the `:bottom` face along $-z$. The orientation of face $f$ relative
+(boundary tag `:bottom` by default) and $z=L$ the top/exposed surface (tag `:top` by
+default); heat enters from the top. Every face flux $F_f$ is a transport per unit face
+area **along the face normal**, which points from the face's owner cell to its neighbour
+and out of the domain on a boundary face: on a line the interior faces and the last face
+have their normal along $+z$, the first face along $-z$. The orientation of face $f$ relative
 to cell $i$ is $s_{if} = +1$ when the normal points out of $i$ (cell $i$ owns the face)
 and $-1$ otherwise.
 
@@ -140,15 +140,40 @@ state mapping (§5.13), so the guard only matters on trial states; the tensor co
 more dimensions reads the unfloored conductivity, and there the guard alone gives the
 insulating limit (§7.1.3).
 
+**Contact conductance.** A face of an interface between two regions with a finite contact
+conductance $h_c$ [W·m⁻²·K⁻¹] (§12.8.4) adds the contact resistance $R_c=1/h_c$ in series
+with the two half cells. The flux is (7.1) with the face conductivity
+
+$$
+\boxed{\;
+k_f \;=\; \frac{(d_o+d_n)\,k_o\,k_n}{d_o\,k_n + d_n\,k_o + \eta\,(d_o+d_n) + R_c\,k_o\,k_n},
+\qquad
+q_f \;=\; -\,\frac{T_n-T_o}{d_o/k_o + d_n/k_n + R_c}
+\;}
+$$
+
+(the second up to the guard), and $R_c=0$ on every other face, where this is (7.2). The
+derivation above holds with the contact as a third resistance in the chain: the two half-cell
+traces at the face then differ by $q_fR_c$, the jump of the imperfect contact, while the flux
+is continuous. On two equal slabs of thickness $L$ and conductivity $k$ in imperfect
+contact the cell temperatures converge at second order to the exact solution, whose
+spatial modes satisfy $\lambda L\tan(\lambda L)=2h_cL/k$. An interface in perfect contact,
+$h_c=\infty$, takes the plain path, so a deck with only perfect, open interfaces is the
+deck without them, bit for bit.
+The gas enthalpy flux reads the same $k_f$ (§7.4.2). A finite contact conductance is supported
+on a line only: on more dimensions the gradient fits would have to treat the face as a
+boundary, and `setup` refuses it.
+
 The kernel evaluates (7.1) at the cell temperatures $T_i$ themselves, not at their trial
 clamp, and with the center-to-face distances of the current geometry, each smoothly floored
 at $10^{-8}$ of its reference value so that an inverted trial mesh keeps a finite flux.
 
 > **Implementation note.** The interior face fluxes are added by `ConductionKernel`
 > (`src/Kernels/conduction.jl`) to the face energy fluxes of the contributions (§7.7),
-> with the face conductivity from `guarded_harmonic_mean`
-> (`src/Properties/effective_properties.jl`) and the distance floors
-> `DISTANCE_FLOOR_FRACTION = 1e-8`.
+> with the face conductivity from `face_conductivity`: `guarded_harmonic_mean`
+> (`src/Properties/effective_properties.jl`) where the face has no contact resistance, the
+> series conductivity above where it has (the kernel's `contact`, each face's $R_c$, or `nothing` without a finite
+> contact), and the distance floors `DISTANCE_FLOOR_FRACTION = 1e-8`.
 
 ### 7.1.3 Interior faces and boundary faces
 
@@ -568,7 +593,8 @@ mass flux, each with the face temperature of its own flux:
   a_i=(d_o+d_n)\,\frac{\sum_jF_{j,f}\bigl[h_j(T_f)-h_j(T_i)\bigr]}{T_n-T_o},
   $$
 
-  with $k_f$ the face conductivity of conduction (7.1). $a_o$ and $a_n$ are the
+  with $k_f$ the face conductivity of conduction (7.1), across an interface of finite
+  contact conductance the series conductivity with the contact resistance (§7.1.2). $a_o$ and $a_n$ are the
   heat-capacity flux leaving the owner and the neighbour through the face times their
   center-to-face distances, from the enthalpy secants between $T_f$ and the cell
   temperatures; for constant heat capacities $a_o = C\,d_o$ and $a_n = -C\,d_n$, with

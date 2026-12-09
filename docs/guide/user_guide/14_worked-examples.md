@@ -11,8 +11,8 @@ fragments here are drawn from the shipped scripts; where a snippet is
 abbreviated, the original file is cited so you can read it in full.
 
 All example code uses the package's coordinate convention: `z = 0` is the back
-face (tag `:bottom`) and `z = L` is the exposed surface (tag `:top`); heat enters
-from the top and the material recedes downward. SI units are used throughout
+face (tag `:bottom` by default) and `z = L` is the exposed surface (tag `:top` by
+default); heat enters from the top and the material recedes downward. SI units are used throughout
 (see Technical Reference §2).
 
 The examples live in `examples/` with their own `Project.toml` environment that

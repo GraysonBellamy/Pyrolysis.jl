@@ -32,8 +32,8 @@ they govern how every boundary condition and result is interpreted.
 **Coordinate axis.** The single spatial coordinate is `z`, running through the
 thickness of the sample:
 
-- `z = 0` is the **bottom / substrate** (boundary tag `:bottom`).
-- `z = L` is the **top / exposed surface** (boundary tag `:top`).
+- `z = 0` is the **bottom / substrate** (boundary tag `:bottom` by default).
+- `z = L` is the **top / exposed surface** (boundary tag `:top` by default).
 
 Heat enters from the top; the material recedes toward the bottom as it
 decomposes. Positive flux is in the `+z` direction (bottom → top). See
@@ -312,9 +312,9 @@ resistance closures also require complete species and thermodynamic data (§5.5)
 
 ### 2.3.3 Collect into a `BoundaryConditionSet`
 
-The set is tag-keyed: a `NamedTuple` for `thermal` and one for `mass`, each with
-`top` and `bottom` entries. Any face you omit defaults to `AdiabaticBC()`
-(thermal) or `ImpermeableBC()` (mass).
+The set is tag-keyed: a `NamedTuple` for `thermal` and one for `mass`, each
+keyed by the mesh's boundary tags, here `top` and `bottom`. A tag you leave out
+is adiabatic (`AdiabaticBC()`) and impermeable (`ImpermeableBC()`).
 
 ```julia
 bc_set = BoundaryConditionSet(
@@ -548,6 +548,12 @@ the live inventories, and these series central to cone analysis:
 | `MLR_gauge` | mass-loss rate per *initial* area [kg/(m²·s)] |
 | `live_cells` | number of live cells |
 | `deactivation_times` | the time of every deactivation, one entry per cell [s] |
+
+The surface series (`surface_T`, `mass_loss_rate`, the surface heat fluxes and
+the per-area normalisation of `extras`) read the faces tagged `:top`, and the
+back series (`back_temperature`, `back_heat_flux`) the faces tagged `:bottom`;
+`solve(problem; surface = …, back = …)` names other tags, and
+`solution.surface` and `solution.back` hold the tags a solution used (§9.2).
 
 Always check how the solve ended first:
 

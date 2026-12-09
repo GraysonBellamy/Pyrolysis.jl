@@ -32,6 +32,8 @@ PyrolysisProblem(;
     bc_set::BoundaryConditionSet,
     T_initial = z -> 300.0,     # initial temperature, z -> T [K]
     ξ_initial = nothing,        # initial concentrations; defaulted when nothing
+    regions = nothing,          # Regions in place of ξ_initial (§7.1.4)
+    interfaces = nothing,       # Contacts between the regions (§7.1.4)
     tspan,                      # (t_start, t_end) [s], required
     dt_initial = 1e-4,          # the first step [s]
     output_times = Float64[],   # saved times [s]; generated when empty
@@ -154,6 +156,129 @@ problem = PyrolysisProblem(
 `solve` saves at these times by default (they are its `saveat`), and always saves the state
 it ends on; the `saveat` keyword of `solve` overrides them (Chapter 8).
 
+### 7.1.4 Regions and interfaces
+
+A sample made of parts, a coating on a substrate or a specimen on an insulation board, can be
+described by **regions** in place of `ξ_initial`. The deck below lays 10 mm of a charring
+sample on 10 mm of a non-porous board, with a node on the interface at `z = 10` mm:
+
+```julia
+using Pyrolysis
+
+virgin = SolidComponent(:virgin, ρ = 500.0, ρ_intrinsic = 1500.0, c = 1500.0, k = 0.15,
+                        ε = 0.9, λ = 1e-5, κ = 1e-14)
+char   = SolidComponent(:char, ρ = 150.0, ρ_intrinsic = 1800.0, c = 1100.0, k = 0.08,
+                        ε = 0.95, λ = 1e-5, κ = 1e-12)
+gas    = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+board  = SolidComponent(:board, ρ = 800.0, c = 1000.0, k = 0.5, ε = 0.9, λ = 0.0)  # no pores
+material = Material(
+    name = :sample_on_board,
+    components = (virgin, char, gas, board),
+    reactions = (Reaction(:pyrolysis, :virgin => (:char, :gas);
+                          A = 1e10, E = 1.5e5, h = -3e5, yields = (0.3, 0.7)),),
+)
+
+mesh = line_mesh([range(0.0, 0.01; length = 11); range(0.01, 0.02; length = 21)[2:end]])
+ξ_gas = background_gas_concentration(material, :gas, (500.0, 0.0, 0.0, 0.0), 300.0)
+
+problem = PyrolysisProblem(
+    mesh = mesh,
+    material = material,
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(3e4) + RadiativeBC(T_inf = 300.0) +
+                         ConvectiveBC(h = 10.0, T_inf = 300.0),),
+        mass = (top = AmbientGasBC(GasReservoir(P = 101325.0, T = 300.0,
+                                                mole_fractions = (gas = 1.0,))),),
+    ),
+    regions = (
+        sample = Region(cells = z -> z > 0.01, ξ_initial = (virgin = 500.0, gas = ξ_gas),
+                        components = (:virgin, :char, :gas)),
+        board = Region(cells = z -> z < 0.01, ξ_initial = (board = 800.0,),
+                       components = (:board,)),
+    ),
+    interfaces = (glue = Contact(:sample, :board; conductance = 500.0, gas = :sealed),),
+    tspan = (0.0, 120.0),
+)
+sol = solve(problem)
+```
+
+`regions` is a named tuple of `Region(; cells, ξ_initial = (;), components = :all)`:
+
+- `cells(x)` says whether the cell whose centre is `x` at the reference positions belongs to
+  the region (`x` a number on a line, an `SVector` on a mesh of more dimensions). Every cell
+  lies in exactly one region; a cell in none or in two is refused when the problem is built.
+- `ξ_initial` gives the region's initial concentrations [kg/m³] by component name, each a
+  number or a function of the position; a component the region does not name starts at zero
+  there.
+- `components` names the components the region's cells hold, `:all` or a tuple of names.
+
+A problem with regions takes its initial concentrations from them and refuses a `ξ_initial`
+of its own; `problem.ξ_initial` holds the per-component functions composed from the regions.
+
+**Interfaces.** `interfaces` is a named tuple of `Contact(a, b; conductance = Inf, gas =
+:open)`, keyed by the interface's name: the interior faces between a cell of region `a` and a
+cell of region `b`. Heat crosses them through the contact conductance `h` [W/(m²·K)] in
+series with the two half cells, the face conducting `(T_o − T_n)/(d_o/k_o + d_n/k_n + 1/h)`
+from the owner cell `o` to its neighbour `n` (`d` the centre-to-face distances); the default
+`Inf` is perfect contact. Gas crosses them with `gas = :open` and not with `gas = :sealed`.
+The problem's mesh is the mesh you gave with the interface's interior faces tagged with its
+name: `interior_faces(problem.mesh.topology, :glue)` is `[11]` above (§6.5.1). Faces between
+two regions that no interface names are in perfect contact and open, as is every other
+interior face. The constructor refuses `interfaces` without `regions`, an interface named as a
+boundary tag of the mesh or `:interior`, one naming a region the problem lacks, two
+interfaces between the same two regions, and two regions that share no face.
+
+A finite contact conductance and a seal are supported on a line only. They are refused with
+`deactivation = true` and under a `PrescribedCorrection`; under any other correction the
+interface's nodes move with the solid, so that no inventory crosses it relative to the mesh,
+and an explicit `lagrangian` list must include them (§7.3.3).
+
+**Components a region holds.** A component a region does not hold has no mass in its cells at
+any time: its mass there reads as exactly zero, its rows are identity rows, and its entries
+leave the Jacobian, so the board above carries no coupled rows for the sample's virgin solid,
+char or gas, and the sample none for the board. The held components must be closed under the
+material's changes, which the constructor checks:
+
+- a region gives initial concentrations only of components it holds;
+- a region that holds a reaction's reactant holds its products;
+- a region holds the liquid and the vapour of a phase change together, or neither;
+- a region holds every gas of the material or none.
+
+A reaction whose reactant a cell does not hold, and a phase change whose liquid it does not
+hold, contribute nothing there.
+
+A region that holds no gas is closed to gas. Its cells have no pore state, so the initial
+pore-volume check, the domain test, the pressure-error norm and the transport-support check
+skip them, and a board with no pores, like the one above, is a supported substrate. No gas
+crosses a face beside one of its cells, and a boundary face of one of its cells takes its
+thermal condition alone, whatever its mass condition. A region that holds gas and one that
+holds none meet only across a sealed interface: without one the constructor refuses the
+regions, naming the `Contact(…; gas = :sealed)` to declare.
+
+Regions that hold different components are refused with `deactivation = true`, under a
+`PrescribedCorrection` and with external mass sources (`sources`, §8.11); under any other
+correction the nodes between cells that hold different components move with the solid.
+`integrate` refuses an initial state `u0` with mass of a component in a cell that does not
+hold it.
+
+**Rebuilding a problem.** A problem rebuilt from the fields of another, as a parameter sweep's
+`modify` does (Chapter 12), passes `regions = problem.regions` and `interfaces =
+problem.interfaces` in place of `ξ_initial`:
+
+```julia
+rebuilt = PyrolysisProblem(
+    mesh = problem.mesh, material = problem.material, bc_set = problem.bc_set,
+    T_initial = problem.T_initial,
+    regions = problem.regions, interfaces = problem.interfaces,
+    tspan = problem.tspan, dt_initial = problem.dt_initial,
+    output_times = problem.output_times,
+)
+```
+
+`problem.mesh` carries the interface tags. `setup` refuses a mesh whose interior faces carry
+the name of an interface the problem does not hold, so a problem rebuilt with `ξ_initial =
+problem.ξ_initial` and without its interfaces is refused before it runs.
+
 ---
 
 ## 7.2 What `setup` decides
@@ -172,9 +297,10 @@ nothing is dispatched on during the integration. The choices:
 | Energy state | `energy_state` keyword | `:temperature`, `:enthalpy` | `:temperature` |
 | Deactivation | `deactivation` keyword | off, on | off |
 | Mesh correction | `correction` keyword, or installed | none, equidistribution | from the problem |
+| Material axis | the line's `material_axis` | the material along that axis, where a property is given per axis (`PerAxis`, §3.3.4) | none declared |
 
-Three choices are made at solve time (mesh motion, radiation, energy state), two follow from
-the problem (gas transport, cross section), and deactivation and the correction combine
+Three choices are made at solve time (mesh motion, radiation, energy state), three follow from
+the problem (gas transport, cross section, material axis), and deactivation and the correction combine
 both: you turn deactivation on, and `setup` installs the correction where the mesh moves and a
 layer can burn out (§7.3.3). The coordinate system and the cross-section measure are the
 mesh's (§6.4). A combination the implementation does not support is refused with an
@@ -253,8 +379,8 @@ correction and refuses one (§4.16).
 |---|---|
 | `correction = NoCorrection()` | Keeps the mesh with the solid whatever `setup` would install. |
 | `correction = EquidistributionCorrection(; ...)` | Configures the correction (Chapter 10); needs `use_ale = true`; refused at a reaction order other than one. |
-| `correction = PrescribedCorrection(w)` | Prescribes the mesh velocity `w(x, t)` over a solid at rest, for verification (§8.7); needs `use_ale = true`, a non-reacting material and no deactivation. |
-| `lagrangian = [nodes...]` | Nodes that always move with the solid. Under the equidistribution correction every interior node between cells that start with different condensed components must be among them, and by default they are exactly those nodes. |
+| `correction = PrescribedCorrection(w)` | Prescribes the mesh velocity `w(x, t)` over a solid at rest, for verification (§8.7); needs `use_ale = true`, a non-reacting material and no deactivation, and is refused with regions that hold different components and with an interface of finite contact conductance or a seal (§7.1.4). |
+| `lagrangian = [nodes...]` | Nodes that always move with the solid. Under the equidistribution correction every interior node between cells that start with different condensed components must be among them, and under any correction so must the nodes of an interface with a finite contact conductance or a seal and the nodes between regions that hold different components (§7.1.4); by default they are exactly those nodes. |
 | `band` | The near-threshold band of a moving mesh, in `[threshold, 1)`. |
 
 ---
@@ -284,8 +410,8 @@ sol = solve(problem; radiation_model = RADIATIVE_TRANSFER)
 
 ### 7.4.1 How radiation enters the energy equation
 
-The *incident* radiative flux comes from a `RadiativeFluxBC` in the thermal entry of the
-`:top` tag (a cone heater, for instance), the surroundings' radiation from a `RadiativeBC`.
+The *incident* radiative flux comes from a `RadiativeFluxBC` in a thermal condition (a cone
+heater on the `:top` tag, for instance), the surroundings' radiation from a `RadiativeBC`.
 The `radiation_model` keyword decides where they act:
 
 - With `SURFACE_ABSORPTION`, the absorbed flux `a·q_inc` enters the surface energy balance at
@@ -293,14 +419,17 @@ The `radiation_model` keyword decides where they act:
   one, otherwise the exposed cell's effective absorptivity (Kirchhoff's law, the emissivity,
   unless a component sets its own `absorptivity`). A `RadiativeBC` exchanges
   `ε·σ·(F·T_∞⁴ − T_s⁴)` at the face. Nothing is absorbed or emitted in depth.
-- With `RADIATIVE_TRANSFER`, the exposed face is a gray interface that transmits the exposed
-  cell's `ε_eff` in both directions: the diffuse radiation arriving (each diffuse
+- With `RADIATIVE_TRANSFER`, the radiation enters the line at one end, the column's entry:
+  the end whose condition carries beams, otherwise the one end whose condition radiates, and
+  with both ends radiating diffusely the line's last face (§5.6). That exposed face is a gray
+  interface that transmits the exposed cell's `ε_eff` in both directions: the diffuse
+  radiation arriving (each diffuse
   `RadiativeFluxBC`'s flux and each `RadiativeBC`'s `F·σ·T_∞⁴`) crosses it inward at
   `ε_eff`, a collimated or cone heater enters as beams carrying `a·q_inc`, and the solid's
   upward flux crosses it outward at `ε_eff`. Inside, each cell absorbs what reaches it and
   emits `σT⁴` at its absorption coefficient, the rows integrating the transfer across every
-  cell exactly. A back with no radiative condition is a mirror; one with a `RadiativeBC` an
-  open gray face. The radiative conditions contribute nothing to the surface balance, which
+  cell exactly. The other end is the back: with no radiative condition a mirror, with a
+  `RadiativeBC` an open gray face. The radiative conditions contribute nothing to the surface balance, which
   keeps convection, prescribed fluxes and conduction. The fluxes are algebraic rows of the
   state, so the Jacobian stays banded.
 
@@ -310,10 +439,10 @@ tracked exactly.
 
 ### 7.4.2 Restrictions and choosing a model
 
-- `RADIATIVE_TRANSFER` needs a planar line and a `RadiativeBC` or `RadiativeFluxBC` on
-  `:top`; it refuses a `RadiativeBC` with its own `ε`, a diffuse `RadiativeFluxBC` with its
-  own `absorptivity` or on a material where a component sets one, and a beam on any tag
-  other than `:top` (§5.6).
+- `RADIATIVE_TRANSFER` needs a planar line and a `RadiativeBC` or `RadiativeFluxBC` on an
+  end of the line; it refuses a `RadiativeBC` with its own `ε`, a diffuse `RadiativeFluxBC`
+  with its own `absorptivity` or on a material where a component sets one, beams on both
+  ends, and with `deactivation = true` an entry at the line's first face (§5.6).
 - `RADIATIVE_TRANSFER` with `α = 0` on every component absorbs nothing in depth: what crosses
   the exposed face reaches the back, where a mirror returns it and an open back lets it go.
   No warning is given; check `sol.extras.radiation_absorbed`, `radiation_emitted` and
@@ -368,8 +497,9 @@ Per-component pore-diameter averaging is not used.
 ### 7.5.2 Domain, endpoints and tolerances
 
 Pore pressure, intrinsic density and fractions are computed for all gas-bearing
-materials, including sealed ones. Physical initial and accepted pore volumes
-must remain above the trial floor with a resolved error margin. The default
+materials, including sealed ones, in every cell that holds gas (a region that
+holds no gas has no pore state, §7.1.4). Physical initial and accepted pore
+volumes must remain above the trial floor with a resolved error margin. The default
 `pressure_tolerance=1.0` Pa is an absolute local error budget shared among gas
 species. Proposed-state control includes changing temperature, condensed masses
 and geometry; it is not a bound on accumulated global error. Tighten it along
@@ -572,7 +702,9 @@ runs. The rows of the state:
 
 With `n` cells and `NC` components the state has `n(NC + 1)` rows, plus `2(n + 1)` on a
 moving mesh, `(n + 1)(2 + B)` under `RADIATIVE_TRANSFER` with `B` beam directions (zero for a
-diffuse heater) and `2n + 2` under a lateral shrinkage law. The
+diffuse heater) and `2n + 2` under a lateral shrinkage law. Regions that hold different
+components (§7.1.4) change no count: the mass row of a component a cell does not hold stays
+in the state as an identity row whose mass is zero. The
 system is a mass-matrix differential-algebraic system `M du/dt = f(u, t)`, the algebraic rows
 having no time derivative, and `setup` makes the algebraic unknowns consistent with their rows
 before the solve starts (Chapter 8, Technical Reference §15). Because the masses are the
@@ -611,12 +743,34 @@ validate_problem(problem)
 that failed.
 
 Validation checks geometry, reaction indices, boundary tags, initial fields
-and the time span. Gas-bearing initial states must have positive physical
-pore volume. Setup strengthens this to a resolved margin using the actual
-mass, thermal and geometry tolerances, including sealed gas. Named reservoir
-fractions must refer to gases in the material and sum to one; non-vacuum
-reservoirs require complete temperature and composition data. Incoming
-prescribed species fluxes require their temperatures.
+and the time span. The boundary conditions may name only boundary tags of the
+mesh (`the boundary conditions name :left, which the mesh does not have as
+boundary tags (mesh tags: :bottom, :top)`); a tag they leave unnamed is
+adiabatic and impermeable, and no tag is required. Gas-bearing initial states
+must have positive physical pore volume in every cell that holds gas. Setup
+strengthens this to a resolved margin using the actual mass, thermal and
+geometry tolerances, including sealed gas. Named reservoir fractions must
+refer to gases in the material and sum to one; non-vacuum reservoirs require
+complete temperature and composition data, checked at the start of the time
+span and, for a condition with `AtFace` parameters, at each face of its tag
+(§5.9). Incoming prescribed species fluxes require their temperatures.
+
+A material with a property per material axis (`PerAxis`, §3.3.4) is validated
+along the axis the problem's line declares, and refused on a line that declares
+none (`component :wood of material wood has a property per material axis, and the
+line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`) and on a
+mesh of more than one dimension.
+
+The regions and interfaces of a problem (§7.1.4) are checked when the problem
+is built, before validation: the constructor refuses a cell in no region (`cell
+3 (centre 0.0025) lies in no region`) or in two, a region's initial
+concentration of a component it does not hold, held components that are not
+closed (`region :sample holds :virgin, the reactant of reaction :pyrolysis, but
+not its product :char`; `a region holds every gas or none`; a phase change's
+liquid without its vapour), and a region that holds gas meeting one that holds
+none across anything but a sealed interface (`the regions :board and :sample
+meet, and one holds gas and the other none: declare the interface between them
+sealed, Contact(:board, :sample; gas = :sealed)`).
 
 Participating condensed components require explicit lumped `λ`, and
 transport support changes must have a valid constitutive path. A matrix

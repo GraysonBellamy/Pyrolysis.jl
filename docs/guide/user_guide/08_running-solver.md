@@ -61,7 +61,7 @@ The full keyword set, with defaults, is:
 | `use_ale` | `false` | Moving mesh; §8.7 |
 | `min_thickness` | `1e-6` | End a moving-mesh solve when the live thickness falls below it [m]; §8.7, §8.9 |
 | `correction` | `nothing` → by rule | Mesh correction (`NoCorrection()`, `EquidistributionCorrection(...)`, `PrescribedCorrection(w)`); §8.7, Chapter 10 |
-| `lagrangian` | `nothing` → the layer interfaces | Node ids that always move with the solid; §8.7 |
+| `lagrangian` | `nothing` → the layer interfaces (and the interface and mask nodes of §7.1.4 under a correction) | Node ids that always move with the solid; §8.7 |
 | `radiation_model` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER`; §8.8 |
 | `deactivation` | `false` | Deactivate burned-out cells during the solve; §8.9 |
 | `band` | `nothing` → 0.1 under a moving correction, else `threshold` | `ε_band`, the near-threshold band; §8.9 |
@@ -69,6 +69,12 @@ The full keyword set, with defaults, is:
 | `progress` | `false` | Draw a progress bar; §8.10 |
 | `saveat` | `problem.output_times` | Saved times (a vector, or a spacing); §8.12 |
 | `sources` | `NoSources()` | External volumetric sources (verification); §8.11 |
+| `surface` | `nothing` → `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; §9.2 |
+| `back` | `nothing` → `:bottom` where the mesh has it | The boundary tag whose faces the solution's back series read; §9.2 |
+
+`surface` and `back` change nothing in the solve, only which faces the solution reports as
+its surface and its back; a tag the mesh does not have is refused (`surface = :top is not a
+boundary tag of the mesh (its tags: :front, :rear)`).
 
 An unknown keyword is an ordinary Julia `MethodError`:
 
@@ -456,13 +462,18 @@ Two keywords shape the motion:
   correction other than `NoCorrection()` requires `use_ale = true`.
   `PrescribedCorrection(w)`, with `w(x, t)` [m/s] a function of the node position
   and time, prescribes every node's velocity, moving the mesh over a solid at
-  rest. It is a verification hook: the material must not react, and cells are not
-  deactivated under it.
+  rest. It is a verification hook: the material must not react, cells are not
+  deactivated under it, and it is refused with regions that hold different
+  components or an interface of finite contact conductance or a seal (§7.1.4),
+  over which it would move the mesh.
 - **`lagrangian`** lists node ids that always move with the solid, beside the
   mesh's own. Under an equidistribution correction every interior node
   between cells that start with different condensed components (a layer
-  interface) must be among them, and by default they are exactly those nodes;
-  a list that leaves one out is refused with an `ArgumentError` naming it.
+  interface) must be among them, and under any correction so must the nodes
+  of an interface with a finite contact conductance or a seal and the nodes
+  between regions that hold different components (§7.1.4); by default they
+  are exactly those nodes, and a list that leaves one out is refused with an
+  `ArgumentError` naming it.
 
 For fixed-mesh problems (`use_ale = false`) the thickness is constant until
 cells are deactivated, and `solution.z` is a `0 × 0` matrix. Mesh-motion
@@ -491,7 +502,10 @@ unless a component sets its own).
 
 Under `RADIATIVE_TRANSFER`:
 
-- The exposed face transmits the exposed cell's `ε_eff` in both directions. Diffuse
+- The radiation enters at one end of the line, the column's entry: the end whose condition
+  carries beams, otherwise the one end whose condition radiates, and with both ends radiating
+  diffusely the line's last face (§5.6). The other end is the back. The exposed face
+  transmits the exposed cell's `ε_eff` in both directions. Diffuse
   radiation (each diffuse `RadiativeFluxBC` and each `RadiativeBC`'s `F·σ·T_∞⁴`) crosses
   it at `ε_eff`; a `Collimated()` or `Cone` heater enters as beams carrying `a·q(t)`.
   Each cell absorbs and emits exactly across its own thickness, with the cells'
@@ -501,13 +515,15 @@ Under `RADIATIVE_TRANSFER`:
   absorbed less emitted less back is what the cells take in. A material with no
   absorption coefficient lets the radiation cross the slab to the back.
 - `setup` refuses a deck the rows cannot represent, with an `ArgumentError`: no
-  `RadiativeBC` or `RadiativeFluxBC` on `:top` (`radiative transfer needs a RadiativeBC or
-  a RadiativeFluxBC on :top: radiation enters and leaves the solid through the exposed
-  face`); a `RadiativeBC` with its own `ε` (`give the RadiativeBC on :top no ε`); a diffuse
-  `RadiativeFluxBC` with its own `absorptivity`, or on a material where a component sets
-  `absorptivity`; a beam on any tag other than `:top` (`give the RadiativeFluxBC on
-  :bottom a Diffuse() distribution`). On `:bottom` a `RadiativeBC` or a diffuse
-  `RadiativeFluxBC` makes the back an open gray face; without one the back is a mirror.
+  `RadiativeBC` or `RadiativeFluxBC` on either end (`radiative transfer needs a RadiativeBC
+  or a RadiativeFluxBC on an end of the line (:bottom or :top): radiation enters and leaves
+  the solid through an end`); beams on both ends (`give one end's RadiativeFluxBC a
+  Diffuse() distribution`); a `RadiativeBC` with its own `ε` (`give the RadiativeBC on :top
+  no ε`); a diffuse `RadiativeFluxBC` with its own `absorptivity`, or on a material where a
+  component sets `absorptivity`; and, with `deactivation = true`, an entry at the line's
+  first face (`with deactivation the radiation must enter the line at its last face, where
+  cells leave it`). On the back a `RadiativeBC` or a diffuse `RadiativeFluxBC` makes it an
+  open gray face; without one the back is a mirror.
 - The model needs a planar line; on a cylindrical or spherical mesh it is refused.
 - After surface cells are deactivated, the exposed face is the upstream face of the first
   live cell, and the radiation rows are solved afresh there.
@@ -560,6 +576,13 @@ The keywords:
 | `threshold` | `1e-2`; `conversion_threshold/10` at an order other than one | `ε_m`; a cell that starts with no condensed mass or with none of a reaction's reactant, or that keeps 1 % or more of its volume, never deactivates |
 | `band` | `max(threshold, 0.1)` when the equidistribution correction moves a layer, else `threshold` | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it |
 | `correction` | by rule (§8.7) | On a moving mesh with `deactivation`, the equidistribution correction makes a layer's cells thin together and leave in one or two events |
+
+Cells leave a line at its last face, the face at its last node, so with
+`deactivation = true` the boundary condition there is the one that moves inward
+with the live cells, and `setup` refuses a radiative-transfer column that enters
+at the first face (§8.8). It also refuses regions that hold different components
+and an interface with a finite contact conductance or a seal (§7.1.4), which
+deactivation does not support.
 
 Each event is located inside the step at the first time a live cell reaches its
 threshold and applied at the interpolated state there. At the end of every step,
@@ -714,11 +737,13 @@ sol2 = integrate(cp; saveat = collect(0.0:1.0:300.0))   # bit-identical to sol1
 and `time_scale`, the time scale of the velocity tolerances that `solve` sets
 from `dt`); `integrate` takes those of the integration (`maxiters`, `dt`,
 `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`,
-`integrator_policy`, `progress`, and an
+`integrator_policy`, `progress`, `surface`, `back`, and an
 initial state `u0`, by default the set-up one). Every call of `integrate`
 starts with every cell live and from the set-up temperatures, so repeated
 integrations of one problem are bit-identical. An initial state `u0` of your
-own must have consistent algebraic rows; an inadmissible one is refused.
+own must have consistent algebraic rows; an inadmissible one is refused, and so
+is one with mass of a component in a cell whose region does not hold it
+(§7.1.4).
 
 The set-up problem exposes the layout of the state, which a callback testing a
 cell's value needs. In the temperature form the energy row of a cell is its
@@ -743,7 +768,9 @@ hook for verification by manufactured solutions: `VolumetricSources(mass, energy
 (from `Pyrolysis.Internal`), with `mass(z, t)` returning a tuple of volumetric
 mass sources per component [kg/(m³·s)] and `energy(z, t)` a temperature-rate
 source [K/s], either `nothing`, evaluated at the cell centres. The default
-`NoSources()` leaves the physics alone.
+`NoSources()` leaves the physics alone. A mass source is refused on a problem
+whose regions hold different components (§7.1.4), since it would add mass to
+components a cell does not hold.
 
 Chapter 11 describes `setup`, `integrate` and the building blocks
 `Pyrolysis.Internal` exposes (the residual, the Jacobian cache, the layout).
@@ -774,8 +801,9 @@ reconstructed, and its fields' memory; for values between saved times, use
 The mass-loss rate is reported two ways:
 
 - `solution.mass_loss_rate[i]`: the mass leaving through every boundary face,
-  per unit **current** area `A(t)` of the `:top` faces, in kg·m⁻²·s⁻¹ (the back
-  face's share is zero for the default impermeable holder).
+  per unit **current** area `A(t)` of the surface faces (`:top` unless `solve`
+  names another `surface`, §9.2), in kg·m⁻²·s⁻¹ (the back face's share is zero
+  for the default impermeable holder).
 - `solution.extras.MLR_gauge[i]`: the same mass per unit **initial** area
   `A₀`, that is `mass_loss_rate × A(t)/A₀`. This is the cone-calorimeter
   convention, since a cone gauge measures mass loss per fixed sample

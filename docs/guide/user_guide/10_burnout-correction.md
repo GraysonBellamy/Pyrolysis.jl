@@ -16,9 +16,10 @@ see Technical Reference §14; for the correction and the mesh motion,
 Technical Reference §11.
 
 > **Coordinate reminder.** `z = 0` is the back face (boundary tag
-> `:bottom`); `z = L` is the exposed surface (tag `:top`). Heat enters from
-> the top and the material recedes downward, so the surface cell is the
-> outermost (highest-`z`) live cell. See
+> `:bottom` by default); `z = L` is the exposed surface (tag `:top` by
+> default). Heat enters from the top and the material recedes downward, so
+> the surface cell is the outermost (highest-`z`) live cell: cells leave a
+> line at its last face, whatever its tag. See
 > Chapter 6 (Meshes and Geometry).
 
 ---
@@ -165,7 +166,14 @@ materials that regress.
 
 Deactivation is a line's: on a mesh of more than one dimension `setup`
 refuses it (cells there leave by element death, a residual-level building
-block, Technical Reference §14).
+block, Technical Reference §14). On a line `setup` also refuses, with
+deactivation, regions that hold different components and interfaces with a
+finite contact conductance or a seal (`the interface :glue has a finite
+contact conductance or a seal, which deactivation does not support`, §7.1.4),
+and under `RADIATIVE_TRANSFER` a column whose radiation enters at the line's
+first face rather than its last (§8.8). A layered deck like the one above
+describes its layers by `ξ_initial`, or by regions that each hold `:all` the
+components and meet in perfect, open contact, which deactivation supports.
 
 ### 10.2.2 What `setup` and `solve` install
 

@@ -9,16 +9,16 @@ binding. Conflicts and overloads are called out explicitly in the
 
 Conventions:
 - The spatial coordinate is **z** (axial, through-thickness). $z = 0$ is the
-  **back / bottom / substrate** (boundary tag `:bottom`, face 1, at the pinned
-  node 1); $z = L$ is the **exposed surface / top** (boundary tag `:top`, face
-  $n + 1$). Heat enters from the top; the material shrinks downward. The
+  **back / bottom / substrate** (face 1, at the pinned node 1, boundary tag
+  `:bottom` by default); $z = L$ is the **exposed surface / top** (face $n + 1$,
+  boundary tag `:top` by default). Heat enters from the top; the material shrinks downward. The
   transverse/lateral plane carries the cross-sectional area $A$. Boundary
   conditions are keyed by tag; there are no numeric boundary ids.
 - Sign convention for fluxes: a face flux $F_f$ is the transport **per unit face
   area along the face normal**, and the normal points from the face's owner cell
   to its neighbour, out of the domain on a boundary face. On a line every
-  interior face and the `:top` face therefore have their normal along **+z**
-  (positive flux = transport bottom → top), and the `:bottom` face along **−z**
+  interior face and the last face ($z=L$) therefore have their normal along **+z**
+  (positive flux = transport bottom → top), and the first face ($z=0$) along **−z**
   (positive flux = outflow through the back). The discrete divergence
   $(1/V_i) \sum_f s_{if} A_f F_f$ is positive when the quantity flows *out* of cell
   $i$.
@@ -152,7 +152,7 @@ Conventions:
 | $N_R$ (`NR`) | Number of reactions (type parameter) | – |
 | $N_{\text{state}}$ | Length of the state vector (§3.1.2, §15.1.1) | – |
 | $N_{\text{node}}$, $N_{\text{cell}}$, $N_{\text{blk}}$ | Rows of a node block / of a cell block of the interleaved state on a line, and their sum, the stride (§15.1.1) | – |
-| $N_{\text{rad}}$, $N_{\text{beam}}$ | Radiation rows per face under radiative transfer, $2 + N_{\text{beam}}$ / beam directions of the `:top` heaters (§8.1.2, §8.7.1) | – |
+| $N_{\text{rad}}$, $N_{\text{beam}}$ | Radiation rows per face under radiative transfer, $2 + N_{\text{beam}}$ / beam directions of the heaters at the column's entry (§8.1.2, §8.7.1) | – |
 | $\mathsf{N}_i$ | Normal matrix of the least-squares gradient of cell *i*, $\sum_k w_k \mathbf{d}_k \mathbf{d}_k^{T}$ (§13.6.4) | – |
 | $n$ | Number of finite-volume cells | – |
 | $n_c$ | Number of colors of the colored Jacobian (§15.6) | – |

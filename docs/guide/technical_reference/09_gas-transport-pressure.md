@@ -9,7 +9,8 @@ much sensible energy they carry with them. As the material chars, shrinks or
 swells, both the available pore volume and the resistance to transport change.
 
 Pyrolysis.jl describes this coupled process by storing the mass of each gas in
-every cell, calculating its pressure from the available pore volume and
+every cell that holds gas (a region may hold none, §12.8.4), calculating its
+pressure from the available pore volume and
 temperature, and using pressure differences to determine transport. The
 material selects one of two pore-transport laws. `LumpedTransfer()`, the
 default, represents transfer through the matrix with a common effective
@@ -320,7 +321,11 @@ $\mathcal T$ has zero matrix weight but still occupies physical volume. Gas
 components have zero matrix weight and carry neither $\lambda$ nor $\kappa$.
 
 For every component of $\mathcal T$, the lumped model requires explicit
-$\lambda$ data; $\kappa$ defaults to zero. In wet wood the virgin component's
+$\lambda$ data; $\kappa$ defaults to zero. Both may be given per material axis
+(`PerAxis`, §4.4.11), and the column then uses their entries along its line's axis.
+Membership in $\mathcal T$ follows those entries: a liquid whose permeability is zero
+along the line's axis and positive across it, with no $\lambda$, takes no part in the
+transport of a column along that axis and does in one across it. In wet wood the virgin component's
 $\lambda$ stands for the bound-water diffusion along the column, across the grain or along
 it, with the measured sizes
 of §9.2.1; the char's is its own. For either coefficient $a_j$, the mixture
@@ -784,6 +789,18 @@ implemented in `src/Physics/interface_transport.jl` and
 `src/Kernels/gas_transport.jl`; the next two sections explain how the half-path
 laws and interface states are evaluated reliably.
 
+**Faces closed to gas.** Two kinds of interior face carry no gas, and the kernel
+skips them: the faces of an interface declared sealed between two regions
+(`Contact(a, b; gas = :sealed)`, §12.8.4), and every face beside a cell whose region
+holds no gas. There $J_{j,f}=0$ and no gas enthalpy crosses; conduction still does,
+through the conductivity of §7.1.2, with the contact resistance across an interface
+of finite contact conductance. Across an open interface of finite contact
+conductance the gas flux crosses as on any face, and the added conductivity of
+§7.4.2 reads the series face conductivity. A cell that holds no gas is closed at its boundary
+faces as well (§12.4), so it neither stores nor passes gas: a region holding gas meets
+one holding none only across a sealed interface, which the problem's constructor
+enforces. An open interface in perfect contact is an ordinary face.
+
 ## 9.7 Stable evaluation of the constitutive law
 
 ### 9.7.1 Reducing the coupled friction equations
@@ -976,7 +993,11 @@ divisor in a numerical expression is not sufficient to establish that the
 material state is physically admissible. Initial states, accepted steps and
 states after deactivation must retain positive pore volume:
 $\phi\geq2\times10^{-12}$, together with a resolved uncertainty margin from
-condensed masses, temperature and geometry.
+condensed masses, temperature and geometry. The requirement is that of a cell that
+holds gas: a cell whose region holds no gas (§12.8.4) has no pore state, and the
+initial pore validation, the domain test's pore and transport-domain checks, the
+pressure-error norm of §9.10.2 and the transport-support check of §9.3.3 skip it, so
+a substrate with no pore volume under a gas-bearing sample is admissible.
 
 During a nonlinear solve, trial masses can be negative and trial geometry can
 be distorted. Finite extensions of the property expressions allow Newton to

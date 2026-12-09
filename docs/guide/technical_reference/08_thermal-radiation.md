@@ -10,14 +10,16 @@ a heater may arrive diffuse or as beams. Where a docstring or textbook form dive
 from the code, **the code is authoritative**.
 
 Throughout, the spatial coordinate is $z$ (axial, through-thickness), with $z=0$
-the back face (tag `:bottom`) and $z=L$ the exposed surface (tag `:top`). Heat
-enters from the top. A face flux is stored per unit face area along the face
-normal, which points from the face's owner cell to its neighbour and out of the
-domain on a boundary face: on a line the interior faces and the `:top` face have
-their normal along $+z$, the `:bottom` face along $-z$ (§2). The radiative fluxes
+the back face (tag `:bottom` by default) and $z=L$ the exposed surface (tag `:top`
+by default). Heat enters from the top. A face flux is stored per unit face area along
+the face normal, which points from the face's owner cell to its neighbour and out of
+the domain on a boundary face: on a line the interior faces and the last face have
+their normal along $+z$, the first face along $-z$ (§2). The radiative fluxes
 are stored as non-negative magnitudes instead: $I^-_f$ travels toward the back
 ($-z$), $I^+_f$ toward the exposed face ($+z$), and a beam $I_{h,f}$ toward the
-back along its direction. A cell's upstream face $u$ is the one toward the exposed
+back along its direction; these directions are those of a column entering at the
+line's last face, and a column entering at its first face is their mirror image
+(§8.4.1). A cell's upstream face $u$ is the one toward the exposed
 face, its downstream face $d$ the one toward the back. The radiative source of a
 cell is **positive = heating**. The cell index is $i$ ($1\le i\le n$), the component
 index $j$ ($1\le j\le N_C$). The Stefan–Boltzmann constant is
@@ -297,9 +299,25 @@ least $\varepsilon_e$ and so at least $10^{-3}$ for every state (§8.4.1).
 
 ### 8.4.1 The exposed face
 
-The exposed face $e$ is the upstream face of the first live cell from the `:top`
-boundary (`exposed_face`): the `:top` face itself while no cell is dead, and the face
-of the next live cell once cells beyond it are deactivated (Chapter 14). It is a
+The radiation enters the line at one of its two ends, the column's **entry**, chosen
+by the thermal conditions of the two ends whatever their tags (`entry_face`):
+
+1. the end whose condition carries beams (a `RadiativeFluxBC` with a `Collimated()`
+   or `Cone` distribution, §8.4.2);
+2. without beams, the one end whose condition has a `RadiativeBC` or a
+   `RadiativeFluxBC` member;
+3. with both ends radiating diffusely, the line's last face, the face at node $n+1$.
+
+The other end is the back (§8.4.3). The cells are ordered from the entry into the
+depth, so a column entering at the first face is the mirror image of one entering at
+the last: its residual and Jacobian agree with those of the reflected column, row for
+row, to round-off.
+On a line with the default tags, heated at `:top`, the entry is `:top` and the back
+`:bottom`.
+
+The exposed face $e$ is the upstream face of the first live cell from the entry
+(`exposed_face`): the entry face itself while no cell is dead, and the face of the
+next live cell once cells beyond it are deactivated (Chapter 14). It is a
 **gray interface** that transmits the fraction $\varepsilon_e$ in both directions,
 
 $$
@@ -316,7 +334,7 @@ $\varepsilon_e I^+_e$. Using one $\varepsilon_e$ both ways is what makes the
 interface satisfy detailed balance (§8.5.2); a condition-level emissivity would break
 it, so `setup` refuses a `RadiativeBC` with its own `ε` under this model.
 
-The diffuse radiation arriving from outside is the sum over the `:top` condition's
+The diffuse radiation arriving from outside is the sum over the entry condition's
 radiative members (`incoming_radiation`),
 
 $$
@@ -326,10 +344,12 @@ $$
 
 each `RadiativeBC` the surroundings at $T_\infty$ over the fraction $F$ of the
 hemisphere, each diffuse `RadiativeFluxBC` a heater's diffuse flux; several members
-add. A `:top` condition with neither member is refused: radiation enters and leaves
-the solid through the exposed face, and a reflecting exposed face over a transparent
-column and a mirror back would make the thermal rows singular. A beam-only `:top` faces
-surroundings at 0 K unless a `RadiativeBC` is added.
+add. A line neither of whose ends has a radiative member is refused: radiation enters
+and leaves the solid through the exposed face, and a reflecting exposed face over a
+transparent column and a mirror back would make the thermal rows singular. A beam-only
+entry faces surroundings at 0 K unless a `RadiativeBC` is added. Parameters of position
+and time (`AtFace`, §12.7.5) of the entry's condition and of its beams are read at the
+exposed face $e$, at its current centre on a moving mesh.
 
 The smooth floor bounds the thermal rows' determinant away from zero for every state:
 a gas-filled first cell (gases default to $\varepsilon = 0$, §5.8.1) or a depleting
@@ -372,18 +392,22 @@ of a `RadiativeBC` is in the solid's own band and always enters at $\varepsilon_
 
 ### 8.4.3 The back face
 
-The back face is the downstream face of the last cell, the `:bottom` face at node 1;
-deactivation compacts the live cells toward it, so it never moves (Chapter 14). Its
-row (the last of (8.5)) transmits $\varepsilon_b$ of what arrives on either side and
-reflects the rest:
+The back face is the downstream face of the last cell, the end of the line opposite the
+entry: node 1 when the radiation enters at the last face. Cells leave a line at its last
+face and deactivation compacts the live cells toward node 1, so with deactivation the
+entry must be the last face (a column entering at the first face is refused there,
+§8.4.4) and the back never moves (Chapter 14). Its row (the last of (8.5)) transmits
+$\varepsilon_b$ of what arrives on either side and reflects the rest:
 
-| `:bottom` condition | back | $\varepsilon_b$ |
+| back condition | back | $\varepsilon_b$ |
 |---|---|---|
-| no `RadiativeBC` or `RadiativeFluxBC` member (adiabatic, convective, prescribed flux, Dirichlet) | mirror (`MirrorBack`): exchanges no radiation | 0 |
+| no `RadiativeBC` or `RadiativeFluxBC` member (adiabatic, convective, prescribed flux, Dirichlet, or a tag the condition set does not name) | mirror (`MirrorBack`): exchanges no radiation | 0 |
 | a `RadiativeBC` and/or a diffuse `RadiativeFluxBC` | gray interface (`OpenBack`) | $\varepsilon_l$, the last cell's $\varepsilon_{\text{eff}}$ |
-| a collimated or cone `RadiativeFluxBC` | refused | |
 
-$q^{\text{in}}_b$ is the diffuse sum of the `:bottom` members, as at the exposed face.
+A collimated or cone `RadiativeFluxBC` on the back would make it an entry too; beams on
+both ends are refused (§8.4.4). $q^{\text{in}}_b$ is the diffuse sum of the back
+condition's members, as at the exposed face, with its parameters of position and time
+read at the back face.
 An open back is the back of a sample facing open surroundings or an opaque holder at
 $T_\infty$; a substrate (Kaowool, a holder) modelled as cells is part of the column,
 its cells absorbing and emitting through the same rows, usually optically thick.
@@ -404,10 +428,13 @@ Under `RADIATIVE_TRANSFER`, `setup` and the kernel's constructor refuse, with an
 - a mesh of more than one dimension, and coordinates other than planar (the rows
   carry fluxes per unit face area and the sources read the face areas, which agree
   only where the areas are equal);
-- a `:top` condition with no `RadiativeBC` or `RadiativeFluxBC` member, and a `:top`
-  tag of more than one face;
-- a radiative member on a tag other than `:top` and `:bottom`, and a collimated or cone
-  `RadiativeFluxBC` on a tag other than `:top`;
+- a line neither of whose ends has a `RadiativeBC` or `RadiativeFluxBC` member
+  (`radiative transfer needs a RadiativeBC or a RadiativeFluxBC on an end of the
+  line`);
+- collimated or cone `RadiativeFluxBC` members on both ends;
+- with deactivation, an entry at the line's first face: cells leave a line at its last
+  face, and the column takes every cell past its first live one as live
+  (`_check_transfer_entry`);
 - a `RadiativeBC` with its own `ε` on any tag;
 - a diffuse `RadiativeFluxBC` with its own `absorptivity`, and any diffuse
   `RadiativeFluxBC` on a material where a component sets `absorptivity`.
@@ -468,8 +495,8 @@ and the cells under `RADIATIVE_TRANSFER`.
 
 | Condition | `SURFACE_ABSORPTION` | `RADIATIVE_TRANSFER` |
 |---|---|---|
-| `RadiativeFluxBC` at `:top` | $a\,q_{\text{inc}}$ in the surface balance | zero in the surface balance; diffuse into $q^{\text{in}}_e$, beams into their rows |
-| `RadiativeFluxBC` at `:bottom` | $a\,q_{\text{inc}}$ in that face's balance | zero there; diffuse into $q^{\text{in}}_b$ (an open back); beams refused |
+| `RadiativeFluxBC` at the entry | $a\,q_{\text{inc}}$ in the surface balance | zero in the surface balance; diffuse into $q^{\text{in}}_e$, beams into their rows |
+| `RadiativeFluxBC` at the back | $a\,q_{\text{inc}}$ in that face's balance | zero there; diffuse into $q^{\text{in}}_b$ (an open back); beams there refused alongside beams at the entry |
 | `RadiativeBC` | $\varepsilon\sigma(F\,T_\infty^4-T_s^4)$ in the surface balance | zero in the surface balance; $F\sigma T_\infty^4$ into $q^{\text{in}}$ of its face; its `ε` refused |
 | `ConvectiveBC`, `HeatFluxBC`, … | unchanged | unchanged |
 
@@ -574,7 +601,8 @@ is not resolved by the rows and stays in $k_j$ (§5.5).
 
 The $N_{\text{rad}}$ radiation rows of face $f$ are the last rows of the node block of
 its node (on a line face $f$ sits at node $f$), $N_{\text{rad}} = 2 + N_{\text{beam}}$ for
-the one gray band:
+the one gray band, $N_{\text{beam}}$ the beam directions of the condition of the entry
+(the larger of the two ends' counts, `radiative_transfer_rows(bc_set, topology)`):
 
 ```
 node block of node f:  [z (moving) | w (moving, velocities) | radiation rows 1 … N_rad]
@@ -627,7 +655,8 @@ $$
 
 with $q^{\text{arr}}$ the radiation arriving from outside at the exposed face and at an
 open back (diffuse members, $F\sigma T_\infty^4$ and the full flux of every beam
-member), sampled at 101 times over the time span, and $T_{\text{rad}}$ the largest
+member), sampled at 101 times over the time span with parameters of position read at
+the faces' initial centres (§12.7.5), and $T_{\text{rad}}$ the largest
 initial cell temperature. The surroundings enter at their view factor, through
 $q^{\text{arr}}$ only, so surroundings out of view add nothing. The scale reads the whole
 time span: a run extended to a later end can take a larger $q_{\text{scale}}$, and its
@@ -903,9 +932,10 @@ are the open issues most likely to matter in practice.
    emits at its centre temperature (§8.6); keep $\alpha_i\Delta z_i\le0.5$ where the
    in-depth emission matters, and grade toward the surface.
 
-5. **One exposed face on a planar line.** Beams enter through the single `:top` face
-   only; radiative transfer is refused off planar coordinates and on meshes of more
-   than one dimension, where the two-stream does not generalize.
+5. **One exposed face on a planar line.** Beams enter through one end of the line
+   only, the column's entry; radiative transfer is refused off planar coordinates and
+   on meshes of more than one dimension, where the two-stream does not generalize. With
+   deactivation the entry must be the line's last face.
 
 6. **Beams at the back continue as diffuse radiation** (§8.4.3), not as reflected
    beams.

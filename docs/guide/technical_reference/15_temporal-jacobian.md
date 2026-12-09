@@ -17,11 +17,12 @@ trust the code over any idealized form.
 Conventions used in this chapter (binding, from §2, Nomenclature):
 
 - The spatial coordinate is $z$. **$z=0$ is the bottom/substrate** (tag
-  `:bottom`); **$z=L$ is the top/exposed surface** (tag `:top`). On a line, cell
+  `:bottom` by default); **$z=L$ is the top/exposed surface** (tag `:top` by
+  default). On a line, cell
   $i$ lies between nodes $i$ and $i+1$, which are also its faces.
 - A face flux $F_f$ is the transport per unit area along the face normal, which
   points from the face's owner cell to its neighbour ($+z$ on every interior
-  face and on `:top`, out of the domain, $-z$, on `:bottom`); it is scattered as
+  face and on the last face, out of the domain, $-z$, on the first); it is scattered as
   $\mp F_fA_f$ into the owner and the neighbour, and $s_{if}=\pm1$ is the
   orientation of face $f$ relative to cell $i$ ($+1$ when $i$ owns it).
 - Heat of reaction: $h>0$ endothermic, $Q_{\rm rxn}=-\sum_r h_r r_r$ (overload
@@ -100,7 +101,9 @@ and zero on the algebraic ones (§15.5.1).
 integration; deactivation (§14.3.1) and element death (§14.5) clear rows, and
 the assembly writes each dead row as an identity row of the system: a zero
 derivative on a differential row, $0=u_r$ on an algebraic one. The state length
-never changes during a solve.
+never changes during a solve. The mass rows of the components a cell does not hold
+(§12.8.4) are identity rows of the same kind for the whole solve; they are not in the
+mask, which deactivation alone changes, but in the setup's `ComponentMask` (§15.3.2).
 
 ---
 
@@ -116,7 +119,9 @@ residual!(du, u, def::ResidualDefinition, t, ws::ResidualWorkspace) -> nothing
 - `def::ResidualDefinition` (`src/Assembly/definition.jl`) holds the state layout;
   the state setup (the topology, the material, the caloric laws of its
   components, the per-cell reference data, the caloric extension of the
-  enthalpy form, and the gas transport the problem needs); the kernels, a tuple
+  enthalpy form, the gas transport the problem needs, and the `ComponentMask` of
+  the components each cell holds, `nothing` when every cell holds every component,
+  §12.8.4); the kernels, a tuple
   in assembler order; the mesh closure (`nothing` on a fixed mesh); and the
   external sources (`NoSources()`, or `VolumetricSources` for manufactured
   solutions).
@@ -224,7 +229,13 @@ their transfer equations (8.5); the history rows take their sources and face
 fluxes; the area and lateral-rate rows take the residuals of the lateral rows
 at the column sums of the live cells' history pairs and their rates; the
 deformation-gradient rows (more dimensions) are $dF_i/dt=(\nabla v_s)_iF_i$.
-The dead rows come last (§15.1.2).
+The dead rows come last (§15.1.2), and after them the masked rows: where the
+regions hold different components (§12.8.4), the mass row of a component a cell
+does not hold is $dm_{j,i}/dt=0$, so its row of $W$ (§15.5.2) is a scaled identity
+row, $-\mathsf M_{rr}/(\gamma_{\rm RK}\Delta t)$ on the diagonal and nothing else, and the state mapping
+reads that mass as exactly zero (§13.10.2). The mass is zero at every state:
+`integrate` refuses an initial state with a nonzero mass in such a row, and no
+kernel writes a source or a flux there (§12.8.4).
 
 ### 15.3.3 Order dependencies
 
@@ -336,8 +347,9 @@ callback machinery raises before every discrete callback's `affect!`.
 `ls` is the linear solver, by default `default_linear_solver()` (§15.10). Every policy takes the Jacobian from the
 colored one. The time derivative of the right-hand side, which a Rosenbrock method
 reads on every step, is exactly zero for a residual that does not read the time:
-no boundary condition holds a function, there is no external source and no
-prescribed mesh velocity. Any other residual takes the forward difference of step
+no boundary-condition parameter is a function of the time or an `AtFace` of the
+face position and time (a function of the surface temperature does not count;
+`reads_time`), there is no external source and no prescribed mesh velocity. Any other residual takes the forward difference of step
 $\max(\sqrt{\epsilon}\,|t|,\sqrt{\epsilon})$, backward within the state's
 resolution of the end of the time span. The restarts:
 `:solver_chosen` keeps the integrator's own proposal; `:forced_dt` proposes
@@ -447,7 +459,8 @@ controller's smallest factor, when
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
   trial divisor floor plus its mass/thermal/geometry uncertainty, or violates
   its current negative-gas-pressure budget, or a reconstructed boundary pressure
-  is negative;
+  is negative (a cell whose region holds no gas, §12.8.4, has no pore state and is
+  not tested);
 - an algebraic row's scaled residual exceeds one (`constraint_residual`):
 
   $$
@@ -814,7 +827,13 @@ conductivities of the neighbours' neighbours), one otherwise.
   pair, the area and the lateral rate.
 
 Every row holds its diagonal. The pattern is fixed for a solve: dead rows keep
-their entries and take zero values (§15.12). Radial meshes (cylindrical and
+their entries and take zero values (§15.12). The mass row and the mass column of a
+component a cell does not hold (§12.8.4) keep their diagonal only: the state mapping
+reads that mass as exactly zero, so no row depends on its column, and its row is an
+identity row (§15.3.2). The connectivity pattern is built first and these entries are
+then removed from it, which also removes them from the coloring: an inert substrate
+that holds one component of a sample's several carries one coupled mass row per cell.
+Radial meshes (cylindrical and
 spherical coordinates) share the planar mesh's pattern, colors and bandwidth.
 For two components on 12 cells the half-bandwidth is 5 on a fixed mesh, 7 under
 radiative transfer with a diffuse heater, 9 on a moving mesh, 13 on a moving mesh
@@ -882,8 +901,14 @@ prescribed mesh velocity; the states after a deactivation; the boundary mass
 flux on the energy row; and a surface absorptivity and an emissivity that depend
 on temperature. `test/jacobian/test_radiative_containment.jl` adds the radiation
 rows with diffuse, collimated and cone heaters, mirror and open backs, on fixed and
-moving meshes, and their allocations. The dense reference itself equals central differences
-(§15.8). The pattern tests (`test/jacobian/test_pattern.jl`) check the color
+moving meshes, and their allocations. The interfaces of a problem are covered beside
+their kernels: a finite contact conductance and a seal at physical and trial states
+(`test/kernels/test_contact.jl`), regions that hold different components, whose masked
+pattern still contains the reference (`test/integration/test_component_masks.jl`), face
+parameters of position and time along a moving face (`test/boundary_conditions/test_at_face.jl`),
+and a radiative-transfer column entering at the line's first face, whose residual and
+Jacobian mirror those of one entering at its last (`test/integration/test_both_ends.jl`).
+The dense reference itself equals central differences (§15.8). The pattern tests (`test/jacobian/test_pattern.jl`) check the color
 counts and the per-entry comparison's behaviour on a stiff row above a small
 one.
 

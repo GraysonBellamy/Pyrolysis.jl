@@ -15,7 +15,7 @@ chapter `i` is the **cell index**, `j` the **component index** (1…$N_C$), `r`
 the **reaction index** and `f` the **face index**. The three binding sign
 conventions are in force: a face flux is the transport per unit area along the
 face normal, which points from the owner cell to the neighbour ($+z$ on every
-interior face and on `:top`, out of the domain on `:bottom`); the discrete
+interior face and on the last face, out of the domain on the first); the discrete
 divergence $(1/V_i)\sum_{f\in\partial i}s_{if}A_fF_f$, with $s_{if}=+1$ when the
 normal of face $f$ points out of cell $i$ and $-1$ otherwise, is positive for
 *outflow*; and $h>0$ is endothermic, with the volumetric heat source
@@ -541,11 +541,13 @@ use for reservoir-control-surface accounting.
 
 The solution exposes the components of the exposed face's flux at every saved
 time (`sol.extras`, §9 of the User Guide; per unit current face area):
-`surface_heat_flux_net` (the applied flux of the `:top` condition, positive
-into the domain; the conducted flux under a prescribed temperature),
+`surface_heat_flux_net` (the applied flux of the surface condition, that of the
+tag `sol.surface`, `:top` by default (§12.9.1), positive into the domain; the
+conducted flux under a prescribed temperature),
 `surface_heat_flux_absorbed`, `surface_heat_flux_reradiation` and
 `surface_heat_flux_convection` (its members), `surface_heat_flux_conduction`
-($k(T_s-T_\mathrm{cell})/d$), and `back_heat_flux` for the `:bottom` condition.
+($k(T_s-T_\mathrm{cell})/d$), and `back_heat_flux` for the back condition (the tag
+`sol.back`, `:bottom` by default).
 Under `RADIATIVE_TRANSFER` radiation is not part of the net surface flux: it
 crosses the exposed face and the back through the radiation rows, reported per unit
 face area as `radiation_absorbed` (inward through the exposed face),

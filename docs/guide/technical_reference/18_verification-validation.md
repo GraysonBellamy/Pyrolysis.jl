@@ -17,7 +17,7 @@ where a formula appears it is the one the code evaluates.
 All symbols conform to the nomenclature of §2; the binding conventions are reused
 throughout: (i) a face flux is the transport per unit area along the face normal,
 which points from the owner cell to the neighbour ($+z$ on interior faces and on
-`:top`, out of the domain on `:bottom`); (ii) the discrete divergence
+the last face, out of the domain on the first); (ii) the discrete divergence
 $(1/V_i)\sum_fs_{i,f}A_fF_f$ is positive for net outflow; (iii) heat of reaction
 $h>0$ is endothermic, with the volumetric source $Q_\mathrm{rxn}=-\sum_rh_rr_r$.
 
@@ -1030,8 +1030,9 @@ quantitative agreement and are themselves verified:
   requires this solved value, not the boundary cell's temperature; V-HC-01, V-HC-02
   and V-RX-04b verify it against exact solutions.
 - **MLR normalization.** `sol.extras.surface_mass_flux` is the outward mass flux of
-  the `:top` faces per unit current face area, and `sol.extras.MLR_gauge` the mass
-  leaving the live boundary faces per unit *initial* area of the `:top` faces, the
+  the surface faces (`:top` by default, §12.9.1) per unit current face area, and
+  `sol.extras.MLR_gauge` the mass leaving the live boundary faces per unit *initial*
+  area of the surface faces, the
   cone gauge convention. Under a lateral-shrinkage law the two differ by $A(t)/A_0$
   (§10), and a prediction compared with a measurement reported per initial sample
   area uses the gauge series.
@@ -1088,7 +1089,10 @@ beside it.
   wood $\lambda = 1.5\times10^{-6}$ m²·s⁻¹ across
   the grain and ten times that along it, Siau's ratio near 20 % moisture (§9.2.1), with
   the along-grain densities of Diarra et al. (2026) and conductivities of Flity et al.
-  (2024).
+  (2024). Each species is one wood whose conductivity, permeability and $\lambda$ take
+  one value per material axis (`PerAxis`), the longitudinal from the along-grain deck and
+  the others from the across-grain one, and each run's line declares the axis it runs
+  along.
   - *Across the grain*, on the eleven long runs, the thermocouples are matched to 5.6 K
     rms (5.8 K on all 22 runs), the passage from 85 to 115 °C comes 4.9 min late on
     average, the ratio of the heating rates at 100 and 70 °C is the measured 0.30, and

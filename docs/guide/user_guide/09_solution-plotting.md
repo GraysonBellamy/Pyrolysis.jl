@@ -12,9 +12,11 @@ Reference §7, the surface energy balance in §12, deactivation in §14, the con
 ledgers and the audit in §16).
 
 A note on coordinates that governs every array below: `z = 0` is the **bottom /
-substrate** (the face tagged `:bottom`) and `z = L` is the **top / exposed surface** (the
-face tagged `:top`). Heat enters from the top and the material recedes downward.
-"Surface" always means the top, exposed face; "back face" means the bottom.
+substrate** (the face tagged `:bottom` by default) and `z = L` is the **top / exposed
+surface** (the face tagged `:top` by default). Heat enters from the top and the material
+recedes downward. "Surface" means the faces of the tag `solution.surface`, `:top` unless
+`solve` names another; "back face" the faces of `solution.back`, `:bottom` unless `solve`
+names another (§9.2).
 
 ---
 
@@ -103,14 +105,15 @@ components.
 | `T` | `Matrix{Float64}` | `(n_cells, n_t)` | Cell temperatures [K]; `NaN` in a deactivated cell |
 | `ξ` | `Array{Float64,3}` | `(NC, n_cells, n_t)` | Concentrations `ξ_j` [kg·m⁻³]; `NaN` in a deactivated cell |
 | `m` | `Array{Float64,3}` | `(NC, n_cells, n_t)` | Component masses per cell [kg]; zero in a deactivated cell |
-| `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh | Node positions [m]; `NaN` beyond the outermost live node |
-| `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; `NaN` beyond the outermost live node |
+| `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh | Node positions [m]; on a line, `NaN` beyond the outermost live node |
+| `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | `(n_cells, n_t)` | Cell-centre positions [m]; `NaN` in a deactivated cell |
 | `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted surface temperature of each boundary tag's faces [K]; after cells beyond a tag's faces are deactivated, of the face bounding the live cells on that side |
-| `surface_T` | `Vector{Float64}` | `(n_t,)` | Surface temperature of the `:top` faces, `T_s` [K] |
-| `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through every boundary face, per unit current area of the `:top` faces [kg·m⁻²·s⁻¹] |
+| `surface_T` | `Vector{Float64}` | `(n_t,)` | Surface temperature of the surface faces, `T_s` [K]; `NaN` without a surface |
+| `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through every boundary face, per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
 | `boundary_mass_flux` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Outward mass flux of every component summed, area-weighted over the tag's faces [kg·m⁻²·s⁻¹] |
 | `boundary_blowing_ratio` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted ratio `h/h₀` the tag's convective condition applied (1 without outflow or without a blowing model) |
+| `surface`, `back` | `Symbol` or `nothing` | — | The boundary tags whose faces the surface and the back series read; `nothing` for none |
 | `extras` | `SolutionExtras` | — | Secondary series (§9.3) |
 | `events` | `Vector{DeactivationEvent}` | — | The deactivation events, in order (§9.3) |
 | `outcome` | `Symbol` | — | `:none` unless the deactivation or the thickness stop ended the solve: `:burned_out`, `:interior` or `:min_thickness` |
@@ -149,6 +152,32 @@ A few points worth internalizing:
 - **`retcode` and `outcome` together say how the solve ended** (§8.14); `succeeded` and
   `completed` (§9.4) combine them.
 
+- **The surface and the back are tags.** The surface series (`surface_T`,
+  `mass_loss_rate`, and in `extras` the surface heat-flux decomposition, the surface blowing
+  diagnostics, `surface_emissivity`, `surface_conductivity`, `surface_mass_flux`, and the
+  area that normalises `MLR_gauge`, `total_mass`, `gas_generation_rate`,
+  `evaporation_rate` and `condensation_rate`) read the faces of the tag `solution.surface`;
+  the back series (`back_temperature`, `back_heat_flux`) those of `solution.back`. `solve`
+  and `integrate` take them as the keywords `surface` and `back`, by default `:top` and
+  `:bottom` where the mesh has them and `nothing` where it does not; the surface series of
+  a solution without a surface read `NaN`. The keywords change nothing in the solve: on a
+  line heated at both ends, tagged `:front` and `:rear`,
+
+  ```julia
+  sol = solve(problem; surface = :front, back = :rear)
+  sol.surface_T == sol.boundary_T[:front]               # true
+  sol.extras.back_temperature == sol.boundary_T[:rear]  # true
+  ```
+
+  and solving again with `surface = :rear, back = :front` swaps the series and leaves
+  `sol.T` as it was. `boundary_T`, `boundary_mass_flux` and `boundary_blowing_ratio` hold
+  every tag whatever the two keywords name.
+
+- **On a line the outermost live node is that of its last face.** `z`,
+  `correction_velocity` and `extras.thickness_history` read the nodes in order, from the
+  first node to the live node of the line's last face, the face at its last node, whatever
+  its tag; on a mesh of more dimensions `thickness_history` is `NaN`.
+
 ### Direct field access and accessors
 
 The fields are part of the solution's fixed schema, so reading them directly is always
@@ -172,32 +201,33 @@ field alone does not say.
 
 `solution.extras` is a `SolutionExtras`, a typed NamedTuple whose keys are always all
 present. Each series holds one value per saved time, indexed like the core fields, unless
-noted. Quantities of the `:top` (surface) or `:bottom` (back) faces are `NaN` without that
-tag, or once no live cell borders it (after a complete burnout, for example). Per-area
-quantities divide by the current area of the faces they name unless noted.
+noted. Quantities of the surface faces (the tag `solution.surface`) or the back faces
+(`solution.back`) are `NaN` without such a tag, or once no live cell borders it (after a
+complete burnout, for example). Per-area quantities divide by the current area of the faces
+they name unless noted.
 
 | `extras` key | Units | Meaning |
 |---|---|---|
-| `gas_generation_rate` | kg·m⁻²·s⁻¹ | Gas the reactions and phase changes of the live cells produce, net, per unit initial area of the `:top` faces |
-| `evaporation_rate`, `condensation_rate` | kg·m⁻²·s⁻¹ | Gross exchange of the phase changes of the live cells (§4.14): the liquid that becomes vapour and the vapour that condenses, each non-negative, per unit initial area of the `:top` faces; their difference is the vapour's net production. Zero for a material without phase changes |
-| `back_temperature` | K | Temperature of the `:bottom` faces (`== boundary_T[:bottom]`) |
-| `total_mass` | kg·m⁻² | The summed component masses, per unit initial area of the `:top` faces |
-| `thickness_history` | m | Distance from the first node to the outermost live node |
+| `gas_generation_rate` | kg·m⁻²·s⁻¹ | Gas the reactions and phase changes of the live cells produce, net, per unit initial area of the surface faces |
+| `evaporation_rate`, `condensation_rate` | kg·m⁻²·s⁻¹ | Gross exchange of the phase changes of the live cells (§4.14): the liquid that becomes vapour and the vapour that condenses, each non-negative, per unit initial area of the surface faces; their difference is the vapour's net production. Zero for a material without phase changes |
+| `back_temperature` | K | Temperature of the back faces (`== boundary_T[solution.back]`) |
+| `total_mass` | kg·m⁻² | The summed component masses, per unit initial area of the surface faces |
+| `thickness_history` | m | On a line, the distance from the first node to the outermost live node; `NaN` on a mesh of more dimensions |
 | `min_cell_thickness` | m | Thickness of the thinnest live cell |
-| `surface_mass_flux` | kg·m⁻²·s⁻¹ | Outward mass flux of the `:top` faces only (cf. `mass_loss_rate`) |
-| `surface_heat_flux_net` | W·m⁻² | Heat flux the `:top` condition applies at the face, positive into the domain (under a prescribed temperature, the conducted flux); under `RADIATIVE_TRANSFER` radiation crosses the face through the radiation rows and is not part of it |
+| `surface_mass_flux` | kg·m⁻²·s⁻¹ | Outward mass flux of the surface faces only (cf. `mass_loss_rate`) |
+| `surface_heat_flux_net` | W·m⁻² | Heat flux the surface condition applies at the face, positive into the domain (under a prescribed temperature, the conducted flux); under `RADIATIVE_TRANSFER` radiation crosses the face through the radiation rows and is not part of it |
 | `surface_heat_flux_absorbed` | W·m⁻² | Incident radiation absorbed at the face (zero under `RADIATIVE_TRANSFER`) |
 | `surface_heat_flux_reradiation` | W·m⁻² | Re-radiative loss, positive leaving (zero under `RADIATIVE_TRANSFER`) |
 | `surface_heat_flux_convection` | W·m⁻² | Convective loss, positive leaving |
-| `surface_heat_flux_conduction` | W·m⁻² | Flux conducted from the `:top` faces into their cells, `k (T_s − T_cell)/d` |
-| `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | Blowing diagnostics of the `:top` surface balance (1, 1, 0 and 1 without outflow or without a blowing model; §5.2.3) |
+| `surface_heat_flux_conduction` | W·m⁻² | Flux conducted from the surface faces into their cells, `k (T_s − T_cell)/d` |
+| `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | Blowing diagnostics of the surface balance (1, 1, 0 and 1 without outflow or without a blowing model; §5.2.3) |
 | `radiation_absorbed` | W·m⁻² | Radiation crossing the exposed face inward: the diffuse radiation arriving at the face times its cell's `ε_eff`, plus every beam entering; zero unless `radiation_model = RADIATIVE_TRANSFER` |
 | `radiation_emitted` | W·m⁻² | Radiation crossing the exposed face outward; zero unless `RADIATIVE_TRANSFER` |
 | `radiation_back` | W·m⁻² | Net radiation leaving through the back face, zero at a mirror; zero unless `RADIATIVE_TRANSFER` |
-| `surface_emissivity` | – | Emissivity of the cell under the `:top` faces (under `RADIATIVE_TRANSFER` the exposed face's transmissivity, both ways) |
-| `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to the first `:top` face with which it conducts into its cell (on a mesh of more dimensions `n·K·n` of the cell's complete tensor) |
-| `back_heat_flux` | W·m⁻² | Heat flux the `:bottom` condition applies, positive into the domain |
-| `MLR_gauge` | kg·m⁻²·s⁻¹ | Mass-loss rate per unit initial area of the `:top` faces (cone gauge convention) |
+| `surface_emissivity` | – | Emissivity of the cell under the first surface face (under `RADIATIVE_TRANSFER` the exposed face's transmissivity, both ways) |
+| `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to the first surface face with which it conducts into its cell (on a mesh of more dimensions `n·K·n` of the cell's complete tensor) |
+| `back_heat_flux` | W·m⁻² | Heat flux the back condition applies, positive into the domain |
+| `MLR_gauge` | kg·m⁻²·s⁻¹ | Mass-loss rate per unit initial area of the surface faces (cone gauge convention) |
 | `cross_section_area_history` | m² | The cross-section measure, `A(t)` (varies only under a lateral-shrinkage law) |
 | `live_cells` | – | Number of live cells |
 | `deactivation_times` | s | Time of every deactivation, one entry per deactivated cell, in order; not indexed by saved time |
@@ -350,13 +380,13 @@ freely.
 ### Surface and back-face temperatures
 
 The temperature of each boundary is solved at every saved time from that boundary's
-surface energy balance: `solution.surface_T` for the top, and `solution.boundary_T` per
-tag for every boundary (`solution.boundary_T[:bottom] == solution.extras.back_temperature`).
-After surface cells are deactivated, `surface_T` is the temperature of the face bounding
-the outermost live cell.
+surface energy balance: `solution.surface_T` for the surface, and `solution.boundary_T`
+per tag for every boundary (`solution.boundary_T[solution.back] ==
+solution.extras.back_temperature`). After surface cells are deactivated, `surface_T` is
+the temperature of the face bounding the outermost live cell.
 
 ```julia
-T_s_history    = solution.surface_T              # top face [K]
+T_s_history    = solution.surface_T              # the surface, :top by default [K]
 T_back_history = solution.boundary_T[:bottom]    # bottom face [K]
 ```
 
@@ -377,10 +407,11 @@ Three related but distinct quantities are available. Choosing correctly matters 
 cross section changes (a lateral-shrinkage law) or for cone-gauge comparison.
 
 1. **`solution.mass_loss_rate`**: the mass leaving through every boundary face, per unit
-   *current* area `A(t)` of the `:top` faces [kg·m⁻²·s⁻¹]. The back face contributes only
+   *current* area `A(t)` of the surface faces [kg·m⁻²·s⁻¹]. The back face contributes only
    when its mass condition passes gas (zero for the default impermeable holder); the
-   strictly top-face flux is `solution.extras.surface_mass_flux`. With a constant cross
-   section this is the MLR.
+   strictly surface-face flux is `solution.extras.surface_mass_flux`. With a constant cross
+   section this is the MLR. On a line heated at both ends, both ends' outflow counts, per
+   unit area of the one end the `surface` keyword names.
 
 2. **`solution.extras.MLR_gauge`**: the same mass per unit *initial* area `A₀`, the
    cone-calorimeter "gauge" convention: `MLR_gauge = mass_loss_rate · A(t)/A₀`. Under a
@@ -715,6 +746,7 @@ solution.cell_centers[:, i]     # cell centres [m]
 solution.surface_T[i]           # exposed-face surface temperature [K]
 solution.boundary_T[:bottom][i] # back-face temperature [K]
 solution.mass_loss_rate[i]      # MLR per current area (every boundary face) [kg/(m²·s)]
+solution.surface, solution.back # the tags the surface and back series read (:top, :bottom)
 solution.events                 # deactivation events
 solution.retcode                # :Success / :Terminated / :Failure / ...
 solution.outcome                # :none / :burned_out / :interior / :min_thickness

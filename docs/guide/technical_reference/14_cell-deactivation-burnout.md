@@ -17,8 +17,8 @@ and trust the code.
 Conventions used in this chapter (binding, from §2, Nomenclature):
 
 - The spatial coordinate is $z$ (axial, through-thickness). **$z=0$ is the
-  bottom/substrate** (tag `:bottom`); **$z=L$ is the top/exposed surface** (tag
-  `:top`). Heat enters from the top. On a line, cell
+  bottom/substrate** (tag `:bottom` by default); **$z=L$ is the top/exposed
+  surface** (tag `:top` by default). Heat enters from the top. On a line, cell
   $i$ lies between nodes $i$ and $i+1$, which are also its faces; the pinned
   node of a moving mesh is node 1, the back face.
 - $i$ is a cell index, $j$ a component index, $n$ a node index. The receiver of
@@ -271,6 +271,17 @@ than one, what the threshold reads there (§14.3.2). `integrate` resets it at th
 start of every integration (`reset_cells!`: every row live, every cell in its
 initial slot with the tables as set up, no events, outcome `:none`), so repeated
 integrations of one set-up problem are bit-identical.
+
+Cells leave a line at its last face: the live cells are always the slots
+$1,\dots,\texttt{top}$, and the condition of the line's last face applies at the face of
+the outermost live cell (§13.1.2). `setup` therefore refuses, with deactivation, a
+radiative-transfer column whose radiation enters at the line's first face (§8.4.4).
+It also refuses deactivation with an interface of finite contact conductance or a seal
+and with regions that hold different components (§12.8.4): a merge moves a dead
+cell's inventories into its receiver and the live cells between slots, which would carry
+a component into a cell that does not hold it or move cells across such a face. Regions
+that hold every component and meet in perfect, open contact change nothing in the
+burnout path.
 
 Every table a solve reads by cell, node, face or row is held in two forms
 (`SlotTables`, `src/Deactivation/slots.jl`): its copy as set up, indexed by the
@@ -780,7 +791,8 @@ neighbouring column, so it leaves by **element death** instead
   with a live one stays live and moves with it;
 - a face between a live cell and a dead one becomes a boundary face of the live
   cell, its normal turned out of it, carrying the condition of the exposed tag
-  (the thermal boundary kernel's `exposed` condition);
+  (the thermal boundary kernel's `exposed` condition, that of `:top` where the mesh
+  has the tag; without it such a face is insulated);
 - the mesh closure balances the live cells alone; the potential closure's rank
   check takes the live cells (`rank_check(…; active)`);
 - no node moves and no inventory is transferred: the dead cells' inventories

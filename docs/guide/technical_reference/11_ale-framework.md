@@ -32,8 +32,9 @@ section), `src/Kernels/relative_flux.jl` (the relative fluxes),
 metrics) and `src/Assembly/residual.jl` (the residual).
 
 The coordinate convention is fixed by the nomenclature (Chapter 2): $z$ is the
-through-thickness axial coordinate, $z=0$ is the back/substrate (tag `:bottom`),
-$z=L$ is the exposed surface (tag `:top`), heat enters from the top, and the
+through-thickness axial coordinate, $z=0$ is the back/substrate (tag `:bottom` by
+default), $z=L$ is the exposed surface (tag `:top` by default), heat enters from the
+top, and the
 material shrinks downward. Cell index $i$ increases from bottom to top; on a line
 cell $i$ lies between nodes $i$ and $i+1$, and face $f$ sits at node $f$, so the
 *left* node and face of a cell are at lower $z$, the *right* at higher $z$. The flux
@@ -857,7 +858,15 @@ The Lagrangian nodes are those of the mesh plus the solve's `lagrangian` keyword
 Under an equidistribution correction every interior node between cells that start
 with different condensed components must be among them, or the correction would mix
 the layers' compositions: `setup` refuses a correction that would move such a node,
-and by default (`lagrangian = nothing`) takes exactly those nodes.
+and by default (`lagrangian = nothing`) takes exactly those nodes. The interfaces of a
+problem's regions add theirs (`_interface_lagrangian`, §12.8.4): under any correction
+the nodes of an interface with a finite contact conductance or a seal, and of every face
+between cells that hold different components, move with the solid, so that no
+inventory crosses them relative to the mesh: the contact and the seal stay on their
+faces, and no cell receives a component it does not hold. They are added to the
+default list; an explicit `lagrangian` list without them is refused (`lagrangian lacks
+[…]`). Without a correction the mesh moves with the solid already and nothing is
+added.
 
 With `layers = :vanishing` (the default) only the layers that deactivation can remove
 move; the others keep their mesh with the solid. A layer can vanish when some of its
@@ -1019,8 +1028,10 @@ $0 = w_i - w(z_i, t)$ and the correction is the node velocity itself,
 $\mathbf c = \mathbf w$, so the mesh moves over a solid at rest, $\mathbf v_s = 0$.
 Every inventory then crosses every face, the boundary faces included, at $-\mathbf w$
 through the relative fluxes. The material must not react (a reacting solid would
-move), cells are not deactivated, and the correction needs `use_ale = true`. V-MMS-02
-and V-MMS-03 use it (§11.5.2).
+move), cells are not deactivated, and the correction needs `use_ale = true`. It is
+refused with an interface of finite contact conductance or a seal and with regions
+that hold different components (§12.8.4), whose faces it would move over the solid.
+V-MMS-02 and V-MMS-03 use it (§11.5.2).
 
 ---
 

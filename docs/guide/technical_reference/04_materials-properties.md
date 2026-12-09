@@ -81,7 +81,9 @@ compiler folds it to a constant. The runtime `Phase` enum (`SOLID=1`,
 heat capacity, conductivity, optional superficial matrix transfer,
 permeability, emissivity, incident absorptivity and absorption.
 Property laws have concrete type parameters. Every participant in the lumped
-transport matrix requires explicit transfer (§4.1.5).
+transport matrix requires explicit transfer (§4.1.5). The conductivity, the
+transfer coefficient and the permeability may each hold one law per material
+axis (`PerAxis`, §4.4.11); every other field holds one law.
 
 `GaseousComponent` stores molar mass, reference-density law, heat capacity,
 conductivity, emissivity and absorption. It has no matrix transfer,
@@ -263,9 +265,10 @@ properties; matrix transfer belongs to the gas model and condensed components.
 
 A *property function* is a callable object $p$ such that $p(T)$ (or, for
 state-dependent properties, $p(T,\xi)$) returns the property value at the given
-state. All eight concrete types subtype `AbstractPropertyFunction` and implement
+state. The eight concrete laws below subtype `AbstractPropertyFunction` and implement
 both the `(p)(T)` and `(p)(T, ξ)` call signatures (the latter ignoring $\xi$ for
-all but `StateDependentProperty`). This uniformity lets a single component field
+all but `StateDependentProperty`); a ninth subtype, `PerAxis`, holds one law per
+material axis and is never evaluated itself (§4.4.11). This uniformity lets a single component field
 hold any property law, and lets the kinetics evaluator pass $\xi$ to a heat-of-
 reaction property without knowing whether it is composition-dependent.
 
@@ -299,7 +302,8 @@ into a perfect insulator once it reaches that temperature. Hold a fit constant
 outside its measured range (`T -> law(clamp(T, T_lo, T_hi))`) or pass
 `validate_properties = false` for laws built programmatically from search
 parameters, where an unphysical value should reach the objective function
-instead of throwing.
+instead of throwing. A per-axis law (§4.4.11) is validated along each axis, the error
+naming the axis ("thermal conductivity along axis 2").
 
 ### 4.4.1 `ConstantProperty`
 
@@ -493,6 +497,51 @@ heat-capacity law (`enthalpy_law`, collected in `CaloricLaws`):
 > `enthalpy_law`, `TabulatedEnthalpy`, `CaloricLaws` and `component_enthalpies`
 > are in `src/States/caloric.jl`.
 
+### 4.4.11 `PerAxis`: one law per material axis
+
+A solid's or a liquid's thermal conductivity $k$, permeability $\kappa$ and gas
+transfer coefficient $\lambda$ may take one law per material axis,
+`PerAxis(a₁, a₂, a₃)`, in the material's axis order (for wood: longitudinal, radial,
+tangential). Each entry is anything a scalar property accepts and is converted by
+`to_property` (§4.4.9); an entry that is itself a `PerAxis` is refused. A component's
+density, intrinsic density, heat capacity and emissivity, and every property of a gas
+component, take one law: a `PerAxis` there is refused by the constructor
+("component :w: ρ takes one value"). `identically_zero` holds for a `PerAxis` whose
+three entries are identically zero.
+
+A line runs along one material axis, which its mesh declares
+(`line_mesh(x; material_axis = 1, 2 or 3)`, §13.9.1), and its problem is solved with
+every per-axis law replaced by its entry along that axis:
+
+$$
+k^{(a)} = k_a,\qquad \kappa^{(a)} = \kappa_a,\qquad \lambda^{(a)} = \lambda_a,
+\qquad a \in \{1,2,3\}\ \text{the line's material axis}.
+$$
+
+`along_axis(material, a)` builds that material: each component with a per-axis law is
+rebuilt from the same property objects with the entries along $a$, the other
+components, the reactions, the mixing rules, the phase changes and the rest of the
+material are kept as they are, and a material without per-axis laws is returned itself
+(`per_axis(material)` says whether it has one). The material along an axis has scalar
+laws only, so everything downstream (the mixing rules of Chapter 5, the transport of
+Chapter 9, the Jacobian) sees an ordinary material, and a line along axis $a$ with the
+per-axis material gives, bit for bit, the solution of the same line with the scalar
+material of axis $a$. One material therefore serves decks along different axes, an
+along-grain and an across-grain sample of one wood among them. A `PerAxis` is not a law
+of temperature: calling it throws, so a material-level utility evaluated on the per-axis
+material itself, rather than along an axis, is refused.
+
+`setup` and `validate_problem` work on the problem with its material along its line's
+axis (`resolve_axis`); the prepared problem and the solution keep the problem as given,
+with its per-axis material. A material with a per-axis law is refused on a line that
+declares no axis and on a mesh of more than one dimension, the message naming the
+component ("component :wood of material wood has a property per material axis, and the
+line declares no material axis").
+
+> **Implementation note.** `PerAxis` is in `src/Materials/property_functions.jl`,
+> `along_axis` and `per_axis` in `src/Materials/materials.jl`, `resolve_axis` in
+> `src/Problem/pyrolysis_problem.jl`.
+
 ---
 
 ## 4.5 Property derivatives and their role in the Jacobian
@@ -621,6 +670,11 @@ $0\le\beta\le1$ and, for `CARMAN_KOZENY`, requires a finite positive
 `length_scale`, failing fast otherwise. The semantics of each rule (PARALLEL,
 SERIES, WEIGHTED, BRUGGEMAN, CARMAN_KOZENY), the BRUGGEMAN rejection for $\lambda$
 and $\kappa$, and the Newton solve for BRUGGEMAN, are all developed in Chapter 5.
+
+A material whose components hold per-axis laws (§4.4.11) is the material of every
+axis at once: `along_axis(material, a)` returns it along axis $a$, with the same
+parameters and component order and scalar laws only, and `per_axis(material)` says
+whether it has a per-axis law. The solve uses the material along its line's axis.
 
 The `depletion_limiter` field carries the material's own `DepletionLimiter`
 (defaults `threshold = 1.0` kg·m⁻³, `join = 1.0`, `base_scale = 1e-8` kg·m⁻³,
@@ -862,6 +916,15 @@ most common case:
 This bypasses the `param(T)` dynamic-dispatch hop and reads the value field
 directly — measurable in tight loops where the same constant property is queried
 per cell per step.
+
+**Parameters of position and time.** A boundary parameter given as `AtFace(g)`,
+$g(\mathbf x,t)$, is bound at each face before either helper sees it: the kernel
+replaces it by a `FaceValue` holding $g(\mathbf x_f,t)$ at the face centre
+$\mathbf x_f$ (§12.7.5), and both helpers return that value as they return a
+constant, so an emissivity or a film conductance given this way is not a function of
+the surface temperature. On a moving mesh the value carries the dual parts of the
+face position, which is how its dependence on the node positions reaches the
+Jacobian.
 
 > **Implementation note.** `evaluate_param`, `evaluate_param_T`, and the
 > `ConstantProperty` fast path in `src/Materials/property_functions.jl`.
