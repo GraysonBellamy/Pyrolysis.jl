@@ -536,9 +536,9 @@ the deactivation threshold $\varepsilon_m$ (`threshold`), `reltol` and `abstol`:
 | temperature | `abstol` [K] |
 | enthalpy inventory | $\varepsilon_m\,m^{\rm s}_i(0)\,c_{p,\rm ref}\,$`abstol`, $c_{p,\rm ref}$ the cell's mass-weighted heat capacity at its initial temperature, so a cell at the threshold resolves its temperature to `abstol` as the temperature form does |
 | radiation row | $\mathrm{rtol}\,q_{\rm scale}$, $q_{\rm scale}$ the largest radiation arriving from outside over the solve window or $\sigma T_{\rm rad}^4$, whichever is larger, and at least 1 W m⁻² (§8.7.3) |
-| node position | $\mathrm{rtol}\,\varepsilon_m\,\Delta z_n^{\min}$, $\Delta z_n^{\min}$ the smallest initial size of the cells around node $n$ |
-| node velocity | $\mathrm{rtol}\,\varepsilon_m\,\Delta z_n^{\min}/\Delta t_0$, $\Delta t_0$ the first step `dt` |
-| multiplier (more dimensions) | $\mathrm{rtol}\,\varepsilon_m\,\Delta z_i(0)^2/\Delta t_0$, $\Delta z_i(0)=V_i(0)^{1/D}$ the cell's initial size |
+| node position, coordinate $k$ | $\mathrm{rtol}\,\varepsilon_m\,h_{n,k}$, $h_{n,k}$ the smallest initial extent $e_{i,k}=\lvert\Omega_i\rvert/P_{i,k}$ along axis $k$ of the cells around node $n$: $\lvert\Omega_i\rvert$ the cell's measure and $P_{i,k}=\tfrac12\sum_f\lvert\mathbf S_f\cdot\mathbf e_k\rvert$ its projected area normal to $\mathbf e_k$, both in the planar metric of unit cross-section measure, so $e_{i,k}$ is the cell's mean chord along $\mathbf e_k$ and on a line its node distance |
+| node velocity, coordinate $k$ | $\mathrm{rtol}\,\varepsilon_m\,h_{n,k}/\Delta t_0$, $\Delta t_0$ the first step `dt` |
+| multiplier (more dimensions) | $\mathrm{rtol}\,\varepsilon_m\,h_i^2/\Delta t_0$, $h_i=\min_k e_{i,k}$ the cell's smallest initial extent |
 | history pair | the cell's mass tolerance |
 | deformation gradient | $\mathrm{rtol}$ |
 | area | $\mathrm{rtol}\,A_0$ |
