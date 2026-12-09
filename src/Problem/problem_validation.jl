@@ -109,15 +109,31 @@ function validate_boundary_conditions(problem)
     bc_set = problem.bc_set
     _validate_boundaries!(errors, problem.mesh, bc_set)
 
-    for bc in values(bc_set.mass)
+    t = problem.tspan[1]
+    for tag in keys(bc_set.mass), bc in mass_conditions_at(problem.mesh, bc_set, tag, t)
         try
-            validate_gas_boundary(bc, problem.material, problem.tspan[1])
+            validate_gas_boundary(bc, problem.material, t)
         catch err
             push!(errors, sprint(showerror, err))
         end
     end
 
     return errors
+end
+
+"""
+	mass_conditions_at(mesh, bc_set, tag, t)
+
+The mass condition `bc_set` gives `tag`, once; where it has
+[`AtFace`](@ref) parameters, the condition bound at each of the tag's faces,
+at its reference centre and the time `t` (none when the mesh lacks the tag).
+"""
+function mass_conditions_at(mesh, bc_set, tag::Symbol, t)
+    bc = mass_condition(bc_set, tag)
+    face_dependent(bc) || return (bc,)
+    tag in Meshes.boundary_tags(mesh.topology) || return ()
+    centers = Meshes.reference_face_centers(mesh)
+    return [bind_face(bc, centers[f], t) for f in Meshes.boundary_faces(mesh.topology, tag)]
 end
 
 # The boundary conditions name boundary tags of the mesh only.

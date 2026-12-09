@@ -40,7 +40,7 @@ using ..Physics: TransportFailure
 using ForwardDiff
 using ..Properties: skeletal_volume_fraction
 using ..BoundaryConditions: ImpermeableBC, MassFluxBC, validate_gas_boundary, reads_time
-using ..BoundaryConditions: AmbientGasBC, ConvectivePressureBC
+using ..BoundaryConditions: AmbientGasBC, ConvectivePressureBC, bind_face, _fractions
 using ..Meshes
 using ..States
 using ..Kernels
@@ -51,7 +51,7 @@ using ..ColoredJacobian
 using ..Outputs
 using ..Outputs: _extension
 import ..Problem
-using ..Problem: PyrolysisProblem, initial_fields, validate_problem
+using ..Problem: PyrolysisProblem, initial_fields, validate_problem, mass_conditions_at
 
 include("erased.jl")
 include("policy.jl")

@@ -3,7 +3,8 @@
 
 Complete external ideal-gas state: pressure [Pa], incoming temperature [K],
 and normalized mole fractions by tracked gas name. Values may be functions
-of time; `mole_fractions` may also be a function returning a NamedTuple.
+of time or [`AtFace`](@ref) parameters; `mole_fractions` may also be a function
+of time or an `AtFace` returning a NamedTuple.
 Only an explicit vacuum (`P=0`) permits empty composition. Unknown species
 with nonzero fractions are rejected when bound to a material.
 """
@@ -21,10 +22,11 @@ function GasReservoir(; P, T, mole_fractions = NamedTuple())
         throw(ArgumentError("reservoir temperature must be finite and positive"))
     if mole_fractions isa NamedTuple
         _validate_fractions(mole_fractions, P isa Real && P==0)
-    elseif !(mole_fractions isa Function)
+    elseif !(mole_fractions isa Union{Function,AtFace})
         throw(
             ArgumentError(
-                "mole_fractions must be a NamedTuple or a time function returning one",
+                "mole_fractions must be a NamedTuple, or a function of time or an " *
+                "AtFace returning one",
             ),
         )
     end
@@ -213,11 +215,7 @@ function validate_gas_boundary(bc::Union{AmbientGasBC,ConvectivePressureBC}, mat
     return nothing
 end
 function validate_gas_boundary(bc::NeumannPressureBC, material, t)
-    _reservoir_values(
-        GasReservoir(P = 1.0, T = bc.T, mole_fractions = bc.mole_fractions),
-        material,
-        t,
-    )
+    _reservoir_values((P = 1.0, T = bc.T, mole_fractions = bc.mole_fractions), material, t)
     return nothing
 end
 validate_gas_boundary(::ImpermeableBC, material, t) = nothing

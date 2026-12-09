@@ -110,10 +110,12 @@ back.
 
 `beams` holds the beam sources, `up` and `down` the upstream and downstream
 face of every cell, `order` the cells from the exposed face into the depth,
-`d_floor` the floors of their center-to-face distances. The faces upstream
-of the first live cell carry no rows.
+`d_floor` the floors of their center-to-face distances, `fixed` whether the
+mesh is fixed (`Val(true)`). The faces upstream of the first live cell carry
+no rows. [`AtFace`](@ref) parameters of the entry's condition and its beams
+are read at the exposed face, those of an open back at the back face.
 """
-struct RadiativeTransferKernel{T<:AbstractThermalBC,B,S<:Tuple} <: Kernel
+struct RadiativeTransferKernel{T<:AbstractThermalBC,B,S<:Tuple,F} <: Kernel
     entry::T
     back::B
     beams::S
@@ -121,7 +123,21 @@ struct RadiativeTransferKernel{T<:AbstractThermalBC,B,S<:Tuple} <: Kernel
     down::Vector{Int}
     order::Vector{Int}
     d_floor::Matrix{Float64}
+    fixed::F
 end
+
+@inline BoundaryConditions.map_parameters(g, b::OpenBack) =
+    OpenBack(map_parameters(g, b.condition))
+@inline BoundaryConditions.map_parameters(g, src::BeamSource) =
+    BeamSource(g(src.flux), g(src.absorptivity), src.μ, src.w, src.row)
+
+# `x` (the entry's condition, the back, the beam sources) with its
+# [`AtFace`](@ref) parameters bound at face `f` and time `t`: at the plain face
+# centre on a fixed mesh.
+@inline _transfer_bound(kernel::RadiativeTransferKernel, x, ds, f, t) =
+    face_dependent(x) ? bind_face(x, _transfer_position(kernel.fixed, ds, f), t) : x
+@inline _transfer_position(::Val{true}, ds, f) = primal(ds.geometry.face_center[f][1])
+@inline _transfer_position(::Val{false}, ds, f) = ds.geometry.face_center[f][1]
 
 # A condition's radiative members.
 _radiates(::AbstractThermalBC) = false
@@ -375,7 +391,16 @@ function RadiativeTransferKernel(
     up, down, order, d = _column_tables(topo, g, entry, entry_tag)
     back = _radiates(other) ? OpenBack(other) : MirrorBack()
     beams = _beam_sources(_beam_members(condition), Q_UP + 1)
-    return RadiativeTransferKernel(condition, back, beams, up, down, order, d)
+    return RadiativeTransferKernel(
+        condition,
+        back,
+        beams,
+        up,
+        down,
+        order,
+        d,
+        Val(is_fixed(topo)),
+    )
 end
 
 """
@@ -515,8 +540,9 @@ function contribute!(
     l = last(order)
     b_face = kernel.down[l]
     tₑ = smooth_floor(ds.ε[i₁], INTERFACE_FLOOR)
-    Q = incoming_radiation(kernel.entry, t)
-    ρ_b, J_b = _back_row(kernel.back, ds.ε[l], t)
+    beams = _transfer_bound(kernel, beams, ds, e, t)
+    Q = incoming_radiation(_transfer_bound(kernel, kernel.entry, ds, e, t), t)
+    ρ_b, J_b = _back_row(_transfer_bound(kernel, kernel.back, ds, b_face, t), ds.ε[l], t)
     F = _families(kernel)
     for b = 1:RADIATION_BANDS
         o = _family_row(F, b, 0)
@@ -560,7 +586,7 @@ function radiation_crossing(kernel::RadiativeTransferKernel, ds, t)
     e = kernel.up[i₁]
     b_face = kernel.down[last(kernel.order)]
     tₑ = smooth_floor(ds.ε[i₁], INTERFACE_FLOOR)
-    Q = incoming_radiation(kernel.entry, t)
+    Q = incoming_radiation(_transfer_bound(kernel, kernel.entry, ds, e, t), t)
     F = _families(kernel)
     absorbed, intake, back = zero(eltype(q)), zero(eltype(q)), zero(eltype(q))
     for b = 1:RADIATION_BANDS
@@ -604,13 +630,14 @@ function consistent_radiation!(
     l = order[n]
     b_face = kernel.down[l]
     tₑ = smooth_floor(ds.ε[i₁], INTERFACE_FLOOR)
-    Q = incoming_radiation(kernel.entry, t)
-    ρ_b, J_b = _back_row(kernel.back, ds.ε[l], t)
+    beams = _transfer_bound(kernel, kernel.beams, ds, e, t)
+    Q = incoming_radiation(_transfer_bound(kernel, kernel.entry, ds, e, t), t)
+    ρ_b, J_b = _back_row(_transfer_bound(kernel, kernel.back, ds, b_face, t), ds.ε[l], t)
     F = _families(kernel)
     for b = 1:RADIATION_BANDS
         o = _family_row(F, b, 0)
         dn, up = o + Q_DOWN, o + Q_UP
-        _sweep_beams!(q, kernel.beams, kernel, ds, topo, o, s, ds.a[i₁], t)
+        _sweep_beams!(q, beams, kernel, ds, topo, o, s, ds.a[i₁], t)
         beams_b = _beams_at(q, kernel.beams, o, b_face)
         A, C = one(tₑ), zero(tₑ)
         for k = s:n

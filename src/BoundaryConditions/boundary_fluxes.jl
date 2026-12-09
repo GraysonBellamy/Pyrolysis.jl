@@ -65,12 +65,8 @@ function compute_boundary_heat_fluxes(
     else
         # SURFACE_ABSORPTION: α·q_ext is applied at the face by
         # the surface energy balance (evaluate_bc_flux_and_derivative).
-        flux = bc.flux isa Function ? bc.flux(t) : Float64(bc.flux)
-        α = if bc.absorptivity === nothing
-            a_eff
-        else
-            bc.absorptivity isa Function ? bc.absorptivity(t) : Float64(bc.absorptivity)
-        end
+        flux = _output_parameter(bc.flux, t)
+        α = bc.absorptivity === nothing ? a_eff : _output_parameter(bc.absorptivity, t)
         q_absorbed = flux * α
         return (
             absorbed = q_absorbed,
@@ -99,6 +95,12 @@ function compute_boundary_heat_fluxes(
         net = 0.0,
     )
 end
+
+# A parameter's value for the decomposition: a function at the time, a bound
+# face parameter's value, a number as a Float64.
+_output_parameter(p::Function, t) = p(t)
+_output_parameter(p::FaceValue, t) = Float64(p.value)
+_output_parameter(p, t) = Float64(p)
 
 function compute_boundary_heat_fluxes(
     bc::HeatFluxBC,

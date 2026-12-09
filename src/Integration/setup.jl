@@ -243,11 +243,11 @@ function _check_vapour_reservoirs(problem)
     t = first(problem.tspan)
     for (tag, bc) in pairs(problem.bc_set.mass)
         bc isa Union{AmbientGasBC,ConvectivePressureBC} || continue
-        x = bc.reservoir.mole_fractions
-        named = keys(x isa Function ? x(t) : x)
+        faces = mass_conditions_at(problem.mesh, problem.bc_set, tag, t)
         for pc in material.phase_changes
             vapour = material.components[pc.vapour].name
-            vapour in named && continue
+            all(b -> vapour in keys(_fractions(b.reservoir.mole_fractions, t)), faces) &&
+                continue
             @warn "setup(): the reservoir of the :$tag mass condition does not name " *
                   ":$vapour, the vapour of phase change :$(pc.name), so the face is a " *
                   "perfectly dry sink for it. Give its mole fraction, RH p_sat(T∞)/P " *
@@ -626,17 +626,22 @@ end
 # The scale of the radiation rows' tolerances [W/m²], at least 1: under
 # radiative transfer the larger of the largest radiation arriving at either
 # face over the solve window (diffuse members, the surroundings' F σ T∞⁴ and
-# the beams), sampled at 101 times, and the emissive power of the hottest
-# initial cell. The window is read whole, so a later end can raise the scale.
-function _transfer_scale(kernels::Tuple, ds, tspan)
+# the beams), sampled at 101 times at the faces' initial centres, and the
+# emissive power of the hottest initial cell. The window is read whole, so a
+# later end can raise the scale.
+function _transfer_scale(kernels::Tuple, ds, g0, tspan)
     kernel = find_kernel(RadiativeTransferKernel, kernels)
     kernel === nothing && return 1.0
     times = range(Float64(tspan[1]), Float64(tspan[2]); length = 101)
+    back = kernel.down[last(kernel.order)]
     conditions =
-        kernel.back isa OpenBack ? (kernel.entry, kernel.back.condition) : (kernel.entry,)
+        kernel.back isa OpenBack ?
+        ((kernel.entry, entry_face(kernel)), (kernel.back.condition, back)) :
+        ((kernel.entry, entry_face(kernel)),)
     arriving = 0.0
-    for t in times, bc in conditions
-        arriving = max(arriving, abs(arriving_radiation(bc, t)))
+    for t in times, (bc, f) in conditions
+        bound = bind_face(bc, g0.face_center[f][1], t)
+        arriving = max(arriving, abs(arriving_radiation(bound, t)))
     end
     return max(1.0, arriving, STEFAN_BOLTZMANN * maximum(ds.T)^4)
 end
@@ -981,7 +986,9 @@ function setup(
         throw(ArgumentError("pressure_tolerance must be finite and positive"))
     errors=Problem.validate_initial_pore_state(problem)
     isempty(errors) || throw(ArgumentError(join(errors, "\n")))
-    for bc in values(problem.bc_set.mass)
+    for tag in keys(problem.bc_set.mass),
+        bc in mass_conditions_at(problem.mesh, problem.bc_set, tag, problem.tspan[1])
+
         validate_gas_boundary(bc, material, problem.tspan[1])
     end
     correction = something(
@@ -1163,7 +1170,7 @@ function setup(
         reltol = Float64(reltol),
         abstol = Float64(abstol),
         threshold = Float64(threshold),
-        radiation_scale = _transfer_scale(kernels, ws.derived, problem.tspan),
+        radiation_scale = _transfer_scale(kernels, ws.derived, g0, problem.tspan),
         time_scale = Float64(time_scale),
     )
     cells === nothing || _register_tables!(

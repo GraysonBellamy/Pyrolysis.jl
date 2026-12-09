@@ -14,7 +14,7 @@ struct BoundaryPatch{BC}
 end
 
 """
-	ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B} <: Kernel
+	ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F} <: Kernel
 
 The energy flux through every boundary face, one [`BoundaryPatch`](@ref) per
 boundary tag, written along the outward face normal, and the face temperature.
@@ -49,8 +49,12 @@ gradient, so a linear field's flux is exact; the surface balance solves for
 vanishes the face is insulated: it conducts nothing, and its temperature is
 the cell's (a prescribed temperature stays prescribed). On a line the cross
 part vanishes and `n·K·n` is the cell's floored conductivity.
+
+A condition with [`AtFace`](@ref) parameters is bound at each face it applies
+on, at the face's centre and the time: on a fixed mesh (`fixed`, `Val(true)`)
+the plain centre, on a moving one the centre the state gives.
 """
-struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B} <: Kernel
+struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F} <: Kernel
     patches::P
     d_floor::Vector{Float64}
     states::Vector{BoundaryState}
@@ -60,6 +64,7 @@ struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B} <: Kernel
     exposed::X
     exchange::B
     pressure_tolerance::Float64
+    fixed::F
 end
 
 """
@@ -116,6 +121,7 @@ function ThermalBoundaryKernel(
         material===nothing || !has_gas(material) ? nothing :
         Tuple(GasBoundaryBinding(mass_condition(bc_set, tag), material) for tag in tags),
         Float64(pressure_tolerance),
+        Val(is_fixed(topo)),
     )
 end
 
@@ -132,13 +138,31 @@ function contribute!(
     return c
 end
 
+# The position an `AtFace` parameter of face `f` reads: the face centre, a
+# number on a line, its plain value where the mesh is fixed.
+@inline _face_position(::Val{false}, x::SVector{1}) = x[1]
+@inline _face_position(::Val{false}, x::SVector) = x
+@inline _face_position(::Val{true}, x::SVector{1}) = primal(x[1])
+@inline _face_position(::Val{true}, x::SVector) = map(primal, x)
+
+"""
+	bound_condition(kernel, x, ds, f, t)
+
+The condition, reservoir or binding `x` with its [`AtFace`](@ref) parameters
+bound at face `f` and time `t` (`x` itself when it has none).
+"""
+@inline bound_condition(kernel::ThermalBoundaryKernel, x, ds, f, t) =
+    face_dependent(x) ?
+    bind_face(x, _face_position(kernel.fixed, ds.geometry.face_center[f]), t) : x
+
 # The faces between a live cell and a dead one, under the exposed condition.
 @inline _exposed!(c, ::Nothing, kernel, ds, topo, material, t) = nothing
 function _exposed!(c, bc, kernel, ds, topo, material, t)
     @inbounds for f = 1:n_faces(topo)
         o, nb = topo.faces[f].cells
         (nb == 0 || ds.active[o] == ds.active[nb]) && continue
-        q, T_s = boundary_energy_flux(bc, f, kernel, c, ds, topo, material, t)
+        bf = bound_condition(kernel, bc, ds, f, t)
+        q, T_s = boundary_energy_flux(bf, f, kernel, c, ds, topo, material, t)
         σ = ds.active[o] ? 1 : -1
         c.F_energy[f] += σ * q
         c.T_face[f] = T_s
@@ -153,7 +177,8 @@ end
     @inbounds for f0 in p.faces
         f = live_face(topo, ds.active, f0)
         f == 0 && continue
-        q, T_s = boundary_energy_flux(p.bc, f, kernel, c, ds, topo, material, t)
+        bc = bound_condition(kernel, p.bc, ds, f, t)
+        q, T_s = boundary_energy_flux(bc, f, kernel, c, ds, topo, material, t)
         c.F_energy[f] += q
         c.boundary_heat[f] = -q
         c.T_face[f] = T_s
@@ -337,7 +362,17 @@ end
     for f0 in p.faces
         f=live_face(topo, ds.active, f0)
         f==0 && continue
-        _exchange_patch!(c, p.bc, first(exchange), f, kernel, ds, topo, material, t)
+        _exchange_patch!(
+            c,
+            bound_condition(kernel, p.bc, ds, f, t),
+            bound_condition(kernel, first(exchange), ds, f, t),
+            f,
+            kernel,
+            ds,
+            topo,
+            material,
+            t,
+        )
     end
     return _boundary_patches!(
         c,

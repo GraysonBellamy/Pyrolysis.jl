@@ -33,6 +33,7 @@ export n_cells, n_faces, n_nodes, boundary_faces, boundary_tags, is_fixed, live_
 export line_mesh, cell_mesh, box_mesh
 export uniform_mesh, stretched_mesh
 export MeshGeometry, geometry!, cell_distance, center_to_face_distance
+export reference_face_centers
 export cell_volume_quadrature
 
 end # module Meshes

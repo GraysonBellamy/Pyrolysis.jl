@@ -97,11 +97,11 @@ theorem.
     trial,
 ) where {NC}
     # Solve a primal scalar balance, then differentiate the converged equation.
-    # The balance at an iterate, its local scale, which includes the
-    # resolvable conduction difference at T_s, and the resolvable difference
-    # of the applied flux at T_s.
+    # The balance at an iterate under the condition `bc`, its local scale,
+    # which includes the resolvable conduction difference at T_s, and the
+    # resolvable difference of the applied flux at T_s.
     balance =
-        (z, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t) -> begin
+        (z, bc, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t) -> begin
             temp_local=z[1]
             eval_local=trial(temp_local)
             face_local=BlowingFace(J_outward, eval_local, material)
@@ -129,11 +129,14 @@ theorem.
     # The balance divided by its local scale, raised under weak conduction to
     # the applied flux's resolution.
     residual =
-        (z, weak, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t) -> begin
-            b, s, r = balance(z, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t)
+        (z, weak, bc, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t) -> begin
+            b, s, r = balance(z, bc, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t)
             SVector(b/(weak ? max(s, r) : s))
         end
+    # The primal stage reads the condition's plain parameters: a parameter
+    # bound at a moving face carries the face's dual position.
     plain = (
+        primal_face(bc),
         primal(T_cell),
         primal(k_eff),
         primal(Δz_half),
@@ -161,7 +164,7 @@ theorem.
     end
     root, weak = attempt.root, attempt.weak
     z=implicit_transport_root(
-        z->residual(z, weak, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t),
+        z->residual(z, weak, bc, T_cell, k_eff, Δz_half, ε_eff, a_eff, J_outward, t),
         root,
     )
     T_s=z[1]
@@ -411,6 +414,16 @@ end
     a_eff::Real = ε_eff,
 )
     return bc.flux(t), 0.0
+end
+
+@inline function evaluate_bc_flux_and_derivative(
+    bc::HeatFluxBC{<:FaceValue},
+    T_s::Real,
+    t::Real,
+    ε_eff::Real;
+    a_eff::Real = ε_eff,
+)
+    return bc.flux.value, 0.0
 end
 
 # ----------------------------------------------------------------------------

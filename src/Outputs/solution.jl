@@ -265,8 +265,9 @@ _face_mass_fluxes(c::Contributions{NC}, f, topo, active) where {NC} =
     ntuple(j -> _outward_sign(topo, active, f)*c.F_mass[j, f], Val(NC))
 
 # The area-weighted heat fluxes of the faces `faces` under their thermal
-# condition: the applied (net), absorbed, re-radiated and convected fluxes of
-# the condition at the solved face temperatures, and the conducted flux.
+# condition, bound at each face: the applied (net), absorbed, re-radiated and
+# convected fluxes of the condition at the solved face temperatures, and the
+# conducted flux.
 function _face_heat_fluxes(thermal, tag, faces, c, ds, topo, material, t)
     bc = boundary_condition(thermal, tag)
     net, absorbed, reradiation, convection, conduction = 0.0, 0.0, 0.0, 0.0, 0.0
@@ -277,7 +278,7 @@ function _face_heat_fluxes(thermal, tag, faces, c, ds, topo, material, t)
         T_s = c.T_face[f]
         J = _face_mass_fluxes(c, f, topo, ds.active)
         q = compute_boundary_heat_fluxes(
-            bc,
+            bound_condition(thermal, bc, ds, f, t),
             T_s,
             Float64(t),
             ds.ε[i],

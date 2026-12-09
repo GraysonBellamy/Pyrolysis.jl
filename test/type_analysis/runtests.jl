@@ -8,8 +8,10 @@ concrete types `setup` builds, on a fixed mesh with and without a collimated
 heater under radiative transfer, a moving mesh with radiative transfer (an
 open back, and a cone heater) and lumped wall and Darcy transport, a
 moving mesh under the
-equidistribution correction, and a moving mesh with a phase change, in both
-energy forms. Reports are limited to the
+equidistribution correction, a moving mesh with a phase change, and
+boundary parameters of position on a moving mesh (a gas boundary with a
+resistance) and under radiative transfer on a fixed one, in both energy
+forms. Reports are limited to the
 package's own modules.
 """
 
@@ -152,6 +154,42 @@ const _configurations = (
             use_ale = true,
             correction = EquidistributionCorrection(activation = (0.99, 0.5)),
         ),
+    ),
+    moving_at_face = (
+        problem = () -> PyrolysisProblem(
+            mesh = uniform_mesh(0.01, 8),
+            material = _wood(),
+            bc_set = BoundaryConditionSet(
+                thermal = (
+                    top = HeatFluxBC(AtFace((x, t) -> 5e4 * (1 + x))) +
+                          ConvectiveBC(h = AtFace((x, t) -> 10.0 + x), T_inf = 300.0) +
+                          RadiativeBC(T_inf = 300.0),
+                ),
+                mass = (
+                    top = ConvectivePressureBC(
+                        GasReservoir(
+                            P = AtFace((x, t) -> 101325.0 * (1 + x)),
+                            T = 300.0,
+                            mole_fractions = (pyrgas = 1.0,),
+                        );
+                        resistance = AtFace((x, t) -> 1e3),
+                        flow = :mass,
+                    ),
+                ),
+            ),
+            tspan = (0.0, 100.0),
+        ),
+        options = (use_ale = true,),
+    ),
+    fixed_radiative_transfer_at_face = (
+        problem = () -> _column(
+            _pmma();
+            top = RadiativeFluxBC(
+                AtFace((x, t) -> 5e4 * (1 + x));
+                distribution = Cone(0.35, 1.27),
+            ) + RadiativeBC(T_inf = AtFace((x, t) -> 300.0 + x)),
+        ),
+        options = (radiation_model = RADIATIVE_TRANSFER,),
     ),
     moving_phase_change = (
         problem = () -> PyrolysisProblem(

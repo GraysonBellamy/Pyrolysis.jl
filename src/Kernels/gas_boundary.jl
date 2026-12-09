@@ -21,6 +21,16 @@ function GasBoundaryBinding(bc, material)
     )
 end
 
+# A binding's parameters: those of its condition and its film.
+@inline BoundaryConditions.map_parameters(g, b::GasBoundaryBinding) = GasBoundaryBinding(
+    map_parameters(g, b.bc),
+    b.indices,
+    b.masses,
+    b.closed,
+    b.names,
+    map_parameters(g, b.film),
+)
+
 # The film a face declares, resolved once at binding: an isobaric film has no
 # meaning against a vacuum, so an `AnalogyFilm` on a constant-vacuum reservoir
 # leaves the reservoir in direct contact. Resolving here keeps the surface
@@ -36,11 +46,12 @@ end
 @inline _has_thermal_film(bc::CombinedThermalBC) = any(_has_thermal_film, bc.bcs)
 @inline _stream_temperature_check(::AbstractThermalBC, T, t) = nothing
 @inline function _stream_temperature_check(bc::ConvectiveBC, T, t)
-    isapprox(evaluate_param(bc.T_inf, t), T; rtol = 1e-12, atol = 1e-10) || throw(
-        ArgumentError(
-            "thermal film and mass reservoir describe the same gas stream and require the same incoming temperature",
-        ),
-    )
+    isapprox(primal(evaluate_param(bc.T_inf, t)), primal(T); rtol = 1e-12, atol = 1e-10) ||
+        throw(
+            ArgumentError(
+                "thermal film and mass reservoir describe the same gas stream and require the same incoming temperature",
+            ),
+        )
     return nothing
 end
 @inline function _stream_temperature_check(bc::CombinedThermalBC, T, t)
@@ -58,6 +69,8 @@ end
 struct PoolingGasFilm{C<:ConvectiveBC}
     convective::C
 end
+@inline BoundaryConditions.map_parameters(g, f::PoolingGasFilm) =
+    PoolingGasFilm(map_parameters(g, f.convective))
 
 # The convective member carrying a `PoolingFilm`, `nothing` without one, found
 # through the concrete member types so the resolved film stays inferred.
@@ -419,21 +432,24 @@ function _coupled_gas_boundary(
                 "an isobaric mass film requires a positive reservoir pressure; give film = nothing for a vacuum",
             ),
         )
-    pivot=argmax(data.Y∞)
+    # The primal stage reads plain data, conditions and film: parameters
+    # bound at a moving face carry the face's dual position.
+    plain=_primal_boundary(data)
+    pfilm, pbound, pthermal=primal_face(film), primal_face(bound), primal_face(thermal)
+    pivot=argmax(plain.Y∞)
     pscale=max(primal(sum(data.pl)), primal(data.Pr), data.pbudget)
-    Tscale=max(primal(data.Ttrial), data.Tin, 1.0)
+    Tscale=max(primal(data.Ttrial), plain.Tin, 1.0)
     z0=SVector{nunknown}(ntuple(Val(nunknown)) do k
-        k<=nf && return Float64(data.Y∞[k<pivot ? k : k+1])
-        hydraulic && k==nf+1 && return Float64(data.Pr/pscale)
+        k<=nf && return Float64(plain.Y∞[k<pivot ? k : k+1])
+        hydraulic && k==nf+1 && return Float64(plain.Pr/pscale)
         return Float64(primal(data.Tcell)/Tscale)
     end)
-    plain=_primal_boundary(data)
     s0=_surface_data(
-        film,
+        pfilm,
         z0,
         plain,
-        bound,
-        thermal,
+        pbound,
+        pthermal,
         material,
         laws,
         t,
@@ -450,11 +466,11 @@ function _coupled_gas_boundary(
         64eps(Float64)*abs(plain.Tcell)*plain.k/plain.d/2e-12,
     )
     fp=z->_surface_residual(
-        film,
+        pfilm,
         z,
         plain,
-        bound,
-        thermal,
+        pbound,
+        pthermal,
         material,
         laws,
         t,

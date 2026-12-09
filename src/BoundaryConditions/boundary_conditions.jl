@@ -484,15 +484,15 @@ end
 # Time Dependence
 # ============================================================================
 
-_any_function(parameters...) = any(x -> x isa Function, parameters)
+_any_function(parameters...) = any(x -> x isa Union{Function,AtFace}, parameters)
 
 """
 	reads_time(bc) -> Bool
 
 Whether a boundary condition, or a [`BoundaryConditionSet`](@ref), can read the
-time: whether a parameter the residual evaluates at the time is a function. A
-function of the temperature, as `RadiativeBC`'s `ε`, a film's conductance and a
-hydraulic resistance are, does not count. A condition with no method of its own is taken to read it.
+time: whether a parameter the residual evaluates at the time is a function or
+an [`AtFace`](@ref). A function of the temperature, as `RadiativeBC`'s `ε`, a
+film's conductance and a hydraulic resistance are, does not count. A condition with no method of its own is taken to read it.
 """
 reads_time(::Union{AbstractThermalBC,AbstractMassBC}) = true
 reads_time(::Union{AdiabaticBC,ImpermeableBC}) = false

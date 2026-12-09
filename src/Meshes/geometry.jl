@@ -282,3 +282,16 @@ pointing out of cell `i` (positive on a valid mesh).
     d = sum((g.face_center[f] - g.cell_center[i]) .* g.face_normal[f])
     return topo.faces[f].cells[1] == i ? d : -d
 end
+
+"""
+	reference_face_centers(mesh) -> Vector
+
+The centre of every face at the mesh's reference positions: a number on a
+line, an `SVector` on a mesh of more than one dimension.
+"""
+function reference_face_centers(mesh::Mesh{D}) where {D}
+    topo = mesh.topology
+    g = MeshGeometry{Float64}(topo)
+    geometry!(g, reduce(vcat, mesh.positions), topo.cross_section, topo)
+    return D == 1 ? [c[1] for c in g.face_center] : copy(g.face_center)
+end
