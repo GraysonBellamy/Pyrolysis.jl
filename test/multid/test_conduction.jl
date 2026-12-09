@@ -61,7 +61,9 @@ function _conduction(mesh, T, A; k = 2.0, factor = nothing)
     end
     derive!(ds, u, layout, setup)
     factor === nothing || (ds.k_physical .= [factor(g0.cell_center[i]) for i = 1:n])
-    tensor = A isa Function ? [A(g0.cell_center[i]) for i = 1:n] : fill(A, n)
+    tensor =
+        A === nothing ? nothing :
+        A isa Function ? [A(g0.cell_center[i]) for i = 1:n] : fill(A, n)
     kernel = ConductionKernel(topo, g0; tensor)
     c = Contributions{Float64}(1, 0, n, n_faces(topo), n_nodes(topo), D)
     reset!(c)
@@ -752,6 +754,91 @@ function _allocations(cp; t = 0.0)
 end
 
 const _kT = T -> 1.0 + 0.002 * (T - 500.0)
+
+# Without a tensor the cells' tensors are the identity: the kernels compute
+# the identity's fluxes, gradients and boundary conduction.
+@testset "no tensor is the identity in the kernels: $name" for (name, mesh) in (
+    ("waved quadrilaterals", box_mesh(0:0.25:1.0, 0:0.2:1.0; transform = _wave)),
+    ("sheared hexahedra", box_mesh(0:0.5:1.0, 0:0.5:1.0, 0:0.5:1.0; transform = _shear)),
+    ("a bent hexahedron", _bent()),
+)
+    D = length(first(mesh.positions))
+    T(x) = 600.0 + 40x[1] - 25x[end] + 30x[1] * x[end]
+    plain = _conduction(mesh, T, nothing)
+    given = _conduction(mesh, T, SMatrix{D,D}(1.0I))
+    @test plain.kernel.tensor === nothing
+    @test plain.boundary.tensor === nothing
+    @test plain.c.F_energy == given.c.F_energy
+    @test plain.c.gradient == given.c.gradient
+    topo = plain.topo
+    for f = 1:n_faces(topo)
+        topo.faces[f].cells[2] == 0 || continue
+        bc = DirichletThermalBC(T(plain.g.face_center[f]) + 5.0)
+        flux(r) = boundary_energy_flux(bc, f, r.boundary, r.c, r.ds, topo, r.material, 0.0)
+        @test flux(plain) == flux(given)
+        @test boundary_conductivity(plain.boundary, plain.c, plain.ds, topo, f) ==
+              boundary_conductivity(given.boundary, given.c, given.ds, topo, f)
+    end
+    @test gradient_support(plain.kernel, plain.ds, topo) ==
+          gradient_support(given.kernel, given.ds, topo)
+end
+
+@testset "a line's conductivity is the scalar of its cells" begin
+    mesh = uniform_mesh(0.01, 4)
+    topo = mesh.topology
+    g0 = MeshGeometry{Float64}(topo)
+    geometry!(g0, reduce(vcat, mesh.positions), 1.0, topo)
+    @test_throws ArgumentError ConductionKernel(
+        topo,
+        g0;
+        tensor = fill(SMatrix{1,1}(1.0), 4),
+    )
+    bc_set = BoundaryConditionSet(thermal = (top = AdiabaticBC(), bottom = AdiabaticBC()))
+    @test_throws ArgumentError ThermalBoundaryKernel(
+        topo,
+        g0,
+        bc_set;
+        tensor = fill(SMatrix{1,1}(1.0), 4),
+    )
+    kernel = ConductionKernel(topo, g0)
+    @test kernel.tensor === nothing
+    @test kernel isa ConductionKernel{Nothing,false}
+end
+
+# A problem set up without a tensor and the same problem with the identity
+# for every cell have one residual and one Jacobian, fixed and moving.
+@testset "no tensor is the identity through setup: $(name), $(energy) form" for (
+        name,
+        moving,
+    ) in (
+        ("fixed mesh", false),
+        ("potential closure", true),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    mesh = box_mesh(0:0.25:1.0, 0:0.25:1.0; transform = _shear2(0.35), fixed = !moving)
+    options = moving ? (use_ale = true, slip = (:left => 1, :right => 1)) : (;)
+    plain = _interface_setup(mesh, nothing; k = _kT, energy, options...)
+    given = _interface_setup(mesh, SMatrix{2,2}(1.0I); k = _kT, energy, options...)
+    @test find_kernel(ConductionKernel, plain.def.kernels).tensor === nothing
+    @test plain.jacobian.pattern == given.jacobian.pattern
+    u0 = plain.u0
+    @test u0 == given.u0
+    for u in (u0, u0 .* (1 .+ 1e-3 .* sin.(1:length(u0))))
+        du_plain, du_given = zeros(length(u)), zeros(length(u))
+        residual!(du_plain, u, plain.def, 0.5, plain.ws)
+        residual!(du_given, u, given.def, 0.5, given.ws)
+        @test all(isfinite, du_plain)
+        @test du_plain == du_given
+        J_plain = jacobian!(jac_prototype(plain.jacobian), plain.jacobian, u, 0.5)
+        J_given = jacobian!(jac_prototype(given.jacobian), given.jacobian, u, 0.5)
+        @test nonzeros(J_plain) == nonzeros(J_given)
+    end
+    _derivatives(plain)
+    r, j = _allocations(plain)
+    @test r == 0
+    @test j == 0
+end
 
 @testset "a rotated-tensor jump with k(T), $(name), $(energy) form: derivatives through the images, the pattern, no allocations" for (
         name,

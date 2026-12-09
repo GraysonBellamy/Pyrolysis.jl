@@ -667,7 +667,7 @@ end
 # (whose boundary mass fluxes the surface balance reads), in-depth radiation, conduction, the
 # thermal boundary, and under a correction the inventory fluxes relative to
 # the mesh. `tensors` holds every cell's dimensionless conductivity tensor on
-# more than one dimension, `nothing` on a line.
+# more than one dimension, `nothing` for the identity (and on a line).
 function _kernels(
     problem,
     topo,
@@ -1271,7 +1271,7 @@ function setup(
             lineage = references,
             pore_ratio = _pore_ratios(material, m0, T0, reference.volume),
         ) : nothing
-    tensors = D == 1 ? nothing : _tensors(tensor, g0, n, Val(D))
+    tensors = _tensors(tensor, g0, n, Val(D))
     kernels = _kernels(
         problem,
         topo,
@@ -1353,8 +1353,8 @@ function _report_support(conduction::ConductionKernel, ds, topo)
     return nothing
 end
 
-# Every cell's dimensionless conductivity tensor.
-_tensors(::Nothing, g0, n, ::Val{D}) where {D} = fill(SMatrix{D,D,Float64}(I), n)
+# Every cell's dimensionless conductivity tensor; none for the identity.
+_tensors(::Nothing, g0, n, ::Val{D}) where {D} = nothing
 _tensors(A::SMatrix, g0, n, ::Val{D}) where {D} = fill(SMatrix{D,D,Float64}(A), n)
 _tensors(A::AbstractVector, g0, n, ::Val{D}) where {D} =
     [SMatrix{D,D,Float64}(a) for a in A]

@@ -63,7 +63,7 @@ row. A layout with radiation rows needs a `radiation_reach`.
 function jacobian_pattern(def::ResidualDefinition)
     relative = find_kernel(RelativeFluxKernel, def.kernels) !== nothing
     conduction = find_kernel(ConductionKernel, def.kernels)
-    cross = conduction !== nothing && conduction.tensor !== nothing
+    cross = conduction !== nothing && !(def.setup.topology isa MeshTopology{1})
     transfer = find_kernel(RadiativeTransferKernel, def.kernels)
     pattern = jacobian_pattern(
         def.layout,

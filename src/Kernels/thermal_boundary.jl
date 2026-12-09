@@ -38,17 +38,17 @@ An LTE thermal film converts its heat to the reservoir control surface using
 `q_r=q_s+H_r-H_s`; adiabatic and prescribed-heat conditions use `H_r` directly.
 The assembled outward energy `H_r-q_r` includes incoming energy exactly once.
 
-On a mesh of more than one dimension the conductivity is the complete tensor
-`K = k A`, `k` the cell's unfloored conductivity and `A` its dimensionless
-tensor (`tensor`, shared with the [`ConductionKernel`](@ref)), and the flux
+The conductivity is the complete tensor `K = k A`, `k` the cell's unfloored
+conductivity and `A` its dimensionless tensor (`tensor`, shared with the
+[`ConductionKernel`](@ref); the identity where it is `nothing`), and the flux
 conducted from the face into its cell is
 `(n·K·n)(T_s − T_cell)/d + t·∇T_cell`, `t = K n − (n·K·n)(x_f − x_cell)/d`
 tangential to the face and `∇T_cell` the conduction kernel's least-squares
 gradient, so a linear field's flux is exact; the surface balance solves for
 `T_s` with the cross part folded into the cell temperature. Where `n·K·n`
 vanishes the face is insulated: it conducts nothing, and its temperature is
-the cell's (a prescribed temperature stays prescribed). On a line the cross
-part vanishes and `n·K·n` is the cell's unfloored conductivity.
+the cell's (a prescribed temperature stays prescribed). On a line there is no
+cross part and `n·K·n` is the cell's unfloored conductivity.
 
 A condition with [`AtFace`](@ref) parameters is bound at each face it applies
 on, at the face's centre and the time: on a fixed mesh (`fixed`, `Val(true)`)
@@ -81,7 +81,8 @@ boundary-condition set assigns to that tag (adiabatic for a tag it does not
 name; a tag it names that the mesh lacks is refused); `laws` are the caloric
 laws when gas crosses the boundary faces; `tensor` the cells' dimensionless
 conductivity tensors on a mesh of more than one dimension, those of the
-[`ConductionKernel`](@ref), `exposed` the tag whose condition the faces
+[`ConductionKernel`](@ref) (`nothing` for the identity), `exposed` the tag
+whose condition the faces
 element death exposes take there, and `closed` the faces that exchange no gas
 (by face; `nothing` for none).
 """
@@ -97,11 +98,9 @@ function ThermalBoundaryKernel(
     pressure_tolerance::Real = 1.0,
     closed::Union{Nothing,Vector{Bool}} = nothing,
 ) where {D}
-    (D == 1) == (tensor === nothing) || throw(
-        ArgumentError(
-            "the cells' tensors are given on, and only on, more than one dimension",
-        ),
-    )
+    D == 1 &&
+        tensor !== nothing &&
+        throw(ArgumentError("the cells' tensors are given on more than one dimension only"))
     tags = boundary_tags(topo)
     check_condition_tags(bc_set, tags)
     patches = Tuple(
@@ -207,24 +206,15 @@ end
 @inline _outward(topo, f, i) = topo.faces[f].cells[1] == i ? 1 : -1
 
 # The normal conductivity `n·K·n` of boundary face `f`'s cell `i` and the cross
-# part `t·∇T_i` of the flux conducted from the face into the cell: the cell's
-# unfloored conductivity and nothing on a line.
-@inline _boundary_conduction(::Nothing, c, ds, topo, f, i, d) =
-    (ds.k_physical[i], zero(eltype(ds.T)))
-@inline function _boundary_conduction(
-    A::AbstractVector,
-    c,
-    ds,
-    topo::MeshTopology{D},
-    f,
-    i,
-    d,
-) where {D}
+# part `t·∇T_i` of the flux conducted from the face into the cell, none on a
+# line.
+@inline function _boundary_conduction(A, c, ds, topo::MeshTopology{D}, f, i, d) where {D}
     g = ds.geometry
     n = _outward(topo, f, i) * g.face_normal[f]
-    K = cell_tensor(A, ds, i)
-    k_n = normal_conductivity(K, n)
-    t = K * n - k_n * (g.face_center[f] - g.cell_center[i]) / d
+    Kn = cell_tensor(A, ds, i) * n
+    k_n = dot(n, Kn)
+    D == 1 && return k_n, zero(eltype(ds.T))
+    t = Kn - k_n * (g.face_center[f] - g.cell_center[i]) / d
     return k_n, dot(t, cell_gradient(c, Val(D), i))
 end
 
