@@ -421,7 +421,7 @@ up once and integrate it several times, or drive the integration yourself.
 
 | `setup` (what the problem is) | `integrate` (how it is run) |
 |---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2) |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12) |
 
 `setup` returns a `PreparedProblem`: the problem, the definition the residual
 reads (`cp.def`), its buffers (`cp.ws`), the consistent initial state

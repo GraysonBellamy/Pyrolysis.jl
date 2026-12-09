@@ -1023,7 +1023,8 @@ end
     x = sol.extras
     topo = cp.def.setup.topology
     i = topo.faces[first(boundary_faces(topo, :top))].cells[1]
-    @test x.surface_conductivity ≈ [_kT(T) * A[2, 2] for T in sol.T[i, :]] rtol = 1e-12
+    @test snapshot_times(sol) == [0.0, 1.0]
+    @test x.surface_conductivity ≈ [_kT(snapshot(sol, k).T[i]) * A[2, 2] for k = 1:2] rtol = 1e-12
     @test x.regularized_gradients == [4, 4]
     @test all(<(1e-12), abs.(x.gradient_support))
 end

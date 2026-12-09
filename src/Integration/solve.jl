@@ -12,7 +12,8 @@
 	      integrator_policy = default_policy(), sources = NoSources(),
 	      deactivation = false, band = nothing, correction = nothing,
 	      lagrangian = nothing, closure = nothing, slip = (), tensor = nothing,
-	      surface = nothing, back = nothing, outflow = nothing) -> PyrolysisSolution
+	      surface = nothing, back = nothing, outflow = nothing, snapshots = nothing,
+	      snapshot_file = nothing) -> PyrolysisSolution
 
 Solve `problem`: [`validate_problem`](@ref), [`setup`](@ref), [`integrate`](@ref).
 `surface` and `back` name the boundary tags whose faces the solution's surface
@@ -21,6 +22,18 @@ and back series read, by default `:top` and `:bottom` where the mesh has them
 collection of them) whose outflow is the numerator of `mass_loss_rate` and
 `extras.MLR_gauge`, every boundary tag by default. None of the three changes
 anything in the solve.
+
+On a mesh of more than one dimension the solution's series are recorded at
+the output times (`saveat`, read as the integrator reads it: a spacing, a
+vector of times, or `Float64[]` for every accepted step; the state the solve
+ends on always) by an observer of every accepted step, each from a residual
+evaluation of its own, and the fields are kept as snapshots at the times of
+`snapshots` (by default the output times, read by the same rules): in memory,
+or with `snapshot_file` written to that file as they are taken
+([`SnapshotStore`](@ref), [`snapshot`](@ref)). The integrator saves no state
+but the one it ends on, and its steps are those of a solve without outputs.
+A line keeps its fields at every saved time and refuses `snapshots` and
+`snapshot_file`.
 
 The integrator is handed the mass-matrix system with the colored Jacobian, the
 per-row absolute tolerances (`abstol` is the temperature tolerance [K]; the mass
@@ -109,10 +122,13 @@ function solve(
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
     outflow = nothing,
+    snapshots = nothing,
+    snapshot_file::Union{Nothing,AbstractString} = nothing,
 )
     validate_problem(problem)
     series_tags(problem.mesh.topology; surface, back)
     outflow_tags(problem.mesh.topology, outflow)
+    _refuse_line_snapshots(problem.mesh.topology, snapshots, snapshot_file)
     started = time()
     cp = setup(
         problem;
@@ -149,6 +165,8 @@ function solve(
         surface,
         back,
         outflow,
+        snapshots,
+        snapshot_file,
     )
 end
 
@@ -165,7 +183,8 @@ _holds_masked_mass(u, layout::StateLayout, mask::ComponentMask) = any(
 	          dtmax = Inf, saveat = cp.problem.output_times, callback = nothing,
 	          min_thickness = 1e-6, integrator_policy = default_policy(),
 	          progress = false, started = time(), surface = nothing,
-	          back = nothing, outflow = nothing) -> PyrolysisSolution
+	          back = nothing, outflow = nothing, snapshots = nothing,
+	          snapshot_file = nothing) -> PyrolysisSolution
 
 Integrate a set-up problem from the state `u0`, whose algebraic rows must be
 consistent ([`consistent_state!`](@ref)), with the tolerances it was set up
@@ -179,8 +198,15 @@ last state it accepted. Every call starts with every cell live and, in the inven
 form, the caloric inversion from the set-up temperatures, so repeated
 integrations of one problem are bit-identical.
 """
-function integrate(
-    cp::PreparedProblem;
+integrate(cp::PreparedProblem; kwargs...) =
+    _integrate(cp, Val(!(cp.def.setup.topology isa MeshTopology{1})); kwargs...)
+
+# The integration with the outputs `observed` by the output observer at every
+# accepted step (a mesh of more than one dimension), or reconstructed from the
+# states the integrator saves (a line).
+function _integrate(
+    cp::PreparedProblem,
+    ::Val{observed};
     u0::AbstractVector = cp.u0,
     maxiters::Int = 1_000_000,
     dt::Real = cp.problem.dt_initial,
@@ -196,9 +222,12 @@ function integrate(
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
     outflow = nothing,
-)
+    snapshots = nothing,
+    snapshot_file::Union{Nothing,AbstractString} = nothing,
+) where {observed}
     series_tags(cp.def.setup.topology; surface, back)
     outflow_tags(cp.def.setup.topology, outflow)
+    _refuse_line_snapshots(cp.def.setup.topology, snapshots, snapshot_file)
     min_thickness > 0 ||
         throw(ArgumentError("min_thickness must be positive, got $min_thickness"))
     def, ws, cj = cp.def, cp.ws, cp.jacobian
@@ -295,11 +324,22 @@ function integrate(
     # (`_resave_step!`).
     accepted = AcceptedState(copy(ode.u0), Float64(cp.problem.tspan[1]))
     start = MethodDerivative(ode.u0, _algebraic_rows(def, cp.T0))
+    outputs =
+        observed ?
+        _OutputObserver(cp, saveat, snapshots, snapshot_file, surface, back, outflow) :
+        nothing
     deactivations = cells === nothing ? DeactivationEvent[] : cells.events
     recorder = DiscreteCallback(
         (u, t, integrator) -> true,
-        integrator ->
-            _record!(integrator, accepted, policy, bound, start, deactivations);
+        integrator -> _record!(
+            integrator,
+            accepted,
+            policy,
+            bound,
+            start,
+            deactivations,
+            outputs,
+        );
         save_positions = (false, false),
     )
     observers = (
@@ -328,7 +368,7 @@ function integrate(
         dtmax = Float64(dtmax),
         dt = Float64(dt),
         adaptive,
-        saveat = saveat isa Number ? Float64(saveat) : collect(Float64, saveat),
+        _saving(outputs, saveat)...,
         callback = callbacks,
         isoutofdomain = out_of_domain,
         internalnorm = ErasedPressureNorm(pressure_norm.callback),
@@ -341,6 +381,7 @@ function integrate(
     bind_pressure_norm!(pressure_norm, integrator)
     bind_error_test!(check, integrator)
     bind_tolerances!(integrator, cp.abstol)
+    _start!(outputs, ode.u0, ode.tspan[1])
     raw = SciMLBase.solve!(integrator)
     monitor.cold == 0 ||
         @warn "solve(): stopped at t = $(raw.t[end]): the last proposed state, at t = $(monitor.cold_t), takes cell $(monitor.cold) to or below absolute zero"
@@ -358,6 +399,7 @@ function integrate(
     SciMLBase.successful_retcode(raw.retcode) ||
         raw.t[end] != accepted.t ||
         copyto!(raw.u[end], accepted.u)
+    _finish!(outputs, raw.t[end], raw.u[end])
     elapsed = time() - started
     s = raw.stats
     stats = SolverStatistics(
@@ -374,7 +416,8 @@ function integrate(
         invocations = cells === nothing || isempty(cells.events) ? 0 :
                       last(cells.events).invocation,
     )
-    return PyrolysisSolution(
+    ended = monitor.outcome === :none ? outcome[] : monitor.outcome
+    outputs === nothing && return PyrolysisSolution(
         cp.problem,
         raw.t,
         raw.u,
@@ -385,11 +428,54 @@ function integrate(
         stats,
         raw;
         deactivation = cells,
-        outcome = monitor.outcome === :none ? outcome[] : monitor.outcome,
+        outcome = ended,
         surface,
         back,
         outflow,
     )
+    return _observed_solution(outputs, cp, raw, cells, ended, elapsed, stats)
+end
+
+# The solution the output observer kept: its series at the output times, its
+# snapshots, and none of a line's fields.
+function _observed_solution(o::_OutputObserver, cp, raw, cells, outcome, elapsed, stats)
+    n = length(o.t)
+    series = Outputs._resized(o.series, o.ctx, o.def.setup.material, n, n)
+    return Outputs._solution(
+        cp.problem,
+        o.t,
+        series,
+        zeros(0, 0),
+        zeros(0, 0, 0),
+        zeros(0, 0, 0),
+        zeros(0, 0),
+        zeros(0, 0),
+        zeros(0, 0),
+        o.ctx.surface,
+        o.ctx.back,
+        cells,
+        cells === nothing || cells.outcome[] === :none ? outcome : cells.outcome[],
+        Symbol(raw.retcode),
+        elapsed,
+        stats,
+        raw,
+        cp.def;
+        snapshots = o.store,
+    )
+end
+
+# A line keeps its fields at the saved times: it takes no snapshot schedule.
+_refuse_line_snapshots(::MeshTopology, snapshots, file) = nothing
+function _refuse_line_snapshots(::MeshTopology{1}, snapshots, file)
+    for (name, v) in (("snapshots", snapshots), ("snapshot_file", file))
+        v === nothing || throw(
+            ArgumentError(
+                "$name is refused on a line, whose solution holds its fields at every " *
+                "saved time (saveat)",
+            ),
+        )
+    end
+    return nothing
 end
 
 # Whether the residual of `cp` can read the time: through its boundary
@@ -478,12 +564,14 @@ function _record!(
     bound,
     start::MethodDerivative,
     deactivations::Vector{DeactivationEvent},
+    outputs,
 )
     copyto!(accepted.u, integrator.u)
     accepted.t = integrator.t
     for b in bound
         _commit_step!(b, integrator)
     end
+    _observe_outputs!(outputs, integrator, start, length(deactivations))
     _resave_step!(integrator, start, length(deactivations))
     apply_observer_flag!(integrator, policy)
     return nothing

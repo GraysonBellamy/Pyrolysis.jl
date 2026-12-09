@@ -132,6 +132,27 @@ function ThermalBoundaryKernel(
     )
 end
 
+"""
+	with_fresh_states(kernel::ThermalBoundaryKernel) -> ThermalBoundaryKernel
+
+The same kernel with a `states` vector of its own, fresh `BoundaryState`s: an
+evaluation through it writes nothing another evaluation through `kernel`
+reads.
+"""
+with_fresh_states(k::ThermalBoundaryKernel) = ThermalBoundaryKernel(
+    k.patches,
+    k.d_floor,
+    [BoundaryState() for _ in k.states],
+    k.radiation_model,
+    k.laws,
+    k.tensor,
+    k.exposed,
+    k.exchange,
+    k.pressure_tolerance,
+    k.fixed,
+    k.closed,
+)
+
 function contribute!(
     c::Contributions,
     kernel::ThermalBoundaryKernel,

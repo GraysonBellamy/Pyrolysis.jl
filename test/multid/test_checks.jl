@@ -408,9 +408,10 @@ end
         s2 = solve(box(M); use_ale = true, saveat, dt = 0.1, kw...)
         @test s2.retcode === :Success
         @test s2.t == s1.t
+        @test snapshot_times(s2) == s1.t
         @test s2.statistics.largest_constraint_residual <= 1
         dT = maximum(
-            abs(s2.T[c+(l-1)*M, k] - s1.T[l, k]) for
+            abs(snapshot(s2, k).T[c+(l-1)*M] - s1.T[l, k]) for
             l = 1:20, c = 1:M, k in eachindex(s1.t)
         )
         @info "second order, moving, M = $M, $(keys(kw)): max |ΔT| = $dT K"

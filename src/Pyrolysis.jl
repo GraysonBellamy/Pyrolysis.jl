@@ -109,6 +109,7 @@ using .Meshes: Planar, Cylindrical, Spherical, MeshTopology, MeshGeometry
 using .Closures: NoCorrection, EquidistributionCorrection, ActivationTime
 using .Closures: PrescribedCorrection
 using .Outputs: PyrolysisSolution, SolverStatistics
+using .Outputs: SnapshotStore, snapshot, snapshot_times, open_snapshots
 using .Outputs: GasDiagnostics, get_gas_composition, get_boundary_exchange
 using .Outputs:
     gas_species_audit, succeeded, completed, get_profile, interior_events, displaced_residue
@@ -182,6 +183,7 @@ export MeshTopology, MeshGeometry
 
 # Problem & solve
 export PyrolysisProblem, PyrolysisSolution, SolverStatistics, Region, Contact
+export SnapshotStore, snapshot, snapshot_times, open_snapshots
 export validate_problem
 export solve, setup, integrate, PreparedProblem
 export parameter_sweep

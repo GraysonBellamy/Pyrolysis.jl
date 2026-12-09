@@ -49,7 +49,7 @@ using ..Assembly
 using ..Deactivation
 using ..ColoredJacobian
 using ..Outputs
-using ..Outputs: _extension, outflow_tags
+using ..Outputs: _extension, outflow_tags, take_snapshot!, close_snapshots!
 import ..Problem
 using ..Problem: PyrolysisProblem, initial_fields, validate_problem, mass_conditions_at
 using ..Problem: trivial_contact
@@ -62,6 +62,7 @@ include("setup.jl")
 include("checks.jl")
 include("pressure_error.jl")
 include("observers.jl")
+include("output_observer.jl")
 include("solve.jl")
 include("parameter_sweep.jl")
 

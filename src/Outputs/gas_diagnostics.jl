@@ -13,7 +13,8 @@ species mass flux [kg/(m² s)], partial pressure [Pa], and energy flux [W/m²].
 interior face and the conductivity the face adds to its gas enthalpy flux over
 the face conductivity, from [`Kernels.face_peclet`](@ref): zero where the face
 is resolved, positive where it is upwind; NaN on boundary faces, beside dead
-cells and without gas transport.
+cells and without gas transport. On a mesh of more than one dimension the
+cell and face arrays are empty and the per-tag exchange series remain.
 """
 struct GasDiagnostics
     species::Vector{Symbol}
@@ -61,16 +62,22 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
     mat=def.setup.material
     topo=def.setup.topology
     indices=gas_component_indices(mat.components)
+    # Cell arrays only where the diagnostics hold them (a line).
+    cells=size(out.porosity, 1)>0
     for i = 1:n_cells(topo)
         ds.active[i] || continue
-        p=pore_state(ntuple(j->ds.ξ⁺[j, i], Val(NC)), ds.T_trial[i], mat)
-        out.porosity[i, k]=p.φ
-        out.pressure[i, k]=p.P
+        if cells
+            p=pore_state(ntuple(j->ds.ξ⁺[j, i], Val(NC)), ds.T_trial[i], mat)
+            out.porosity[i, k]=p.φ
+            out.pressure[i, k]=p.P
+            for (g, j) in enumerate(indices)
+                out.partial_pressure[g, i, k]=p.p[j]
+                out.intrinsic_density[g, i, k]=p.ρ[j]
+                out.mole_fraction[g, i, k]=p.x[j]
+                out.mass_fraction[g, i, k]=p.Y[j]
+            end
+        end
         for (g, j) in enumerate(indices)
-            out.partial_pressure[g, i, k]=p.p[j]
-            out.intrinsic_density[g, i, k]=p.ρ[j]
-            out.mole_fraction[g, i, k]=p.x[j]
-            out.mass_fraction[g, i, k]=p.Y[j]
             out.inventories[g, k]+=ds.m[j, i]
             out.production[g, k]+=c.S_mass[j, i]
         end
@@ -101,7 +108,7 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
         b.iterations[k]=maximum(c.surface_iterations[f] for f in faces)
     end
     kernel=find_kernel(GasTransportKernel, def.kernels)
-    kernel===nothing && return out
+    (kernel===nothing || size(out.peclet, 1)==0) && return out
     for f = 1:n_faces(topo)
         r=face_peclet(kernel, ds, topo, f)
         out.peclet[f, k]=r.peclet

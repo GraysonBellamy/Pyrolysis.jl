@@ -204,6 +204,11 @@ The solution at the saved times:
 - `surface`, `back`: the boundary tags whose faces the surface and back series
   read ([`solve`](@ref)'s keywords of the same names), `nothing` for none
 - `extras`: the [`SolutionExtras`](@ref) series
+- `gas`: the [`GasDiagnostics`](@ref); on a mesh of more than one dimension
+  its per-tag exchange series only, its cell and face arrays empty
+- `snapshots`: on a mesh of more than one dimension the
+  [`SnapshotStore`](@ref) of the states kept at the `snapshots` schedule
+  ([`snapshot`](@ref)); `nothing` on a line
 - `events`: the [`DeactivationEvent`](@ref)s of the solve, in order
 - `outcome`: `:none` unless an event ended the solve, with `retcode`
   `:Terminated`: the deactivation (`:burned_out`, `:interior`), the thickness
@@ -244,6 +249,7 @@ struct PyrolysisSolution{P,D<:ResidualDefinition}
     back::Union{Nothing,Symbol}
     extras::SolutionExtras
     gas::GasDiagnostics
+    snapshots::Union{Nothing,SnapshotStore}
     events::Vector{DeactivationEvent}
     outcome::Symbol
     retcode::Symbol
@@ -509,6 +515,65 @@ _coordinate(x, n) = sum(x[k] * n[k] for k in eachindex(x))
 _face_mean(v, faces, area, A) =
     sum(v(f) * (A > 0 ? area[f] / A : 1 / length(faces)) for f in faces)
 
+# Entry `j` of every series of `src` copied into entry `k` of `dst`.
+_copy_entry!(dst::AbstractVector, k, src::AbstractVector, j) = (dst[k] = src[j]; nothing)
+_copy_entry!(dst::AbstractMatrix, k, src::AbstractMatrix, j) =
+    (dst[:, k] .= view(src, :, j); nothing)
+_copy_entry!(dst::AbstractArray{<:Any,3}, k, src::AbstractArray{<:Any,3}, j) =
+    (dst[:, :, k] .= view(src, :, :, j); nothing)
+function _copy_entry!(dst::AbstractDict, k, src::AbstractDict, j)
+    for (key, v) in dst
+        _copy_entry!(v, k, src[key], j)
+    end
+    return nothing
+end
+function _copy_entry!(dst::NamedTuple, k, src::NamedTuple, j)
+    for key in keys(dst)
+        key === :deactivation_times && continue
+        _copy_entry!(dst[key], k, src[key], j)
+    end
+    return nothing
+end
+function _copy_entry!(dst::Union{GasDiagnostics,_Series}, k, src, j)
+    for f in fieldnames(typeof(dst))
+        f === :species && continue
+        _copy_entry!(getfield(dst, f), k, getfield(src, f), j)
+    end
+    return nothing
+end
+
+# The first `count` entries of `s` in series of `nt` entries, the rest at
+# their starting values (a mesh of more than one dimension: no cell or face
+# arrays).
+function _resized(s::_Series, ctx::_SeriesContext, material, count, nt)
+    r = _Series(ctx, material, 0, 0, nt)
+    for k = 1:count
+        _copy_entry!(r, k, s, k)
+    end
+    return r
+end
+
+# Entry `k` of every series unknown: `NaN`, and `-1` for the counts.
+_unknown_entry!(x::AbstractVector{<:AbstractFloat}, k) = (x[k] = NaN; nothing)
+_unknown_entry!(x::AbstractVector{<:Integer}, k) = (x[k] = -1; nothing)
+_unknown_entry!(x::AbstractMatrix{<:AbstractFloat}, k) = (x[:, k] .= NaN; nothing)
+_unknown_entry!(x::AbstractMatrix{<:Integer}, k) = (x[:, k] .= -1; nothing)
+_unknown_entry!(x::AbstractArray{<:AbstractFloat,3}, k) = (x[:, :, k] .= NaN; nothing)
+_unknown_entry!(x::AbstractDict, k) =
+    (foreach(v -> _unknown_entry!(v, k), values(x)); nothing)
+function _unknown_entry!(x::NamedTuple, k)
+    for key in keys(x)
+        key === :deactivation_times || _unknown_entry!(x[key], k)
+    end
+    return nothing
+end
+function _unknown_entry!(x::Union{GasDiagnostics,_Series}, k)
+    for f in fieldnames(typeof(x))
+        f === :species || _unknown_entry!(getfield(x, f), k)
+    end
+    return nothing
+end
+
 # Entry `k` of every series from the state `u` at time `t`, whose residual has
 # just been evaluated in `ws` (its derived state and contributions in the
 # plain buffers).
@@ -662,7 +727,9 @@ evaluation per saved state, under the mask and reference masses its time had
 the derived state and the kernel contributions (the face temperatures and
 mass fluxes among them) in the plain buffers of `ws`. The mask and the
 references are left as after the last event. The outcome is the
-deactivation's once it ended the solve, else `outcome`. The surface and back
+deactivation's once it ended the solve, else `outcome`. On a mesh of more
+than one dimension the saved states are the solution's snapshots and the
+fields of a line's shape are empty. The surface and back
 series read the faces of the tags [`series_tags`](@ref) gives for `surface`
 and `back`, and `mass_loss_rate` the outflow of the tags `outflow` names
 (every boundary tag for `nothing`; [`solve`](@ref)).
@@ -692,23 +759,26 @@ function PyrolysisSolution(
     NC = n_components(layout)::Int
     n = n_cells(layout)::Int
     nt = length(t)
-    series = _Series(ctx, def.setup.material, n, n_faces(topo), nt)
-    T = zeros(n, nt)
-    ξ = zeros(NC, n, nt)
-    m = zeros(NC, n, nt)
     line = topo isa MeshTopology{1}
-    # A line's node positions and corrections per saved time; none on a mesh
-    # of more dimensions.
+    # A line's fields per saved time; on a mesh of more dimensions the saved
+    # states themselves, as snapshots.
+    cells = line ? n : 0
+    series = _Series(ctx, def.setup.material, cells, line ? n_faces(topo) : 0, nt)
+    T = zeros(cells, line ? nt : 0)
+    ξ = zeros(NC, cells, line ? nt : 0)
+    m = zeros(NC, cells, line ? nt : 0)
     nodal = line && is_moving(layout)
     z = nodal ? zeros(n_nodes(layout), nt) : zeros(0, 0)
     correction = nodal ? zeros(n_nodes(layout), nt) : zeros(0, 0)
-    centers = zeros(n, nt)
+    centers = zeros(cells, line ? nt : 0)
+    store = line ? nothing : SnapshotStore(def)
     ds, c = buffers(ws, def, Float64)
     du = zeros(state_length(layout))
     for (k, u) in enumerate(states)
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
         residual!(du, u, def, t[k], ws)
         _reduce!(series, k, u, t[k], def, ws, ctx)
+        line || (take_snapshot!(store, t[k], u); continue)
         @views T[:, k] .= ds.T
         @views ξ[:, :, k] .= ds.ξ
         @views m[:, :, k] .= ds.m
@@ -748,7 +818,8 @@ function PyrolysisSolution(
         solve_time,
         statistics,
         raw,
-        def,
+        def;
+        snapshots = store,
     )
 end
 
@@ -771,7 +842,8 @@ function _solution(
     solve_time,
     statistics,
     raw,
-    def,
+    def;
+    snapshots::Union{Nothing,SnapshotStore} = nothing,
 )
     x = s.extras
     deactivation === nothing ||
@@ -806,6 +878,7 @@ function _solution(
         back,
         x,
         s.gas,
+        snapshots,
         deactivation === nothing ? DeactivationEvent[] : copy(deactivation.events),
         outcome,
         retcode,

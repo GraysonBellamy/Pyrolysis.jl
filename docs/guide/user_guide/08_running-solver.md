@@ -72,6 +72,8 @@ The full keyword set, with defaults, is:
 | `surface` | `nothing` → `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; §9.2 |
 | `back` | `nothing` → `:bottom` where the mesh has it | The boundary tag whose faces the solution's back series read; §9.2 |
 | `outflow` | `nothing` → every boundary tag | The boundary tags whose outflow `mass_loss_rate` counts; §9.2 |
+| `snapshots` | `nothing` → the output times | On a mesh of two or three dimensions, the times at which the state is kept; §8.12 |
+| `snapshot_file` | `nothing` → in memory | On a mesh of two or three dimensions, the file the snapshots are written to; §8.12 |
 
 `surface`, `back` and `outflow` change nothing in the solve, only which faces the solution
 reports as its surface, its back and its mass loss; a tag the mesh does not have is refused (`surface = :top is not a

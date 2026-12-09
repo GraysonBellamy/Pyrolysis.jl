@@ -30,9 +30,11 @@ The field `field` at the saved time `sol.t[i]`: `:T` (the cell
 temperatures), `:ξ` (the concentrations, `NC × n_cells`) or `:ξj` for
 component `j`, `:m` (the component masses, `NC × n_cells`) or `:mj`, and `:z`
 (the node positions; on a fixed mesh the mesh's). Deactivated cells are
-`NaN`, and so are the nodes beyond the outermost live one.
+`NaN`, and so are the nodes beyond the outermost live one. A line's only: on a
+mesh of more dimensions the fields are those of [`snapshot`](@ref).
 """
 function get_profile(sol::PyrolysisSolution, field::Symbol, i::Integer)
+    _refuse_fields(sol, "get_profile")
     checkbounds(sol.t, i)
     field === :T && return sol.T[:, i]
     field === :ξ && return sol.ξ[:, :, i]
@@ -58,6 +60,54 @@ function get_profile(sol::PyrolysisSolution, field::Symbol, i::Integer)
     throw(ArgumentError("unknown field :$field; use :T, :ξ, :ξj, :m, :mj or :z"))
 end
 
+# The line-shaped fields exist on a line only.
+_refuse_fields(sol::PyrolysisSolution, name) =
+    sol.snapshots === nothing || throw(
+        ArgumentError(
+            "$name reads a line's fields; on a mesh of more than one dimension read " *
+            "the kept states with snapshot(sol, k) at snapshot_times(sol)",
+        ),
+    )
+
+"""
+	snapshot_times(sol::PyrolysisSolution) -> Vector{Float64}
+
+The times of the solution's snapshots [s]: on a mesh of more than one
+dimension those of its [`SnapshotStore`](@ref), on a line the saved times
+`sol.t`.
+"""
+snapshot_times(sol::PyrolysisSolution) =
+    sol.snapshots === nothing ? sol.t : snapshot_times(sol.snapshots)
+
+"""
+	snapshot(sol::PyrolysisSolution, k) -> NamedTuple
+
+The fields of snapshot `k`, at `snapshot_times(sol)[k]`: `(; t, T, ξ, m, x,
+cell_centers, active)`, the cell temperatures [K], the concentrations
+[kg/m³] and the component masses [kg] (`NC × n_cells`), the node positions
+and the cell centres as `SVector`s [m], and which cells are live; `T` and `ξ`
+are `NaN` in a cell that is not live. On a mesh of more than one dimension
+they are derived from the kept state through the state mapping, the masses
+per metre of depth on a mesh of two dimensions; on a line they are the saved
+time `k`'s columns of `sol.T`, `sol.ξ`, `sol.m`, `sol.z` (the mesh's nodes on a
+fixed line) and `sol.cell_centers`.
+"""
+function snapshot(sol::PyrolysisSolution, k::Integer)
+    sol.snapshots === nothing || return snapshot(sol.snapshots, sol.definition, k)
+    checkbounds(sol.t, k)
+    T = sol.T[:, k]
+    x = isempty(sol.z) ? copy(sol.problem.mesh.positions) : SVector{1}.(sol.z[:, k])
+    return (;
+        t = sol.t[k],
+        T,
+        ξ = sol.ξ[:, :, k],
+        m = sol.m[:, :, k],
+        x,
+        cell_centers = SVector{1}.(sol.cell_centers[:, k]),
+        active = isfinite.(T),
+    )
+end
+
 """
 	(sol::PyrolysisSolution)(t) -> NamedTuple
 
@@ -66,9 +116,11 @@ of the solution holds them, reconstructed from the integrator's interpolant
 between the saved states through the state mapping, with the mask and the
 tables of the last deactivation event at or before `t`. The interpolant between two saved
 states that an event separates is not the trajectory, so a `t` strictly
-inside such an interval is refused.
+inside such an interval is refused. A line's only: on a mesh of more
+dimensions the fields are those of [`snapshot`](@ref) at its kept times.
 """
 function (sol::PyrolysisSolution)(t::Real)
+    _refuse_fields(sol, "sol(t)")
     raw = sol.raw_solution
     ts = raw.t
     first(ts) <= t <= last(ts) || throw(
@@ -185,8 +237,10 @@ function Base.show(io::IO, ::MIME"text/plain", sol::PyrolysisSolution)
     println(io, "  Outcome: $(sol.outcome)")
     println(io, "  Saved times: $(length(sol.t))")
     isempty(sol.t) || println(io, "  Time range: [$(sol.t[1]), $(sol.t[end])] s")
-    isempty(sol.t) ||
-        println(io, "  Live cells: $(sol.extras.live_cells[end]) of $(size(sol.T, 1))")
+    isempty(sol.t) || println(
+        io,
+        "  Live cells: $(sol.extras.live_cells[end]) of $(n_cells(sol.definition.layout))",
+    )
     println(io, "  Invocations: $(sol.statistics.invocations)")
     println(io, "  Interior events: $(length(interior_events(sol)))")
     println(io, "  Accepted steps: $(sol.statistics.accepted)")

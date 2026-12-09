@@ -16,6 +16,8 @@ which is solved with `solve_kwargs` ([`solve`](@ref)) and reduced by
 - `modify`: `(problem, point) -> problem`, returning a new problem and leaving
   the base problem alone; the new problem may share the base problem's mesh,
   which a solve never changes. Required.
+- `solve_kwargs` may not hold `snapshot_file`: one path cannot hold every
+  point's snapshots.
 - `extract`: `solution -> result`. With workers, prefer a small result (a
   `NamedTuple` of the quantities wanted): a whole solution is costly to send
   back.
@@ -59,6 +61,12 @@ function parameter_sweep(
     parallel::Bool = nworkers() > 1,
     solve_kwargs...,
 )
+    haskey(solve_kwargs, :snapshot_file) && throw(
+        ArgumentError(
+            "snapshot_file is refused by parameter_sweep: one path cannot hold the " *
+            "snapshots of every point",
+        ),
+    )
     work = point -> extract(solve(modify(problem, point); solve_kwargs...))
     points = collect(grid)
     return parallel ? pmap(work, points) : map(work, points)

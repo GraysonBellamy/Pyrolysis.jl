@@ -1088,6 +1088,8 @@ faces name an interface the problem does not hold; with deactivation, a
 | `surface` | `Symbol` or `nothing` | `nothing`, which is `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; a tag the mesh lacks is refused; it changes nothing in the solve |
 | `back` | `Symbol` or `nothing` | `nothing`, which is `:bottom` where the mesh has it | The boundary tag whose faces the back series read (`back_temperature`, `back_heat_flux`) |
 | `outflow` | `Symbol`, a collection of them, or `nothing` | `nothing`, every boundary tag | The boundary tags whose outflow is the numerator of `mass_loss_rate` and `extras.MLR_gauge`, whose denominators stay the surface's current and initial areas; a tag the mesh lacks is refused; it changes nothing in the solve |
+| `snapshots` | a spacing, a vector of times, `Float64[]`, or `nothing` | `nothing`, the output times | On a mesh of two or three dimensions, the times at which the state is kept, read as `saveat` is (`Float64[]`: every accepted step), the state the solve ends on always; the fields of each through `snapshot(sol, k)`; refused on a line |
+| `snapshot_file` | a path or `nothing` | `nothing`, in memory | On a mesh of two or three dimensions, a file the snapshots are written to as they are taken, read back with `open_snapshots`; a path that exists is refused, and so is the keyword on a line and in `parameter_sweep` |
 
 An unknown keyword is an ordinary Julia `MethodError`. Chapter 8 explains each
 keyword in context.
@@ -1200,7 +1202,7 @@ integrate(cp::PreparedProblem; kwargs...) -> PyrolysisSolution
 | `integrate` keyword | Default | Meaning |
 |---|---|---|
 | `u0` | `cp.u0` | initial state; its algebraic rows must be consistent (`Pyrolysis.Integration.consistent_state!(u, cp.def, cp.ws, t)`), and an inadmissible one is refused, as is one with mass of a component in a cell whose region does not hold it |
-| `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `surface`, `back`, `outflow` | as in §16.7, with `dt = cp.problem.dt_initial` and `saveat = cp.problem.output_times` | as in §16.7 |
+| `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `surface`, `back`, `outflow`, `snapshots`, `snapshot_file` | as in §16.7, with `dt = cp.problem.dt_initial` and `saveat = cp.problem.output_times` | as in §16.7 |
 | `started` | `time()` | the wall-clock time the reported `solve_time` counts from |
 
 Every call of `integrate` starts with every cell live, the layer times not yet

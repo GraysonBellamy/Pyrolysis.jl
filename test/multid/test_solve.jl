@@ -6,6 +6,9 @@ using Pyrolysis.States
 using Pyrolysis.States: state_length
 using Pyrolysis.Assembly: residual!
 using Pyrolysis.Integration: setup, integrate, consistent_state!
+using Pyrolysis.Integration: kencarp4_policy, default_policy
+using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel
+using Pyrolysis.Assembly: ResidualWorkspace
 
 # A char-forming solid whose gas does not move, at reaction order `n`.
 function _wood(; n = 1.0)
@@ -188,6 +191,9 @@ function _same_rows(cp1, cp2, M)
 end
 
 _rot(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
+
+# The cell temperatures of every kept state.
+_kept_T(sol) = [snapshot(sol, k).T for k in eachindex(snapshot_times(sol))]
 _anisotropic(θ) = _rot(θ) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rot(θ)'
 
 # A 2 cm × 1 cm slab, distorted smoothly inside a fixed outline, heated on top.
@@ -225,11 +231,11 @@ _example() = PyrolysisProblem(
     sol = solve(problem; energy_state = energy, tensor, dt = 1e-3)
     @test sol.retcode === :Success
     @test sol.t[end] == problem.tspan[2]
-    @test all(isfinite, sol.T)
+    @test all(k -> all(isfinite, snapshot(sol, k).T), eachindex(snapshot_times(sol)))
     # `solve` hands the tensor to `setup` as it is.
     cp = setup(problem; energy_state = energy, tensor, time_scale = 1e-3)
-    @test integrate(cp; dt = 1e-3).T == sol.T
-    @test solve(problem; energy_state = energy, dt = 1e-3).T != sol.T
+    @test _kept_T(integrate(cp; dt = 1e-3)) == _kept_T(sol)
+    @test _kept_T(solve(problem; energy_state = energy, dt = 1e-3)) != _kept_T(sol)
 end
 
 @testset "a line refuses slip and tensor by name and takes only its balance rows" begin
@@ -295,9 +301,252 @@ end
         @test s2.t == s1.t
         @test s2.statistics.accepted == s1.statistics.accepted
         @test s2.statistics.rejected == s1.statistics.rejected
+        @test snapshot_times(s2) == s1.t
         @test maximum(
-            abs(s2.T[_cell(c, l, M), k] - s1.T[l, k]) for
+            abs(snapshot(s2, k).T[_cell(c, l, M)] - s1.T[l, k]) for
             l = 1:20, c = 1:M, k in eachindex(s1.t)
         ) <= 1e-8
     end
+end
+
+# ============================================================================
+# The solution on a mesh of two or three dimensions
+# ============================================================================
+
+_inert() = Material(
+    name = :inert,
+    components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+    reactions = (),
+)
+
+# An inert slab of 4 × 3 cells (or a box of 2 × 2 × 3 hexahedra) heated on
+# top, sides adiabatic.
+_inert_box(; three = false, tend = 20.0) = PyrolysisProblem(
+    mesh = three ?
+           box_mesh(
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.01; length = 4),
+    ) : box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4)),
+    material = _inert(),
+    bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
+    T_initial = x -> 300.0 + 1e3 * x[end],
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, tend),
+    output_times = collect(0.0:(tend/4):tend),
+)
+
+@testset "solve returns on the 2D example: $(name), $(energy) form" for (name, build, kw) in
+                                                                        (
+        ("fixed", _example, (;)),
+        ("moving between slip walls", _example, (; use_ale = true, slip = _SLIP)),
+        (
+            "one column",
+            () -> _box(n = 8, M = 1; tend = 1.0),
+            (; use_ale = true, closure = :balance),
+        ),
+        (
+            "a prescribed mesh velocity",
+            _inert_box,
+            (;
+                use_ale = true,
+                correction = PrescribedCorrection(
+                    (x, t) -> 1e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01),
+                ),
+            ),
+        ),
+        ("a fixed box of hexahedra", () -> _inert_box(three = true), (;)),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    problem = build()
+    sol = solve(problem; energy_state = energy, kw...)
+    @test sol.retcode === :Success
+    @test sol.t == problem.output_times
+    @test snapshot_times(sol) == sol.t
+    @test sol.raw_solution.t == [problem.tspan[2]]
+    # No field of a line's shape.
+    @test isempty(sol.T) && isempty(sol.ξ) && isempty(sol.m)
+    @test isempty(sol.z) && isempty(sol.correction_velocity) && isempty(sol.cell_centers)
+    @test isempty(sol.gas.porosity)
+    n = n_cells(problem.mesh.topology)
+    for k in eachindex(sol.t)
+        s = snapshot(sol, k)
+        @test s.t == sol.t[k]
+        @test length(s.T) == n && all(isfinite, s.T) && all(s.active)
+        @test size(s.m, 2) == n && length(s.cell_centers) == n
+        @test length(s.x) == n_nodes(problem.mesh.topology)
+    end
+    @test all(isfinite, sol.surface_T)
+    @test occursin("Live cells: $n of $n", sprint(show, MIME("text/plain"), sol))
+    @test_throws ArgumentError get_profile(sol, :T, 1)
+    @test_throws ArgumentError sol(0.5)
+end
+
+# Every series and state the output observer records, against those of the
+# driver that saves the states and reconstructs the series afterwards (a
+# line's): the states bit for bit; the series bit for bit in the temperature
+# form, and in the inventory form to the last bits the caloric inversion's
+# warm start sets.
+function _same_outputs(a, b, energy)
+    @test a.t == b.t
+    @test a.statistics.accepted == b.statistics.accepted
+    @test a.statistics.rejected == b.statistics.rejected
+    for k in eachindex(a.t)
+        u = Pyrolysis.Outputs._snapshot_state(a.snapshots, k)
+        @test reinterpret(UInt64, u) == reinterpret(UInt64, b.raw_solution.u[k])
+    end
+    agree(x, y) =
+        energy === :temperature ? isequal(x, y) :
+        all(
+            i -> isequal(x[i], y[i]) || abs(x[i] - y[i]) <= 1e-12 * maximum(abs, y),
+            eachindex(y),
+        )
+    for f in (:surface_T, :mass_loss_rate)
+        @test agree(getfield(a, f), getfield(b, f))
+    end
+    for f in (:boundary_T, :boundary_mass_flux, :boundary_area, :boundary_outflow),
+        tag in keys(a.boundary_T)
+
+        @test agree(getfield(a, f)[tag], getfield(b, f)[tag])
+    end
+    for tag in keys(a.boundary_T),
+        (x, y) in zip(a.boundary_heat_flux[tag], b.boundary_heat_flux[tag])
+
+        @test agree(x, y)
+    end
+    for key in keys(a.extras)
+        key === :deactivation_times && continue
+        @test agree(a.extras[key], b.extras[key])
+    end
+end
+
+@testset "the observer against the saving driver: $(name), $(policy_name), $(energy) form" for (
+        name,
+        kw,
+    ) in (
+        ("fixed", (;)),
+        ("moving", (; use_ale = true, slip = _SLIP)),
+    ),
+    (policy_name, policy) in
+    (("Rodas5P", default_policy()), ("KenCarp4", kencarp4_policy())),
+    energy in (:temperature, :enthalpy)
+
+    cp = setup(_example(); energy_state = energy, time_scale = 1e-3, kw...)
+    for saveat in (_example().output_times, 0.25, [0.3, 0.6, 1.0], Float64[])
+        a = Pyrolysis.Integration._integrate(
+            cp,
+            Val(true);
+            dt = 1e-3,
+            saveat,
+            integrator_policy = policy,
+        )
+        b = Pyrolysis.Integration._integrate(
+            cp,
+            Val(false);
+            dt = 1e-3,
+            saveat,
+            integrator_policy = policy,
+        )
+        @test a.retcode === b.retcode === :Success
+        _same_outputs(a, b, energy)
+        @test allunique(a.t)
+        # A spacing and an empty vector record the start, a vector only what
+        # it lists; the end always.
+        @test (first(a.t) == 0.0) == (saveat isa Number || isempty(saveat) || 0.0 in saveat)
+        @test last(a.t) == 1.0
+    end
+end
+
+@testset "the steps are those of a solve without outputs" begin
+    cp = setup(_example(); use_ale = true, slip = _SLIP, time_scale = 1e-3)
+    plain = integrate(cp; dt = 1e-3)
+    for kw in
+        ((; saveat = [1.0]), (; snapshots = [0.5]), (; saveat = Float64[], snapshots = 0.1))
+        s = integrate(cp; dt = 1e-3, kw...)
+        @test s.statistics.accepted == plain.statistics.accepted
+        @test s.statistics.rejected == plain.statistics.rejected
+        @test s.raw_solution.u[end] == plain.raw_solution.u[end]
+    end
+end
+
+@testset "an output evaluation writes nothing the integrator's evaluations read" begin
+    cp = setup(_example(); use_ale = true, slip = _SLIP)
+    own = Pyrolysis.Integration._observer_definition(cp.def)
+    k = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    k_own = find_kernel(ThermalBoundaryKernel, own.kernels)
+    @test all(f -> k_own.states[f] !== k.states[f], eachindex(k.states))
+    du = zeros(length(cp.u0))
+    residual!(du, cp.u0, cp.def, 0.0, cp.ws)
+    fields(s) = [getfield(s, n) for n in fieldnames(typeof(s))]
+    before = [fields(s) for s in k.states]
+    u = cp.u0 .* (1 .+ 1e-3 .* sin.(1:length(cp.u0)))
+    residual!(du, u, own, 0.5, ResidualWorkspace(own, cp.T0))
+    @test all(isequal(before[f], fields(k.states[f])) for f in eachindex(k.states))
+    # The kernel of its own was written.
+    @test any(!isequal(before[f], fields(k_own.states[f])) for f in eachindex(k.states))
+end
+
+@testset "outputs before, at and after a stop; no time recorded twice" begin
+    # The box's rows are compressed at the rate α: the bottom row reaches
+    # half its height at ln 2/α ≈ 0.35 s, where the solve stops.
+    α = 2.0
+    squeeze(x, t) = SVector(0.0, -α * x[2])
+    problem = PyrolysisProblem(
+        mesh = box_mesh([0.0, 0.01, 0.02], [0.0, 1e-3, 3e-3, 6e-3, 0.01]),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(1e4),)),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(problem; use_ale = true, correction = PrescribedCorrection(squeeze))
+    t_stop = log(2) / α
+    for saveat in ([0.1, 0.2, 0.3, 0.5, 0.8], [0.1, 0.3], 0.05, Float64[])
+        a =
+            @test_logs (:warn, r"m across") match_mode = :any Pyrolysis.Integration._integrate(
+                cp,
+                Val(true);
+                saveat,
+                min_thickness = 0.5e-3,
+            )
+        b =
+            @test_logs (:warn, r"m across") match_mode = :any Pyrolysis.Integration._integrate(
+                cp,
+                Val(false);
+                saveat,
+                min_thickness = 0.5e-3,
+            )
+        @test a.outcome === b.outcome === :min_thickness
+        @test last(a.t) ≈ t_stop rtol = 1e-4
+        @test allunique(a.t)
+        @test all(<=(last(a.t)), a.t)
+        _same_outputs(a, b, :temperature)
+    end
+end
+
+@testset "a solve that fails before its first step: the start, once" begin
+    # The centre node of a 2 × 2 box, moved at 1 m/s toward the far corner,
+    # folds the upper right cell well before t = 0.9 s: no step of at least
+    # `dtmin` is admissible.
+    centre(x, t) = 16x[1] * (1 - x[1]) * x[2] * (1 - x[2]) * SVector(1.0, 1.0)
+    problem = PyrolysisProblem(
+        mesh = box_mesh([0.0, 0.5, 1.0], [0.0, 0.5, 1.0]),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(thermal = (top = AdiabaticBC(),)),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(problem; use_ale = true, correction = PrescribedCorrection(centre))
+    integrated(observed) =
+        Pyrolysis.Integration._integrate(cp, Val(observed); dt = 1.0, dtmin = 0.9)
+    a = integrated(true)
+    b = integrated(false)
+    @test a.statistics.accepted == 0
+    @test a.retcode !== :Success
+    @test a.t == [0.0]
+    @test snapshot_times(a) == [0.0]
+    @test snapshot(a, 1).T == fill(500.0, 4)
+    _same_outputs(a, b, :temperature)
 end
