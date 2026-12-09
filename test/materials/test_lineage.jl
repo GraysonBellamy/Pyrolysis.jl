@@ -8,7 +8,8 @@ using Pyrolysis.Integration: lineage_references, setup
 using Pyrolysis.Kernels: ReactionKernel
 using Pyrolysis.Closures: EquidistributionCorrection, LayerCorrection
 using Pyrolysis.Meshes: box_mesh
-using Pyrolysis.Assembly: NoSources, VolumetricSources
+using Pyrolysis.States: mass_index, n_cells
+using Pyrolysis.Assembly: NoSources, VolumetricSources, residual!
 
 _sol(name) = SolidComponent(name, ρ = 500.0, c = 1000.0, k = 0.2, φ = 0.3, λ = 1e-6)
 _gas(name = :gas) = GaseousComponent(name, M = 0.03, c = 1000.0, k = 0.02)
@@ -354,22 +355,48 @@ end
     second_order = setup(problem(_material(ab, (_step(:ra, :a, ()),)), ξ))
     @test length(second_order.u0) == length(first_order.u0)
     @test all(iszero, kernel(first_order).reference)
-    # Multi-D meshes refuse.
-    mesh = box_mesh(0:0.5:1.0, 0:0.5:1.0)
-    multi = PyrolysisProblem(
-        mesh = mesh,
-        material = _material(
-            (_sol(:a),),
-            (Reaction(:r, :a => :a; A = 1.0, E = 0.0, h = 0.0, n = 2.0),),
-        ),
-        bc_set = BoundaryConditionSet(
-            thermal = (top = AdiabaticBC(), bottom = AdiabaticBC()),
-        ),
-        T_initial = z -> 600.0,
-        ξ_initial = [z -> 500.0],
-        tspan = (0.0, 1.0),
+    # On a mesh of two dimensions the cells keep their material too: two
+    # columns as wide as the line's cross section take the line's reference
+    # and react at the line's rate, cell by cell.
+    two = _material(
+        (_sol(:a), _sol(:b)),
+        (Reaction(:r, :a => :b; A = 1.0, E = 0.0, h = 0.0, n = 2.0),),
     )
-    @test_throws "a reaction order other than one" setup(multi)
+    graded = [z -> 300.0 + 2e4 * z, z -> 100.0]
+    adiabatic =
+        BoundaryConditionSet(thermal = (top = AdiabaticBC(), bottom = AdiabaticBC()))
+    line = setup(
+        PyrolysisProblem(
+            mesh = uniform_mesh(0.01, 4),
+            material = two,
+            bc_set = adiabatic,
+            T_initial = z -> 600.0,
+            ξ_initial = graded,
+            tspan = (0.0, 1.0),
+        ),
+    )
+    box = setup(
+        PyrolysisProblem(
+            mesh = box_mesh([0.0, 1.0, 2.0], collect(range(0.0, 0.01; length = 5))),
+            material = two,
+            bc_set = adiabatic,
+            T_initial = x -> 600.0,
+            ξ_initial = [x -> f(x[2]) for f in graded],
+            tspan = (0.0, 1.0),
+        ),
+    )
+    rate(cp) = begin
+        du = zeros(length(cp.u0))
+        residual!(du, cp.u0, cp.def, 0.0, cp.ws)
+        [du[mass_index(cp.def.layout, i, 1)] for i = 1:n_cells(cp.def.layout)]
+    end
+    r1, r2 = rate(line), rate(box)
+    @test all(<(0), r1)
+    for l = 1:4, c = 1:2
+        i = c + 2(l - 1)
+        @test kernel(box).reference[1, i] ≈ kernel(line).reference[1, l] rtol = 1e-13
+        @test r2[i] ≈ r1[l] rtol = 1e-12
+    end
 end
 
 @testset "an order other than one keeps the cells' material" begin

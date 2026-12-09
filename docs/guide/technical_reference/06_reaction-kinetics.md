@@ -1666,9 +1666,8 @@ intumescent solids, moisture). Its boundaries, with the source-of-truth guards:
    deactivation (V-BO-12a, `burnout_order_zero.jl`).
 
 7. **Networks with no fixed lineage.** A lineage fed through the gas phase, a
-   solve with external mass sources, gas reactants at orders other than one and
-   multi-dimensional meshes are refused for any order other than one
-   (§6.5.5, §15.1).
+   solve with external mass sources and gas reactants at orders other than one
+   are refused for any order other than one (§6.5.5, §15.1).
 
 8. **Prefer first-order steps.** A multi-step scheme of first-order reactions needs no
    reference, no extra state, and no refusal, and transfers between codes without a

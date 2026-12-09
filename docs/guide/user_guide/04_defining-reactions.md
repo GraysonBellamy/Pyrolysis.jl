@@ -239,7 +239,6 @@ naming the reaction, when:
   `basis`;
 - a positive reference is below `1e-12` of the cell's condensed mass, or `basis` is
   below `1e-6`;
-- the mesh has more than one dimension;
 - the solve has a `correction` (Technical Reference §6.11).
 
 A reaction whose reactant has no initial mass anywhere in its lineage is
@@ -915,8 +914,8 @@ gives the factor's numerics.
   mass and joins `tanh` above it. It is rarely tuned; lower it only for genuinely
   dilute species and raise it only to relieve stiffness near full conversion.
 - An order other than one reads one conversion per cell, so each cell must keep its
-  material. Besides gas reactants, gas-fed lineages, external mass sources and
-  multi-dimensional meshes (§4.5), such a solve refuses any correction. Deactivation
+  material. Besides gas reactants, gas-fed lineages and external mass sources
+  (§4.5), such a solve refuses any correction. Deactivation
   works on a line: below order one a cell empties in finite time, so turn it on for
   a column that burns through. Its threshold reads the reactive inventory, as at
   every order, and defaults to a tenth of the limiter's `conversion_threshold`; a

@@ -2745,7 +2745,6 @@ naming the reaction, when:
   `basis`;
 - a positive reference is below `1e-12` of the cell's condensed mass, or `basis` is
   below `1e-6`;
-- the mesh has more than one dimension;
 - the solve has a `correction` (Technical Reference §6.11).
 
 A reaction whose reactant has no initial mass anywhere in its lineage is
@@ -3421,8 +3420,8 @@ gives the factor's numerics.
   mass and joins `tanh` above it. It is rarely tuned; lower it only for genuinely
   dilute species and raise it only to relieve stiffness near full conversion.
 - An order other than one reads one conversion per cell, so each cell must keep its
-  material. Besides gas reactants, gas-fed lineages, external mass sources and
-  multi-dimensional meshes (§4.5), such a solve refuses any correction. Deactivation
+  material. Besides gas reactants, gas-fed lineages and external mass sources
+  (§4.5), such a solve refuses any correction. Deactivation
   works on a line: below order one a cell empties in finite time, so turn it on for
   a column that burns through. Its threshold reads the reactive inventory, as at
   every order, and defaults to a tenth of the limiter's `conversion_threshold`; a
@@ -13026,6 +13025,9 @@ faces name an interface the problem does not hold; with deactivation, a
 | `band` | `Real` or `nothing` | `nothing`, which is `max(threshold, 0.1)` when the equidistribution correction moves a layer and `threshold` otherwise | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it |
 | `correction` | `Correction` or `nothing` | `nothing`, which is the rule of §16.6 | `NoCorrection()`, `EquidistributionCorrection(...)` or `PrescribedCorrection(w)` (§16.11) |
 | `lagrangian` | vector of node ids or `nothing` | `nothing`, which is the layer interfaces (and, under a correction, the nodes of §16.6's interfaces and held components) | Nodes that always move with the solid, beside the mesh's own |
+| `closure` | `Symbol` or `nothing` | `nothing`, which is `:balance` on a line and `:potential` on a mesh of two or three dimensions | The closure of a moving mesh: on a mesh of two or three dimensions `:potential`, one multiplier per cell with the node velocities of minimum lumped-volume norm, or `:balance`, the balance rows of a single column of cells; a line moves by its balance rows and refuses any other |
+| `slip` | `tag => k` pairs | `()` | On a moving mesh of two or three dimensions, velocity component `k` held at zero on the nodes of `tag`; refused on a line |
+| `tensor` | an `SMatrix{D,D}` per cell, a function of the centroid returning one, or `nothing` | `nothing`, the identity | On a mesh of two or three dimensions, each cell's dimensionless conductivity tensor, the conductivity being `k` times it; refused on a line |
 | `surface` | `Symbol` or `nothing` | `nothing`, which is `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; a tag the mesh lacks is refused; it changes nothing in the solve |
 | `back` | `Symbol` or `nothing` | `nothing`, which is `:bottom` where the mesh has it | The boundary tag whose faces the back series read (`back_temperature`, `back_heat_flux`) |
 
@@ -13115,17 +13117,14 @@ setup(problem; kwargs...) -> PreparedProblem
 
 | `setup` keyword | Default | Meaning |
 |---|---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources` | as in §16.7 | as in §16.7 |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `tensor`, `sources` | as in §16.7 | as in §16.7 |
 | `time_scale` | `problem.dt_initial` | time scale of the node-velocity tolerances [s]; `solve` passes its `dt` |
-| `closure` | `nothing` | the mesh closure of a mesh of two or three dimensions, `:potential` (its default) or `:balance`; a line moves by its balance rows and takes no other |
-| `slip` | `()` | `tag => k` pairs fixing velocity component `k` to zero on a tag (two or three dimensions) |
-| `tensor` | `nothing` | each cell's dimensionless conductivity tensor (two or three dimensions; the identity by default) |
 | `history` | `false` | carry the conversion-history pair (two or three dimensions; on a line a lateral shrinkage law adds it) |
 | `deformation` | `false` | carry the deformation gradient (two or three dimensions) |
 
-The last five apply to the meshes of two and three dimensions only, a residual
-level that is not a supported user path for full solves (§16.3.2); on a line
-`slip`, `tensor`, `history` and `deformation` are refused. `setup` returns a `PreparedProblem` with the fields `problem`, `def`
+`history` and `deformation` apply to the meshes of two and three dimensions
+only, a residual level that is not a supported user path for full solves
+(§16.3.2); on a line they are refused, as are `slip` and `tensor`. `setup` returns a `PreparedProblem` with the fields `problem`, `def`
 (the definition the residual reads: `layout`, `setup`, `kernels`, `closure`,
 `sources`), `ws` (its buffers), `u0` (the consistent initial state), `reltol`,
 `abstol` (the per-row vector), `jacobian` (the colored Jacobian cache), `T0`

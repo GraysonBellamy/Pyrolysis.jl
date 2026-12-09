@@ -11,7 +11,8 @@
 	      min_thickness = 1e-6, radiation_model = SURFACE_ABSORPTION,
 	      integrator_policy = default_policy(), sources = NoSources(),
 	      deactivation = false, band = nothing, correction = nothing,
-	      lagrangian = nothing, surface = nothing, back = nothing) -> PyrolysisSolution
+	      lagrangian = nothing, closure = nothing, slip = (), tensor = nothing,
+	      surface = nothing, back = nothing) -> PyrolysisSolution
 
 Solve `problem`: [`validate_problem`](@ref), [`setup`](@ref), [`integrate`](@ref).
 `surface` and `back` name the boundary tags whose faces the solution's surface
@@ -38,8 +39,8 @@ continuous callback's event raises the flag as any event does. `callback` may
 also be a [`ConservationRecorder`](@ref), or a tuple of recorders and
 callbacks. `progress` draws a progress bar, a read-only observer as well.
 
-`use_ale`, `correction`, `lagrangian`, `deactivation` and
-`band` are those of [`setup`](@ref). On a moving mesh the solve ends with return code
+`use_ale`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`,
+`slip` and `tensor` are those of [`setup`](@ref). On a moving mesh the solve ends with return code
 `:Terminated` and outcome `:min_thickness` when the thickness falls below
 `min_thickness` [m] (default 1e-6). Under gas transport it ends with `:Terminated`
 where a live cell reaches the end of the declared transport domain
@@ -87,6 +88,9 @@ function solve(
     band::Union{Nothing,Real} = nothing,
     correction::Union{Nothing,Correction} = nothing,
     lagrangian::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+    closure::Union{Nothing,Symbol} = nothing,
+    slip = (),
+    tensor = nothing,
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
 )
@@ -108,6 +112,9 @@ function solve(
         band,
         correction,
         lagrangian,
+        closure,
+        slip,
+        tensor,
     )
     return integrate(
         cp;

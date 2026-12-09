@@ -73,7 +73,6 @@ function _require_supported(
             "deactivation" => deactivation,
             "the equidistribution correction" =>
                 !(correction isa Union{NoCorrection,PrescribedCorrection}),
-            "a reaction order other than one" => needs_lineage(material),
         )
         for (what, needed) in line
             needed && throw(ArgumentError("$what is a line's: the mesh has $D dimensions"))
@@ -1042,8 +1041,8 @@ at `−w`. `time_scale` [s] scales the velocity tolerances (the first step).
 A reaction of order other than one is evaluated on the conversion of its
 reactant against its lineage inventory, a constant of each cell
 ([`lineage_references`](@ref)): the cells keep their material. Such a reaction
-is refused on a mesh of more than one dimension and with a correction, which
-would mix material at different conversions.
+is refused with a correction, which would mix material at different
+conversions.
 
 `deactivation` deactivates, during the solve, every cell whose reactive
 inventory, the mass of every reaction's condensed reactant, falls below the
