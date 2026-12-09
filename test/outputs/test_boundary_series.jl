@@ -1,0 +1,319 @@
+# The per-tag series of a solution: the live area of each tag, its heat-flux
+# decomposition, its outflow and the position of its faces along its mean
+# outward normal; the surface's extras as means over its faces; the tags
+# whose outflow counts as the mass loss.
+
+using Test
+using StaticArrays
+using Pyrolysis
+using Pyrolysis.Meshes
+
+const _R, _P = 8.314462618, 101325.0
+
+# A hydrate dried from the top: steam and nitrogen leave through the open
+# faces, the top always, the bottom where `open_bottom`.
+function _hydrate(; open_bottom)
+    material = Material(
+        name = :hydrate,
+        components = (
+            SolidComponent(
+                :hydrate,
+                ρ = 500.0,
+                ρ_intrinsic = 2300.0,
+                λ = 1e-7,
+                c = 1000.0,
+                k = 0.3,
+                κ = 1e-14,
+            ),
+            SolidComponent(
+                :dry,
+                ρ = 425.0,
+                ρ_intrinsic = 2600.0,
+                λ = 1e-7,
+                c = 800.0,
+                k = 0.1,
+                κ = 1e-13,
+            ),
+            GaseousComponent(:steam, M = 0.018, c = 2000.0, k = 0.025),
+            GaseousComponent(:N2, M = 0.028, c = 1040.0, k = 0.026),
+        ),
+        reactions = (
+            Reaction(
+                :dehydrate,
+                :hydrate => (:dry, :steam);
+                A = 6.17e9,
+                E = 9.08e4,
+                h = 5.7e5,
+                yields = (0.85, 0.15),
+            ),
+        ),
+    )
+    φ = 1 - 500.0 / 2300.0
+    n2 = _P * 0.028 * φ / (_R * 450.0)
+    ambient = AmbientGasBC(GasReservoir(P = _P, T = 300.0, mole_fractions = (N2 = 1.0,)))
+    heated =
+        RadiativeFluxBC(2e4) +
+        RadiativeBC(T_inf = 300.0) +
+        ConvectiveBC(h = 10.0, T_inf = 300.0)
+    return PyrolysisProblem(
+        mesh = uniform_mesh(0.01, 12),
+        material = material,
+        bc_set = BoundaryConditionSet(
+            thermal = (top = heated, bottom = ConvectiveBC(h = 10.0, T_inf = 300.0)),
+            mass = (top = ambient, bottom = open_bottom ? ambient : ImpermeableBC()),
+        ),
+        T_initial = z -> 400.0 + 5000.0 * z,
+        ξ_initial = [z -> 500.0, z -> 0.0, z -> 0.0, z -> n2],
+        tspan = (0.0, 20.0),
+        output_times = collect(0.0:5.0:20.0),
+    )
+end
+
+@testset "a line: each tag's series in closed form, the surface's equal to its tag's" begin
+    sol = solve(_hydrate(open_bottom = true))
+    @test succeeded(sol)
+    x = sol.extras
+    nt = length(sol.t)
+    for tag in (:top, :bottom)
+        @test sol.boundary_area[tag] == ones(nt)
+        @test sol.boundary_outflow[tag] ==
+              sol.boundary_mass_flux[tag] .* sol.boundary_area[tag]
+    end
+    # Gas crosses both faces, and the ledger's outflow is their sum.
+    @test all(>(0), sol.boundary_outflow[:top][2:end])
+    @test any(!iszero, sol.boundary_outflow[:bottom])
+    @test sol.boundary_outflow[:top] .+ sol.boundary_outflow[:bottom] ≈ x.mass_outflow rtol =
+        1e-12
+    @test sol.mass_loss_rate ≈ sol.boundary_outflow[:top] .+ sol.boundary_outflow[:bottom] rtol =
+        1e-14
+    q = sol.boundary_heat_flux[:top]
+    @test q.net == x.surface_heat_flux_net
+    @test q.absorbed == x.surface_heat_flux_absorbed
+    @test q.reradiation == x.surface_heat_flux_reradiation
+    @test q.convection == x.surface_heat_flux_convection
+    @test q.conduction == x.surface_heat_flux_conduction
+    @test sol.boundary_heat_flux[:bottom].net == x.back_heat_flux
+    @test all(>(0), q.absorbed)
+    @test all(<(0), sol.boundary_heat_flux[:bottom].net[2:end])
+    # A fixed line: the top at its height, the back at the origin, signed.
+    for p in (sol.boundary_position[:top], sol.boundary_position[:bottom])
+        @test p.mean == p.min == p.max
+    end
+    @test all(==(0.01), sol.boundary_position[:top].mean)
+    @test all(x -> x === -0.0, sol.boundary_position[:bottom].mean)
+    @test x.min_cell_thickness ≈ fill(0.01 / 12, nt) rtol = 1e-12
+end
+
+@testset "the outflow that counts as the mass loss: the tags `outflow` names" begin
+    problem = _hydrate(open_bottom = true)
+    every = solve(problem)
+    top = solve(problem; outflow = :top)
+    both = solve(problem; outflow = (:bottom, :top))
+    # The solve is the same; only the numerator of the mass loss changes.
+    @test top.t == every.t && top.raw_solution.u == every.raw_solution.u
+    @test top.boundary_outflow == every.boundary_outflow
+    @test top.mass_loss_rate == top.boundary_outflow[:top] ./ top.boundary_area[:top]
+    @test top.extras.MLR_gauge == top.boundary_outflow[:top] ./ 1.0
+    @test top.mass_loss_rate != every.mass_loss_rate
+    @test both.mass_loss_rate == every.mass_loss_rate
+    @test both.extras.MLR_gauge == every.extras.MLR_gauge
+    @test top.extras.mass_outflow == every.extras.mass_outflow
+    @test_throws ArgumentError solve(problem; outflow = :side)
+    @test_throws ArgumentError solve(problem; outflow = (:top, :side))
+end
+
+@testset "a radial line whose surface is the face on the axis: plain means of no area" begin
+    slab = Material(
+        name = :slab,
+        components = (SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = 0.5),),
+        reactions = (),
+    )
+    problem = PyrolysisProblem(
+        mesh = uniform_mesh(0.01, 12; coordinates = Cylindrical()),
+        material = slab,
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = RadiativeFluxBC(2e4) + RadiativeBC(T_inf = 300.0),
+                bottom = AdiabaticBC(),
+            ),
+        ),
+        T_initial = z -> 300.0 + 1e4 * z,
+        ξ_initial = [z -> 1000.0],
+        tspan = (0.0, 10.0),
+    )
+    sol = solve(problem; surface = :bottom, back = :top)
+    x = sol.extras
+    @test all(iszero, sol.boundary_area[:bottom])
+    @test all(>(0), sol.boundary_area[:top])
+    # The face's own values: its cell's conductivity, the adiabatic condition.
+    @test x.surface_conductivity ≈ fill(0.5, length(sol.t)) rtol = 1e-12
+    @test all(isfinite, x.surface_emissivity)
+    @test all(iszero, x.surface_heat_flux_net)
+    @test x.surface_heat_flux_conduction == sol.boundary_heat_flux[:bottom].conduction
+    @test all(p -> p === -0.0, sol.boundary_position[:bottom].mean)
+    @test all(isfinite, sol.surface_T)
+end
+
+# A 2 cm × 1 cm box of 4 × 8 cells per metre of depth whose char-forming
+# solid keeps its gas, heated on `:top` and on `:left` by fluxes that vary
+# along the faces, absorbed whole; the other sides adiabatic.
+_q_top(x) = 5e4 * (1 - 0.3 * abs(x[1] - 0.01) / 0.01)
+_q_left(x) = 2e4 * (1 + 0.5 * x[2] / 0.01)
+function _mapped(; moving = false)
+    wood = Material(
+        name = :wood,
+        components = (
+            SolidComponent(
+                :wood,
+                ρ_intrinsic = 1500.0,
+                λ = 0.0,
+                ρ = 500.0,
+                c = 1500.0,
+                k = 0.15,
+                ε = 0.9,
+            ),
+            SolidComponent(
+                :char,
+                ρ_intrinsic = 1800.0,
+                λ = 0.0,
+                ρ = 150.0,
+                c = 1100.0,
+                k = 0.08,
+                ε = 0.95,
+            ),
+            GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+        ),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+    )
+    return PyrolysisProblem(
+        mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 9)),
+        material = wood,
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = RadiativeFluxBC(AtFace((x, t) -> _q_top(x)); absorptivity = 1.0) +
+                      RadiativeBC(T_inf = 300.0),
+                left = RadiativeFluxBC(AtFace((x, t) -> _q_left(x)); absorptivity = 1.0),
+                bottom = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+        ),
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 2.0),
+        output_times = collect(0.0:0.5:2.0),
+    )
+end
+
+@testset "a fixed box: the absorbed flux of two heated tags against their maps" begin
+    sol = solve(_mapped())
+    @test succeeded(sol)
+    nt = length(sol.t)
+    top = [SVector(x, 0.01) for x = 0.0025:0.005:0.0175]
+    left = [SVector(0.0, z) for z = 0.000625:0.00125:0.009375]
+    @test sol.boundary_area[:top] ≈ fill(0.02, nt) rtol = 1e-14
+    @test sol.boundary_area[:left] ≈ fill(0.01, nt) rtol = 1e-14
+    exact_top = sum(_q_top(x) * 0.005 for x in top)
+    exact_left = sum(_q_left(x) * 0.00125 for x in left)
+    absorbed(tag) = sol.boundary_heat_flux[tag].absorbed .* sol.boundary_area[tag]
+    @test maximum(abs, absorbed(:top) .- exact_top) <= 1e-13 * exact_top
+    @test maximum(abs, absorbed(:left) .- exact_left) <= 1e-13 * exact_left
+    @test all(iszero, sol.boundary_heat_flux[:right].net)
+    # The surface's series are its tag's.
+    @test sol.extras.surface_heat_flux_absorbed == sol.boundary_heat_flux[:top].absorbed
+    @test sol.surface_T == sol.boundary_T[:top]
+    # Each tag's faces lie on one line, at their coordinate along the normal.
+    for (tag, at) in ((:top, 0.01), (:bottom, 0.0), (:left, 0.0), (:right, 0.02))
+        p = sol.boundary_position[tag]
+        @test all(≈(at; atol = 1e-16), p.mean)
+        @test p.min == p.max == p.mean
+    end
+    # The thinnest cell's extent: the cell height.
+    @test sol.extras.min_cell_thickness ≈ fill(0.00125, nt) rtol = 1e-12
+    # The gas a reaction produces stays in its cell: nothing leaves.
+    @test all(iszero, sol.mass_loss_rate)
+    for tag in (:top, :bottom, :left, :right)
+        @test all(iszero, sol.boundary_outflow[tag])
+    end
+    @test any(>(0), sol.extras.gas_generation_rate)
+end
+
+@testset "a tag whose faces close on themselves has no position" begin
+    x = collect(range(0.0, 0.01; length = 4))
+    ids = LinearIndices((4, 4))
+    positions = [SVector(x[i], x[j]) for j = 1:4 for i = 1:4]
+    cells = [(ids[i, j], ids[i+1, j], ids[i, j+1], ids[i+1, j+1]) for j = 1:3 for i = 1:3]
+    mesh = cell_mesh(positions, cells; tag = (i, k, s) -> :wall)
+    solid = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    )
+    sol = solve(
+        PyrolysisProblem(
+            mesh = mesh,
+            material = solid,
+            bc_set = BoundaryConditionSet(thermal = (wall = HeatFluxBC(1e3),)),
+            T_initial = x -> 300.0,
+            ξ_initial = [x -> 800.0],
+            tspan = (0.0, 10.0),
+        );
+        surface = :wall,
+    )
+    @test succeeded(sol)
+    @test sol.boundary_area[:wall] ≈ fill(0.04, length(sol.t)) rtol = 1e-14
+    @test sol.boundary_heat_flux[:wall].net ≈ fill(1e3, length(sol.t)) rtol = 1e-12
+    p = sol.boundary_position[:wall]
+    @test all(isnan, p.mean) && all(isnan, p.min) && all(isnan, p.max)
+end
+
+@testset "a prescribed mesh velocity carries mass through the moving faces" begin
+    solid = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    )
+    # The mesh slides up over the solid at rest: the solid enters through the
+    # top and leaves through the bottom, relative to the mesh.
+    w = 1e-4
+    rise(x, t) = SVector(0.0, w)
+    problem = PyrolysisProblem(
+        mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 9)),
+        material = solid,
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = HeatFluxBC(2e4),
+                bottom = AdiabaticBC(),
+                left = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+        ),
+        T_initial = x -> 600.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 0.5),
+        output_times = collect(0.0:0.1:0.5),
+    )
+    sol = solve(problem; use_ale = true, correction = PrescribedCorrection(rise))
+    @test succeeded(sol)
+    nt = length(sol.t)
+    @test sol.boundary_outflow[:top] ≈ fill(-800.0 * w * 0.02, nt) rtol = 1e-10
+    @test sol.boundary_outflow[:bottom] ≈ fill(800.0 * w * 0.02, nt) rtol = 1e-10
+    @test all(iszero, sol.boundary_outflow[:left])
+    total = sum(sol.boundary_outflow[tag] for tag in (:top, :bottom, :left, :right))
+    gross = maximum(abs, sol.boundary_outflow[:top])
+    @test maximum(abs, total .- sol.extras.mass_outflow) <= 1e-12 * gross
+    @test maximum(abs, sol.mass_loss_rate .* sol.boundary_area[:top] .- total) <=
+          1e-12 * gross
+    # The top rises with the mesh, flat.
+    p = sol.boundary_position[:top]
+    @test p.mean ≈ 0.01 .+ w .* sol.t rtol = 1e-10
+    @test p.max .- p.min ≈ zeros(nt) atol = 1e-15
+end

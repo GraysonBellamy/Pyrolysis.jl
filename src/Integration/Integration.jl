@@ -49,7 +49,7 @@ using ..Assembly
 using ..Deactivation
 using ..ColoredJacobian
 using ..Outputs
-using ..Outputs: _extension
+using ..Outputs: _extension, outflow_tags
 import ..Problem
 using ..Problem: PyrolysisProblem, initial_fields, validate_problem, mass_conditions_at
 using ..Problem: trivial_contact

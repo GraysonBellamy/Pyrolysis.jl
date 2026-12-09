@@ -36,7 +36,9 @@ The secondary series of a [`PyrolysisSolution`](@ref), under the names of
 and back faces are those of the tags `PyrolysisSolution.surface` and
 `PyrolysisSolution.back` name; their quantities are `NaN` without such a tag
 or once no live cell borders it; per-area quantities divide by the current
-area of the faces they name unless noted.
+area of the faces they name unless noted, and means over faces are
+area-weighted, plain means where the faces' area is zero. On a mesh of two
+dimensions areas are per metre of depth.
 
 - `gas_generation_rate`: the gas the reactions and phase changes of the live
   cells produce, net, per unit initial area of the surface faces [kg/(m²·s)]
@@ -50,7 +52,9 @@ area of the faces they name unless noted.
   surface faces [kg/m²]
 - `thickness_history`: on a line, the distance from its first node to the
   outermost live one [m]; `NaN` on a mesh of more than one dimension
-- `min_cell_thickness`: the thickness of the thinnest live cell [m]
+- `min_cell_thickness`: the smallest extent of a live cell
+  ([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents)), on a line the
+  thickness of the thinnest live cell [m]
 - `surface_mass_flux`: the outward mass flux of the surface faces [kg/(m²·s)]
 - `surface_heat_flux_net`: the heat flux the surface condition applies at the
   face, positive into the domain (under a prescribed temperature, the
@@ -63,8 +67,9 @@ area of the faces they name unless noted.
   into their cells, `k (T_s − T_cell) / d` [W/m²]
 - `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`,
   `surface_face_buoyancy`: the blowing diagnostics of the surface's surface
-  balance (1, 1, 0 and 1 without outflow, without a blowing model, or on a
-  face its condition fixes in closed form)
+  balance, area-weighted over the surface faces (1, 1, 0 and 1 without
+  outflow, without a blowing model, or on a face its condition fixes in
+  closed form)
 - `radiation_absorbed`, `radiation_emitted`, `radiation_back`: under
   `RADIATIVE_TRANSFER`, the radiation crossing the exposed face inward (the
   diffuse radiation arriving there at the face's transmissivity and every
@@ -73,16 +78,16 @@ area of the faces they name unless noted.
   radiation the live cells absorb, per unit area, is `radiation_absorbed −
   radiation_emitted − radiation_back` at every saved state (zero under the
   other models)
-- `surface_emissivity`, `surface_conductivity`: the emissivity of the cell
-  under the first surface face (under `RADIATIVE_TRANSFER` the transmissivity
-  of the exposed face both ways, which the rows floor at
-  [`INTERFACE_FLOOR`](@ref)) and the conductivity normal to that face
-  [W/(m·K)] with which the face conducts into it
+- `surface_emissivity`, `surface_conductivity`: area-weighted over the
+  surface faces, the emissivity of the cell under each face (under
+  `RADIATIVE_TRANSFER` the transmissivity of the exposed face both ways,
+  which the rows floor at [`INTERFACE_FLOOR`](@ref)) and the conductivity
+  normal to the face [W/(m·K)] with which it conducts into its cell
   ([`boundary_conductivity`](@ref))
 - `back_heat_flux`: the heat flux the back condition applies, positive
   into the domain [W/m²]
-- `MLR_gauge`: the mass-loss rate per unit initial area of the surface faces
-  [kg/(m²·s)]
+- `MLR_gauge`: the outflow of `mass_loss_rate` per unit initial area of the
+  surface faces [kg/(m²·s)]
 - `cross_section_area_history`: the cross-section measure (the area of a
   planar column) [m²]
 - `live_cells`: the number of live cells
@@ -90,8 +95,8 @@ area of the faces they name unless noted.
   cell, in order [s]
 - `live_mass`, `live_energy`: the live cells' mass [kg] and energy [J]
   ([`live_inventories`](@ref))
-- `mass_outflow`, `energy_rate`: the live region's mass outflow [kg/s] and
-  enthalpy rate [W] ([`ledger_rates`](@ref))
+- `mass_outflow`, `energy_rate`: the live region's mass outflow through every
+  boundary face [kg/s] and enthalpy rate [W] ([`ledger_rates`](@ref))
 - `regularized_gradients`, `gradient_support`: the number of live cells whose
   conduction gradient is a regularized fit, and the smallest normalized
   determinant of the live cells' fits ([`gradient_support`](@ref); 0 and NaN
@@ -133,6 +138,18 @@ const SolutionExtras = @NamedTuple{
     gradient_support::Vector{Float64},
 }
 
+# Per tag: the five heat fluxes of `boundary_heat_flux`, and the mean, least
+# and greatest position of `boundary_position`, one entry per saved time.
+const HeatFluxSeries = @NamedTuple{
+    net::Vector{Float64},
+    absorbed::Vector{Float64},
+    reradiation::Vector{Float64},
+    convection::Vector{Float64},
+    conduction::Vector{Float64},
+}
+const PositionSeries =
+    @NamedTuple{mean::Vector{Float64}, min::Vector{Float64}, max::Vector{Float64}}
+
 """
 	PyrolysisSolution{P}
 
@@ -159,14 +176,31 @@ The solution at the saved times:
   deactivated, of the face bounding the live cells on that side
 - `surface_T`: the surface temperature of the surface faces (`NaN` without a
   surface) [K]
-- `mass_loss_rate`: the mass leaving through every boundary face, per unit
-  current area of the surface faces [kg/(m²·s)]
+- `mass_loss_rate`: the mass leaving through the boundary tags `outflow`
+  names ([`solve`](@ref); every boundary tag by default), per unit current
+  area of the surface faces [kg/(m²·s)]
 - `boundary_mass_flux`: per boundary tag, the outward mass flux of every
   component summed, area-weighted over its faces [kg/(m²·s)]
 - `boundary_blowing_ratio`: per boundary tag, the area-weighted ratio
   `h/h₀` its convective condition applied at the solved face temperature (1
   without outflow, without a blowing model, or on a face its condition fixes
   in closed form)
+- `boundary_area`: per boundary tag, the current area of its live faces [m²;
+  per metre of depth on a mesh of two dimensions], zero once no live cell
+  borders it; the per-tag means are means over this area, and their
+  integrals are the products
+- `boundary_heat_flux`: per boundary tag, the `net`, `absorbed`,
+  `reradiation`, `convection` and `conduction` heat fluxes of its condition,
+  area-weighted over its faces [W/m²], as the surface's `extras` define them
+- `boundary_outflow`: per boundary tag, the mass leaving through its live
+  faces [kg/s; per metre of depth on a mesh of two dimensions], the integral
+  of `boundary_mass_flux`
+- `boundary_position`: per boundary tag, the `mean` (area-weighted), `min` and
+  `max` over its live faces of the face centre's coordinate `x_f·n̄` along
+  `n̄`, the tag's area-weighted mean outward unit normal at the reference
+  positions [m]; `NaN` for a tag whose faces close on themselves
+  (`|Σ A_f n_f| < 10⁻¹² Σ A_f`); signed, so a line's back at the origin reads
+  `-0.0`
 - `surface`, `back`: the boundary tags whose faces the surface and back series
   read ([`solve`](@ref)'s keywords of the same names), `nothing` for none
 - `extras`: the [`SolutionExtras`](@ref) series
@@ -202,6 +236,10 @@ struct PyrolysisSolution{P,D<:ResidualDefinition}
     mass_loss_rate::Vector{Float64}
     boundary_mass_flux::Dict{Symbol,Vector{Float64}}
     boundary_blowing_ratio::Dict{Symbol,Vector{Float64}}
+    boundary_area::Dict{Symbol,Vector{Float64}}
+    boundary_heat_flux::Dict{Symbol,HeatFluxSeries}
+    boundary_outflow::Dict{Symbol,Vector{Float64}}
+    boundary_position::Dict{Symbol,PositionSeries}
     surface::Union{Nothing,Symbol}
     back::Union{Nothing,Symbol}
     extras::SolutionExtras
@@ -347,9 +385,276 @@ function _series_tag(topo, given, default, role)
     return given
 end
 
+# The boundary tags whose outflow is the numerator of `mass_loss_rate` and
+# `extras.MLR_gauge`: `nothing` (every boundary tag, the default), or the tags
+# `outflow` names (a `Symbol` or a collection of them), each of which must be
+# a boundary tag of the mesh.
+outflow_tags(topo::MeshTopology, ::Nothing) = nothing
+outflow_tags(topo::MeshTopology, tag::Symbol) = outflow_tags(topo, (tag,))
+function outflow_tags(topo::MeshTopology, given)
+    tags = boundary_tags(topo)
+    named = Symbol[t for t in given]
+    for t in named
+        t in tags || throw(
+            ArgumentError(
+                "outflow names :$t, which is not a boundary tag of the mesh (its " *
+                "tags: " *
+                join((":$x" for x in tags), ", ") *
+                ")",
+            ),
+        )
+    end
+    return named
+end
+
+# The series of a solution, one entry per saved time.
+struct _Series
+    boundary_T::Dict{Symbol,Vector{Float64}}
+    boundary_mass_flux::Dict{Symbol,Vector{Float64}}
+    boundary_blowing_ratio::Dict{Symbol,Vector{Float64}}
+    boundary_area::Dict{Symbol,Vector{Float64}}
+    boundary_heat_flux::Dict{Symbol,HeatFluxSeries}
+    boundary_outflow::Dict{Symbol,Vector{Float64}}
+    boundary_position::Dict{Symbol,PositionSeries}
+    mass_loss_rate::Vector{Float64}
+    extras::SolutionExtras
+    gas::GasDiagnostics
+end
+
+_heat_flux_series(nt) = HeatFluxSeries(ntuple(_ -> zeros(nt), 5))
+_position_series(nt) = PositionSeries(ntuple(_ -> zeros(nt), 3))
+
+# What the reduction of a state reads besides the state: the kernels, the
+# tags, the reference area of the surface and each tag's mean outward normal
+# at the reference positions (`NaN` for a tag whose faces close on
+# themselves).
+struct _SeriesContext{K,C,R,P,N}
+    thermal::K
+    conduction::C
+    transfer::R
+    eligible::P
+    tags::Vector{Symbol}
+    surface::Union{Nothing,Symbol}
+    back::Union{Nothing,Symbol}
+    outflow::Union{Nothing,Vector{Symbol}}
+    exposed_area::Float64
+    normals::Dict{Symbol,N}
+    gas::Vector{Bool}
+    extension::Any
+end
+
+function _SeriesContext(def::ResidualDefinition, surface, back, outflow)
+    topo = def.setup.topology
+    ref = def.setup.reference
+    phase = find_kernel(PhaseChangeKernel, def.kernels)
+    g0 = MeshGeometry{Float64}(topo)
+    geometry!(g0, ref.positions, ref.cross_section, topo)
+    tags = boundary_tags(topo)
+    exposed_area =
+        surface === nothing ? NaN :
+        sum(g0.face_area[f] for f in boundary_faces(topo, surface))
+    return _SeriesContext(
+        find_kernel(ThermalBoundaryKernel, def.kernels),
+        find_kernel(ConductionKernel, def.kernels),
+        find_kernel(RadiativeTransferKernel, def.kernels),
+        phase === nothing ? nothing : phase.eligible,
+        collect(Symbol, tags),
+        surface,
+        back,
+        outflow_tags(topo, outflow),
+        exposed_area,
+        Dict(tag => _mean_normal(g0, topo, tag) for tag in tags),
+        collect(Bool, map(is_gas, def.setup.material.components)),
+        _extension(def),
+    )
+end
+
+# The area-weighted mean outward unit normal of the faces of `tag` (a plain
+# mean where their area is zero), or `NaN` where the weighted normals cancel.
+function _mean_normal(g, topo, tag)
+    faces = boundary_faces(topo, tag)
+    A = sum(g.face_area[f] for f in faces)
+    w(f) = A > 0 ? g.face_area[f] : 1.0
+    s = sum(w(f) * g.face_normal[f] for f in faces)
+    W = sum(w(f) for f in faces)
+    norm_s = sqrt(sum(abs2, s))
+    norm_s < 1e-12 * W && return NaN * s
+    return s / norm_s
+end
+
+# The series of `nt` saved times: every series zero except the blowing
+# diagnostics, which start at their no-outflow values.
+function _Series(ctx::_SeriesContext, material, n, nf, nt)
+    tags = ctx.tags
+    return _Series(
+        Dict(tag => zeros(nt) for tag in tags),
+        Dict(tag => zeros(nt) for tag in tags),
+        Dict(tag => zeros(nt) for tag in tags),
+        Dict(tag => zeros(nt) for tag in tags),
+        Dict(tag => _heat_flux_series(nt) for tag in tags),
+        Dict(tag => zeros(nt) for tag in tags),
+        Dict(tag => _position_series(nt) for tag in tags),
+        zeros(nt),
+        _extras(nt),
+        GasDiagnostics(material, n, nf, nt, tags),
+    )
+end
+
+# The coordinate of `x` along the unit vector `n`, `Σ x_k n_k` summed from the
+# first component, so that on a line it is the product itself, its sign kept.
+_coordinate(x, n) = sum(x[k] * n[k] for k in eachindex(x))
+
+# The mean of `v` over the faces `faces` of total area `A`, area-weighted, or
+# plain where `A` is zero: a single face's value itself.
+_face_mean(v, faces, area, A) =
+    sum(v(f) * (A > 0 ? area[f] / A : 1 / length(faces)) for f in faces)
+
+# Entry `k` of every series from the state `u` at time `t`, whose residual has
+# just been evaluated in `ws` (its derived state and contributions in the
+# plain buffers).
+function _reduce!(s::_Series, k, u, t, def::ResidualDefinition, ws, ctx::_SeriesContext)
+    layout = def.layout
+    topo = def.setup.topology
+    material = def.setup.material
+    NC = n_components(layout)::Int
+    n = n_cells(layout)::Int
+    line = topo isa MeshTopology{1}
+    thermal = ctx.thermal
+    x = s.extras
+    ds, c = buffers(ws, def, Float64)
+    _gas_diagnostics!(s.gas, k, def, ds, c)
+    x.energy_rate[k], x.mass_outflow[k] = ledger_rates(def, c, ds)
+    x.live_energy[k], x.live_mass[k] = live_inventories(def, ctx.extension, ds, u)
+    x.regularized_gradients[k], x.gradient_support[k] =
+        ctx.conduction === nothing ? (0, NaN) : gradient_support(ctx.conduction, ds, topo)
+    thinnest = Inf
+    for i = 1:n
+        ds.active[i] || continue
+        thinnest = min(thinnest, minimum(cell_extents(cell_corners(ds.x, topo, i))))
+        for j = 1:NC
+            ctx.gas[j] && (x.gas_generation_rate[k] += c.S_mass[j, i])
+        end
+        evaporation, condensation = phase_change_exchange(material, ds, i, ctx.eligible)
+        x.evaporation_rate[k] += evaporation
+        x.condensation_rate[k] += condensation
+    end
+    exposed_area = ctx.exposed_area
+    x.gas_generation_rate[k] /= exposed_area
+    x.evaporation_rate[k] /= exposed_area
+    x.condensation_rate[k] /= exposed_area
+    x.min_cell_thickness[k] = isfinite(thinnest) ? thinnest : NaN
+    x.live_cells[k] = count(ds.active)
+    top_node = line ? live_face(topo, ds.active, n_faces(topo)) : n_nodes(layout)
+    x.thickness_history[k] = line ? ds.x[max(top_node, 1)] - ds.x[1] : NaN
+    x.cross_section_area_history[k] = ds.A[]
+    x.total_mass[k] = sum(ds.m) / exposed_area
+    outflow = 0.0
+    for tag in ctx.tags
+        faces = _live_faces(topo, ds.active, tag)
+        q = s.boundary_heat_flux[tag]
+        p = s.boundary_position[tag]
+        if isempty(faces)
+            s.boundary_T[tag][k] = NaN
+            s.boundary_mass_flux[tag][k] = NaN
+            s.boundary_blowing_ratio[tag][k] = NaN
+            s.boundary_area[tag][k] = 0.0
+            s.boundary_outflow[tag][k] = NaN
+            for series in q
+                series[k] = NaN
+            end
+            for series in p
+                series[k] = NaN
+            end
+            continue
+        end
+        # Area weights, or plain means on faces of zero area (a radial
+        # mesh starting at the centre).
+        A = sum(ds.geometry.face_area[f] for f in faces)
+        wt(f) = A > 0 ? ds.geometry.face_area[f] / A : 1 / length(faces)
+        s.boundary_T[tag][k] = sum(c.T_face[f] * wt(f) for f in faces)
+        out = sum(
+            _outward_sign(topo, ds.active, f) *
+            sum(view(c.F_mass, :, f)) *
+            ds.geometry.face_area[f] for f in faces
+        )
+        (ctx.outflow === nothing || tag in ctx.outflow) && (outflow += out)
+        s.boundary_area[tag][k] = A
+        s.boundary_outflow[tag][k] = out
+        s.boundary_mass_flux[tag][k] = sum(
+            _outward_sign(topo, ds.active, f) * sum(view(c.F_mass, :, f)) * wt(f) for
+            f in faces
+        )
+        s.boundary_blowing_ratio[tag][k] =
+            sum(thermal.states[f].blowing_ratio * wt(f) for f in faces)
+        h = _face_heat_fluxes(thermal, tag, faces, c, ds, topo, material, t)
+        q.net[k], q.absorbed[k], q.reradiation[k] = h.net, h.absorbed, h.reradiation
+        q.convection[k], q.conduction[k] = h.convection, h.conduction
+        n̄ = ctx.normals[tag]
+        along(f) = _coordinate(ds.geometry.face_center[f], n̄)
+        p.mean[k] = sum(along(f) * wt(f) for f in faces)
+        p.min[k] = minimum(along, faces)
+        p.max[k] = maximum(along, faces)
+    end
+    surface, back = ctx.surface, ctx.back
+    top_faces = surface === nothing ? Int[] : _live_faces(topo, ds.active, surface)
+    if isempty(top_faces)
+        s.mass_loss_rate[k] = NaN
+        x.MLR_gauge[k] = NaN
+        for series in (
+            x.surface_heat_flux_net,
+            x.surface_heat_flux_absorbed,
+            x.surface_heat_flux_reradiation,
+            x.surface_heat_flux_convection,
+            x.surface_heat_flux_conduction,
+            x.surface_blowing_ratio,
+            x.surface_pooling_factor,
+            x.surface_face_fraction,
+            x.surface_face_buoyancy,
+            x.surface_emissivity,
+            x.surface_conductivity,
+        )
+            series[k] = NaN
+        end
+    else
+        A_top = sum(ds.geometry.face_area[f] for f in top_faces)
+        s.mass_loss_rate[k] = outflow / A_top
+        x.MLR_gauge[k] = outflow / exposed_area
+        q = s.boundary_heat_flux[surface]
+        x.surface_heat_flux_net[k] = q.net[k]
+        x.surface_heat_flux_absorbed[k] = q.absorbed[k]
+        x.surface_heat_flux_reradiation[k] = q.reradiation[k]
+        x.surface_heat_flux_convection[k] = q.convection[k]
+        x.surface_heat_flux_conduction[k] = q.conduction[k]
+        x.surface_blowing_ratio[k] = s.boundary_blowing_ratio[surface][k]
+        surface_mean(v) = _face_mean(v, top_faces, ds.geometry.face_area, A_top)
+        x.surface_pooling_factor[k] = surface_mean(f -> thermal.states[f].pooling_factor)
+        x.surface_face_fraction[k] = surface_mean(f -> thermal.states[f].face_fraction)
+        x.surface_face_buoyancy[k] = surface_mean(f -> thermal.states[f].face_buoyancy)
+        x.surface_emissivity[k] = surface_mean(f -> ds.ε[_live_owner(topo, ds.active, f)])
+        x.surface_conductivity[k] =
+            surface_mean(f -> boundary_conductivity(thermal, c, ds, topo, f))
+    end
+    bottom_faces = back === nothing ? Int[] : _live_faces(topo, ds.active, back)
+    if isempty(bottom_faces)
+        x.back_temperature[k] = NaN
+        x.back_heat_flux[k] = NaN
+    else
+        x.back_temperature[k] = s.boundary_T[back][k]
+        x.back_heat_flux[k] = s.boundary_heat_flux[back].net[k]
+    end
+    if ctx.transfer !== nothing
+        crossing = radiation_crossing(ctx.transfer, ds, t)
+        x.radiation_absorbed[k] = crossing.absorbed
+        x.radiation_emitted[k] = crossing.emitted
+        x.radiation_back[k] = crossing.back
+    end
+    return s
+end
+
 """
 	PyrolysisSolution(problem, t, states, def, ws, retcode, solve_time, statistics, raw;
-	             deactivation = nothing, outcome = :none, surface = nothing, back = nothing)
+	             deactivation = nothing, outcome = :none, surface = nothing, back = nothing,
+	             outflow = nothing)
 
 Reconstruct the fields from the saved state vectors `states`: one residual
 evaluation per saved state, under the mask and reference masses its time had
@@ -359,7 +664,8 @@ mass fluxes among them) in the plain buffers of `ws`. The mask and the
 references are left as after the last event. The outcome is the
 deactivation's once it ended the solve, else `outcome`. The surface and back
 series read the faces of the tags [`series_tags`](@ref) gives for `surface`
-and `back`.
+and `back`, and `mass_loss_rate` the outflow of the tags `outflow` names
+(every boundary tag for `nothing`; [`solve`](@ref)).
 """
 function PyrolysisSolution(
     problem,
@@ -375,14 +681,18 @@ function PyrolysisSolution(
     outcome::Symbol = :none,
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
+    outflow = nothing,
 )
     layout = def.layout
     topo = def.setup.topology
     surface, back = series_tags(topo; surface, back)
-    material = def.setup.material
+    # The context reads the reference positions as they were before any event.
+    deactivation === nothing || replay_events!(deactivation, layout, -Inf)
+    ctx = _SeriesContext(def, surface, back, outflow)
     NC = n_components(layout)::Int
     n = n_cells(layout)::Int
     nt = length(t)
+    series = _Series(ctx, def.setup.material, n, n_faces(topo), nt)
     T = zeros(n, nt)
     ξ = zeros(NC, n, nt)
     m = zeros(NC, n, nt)
@@ -393,42 +703,15 @@ function PyrolysisSolution(
     z = nodal ? zeros(n_nodes(layout), nt) : zeros(0, 0)
     correction = nodal ? zeros(n_nodes(layout), nt) : zeros(0, 0)
     centers = zeros(n, nt)
-    tags = boundary_tags(topo)
-    boundary_T = Dict(tag => zeros(nt) for tag in tags)
-    boundary_mass_flux = Dict(tag => zeros(nt) for tag in tags)
-    boundary_blowing_ratio = Dict(tag => zeros(nt) for tag in tags)
-    mass_loss_rate = zeros(nt)
-    x = _extras(nt)
-    gas_output = GasDiagnostics(material, n, n_faces(topo), nt, tags)
-    gas = map(is_gas, material.components)
-    thermal = find_kernel(ThermalBoundaryKernel, def.kernels)
-    conduction = find_kernel(ConductionKernel, def.kernels)
-    transfer = find_kernel(RadiativeTransferKernel, def.kernels)
-    phase = find_kernel(PhaseChangeKernel, def.kernels)
-    eligible = phase === nothing ? nothing : phase.eligible
     ds, c = buffers(ws, def, Float64)
     du = zeros(state_length(layout))
-    ref = def.setup.reference
-    deactivation === nothing || replay_events!(deactivation, layout, -Inf)
-    g0 = MeshGeometry{Float64}(topo)
-    geometry!(g0, ref.positions, ref.cross_section, topo)
-    has_surface = surface !== nothing
-    has_back = back !== nothing
-    exposed = has_surface ? boundary_faces(topo, surface) : Int[]
-    exposed_area = has_surface ? sum(g0.face_area[f] for f in exposed) : NaN
-    ext = _extension(def)
     for (k, u) in enumerate(states)
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
         residual!(du, u, def, t[k], ws)
-        _gas_diagnostics!(gas_output, k, def, ds, c)
-        x.energy_rate[k], x.mass_outflow[k] = ledger_rates(def, c, ds)
-        x.live_energy[k], x.live_mass[k] = live_inventories(def, ext, ds, u)
-        x.regularized_gradients[k], x.gradient_support[k] =
-            conduction === nothing ? (0, NaN) : gradient_support(conduction, ds, topo)
+        _reduce!(series, k, u, t[k], def, ws, ctx)
         @views T[:, k] .= ds.T
         @views ξ[:, :, k] .= ds.ξ
         @views m[:, :, k] .= ds.m
-        thinnest = Inf
         for i = 1:n
             centers[i, k] = ds.geometry.cell_center[i][1]
             if !ds.active[i]
@@ -436,119 +719,68 @@ function PyrolysisSolution(
                 centers[i, k] = NaN
                 @views ξ[:, i, k] .= NaN
             end
-            ds.active[i] || continue
-            nodes = topo.cells[i].nodes
-            thinnest = min(thinnest, abs(ds.x[nodes[2]] - ds.x[nodes[1]]))
-            for j = 1:NC
-                gas[j] && (x.gas_generation_rate[k] += c.S_mass[j, i])
-            end
-            evaporation, condensation = phase_change_exchange(material, ds, i, eligible)
-            x.evaporation_rate[k] += evaporation
-            x.condensation_rate[k] += condensation
         end
-        x.gas_generation_rate[k] /= exposed_area
-        x.evaporation_rate[k] /= exposed_area
-        x.condensation_rate[k] /= exposed_area
-        x.min_cell_thickness[k] = isfinite(thinnest) ? thinnest : NaN
-        x.live_cells[k] = count(ds.active)
-        top_node = line ? live_face(topo, ds.active, n_faces(topo)) : n_nodes(layout)
         if nodal
+            top_node = live_face(topo, ds.active, n_faces(topo))
             @views z[:, k] .= ds.x
             @views z[(top_node+1):end, k] .= NaN
             @views correction[:, k] .= ds.c
             @views correction[(top_node+1):end, k] .= NaN
         end
-        x.thickness_history[k] = line ? ds.x[max(top_node, 1)] - ds.x[1] : NaN
-        x.cross_section_area_history[k] = ds.A[]
-        x.total_mass[k] = sum(ds.m) / exposed_area
-        outflow = 0.0
-        for tag in tags
-            faces = _live_faces(topo, ds.active, tag)
-            if isempty(faces)
-                boundary_T[tag][k] = NaN
-                boundary_mass_flux[tag][k] = NaN
-                boundary_blowing_ratio[tag][k] = NaN
-                continue
-            end
-            # Area weights, or plain means on faces of zero area (a radial
-            # mesh starting at the centre).
-            A = sum(ds.geometry.face_area[f] for f in faces)
-            wt(f) = A > 0 ? ds.geometry.face_area[f] / A : 1 / length(faces)
-            boundary_T[tag][k] = sum(c.T_face[f] * wt(f) for f in faces)
-            out = sum(
-                _outward_sign(topo, ds.active, f) *
-                sum(view(c.F_mass, :, f)) *
-                ds.geometry.face_area[f] for f in faces
-            )
-            outflow += out
-            boundary_mass_flux[tag][k] = sum(
-                _outward_sign(topo, ds.active, f) * sum(view(c.F_mass, :, f)) * wt(f)
-                for f in faces
-            )
-            boundary_blowing_ratio[tag][k] =
-                sum(thermal.states[f].blowing_ratio * wt(f) for f in faces)
-        end
-        top_faces = has_surface ? _live_faces(topo, ds.active, surface) : Int[]
-        if isempty(top_faces)
-            mass_loss_rate[k] = NaN
-            x.MLR_gauge[k] = NaN
-            for s in (
-                x.surface_heat_flux_net,
-                x.surface_heat_flux_absorbed,
-                x.surface_heat_flux_reradiation,
-                x.surface_heat_flux_convection,
-                x.surface_heat_flux_conduction,
-                x.surface_blowing_ratio,
-                x.surface_pooling_factor,
-                x.surface_face_fraction,
-                x.surface_face_buoyancy,
-                x.surface_emissivity,
-                x.surface_conductivity,
-            )
-                s[k] = NaN
-            end
-        else
-            A_top = sum(ds.geometry.face_area[f] for f in top_faces)
-            mass_loss_rate[k] = outflow / A_top
-            x.MLR_gauge[k] = outflow / exposed_area
-            q = _face_heat_fluxes(thermal, surface, top_faces, c, ds, topo, material, t[k])
-            x.surface_heat_flux_net[k] = q.net
-            x.surface_heat_flux_absorbed[k] = q.absorbed
-            x.surface_heat_flux_reradiation[k] = q.reradiation
-            x.surface_heat_flux_convection[k] = q.convection
-            x.surface_heat_flux_conduction[k] = q.conduction
-            f = first(top_faces)
-            i = _live_owner(topo, ds.active, f)
-            state = thermal.states[f]
-            x.surface_blowing_ratio[k] = boundary_blowing_ratio[surface][k]
-            x.surface_pooling_factor[k] = state.pooling_factor
-            x.surface_face_fraction[k] = state.face_fraction
-            x.surface_face_buoyancy[k] = state.face_buoyancy
-            x.surface_emissivity[k] = ds.ε[i]
-            x.surface_conductivity[k] = boundary_conductivity(thermal, c, ds, topo, f)
-        end
-        bottom_faces = has_back ? _live_faces(topo, ds.active, back) : Int[]
-        if isempty(bottom_faces)
-            x.back_temperature[k] = NaN
-            x.back_heat_flux[k] = NaN
-        else
-            x.back_temperature[k] = boundary_T[back][k]
-            x.back_heat_flux[k] =
-                _face_heat_fluxes(thermal, back, bottom_faces, c, ds, topo, material, t[k]).net
-        end
-        if transfer !== nothing
-            crossing = radiation_crossing(transfer, ds, t[k])
-            x.radiation_absorbed[k] = crossing.absorbed
-            x.radiation_emitted[k] = crossing.emitted
-            x.radiation_back[k] = crossing.back
-        end
     end
     deactivation === nothing || replay_events!(deactivation, layout, Inf)
+    return _solution(
+        problem,
+        t,
+        series,
+        T,
+        ξ,
+        m,
+        z,
+        correction,
+        centers,
+        surface,
+        back,
+        deactivation,
+        deactivation === nothing || deactivation.outcome[] === :none ? outcome :
+        deactivation.outcome[],
+        retcode,
+        solve_time,
+        statistics,
+        raw,
+        def,
+    )
+end
+
+# The solution of the series `s` and the line-shaped arrays.
+function _solution(
+    problem,
+    t,
+    s::_Series,
+    T,
+    ξ,
+    m,
+    z,
+    correction,
+    centers,
+    surface,
+    back,
+    deactivation,
+    outcome,
+    retcode,
+    solve_time,
+    statistics,
+    raw,
+    def,
+)
+    x = s.extras
     deactivation === nothing ||
         append!(x.deactivation_times, e.t for e in deactivation.events)
-    surface_T = has_surface ? copy(boundary_T[surface]) : fill(NaN, nt)
+    nt = length(t)
+    has_surface = surface !== nothing
+    surface_T = has_surface ? copy(s.boundary_T[surface]) : fill(NaN, nt)
     if has_surface
-        x.surface_mass_flux .= boundary_mass_flux[surface]
+        x.surface_mass_flux .= s.boundary_mass_flux[surface]
     else
         fill!(x.surface_mass_flux, NaN)
     end
@@ -561,18 +793,21 @@ function PyrolysisSolution(
         z,
         correction,
         centers,
-        boundary_T,
+        s.boundary_T,
         surface_T,
-        mass_loss_rate,
-        boundary_mass_flux,
-        boundary_blowing_ratio,
+        s.mass_loss_rate,
+        s.boundary_mass_flux,
+        s.boundary_blowing_ratio,
+        s.boundary_area,
+        s.boundary_heat_flux,
+        s.boundary_outflow,
+        s.boundary_position,
         surface,
         back,
         x,
-        gas_output,
+        s.gas,
         deactivation === nothing ? DeactivationEvent[] : copy(deactivation.events),
-        deactivation === nothing || deactivation.outcome[] === :none ? outcome :
-        deactivation.outcome[],
+        outcome,
         retcode,
         solve_time,
         statistics,

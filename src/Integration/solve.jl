@@ -12,12 +12,15 @@
 	      integrator_policy = default_policy(), sources = NoSources(),
 	      deactivation = false, band = nothing, correction = nothing,
 	      lagrangian = nothing, closure = nothing, slip = (), tensor = nothing,
-	      surface = nothing, back = nothing) -> PyrolysisSolution
+	      surface = nothing, back = nothing, outflow = nothing) -> PyrolysisSolution
 
 Solve `problem`: [`validate_problem`](@ref), [`setup`](@ref), [`integrate`](@ref).
 `surface` and `back` name the boundary tags whose faces the solution's surface
 and back series read, by default `:top` and `:bottom` where the mesh has them
-([`series_tags`](@ref)); they change nothing in the solve.
+([`series_tags`](@ref)); `outflow` names the boundary tags (a `Symbol` or a
+collection of them) whose outflow is the numerator of `mass_loss_rate` and
+`extras.MLR_gauge`, every boundary tag by default. None of the three changes
+anything in the solve.
 
 The integrator is handed the mass-matrix system with the colored Jacobian, the
 per-row absolute tolerances (`abstol` is the temperature tolerance [K]; the mass
@@ -105,9 +108,11 @@ function solve(
     tensor = nothing,
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
+    outflow = nothing,
 )
     validate_problem(problem)
     series_tags(problem.mesh.topology; surface, back)
+    outflow_tags(problem.mesh.topology, outflow)
     started = time()
     cp = setup(
         problem;
@@ -143,6 +148,7 @@ function solve(
         started,
         surface,
         back,
+        outflow,
     )
 end
 
@@ -159,7 +165,7 @@ _holds_masked_mass(u, layout::StateLayout, mask::ComponentMask) = any(
 	          dtmax = Inf, saveat = cp.problem.output_times, callback = nothing,
 	          min_thickness = 1e-6, integrator_policy = default_policy(),
 	          progress = false, started = time(), surface = nothing,
-	          back = nothing) -> PyrolysisSolution
+	          back = nothing, outflow = nothing) -> PyrolysisSolution
 
 Integrate a set-up problem from the state `u0`, whose algebraic rows must be
 consistent ([`consistent_state!`](@ref)), with the tolerances it was set up
@@ -189,8 +195,10 @@ function integrate(
     started::Float64 = time(),
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
+    outflow = nothing,
 )
     series_tags(cp.def.setup.topology; surface, back)
+    outflow_tags(cp.def.setup.topology, outflow)
     min_thickness > 0 ||
         throw(ArgumentError("min_thickness must be positive, got $min_thickness"))
     def, ws, cj = cp.def, cp.ws, cp.jacobian
@@ -380,6 +388,7 @@ function integrate(
         outcome = monitor.outcome === :none ? outcome[] : monitor.outcome,
         surface,
         back,
+        outflow,
     )
 end
 

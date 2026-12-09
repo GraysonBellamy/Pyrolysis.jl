@@ -71,9 +71,10 @@ The full keyword set, with defaults, is:
 | `sources` | `NoSources()` | External volumetric sources (verification); §8.11 |
 | `surface` | `nothing` → `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; §9.2 |
 | `back` | `nothing` → `:bottom` where the mesh has it | The boundary tag whose faces the solution's back series read; §9.2 |
+| `outflow` | `nothing` → every boundary tag | The boundary tags whose outflow `mass_loss_rate` counts; §9.2 |
 
-`surface` and `back` change nothing in the solve, only which faces the solution reports as
-its surface and its back; a tag the mesh does not have is refused (`surface = :top is not a
+`surface`, `back` and `outflow` change nothing in the solve, only which faces the solution
+reports as its surface, its back and its mass loss; a tag the mesh does not have is refused (`surface = :top is not a
 boundary tag of the mesh (its tags: :front, :rear)`).
 
 An unknown keyword is an ordinary Julia `MethodError`:
