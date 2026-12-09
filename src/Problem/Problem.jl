@@ -33,6 +33,6 @@ export initial_fields
 export step_profile, linear_profile, gaussian_profile, tanh_profile
 
 # Validation
-export validate_problem, mass_conditions_at, held_components
+export validate_problem, mass_conditions_at, held_components, resolve_axis
 
 end # module Problem

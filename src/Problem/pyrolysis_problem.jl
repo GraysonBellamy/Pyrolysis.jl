@@ -81,6 +81,47 @@ PyrolysisProblem(
     nothing,
 )
 
+"""
+	resolve_axis(problem) -> PyrolysisProblem
+
+`problem` with its material along the material axis its line declares
+([`along_axis`](@ref)), every other field as it is: the problem `setup` and
+`validate_problem` work on. `problem` itself when the material has no
+[`PerAxis`](@ref) property; refused when it has one and the mesh is not a line
+that declares its axis.
+"""
+function resolve_axis(problem::PyrolysisProblem)
+    material = problem.material
+    per_axis(material) || return problem
+    topo = problem.mesh.topology
+    axis = topo isa Meshes.MeshTopology{1} ? topo.material_axis : nothing
+    if axis === nothing
+        c = first(c for c in material.components if Materials._per_axis(c))
+        where_ =
+            topo isa Meshes.MeshTopology{1} ?
+            "the line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)" :
+            "a mesh of more than one dimension takes none"
+        throw(
+            ArgumentError(
+                "component :$(c.name) of material $(material.name) has a property per " *
+                "material axis, and $where_",
+            ),
+        )
+    end
+    return PyrolysisProblem(
+        problem.mesh,
+        along_axis(material, axis),
+        problem.bc_set,
+        problem.T_initial,
+        problem.ξ_initial,
+        problem.tspan,
+        problem.dt_initial,
+        problem.output_times,
+        problem.regions,
+        problem.interfaces,
+    )
+end
+
 # ============================================================================
 # Constructors
 # ============================================================================

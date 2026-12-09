@@ -313,6 +313,7 @@ function _motion(
         use_ale ? topo.pinned : collect(1:nn),
         lag,
         topo.cross_section,
+        topo.material_axis,
     )
 end
 
@@ -982,7 +983,9 @@ and three dimensions): the initial inventories
 ([`initial_fields`](@ref)), the gas transport the material and the mass
 conditions need, the kernels, the radiation rows consistent with the rest of
 the state, the tolerance vector and the colored Jacobian. The coordinate system and the cross-section measure are the mesh's;
-the thermal and mass conditions are keyed by its boundary tags.
+the thermal and mass conditions are keyed by its boundary tags. A material with
+properties per material axis ([`PerAxis`](@ref)) is set up along the axis its
+line declares ([`along_axis`](@ref)); the prepared problem keeps `problem`.
 
 `radiation_model` is `SURFACE_ABSORPTION` (the incident flux enters the surface
 balance at the exposed cell's absorptivity, or the condition's own) or
@@ -1100,6 +1103,8 @@ function setup(
     time_scale::Real = problem.dt_initial,
     sources = NoSources(),
 ) where {D}
+    given = problem
+    problem = Problem.resolve_axis(problem)
     material = problem.material
     NC = n_components(material)
     mesh = problem.mesh
@@ -1326,7 +1331,7 @@ function setup(
         time_scale = Float64(time_scale),
     )
     cj = ColoredJacobianCache(def, ws)
-    cp=PreparedProblem(problem, def, ws, u0, Float64(reltol), tol, cj, T0, m0, cells)
+    cp=PreparedProblem(given, def, ws, u0, Float64(reltol), tol, cj, T0, m0, cells)
     derive!(ws.derived, u0, layout, state_setup)
     _report_support(find_kernel(ConductionKernel, kernels), ws.derived, topo)
     check=DomainCheck(cp)

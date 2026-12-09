@@ -22,6 +22,7 @@ an error listing every check that failed:
 Setup additionally checks the pore-volume uncertainty margin and matrix support.
 """
 function validate_problem(problem::PyrolysisProblem)
+    problem = resolve_axis(problem)
     errors = String[]
     append!(errors, validate_mesh(problem.mesh))
     append!(errors, validate_material_for_problem(problem.material))

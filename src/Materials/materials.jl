@@ -256,6 +256,65 @@ struct Material{NC,NR,C<:Tuple,RT<:Tuple,LSL,Pμ,GT<:GasTransport,PC<:Tuple}
     end
 end
 
+"""
+	along_axis(material, axis) -> Material
+
+`material` with every [`PerAxis`](@ref) property replaced by its entry along
+the material axis `axis` (1, 2 or 3): the material a line running along that
+axis solves with, each component's other properties, the reactions and the
+rest of the material as they are. A material without per-axis properties is
+returned itself.
+"""
+function along_axis(
+    material::Material{NC,NR,C,RT,LSL,Pμ,GT,PC},
+    axis::Integer,
+) where {NC,NR,C,RT,LSL,Pμ,GT,PC}
+    per_axis(material) || return material
+    axis in 1:3 || throw(ArgumentError("a material axis is 1, 2 or 3, got $axis"))
+    components = map(c -> _along_axis(c, axis), material.components)
+    return Material{NC,NR,typeof(components),RT,LSL,Pμ,GT,PC}(
+        material.name,
+        components,
+        material.reactions,
+        material.mixing,
+        material.lateral_shrinkage_law,
+        material.depletion_limiter,
+        material.gas_viscosity,
+        material.gas_transport,
+        material.phase_changes,
+    )
+end
+
+"""
+	per_axis(material) -> Bool
+
+Whether a component of `material` has a [`PerAxis`](@ref) property.
+"""
+per_axis(material::Material) = any(_per_axis, material.components)
+_per_axis(c::Union{SolidComponent,LiquidComponent}) =
+    any(p -> p isa PerAxis, (c.thermal_conductivity, c.gas_transfer_coeff, c.permeability))
+_per_axis(::GaseousComponent) = false
+
+_along_axis(p::PerAxis, axis) = p.axes[axis]
+_along_axis(p, axis) = p
+_along_axis(c::GaseousComponent, axis) = c
+_along_axis(c::SolidComponent, axis) =
+    _per_axis(c) ? SolidComponent(_along_axis_fields(c, axis)...) : c
+_along_axis(c::LiquidComponent, axis) =
+    _per_axis(c) ? LiquidComponent(_along_axis_fields(c, axis)...) : c
+_along_axis_fields(c, axis) = (
+    c.name,
+    c.density,
+    c.heat_capacity,
+    _along_axis(c.thermal_conductivity, axis),
+    _along_axis(c.gas_transfer_coeff, axis),
+    _along_axis(c.permeability, axis),
+    c.emissivity,
+    c.surface_absorptivity,
+    c.absorption_coeff,
+    c.intrinsic_density,
+)
+
 # μ enters only as the denominator of the Darcy mobility κ/μ, so a curve that is
 # non-positive or non-finite anywhere in the modelled range does not degrade the
 # answer — it reverses or blows up the gas velocity. Correlations fitted over a

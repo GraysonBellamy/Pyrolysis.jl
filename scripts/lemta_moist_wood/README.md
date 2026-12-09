@@ -93,7 +93,9 @@ four minutes); the variants can run side by side as separate processes.
 
 ## Scenario
 
-- **Geometry and mesh.** A 1D slab of 50 mm, 100 equal cells, on a fixed mesh.
+- **Geometry and mesh.** A 1D slab of 50 mm, 100 equal cells, on a fixed mesh. The
+  line runs along the material axis of the run's grain direction (1 along the grain,
+  2 across it).
 - **Initial and ambient state.** The initial temperature is each run's first row,
   interpolated in depth. The ambient is the shallowest thermocouple's first reading.
   The along-grain runs at about 20 % recorded no temperature: they start uniform at
@@ -112,6 +114,10 @@ four minutes); the variants can run side by side as separate processes.
   films of their convective coefficients, in both directions. The air's vapour mole
   fraction is `ambient_rh × p_sat(T_a)/P` (`WATER_SATURATION`).
 - **Dry wood:**
+  - one wood per species serves both grain directions: its conductivity, permeability
+    and transfer coefficient take one value per material axis (`PerAxis`, axis 1
+    along the grain, axes 2 and 3 across it), each from the deck of its direction,
+    and the run's line takes the entries of its axis;
   - its density is the filename's across the grain, Diarra et al. Table 1 (//) along
     it;
   - k across the grain is Flity et al. 2024 Eq. 9, k = 0.0386 + 0.1708 (ρ/1000)
@@ -134,9 +140,10 @@ four minutes); the variants can run side by side as separate processes.
   grain both come from the deck's `[along]` table: the permeability three to five
   decades above the across-grain one, and λ = 1.5 × 10⁻⁵ m²/s.
 - **Dry calibration.** `calibrated = true` applies the factors fitted to the dry runs of
-  the species in the run's grain direction (`calibration.toml`, `<species>` and
-  `<species>_along`). Across the grain fir has no dry run; along it oak and spruce
-  have none. Those keep the deck.
+  the species in each grain direction (`calibration.toml`, `<species>` and
+  `<species>_along`): the incident flux takes the run's direction's, the conductivity
+  along each axis its own direction's. Across the grain fir has no dry run; along it
+  oak and spruce have none. Those keep the deck.
 
 ## The moisture model
 

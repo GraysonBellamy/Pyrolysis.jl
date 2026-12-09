@@ -135,6 +135,7 @@ export MixingSpec, MaterialMixing
 # Property functions
 export ConstantProperty, LinearProperty, PolynomialProperty, SutherlandProperty
 export ArrheniusProperty, TableProperty, CallableProperty, StateDependentProperty
+export PerAxis, along_axis
 
 # Phase change of a liquid: the declaration, activity laws, the saturation
 # pressure of water and the start state in equilibrium

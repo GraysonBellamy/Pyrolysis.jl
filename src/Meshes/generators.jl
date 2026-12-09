@@ -4,7 +4,8 @@
 
 """
 	line_mesh(x; coordinates = Planar(), cross_section = <default>,
-	          bottom = :bottom, top = :top, fixed = false, lagrangian = Int[]) -> Mesh{1}
+	          bottom = :bottom, top = :top, fixed = false, lagrangian = Int[],
+	          material_axis = nothing) -> Mesh{1}
 
 A line with nodes at the strictly increasing positions `x` [m] (a coordinate in
 planar geometry, a non-negative radius in cylindrical and spherical geometry),
@@ -19,7 +20,9 @@ or the solid angle of a sphere (defaults 1, 1 and 4π).
 
 The back node `x[1]` is pinned. With `fixed = true` every node is pinned and
 the geometry never changes. `lagrangian` lists the nodes that always move with
-the solid.
+the solid. `material_axis` (1, 2 or 3) is the material axis the line runs
+along: a component property given per axis ([`PerAxis`](@ref)) takes its
+entry along it. A line that declares none takes no per-axis property.
 """
 function line_mesh(
     x::AbstractVector{<:Real};
@@ -29,8 +32,12 @@ function line_mesh(
     top::Symbol = :top,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
+    material_axis::Union{Nothing,Integer} = nothing,
 )
     n_nodes = length(x)
+    material_axis === nothing ||
+        material_axis in 1:3 ||
+        throw(ArgumentError("a material axis is 1, 2 or 3, got $material_axis"))
     n_nodes >= 2 || throw(ArgumentError("a line mesh needs at least two nodes"))
     all(isfinite, x) || throw(ArgumentError("node positions must be finite"))
     for n = 2:n_nodes
@@ -71,6 +78,7 @@ function line_mesh(
         pinned,
         lag,
         Float64(cross_section),
+        material_axis === nothing ? nothing : Int(material_axis),
     )
     return Mesh(topology, [SVector{1,Float64}(xi) for xi in x])
 end
@@ -279,6 +287,7 @@ function cell_mesh(
         pin,
         lag,
         1.0,
+        nothing,
     )
     return Mesh(topology, [SVector{D,Float64}(p) for p in positions])
 end
