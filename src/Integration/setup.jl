@@ -603,8 +603,25 @@ function _kernels(
 end
 
 # The radiation rows per face of a radiation model.
-_radiation_rows(model::RadiationModel, bc_set) =
-    model === RADIATIVE_TRANSFER ? radiative_transfer_rows(bc_set) : 0
+_radiation_rows(model::RadiationModel, bc_set, topo) =
+    model === RADIATIVE_TRANSFER ? radiative_transfer_rows(bc_set, topo) : 0
+
+# Cells leave a line from its last slots, at its last face, and the transfer
+# column takes every cell past its first live one as live: under deactivation
+# the radiation must enter there.
+function _check_transfer_entry(kernels::Tuple, topo, deactivation::Bool)
+    kernel = find_kernel(RadiativeTransferKernel, kernels)
+    (kernel === nothing || !deactivation) && return nothing
+    f = entry_face(kernel)
+    f == n_faces(topo) || throw(
+        ArgumentError(
+            "with deactivation the radiation must enter the line at its last face, " *
+            "where cells leave it; it enters at :$(topo.faces[f].tag), the face at " *
+            "the first node",
+        ),
+    )
+    return nothing
+end
 
 # The scale of the radiation rows' tolerances [W/m²], at least 1: under
 # radiative transfer the larger of the largest radiation arriving at either
@@ -616,7 +633,7 @@ function _transfer_scale(kernels::Tuple, ds, tspan)
     kernel === nothing && return 1.0
     times = range(Float64(tspan[1]), Float64(tspan[2]); length = 101)
     conditions =
-        kernel.back isa OpenBack ? (kernel.top, kernel.back.condition) : (kernel.top,)
+        kernel.back isa OpenBack ? (kernel.entry, kernel.back.condition) : (kernel.entry,)
     arriving = 0.0
     for t in times, bc in conditions
         arriving = max(arriving, abs(arriving_radiation(bc, t)))
@@ -843,10 +860,10 @@ the thermal and mass conditions are keyed by its boundary tags.
 balance at the exposed cell's absorptivity, or the condition's own) or
 `RADIATIVE_TRANSFER` (every cell absorbs and
 emits, through the face fluxes of [`RadiativeTransferKernel`](@ref); the
-`RadiativeBC` and `RadiativeFluxBC` members of the `:top` and `:bottom`
-conditions are the radiation arriving from outside, and leave the surface
-balance; a `RadiativeFluxBC` on `:top` arrives diffuse or as the beams of its
-`distribution`).
+`RadiativeBC` and `RadiativeFluxBC` members of the conditions of the line's two
+ends are the radiation arriving from outside, and leave the surface balance;
+a `RadiativeFluxBC` arrives diffuse or, at the column's entry, as the beams of
+its `distribution`; with deactivation the entry is the line's last face).
 
 `use_ale` moves the mesh with the solid: the mesh's pinned nodes (on a line
 the back node) stay at rest and every other node follows the cells' reaction
@@ -913,7 +930,7 @@ below the fraction `band` (`ε_band`, in `[threshold, 1)`; by default the larger
 of the threshold and [`CORRECTION_BAND`](@ref) when the bound equidistribution
 correction moves some layer, otherwise the threshold, so that only the cells
 below it go), the live cells above moving down into their slots; on a fixed mesh
-a run leaves from the exposed `:top` side only, the spent cells above a crossing,
+a run leaves from the line's last face only, the spent cells above a crossing,
 each below `band` (by default [`CORRECTION_BAND`](@ref) there), going with it
 ([`deactivate!`](@ref)).
 `threshold` also scales the mass tolerances; `sources` is the external-source
@@ -1033,7 +1050,7 @@ function setup(
         topo,
         energy;
         moving = use_ale,
-        radiation_rows = _radiation_rows(radiation_model, problem.bc_set),
+        radiation_rows = _radiation_rows(radiation_model, problem.bc_set, topo),
         chi,
         history,
         deformation,
@@ -1112,6 +1129,7 @@ function setup(
         pressure_tolerance,
         references,
     )
+    _check_transfer_entry(kernels, topo, deactivation)
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)
     ws = ResidualWorkspace(def, T0)
 

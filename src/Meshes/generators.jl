@@ -103,14 +103,14 @@ end
 	stretched_mesh(L, n_cells, stretch; stretch_from = :top, options...) -> Mesh{1}
 
 A line of `n_cells` cells from `0` to `L` [m] whose sizes grow geometrically by
-the ratio `stretch ≥ 1` (1 is uniform) away from the boundary named by
-`stretch_from`: `:top`, the exposed surface at `z = L` (the default), or
-`:bottom`, the back at `z = 0`, where the finest cell then lies. The other
-keywords are those of [`line_mesh`](@ref).
+the ratio `stretch ≥ 1` (1 is uniform) away from the end named by
+`stretch_from`: `:top`, the end at `z = L` (the default), or `:bottom`, the end
+at `z = 0`, where the finest cell then lies. The other keywords are those of
+[`line_mesh`](@ref), whose `top` and `bottom` keywords tag those two ends.
 
 # Example
 ```julia
-# Fine cells at the exposed surface, coarser toward the back
+# Fine cells at z = L, coarser toward z = 0
 mesh = stretched_mesh(0.01, 50, 1.1)
 ```
 """
@@ -284,7 +284,7 @@ function cell_mesh(
 end
 
 # The boundary tags of a box mesh, per axis and side: x, then y, then z, the
-# last axis running from the back (`:bottom`) to the exposed face (`:top`).
+# last axis running from `:bottom` to `:top`.
 _box_tags(::Val{2}) = ((:left, :right), (:bottom, :top))
 _box_tags(::Val{3}) = ((:left, :right), (:front, :back), (:bottom, :top))
 

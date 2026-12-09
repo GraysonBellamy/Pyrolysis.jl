@@ -11,9 +11,12 @@
 	      min_thickness = 1e-6, radiation_model = SURFACE_ABSORPTION,
 	      integrator_policy = default_policy(), sources = NoSources(),
 	      deactivation = false, band = nothing, correction = nothing,
-	      lagrangian = nothing) -> PyrolysisSolution
+	      lagrangian = nothing, surface = nothing, back = nothing) -> PyrolysisSolution
 
 Solve `problem`: [`validate_problem`](@ref), [`setup`](@ref), [`integrate`](@ref).
+`surface` and `back` name the boundary tags whose faces the solution's surface
+and back series read, by default `:top` and `:bottom` where the mesh has them
+([`series_tags`](@ref)); they change nothing in the solve.
 
 The integrator is handed the mass-matrix system with the colored Jacobian, the
 per-row absolute tolerances (`abstol` is the temperature tolerance [K]; the mass
@@ -84,8 +87,11 @@ function solve(
     band::Union{Nothing,Real} = nothing,
     correction::Union{Nothing,Correction} = nothing,
     lagrangian::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+    surface::Union{Nothing,Symbol} = nothing,
+    back::Union{Nothing,Symbol} = nothing,
 )
     validate_problem(problem)
+    series_tags(problem.mesh.topology; surface, back)
     started = time()
     cp = setup(
         problem;
@@ -116,6 +122,8 @@ function solve(
         integrator_policy,
         progress,
         started,
+        surface,
+        back,
     )
 end
 
@@ -124,7 +132,8 @@ end
 	          dt = cp.problem.dt_initial, adaptive = true, dtmin = 1e-12,
 	          dtmax = Inf, saveat = cp.problem.output_times, callback = nothing,
 	          min_thickness = 1e-6, integrator_policy = default_policy(),
-	          progress = false, started = time()) -> PyrolysisSolution
+	          progress = false, started = time(), surface = nothing,
+	          back = nothing) -> PyrolysisSolution
 
 Integrate a set-up problem from the state `u0`, whose algebraic rows must be
 consistent ([`consistent_state!`](@ref)), with the tolerances it was set up
@@ -151,7 +160,10 @@ function integrate(
     integrator_policy::IntegratorPolicy = default_policy(),
     progress::Bool = false,
     started::Float64 = time(),
+    surface::Union{Nothing,Symbol} = nothing,
+    back::Union{Nothing,Symbol} = nothing,
 )
+    series_tags(cp.def.setup.topology; surface, back)
     min_thickness > 0 ||
         throw(ArgumentError("min_thickness must be positive, got $min_thickness"))
     def, ws, cj = cp.def, cp.ws, cp.jacobian
@@ -331,6 +343,8 @@ function integrate(
         raw;
         deactivation = cells,
         outcome = monitor.outcome === :none ? outcome[] : monitor.outcome,
+        surface,
+        back,
     )
 end
 

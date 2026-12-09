@@ -137,7 +137,8 @@ face's hemisphere. What it does depends on the `radiation_model` passed to
   crosses into the solid at the emissivity of the cell beside it, and the
   solid's own emission leaves through the same face from the radiation rows.
   `ε` must be `nothing`: the face transmits its cell's emissivity in both
-  directions. On `:bottom` the condition makes the back an open gray face.
+  directions. On the back of a transfer column the condition makes it an open
+  gray face.
 
 # Fields
 - `ε::Fε`: Surface emissivity [-], range 0-1 (`SURFACE_ABSORPTION` only). Can be:
@@ -316,8 +317,8 @@ Where the absorbed radiation goes depends on the `radiation_model` passed to
 - `RADIATIVE_TRANSFER`: the radiation crosses the face and is absorbed in depth.
   [`Diffuse`](@ref) radiation crosses the exposed face at the emissivity of the
   exposed cell, so it takes no `absorptivity`; [`Collimated`](@ref) and
-  [`Cone`](@ref) radiation enters as beams at the absorptivity. Only diffuse
-  radiation may arrive at `:bottom`.
+  [`Cone`](@ref) radiation enters as beams at the absorptivity. Beams arrive
+  at one end of a line only, the column's entry.
 
 # Fields
 - `flux::F`: Incident radiative flux [W/m²] (constant or time-dependent)

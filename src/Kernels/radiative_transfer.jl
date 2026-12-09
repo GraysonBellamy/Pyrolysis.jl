@@ -81,12 +81,12 @@ interface with the transmissivity `tₑ = ε(i₁)`, smoothly floored at
 
 with `Q` the diffuse radiation arriving from outside: `F σ T∞⁴` per
 `RadiativeBC` member and the flux per diffuse `RadiativeFluxBC` member of the
-`:top` condition. The back face `b` either reflects everything
+entry's condition. The back face `b` either reflects everything
 ([`MirrorBack`](@ref)) or is a gray interface at the back cell's emissivity
 `ε_l` ([`OpenBack`](@ref)), open to the diffuse radiation `Q_b` of its
 condition.
 
-A `RadiativeFluxBC` member of the `:top` condition with a [`Collimated`](@ref)
+A `RadiativeFluxBC` member of the entry's condition with a [`Collimated`](@ref)
 or [`Cone`](@ref) distribution adds one beam family per direction, its flux
 along the normal `I_h` an algebraic unknown of every face
 ([`BeamSource`](@ref)). A beam enters with its share `w_h` of the member's
@@ -114,7 +114,7 @@ face of every cell, `order` the cells from the exposed face into the depth,
 of the first live cell carry no rows.
 """
 struct RadiativeTransferKernel{T<:AbstractThermalBC,B,S<:Tuple} <: Kernel
-    top::T
+    entry::T
     back::B
     beams::S
     up::Vector{Int}
@@ -220,15 +220,46 @@ _arriving_sum(b::Tuple, t) =
     arriving_radiation(first(b), t) + _arriving_sum(Base.tail(b), t)
 
 """
-	radiative_transfer_rows(bc_set) -> Int
+	radiative_transfer_rows(bc_set, topology) -> Int
 
 The radiation rows per face under `RADIATIVE_TRANSFER`: in every band, the two
-thermal families and one beam family per direction of the beams on `:top`.
+thermal families and one beam family per direction of the beams on the line's
+entry ([`RadiativeTransferKernel`](@ref)).
 """
-function radiative_transfer_rows(bc_set::BoundaryConditionSet)
-    thermal = bc_set.thermal
-    beams = haskey(thermal, :top) ? _beam_count(thermal[:top]) : 0
+function radiative_transfer_rows(bc_set::BoundaryConditionSet, topo::MeshTopology{1})
+    ends = _line_ends(topo)
+    beams = maximum(f -> _beam_count(thermal_condition(bc_set, topo.faces[f].tag)), ends)
     return RADIATION_BANDS * (2 + beams)
+end
+
+# The faces at the first and the last node of a line.
+_line_ends(topo::MeshTopology{1}) = (1, n_faces(topo))
+
+# The entry face of a transfer column and its back face: the end whose
+# condition carries beams; without beams, the one end whose condition
+# radiates; with both ends radiating diffusely, the last face.
+function _transfer_entry(topo::MeshTopology{1}, bc_set::BoundaryConditionSet)
+    ends = _line_ends(topo)
+    tags = map(f -> topo.faces[f].tag, ends)
+    conditions = map(t -> thermal_condition(bc_set, t), tags)
+    radiating = map(_radiates, conditions)
+    beams = map(c -> _beam_count(c) > 0, conditions)
+    any(radiating) || throw(
+        ArgumentError(
+            "radiative transfer needs a RadiativeBC or a RadiativeFluxBC on an end of " *
+            "the line (:$(tags[1]) or :$(tags[2])): radiation enters and leaves the " *
+            "solid through an end",
+        ),
+    )
+    all(beams) && throw(
+        ArgumentError(
+            "radiative transfer takes beams through one end of the line; the " *
+            "conditions on :$(tags[1]) and :$(tags[2]) both carry them: give one " *
+            "end's RadiativeFluxBC a Diffuse() distribution",
+        ),
+    )
+    k = beams[1] ? 1 : beams[2] || radiating[2] ? 2 : 1
+    return ends[k], ends[3-k]
 end
 
 # The families of a band: q⁻, q⁺ and the beams.
@@ -295,15 +326,16 @@ end
 """
 	RadiativeTransferKernel(topology, geometry, bc_set, material)
 
-The kernel for radiation entering and leaving through the face tagged `:top`,
-the exposed face, with the face tagged `:bottom` the back. Refused: a `:top`
-condition without a `RadiativeBC` or `RadiativeFluxBC` member (radiation
-enters and leaves the solid through the exposed face), a radiative member on
-any other tag than `:top` and `:bottom`, a beam on any other tag than `:top`,
-a `RadiativeBC` with its own `ε` (the interface's transmissivity is the
-emissivity of its cell, both ways), and a diffuse `RadiativeFluxBC` with its
-own `absorptivity` or on a material where a component sets one (diffuse
-radiation enters at the emissivity).
+The kernel for radiation entering and leaving a line through its entry, an end
+whose condition radiates: the end whose condition carries beams (a
+`RadiativeFluxBC` with a [`Collimated`](@ref) or [`Cone`](@ref)
+distribution), otherwise the one end whose condition has a `RadiativeBC` or a
+`RadiativeFluxBC` member, and with both ends radiating diffusely the face at
+the line's last node. The other end is the back. Refused: a line neither of
+whose ends radiates, beams on both ends, a `RadiativeBC` with its own `ε` (the
+interface's transmissivity is the emissivity of its cell, both ways), and a
+diffuse `RadiativeFluxBC` with its own `absorptivity` or on a material where a
+component sets one (diffuse radiation enters at the emissivity).
 """
 function RadiativeTransferKernel(
     topo::MeshTopology{1},
@@ -311,30 +343,9 @@ function RadiativeTransferKernel(
     bc_set::BoundaryConditionSet,
     material,
 )
+    entry, back_face = _transfer_entry(topo, bc_set)
     thermal = bc_set.thermal
-    haskey(thermal, :top) && _radiates(thermal[:top]) || throw(
-        ArgumentError(
-            "radiative transfer needs a RadiativeBC or a RadiativeFluxBC on :top: " *
-            "radiation enters and leaves the solid through the exposed face",
-        ),
-    )
     for (tag, bc) in pairs(thermal)
-        _radiates(bc) &&
-            !(tag in (:top, :bottom)) &&
-            throw(
-                ArgumentError(
-                    "radiative transfer exchanges radiation through :top and :bottom only; " *
-                    "the condition on :$tag has a radiative member",
-                ),
-            )
-        _beam_count(bc) > 0 &&
-            tag !== :top &&
-            throw(
-                ArgumentError(
-                    "radiative transfer takes beams through :top only: give the " *
-                    "RadiativeFluxBC on :$tag a Diffuse() distribution",
-                ),
-            )
         _given_emissivity(bc) && throw(
             ArgumentError(
                 "under radiative transfer a face's emissivity is that of its cell: " *
@@ -358,19 +369,22 @@ function RadiativeTransferKernel(
             )
         end
     end
-    faces = boundary_faces(topo, :top)
-    length(faces) == 1 || throw(
-        ArgumentError(
-            "radiative transfer needs one exposed face (:top has $(length(faces)))",
-        ),
-    )
-    up, down, order, d = _column_tables(topo, g, only(faces), :top)
-    back =
-        haskey(thermal, :bottom) && _radiates(thermal[:bottom]) ?
-        OpenBack(thermal[:bottom]) : MirrorBack()
-    beams = _beam_sources(_beam_members(thermal[:top]), Q_UP + 1)
-    return RadiativeTransferKernel(thermal[:top], back, beams, up, down, order, d)
+    entry_tag = topo.faces[entry].tag
+    condition = thermal_condition(bc_set, entry_tag)
+    other = thermal_condition(bc_set, topo.faces[back_face].tag)
+    up, down, order, d = _column_tables(topo, g, entry, entry_tag)
+    back = _radiates(other) ? OpenBack(other) : MirrorBack()
+    beams = _beam_sources(_beam_members(condition), Q_UP + 1)
+    return RadiativeTransferKernel(condition, back, beams, up, down, order, d)
 end
+
+"""
+	entry_face(kernel::RadiativeTransferKernel) -> Int
+
+The boundary face the radiation of `kernel` enters through while every cell
+is live.
+"""
+entry_face(kernel::RadiativeTransferKernel) = kernel.up[first(kernel.order)]
 
 # The position in `order` of the first live cell, zero when none is live.
 @inline function _first_live(kernel::RadiativeTransferKernel, ds)
@@ -501,7 +515,7 @@ function contribute!(
     l = last(order)
     b_face = kernel.down[l]
     tₑ = smooth_floor(ds.ε[i₁], INTERFACE_FLOOR)
-    Q = incoming_radiation(kernel.top, t)
+    Q = incoming_radiation(kernel.entry, t)
     ρ_b, J_b = _back_row(kernel.back, ds.ε[l], t)
     F = _families(kernel)
     for b = 1:RADIATION_BANDS
@@ -546,7 +560,7 @@ function radiation_crossing(kernel::RadiativeTransferKernel, ds, t)
     e = kernel.up[i₁]
     b_face = kernel.down[last(kernel.order)]
     tₑ = smooth_floor(ds.ε[i₁], INTERFACE_FLOOR)
-    Q = incoming_radiation(kernel.top, t)
+    Q = incoming_radiation(kernel.entry, t)
     F = _families(kernel)
     absorbed, intake, back = zero(eltype(q)), zero(eltype(q)), zero(eltype(q))
     for b = 1:RADIATION_BANDS
@@ -590,7 +604,7 @@ function consistent_radiation!(
     l = order[n]
     b_face = kernel.down[l]
     tₑ = smooth_floor(ds.ε[i₁], INTERFACE_FLOOR)
-    Q = incoming_radiation(kernel.top, t)
+    Q = incoming_radiation(kernel.entry, t)
     ρ_b, J_b = _back_row(kernel.back, ds.ε[l], t)
     F = _families(kernel)
     for b = 1:RADIATION_BANDS

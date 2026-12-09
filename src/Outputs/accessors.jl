@@ -112,8 +112,8 @@ function (sol::PyrolysisSolution)(t::Real)
     z = Float64[]
     if is_moving(layout)
         z = copy(ds.x)
-        if haskey(topo.boundary_tags, :top)
-            top = live_face(topo, ds.active, only(boundary_faces(topo, :top)))
+        if topo isa MeshTopology{1}
+            top = live_face(topo, ds.active, n_faces(topo))
             z[(top+1):end] .= NaN
         end
     end

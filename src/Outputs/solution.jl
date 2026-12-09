@@ -32,36 +32,37 @@ end
 	SolutionExtras
 
 The secondary series of a [`PyrolysisSolution`](@ref), under the names of
-`PyrolysisSolution.extras`, one value per saved time unless noted. Quantities
-of the `:top` (surface) or `:bottom` (back) faces are `NaN` without that tag
+`PyrolysisSolution.extras`, one value per saved time unless noted. The surface
+and back faces are those of the tags `PyrolysisSolution.surface` and
+`PyrolysisSolution.back` name; their quantities are `NaN` without such a tag
 or once no live cell borders it; per-area quantities divide by the current
 area of the faces they name unless noted.
 
 - `gas_generation_rate`: the gas the reactions and phase changes of the live
-  cells produce, net, per unit initial area of the `:top` faces [kg/(m²·s)]
+  cells produce, net, per unit initial area of the surface faces [kg/(m²·s)]
 - `evaporation_rate`, `condensation_rate`: the gross exchange of the phase
   changes of the live cells, the liquid that becomes vapour and the vapour
-  that condenses, each non-negative, per unit initial area of the `:top`
+  that condenses, each non-negative, per unit initial area of the surface
   faces [kg/(m²·s)] ([`phase_change_exchange`](@ref)); their difference is
   the vapours' net production. Zero for a material without phase changes
-- `back_temperature`: the temperature of the `:bottom` faces [K]
+- `back_temperature`: the temperature of the back faces [K]
 - `total_mass`: the summed component masses, per unit initial area of the
-  `:top` faces [kg/m²]
-- `thickness_history`: the distance from the first node to the outermost live
-  one [m]
+  surface faces [kg/m²]
+- `thickness_history`: on a line, the distance from its first node to the
+  outermost live one [m]; `NaN` on a mesh of more than one dimension
 - `min_cell_thickness`: the thickness of the thinnest live cell [m]
-- `surface_mass_flux`: the outward mass flux of the `:top` faces [kg/(m²·s)]
-- `surface_heat_flux_net`: the heat flux the `:top` condition applies at the
+- `surface_mass_flux`: the outward mass flux of the surface faces [kg/(m²·s)]
+- `surface_heat_flux_net`: the heat flux the surface condition applies at the
   face, positive into the domain (under a prescribed temperature, the
   conducted flux) [W/m²]; under `RADIATIVE_TRANSFER` no radiation is part of
   it (`radiation_absorbed`)
 - `surface_heat_flux_absorbed`, `surface_heat_flux_reradiation`,
   `surface_heat_flux_convection`: its incident radiation absorbed at the face
   and its re-radiative and convective losses (positive leaving) [W/m²]
-- `surface_heat_flux_conduction`: the flux conducted from the `:top` faces
+- `surface_heat_flux_conduction`: the flux conducted from the surface faces
   into their cells, `k (T_s − T_cell) / d` [W/m²]
 - `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`,
-  `surface_face_buoyancy`: the blowing diagnostics of the `:top` surface
+  `surface_face_buoyancy`: the blowing diagnostics of the surface's surface
   balance (1, 1, 0 and 1 without outflow, without a blowing model, or on a
   face its condition fixes in closed form)
 - `radiation_absorbed`, `radiation_emitted`, `radiation_back`: under
@@ -73,14 +74,14 @@ area of the faces they name unless noted.
   radiation_emitted − radiation_back` at every saved state (zero under the
   other models)
 - `surface_emissivity`, `surface_conductivity`: the emissivity of the cell
-  under the first `:top` face (under `RADIATIVE_TRANSFER` the transmissivity
+  under the first surface face (under `RADIATIVE_TRANSFER` the transmissivity
   of the exposed face both ways, which the rows floor at
   [`INTERFACE_FLOOR`](@ref)) and the conductivity normal to that face
   [W/(m·K)] with which the face conducts into it
   ([`boundary_conductivity`](@ref))
-- `back_heat_flux`: the heat flux the `:bottom` condition applies, positive
+- `back_heat_flux`: the heat flux the back condition applies, positive
   into the domain [W/m²]
-- `MLR_gauge`: the mass-loss rate per unit initial area of the `:top` faces
+- `MLR_gauge`: the mass-loss rate per unit initial area of the surface faces
   [kg/(m²·s)]
 - `cross_section_area_history`: the cross-section measure (the area of a
   planar column) [m²]
@@ -145,26 +146,28 @@ The solution at the saved times:
 - `m`: component masses per cell, `NC × n_cells × n_times` [kg], zero in a
   deactivated cell
 - `z`: node positions, `n_nodes × n_times` [m] on a moving mesh, `0 × 0` on a
-  fixed one; `NaN` beyond the outermost live node
+  fixed one; on a line, `NaN` beyond the outermost live node
 - `correction_velocity`: the node corrections `c = w − vₛ`, the mesh velocity
   relative to the solid's, `n_nodes × n_times` [m/s] on a moving mesh (zero
-  without a correction), `0 × 0` on a fixed one; `NaN` beyond the outermost
-  live node
+  without a correction), `0 × 0` on a fixed one; on a line, `NaN` beyond the
+  outermost live node
 - `cell_centers`: cell-center positions, `n_cells × n_times` [m], `NaN` in a
   deactivated cell
 - `boundary_T`: per boundary tag, the area-weighted surface temperature of
   its faces at every saved time [K]; after cells beyond a tag's faces are
   deactivated, of the face bounding the live cells on that side
-- `surface_T`: the surface temperature of the `:top` faces (`NaN` without
-  that tag) [K]
+- `surface_T`: the surface temperature of the surface faces (`NaN` without a
+  surface) [K]
 - `mass_loss_rate`: the mass leaving through every boundary face, per unit
-  current area of the `:top` faces [kg/(m²·s)]
+  current area of the surface faces [kg/(m²·s)]
 - `boundary_mass_flux`: per boundary tag, the outward mass flux of every
   component summed, area-weighted over its faces [kg/(m²·s)]
 - `boundary_blowing_ratio`: per boundary tag, the area-weighted ratio
   `h/h₀` its convective condition applied at the solved face temperature (1
   without outflow, without a blowing model, or on a face its condition fixes
   in closed form)
+- `surface`, `back`: the boundary tags whose faces the surface and back series
+  read ([`solve`](@ref)'s keywords of the same names), `nothing` for none
 - `extras`: the [`SolutionExtras`](@ref) series
 - `events`: the [`DeactivationEvent`](@ref)s of the solve, in order
 - `outcome`: `:none` unless an event ended the solve, with `retcode`
@@ -196,6 +199,8 @@ struct PyrolysisSolution{P,D<:ResidualDefinition}
     mass_loss_rate::Vector{Float64}
     boundary_mass_flux::Dict{Symbol,Vector{Float64}}
     boundary_blowing_ratio::Dict{Symbol,Vector{Float64}}
+    surface::Union{Nothing,Symbol}
+    back::Union{Nothing,Symbol}
     extras::SolutionExtras
     gas::GasDiagnostics
     events::Vector{DeactivationEvent}
@@ -310,8 +315,37 @@ function _face_heat_fluxes(thermal, tag, faces, c, ds, topo, material, t)
 end
 
 """
+	series_tags(topology; surface = nothing, back = nothing) -> (surface, back)
+
+The boundary tags of a solution's surface and back series: each given tag,
+which must be a boundary tag of the mesh, or by default `:top` and `:bottom`
+where the mesh has them, `nothing` where it does not.
+"""
+function series_tags(
+    topo::MeshTopology;
+    surface::Union{Nothing,Symbol} = nothing,
+    back::Union{Nothing,Symbol} = nothing,
+)
+    return _series_tag(topo, surface, :top, :surface),
+    _series_tag(topo, back, :bottom, :back)
+end
+
+function _series_tag(topo, given, default, role)
+    tags = boundary_tags(topo)
+    given === nothing && return default in tags ? default : nothing
+    given in tags || throw(
+        ArgumentError(
+            "$role = :$given is not a boundary tag of the mesh (its tags: " *
+            join((":$t" for t in tags), ", ") *
+            ")",
+        ),
+    )
+    return given
+end
+
+"""
 	PyrolysisSolution(problem, t, states, def, ws, retcode, solve_time, statistics, raw;
-	             deactivation = nothing, outcome = :none)
+	             deactivation = nothing, outcome = :none, surface = nothing, back = nothing)
 
 Reconstruct the fields from the saved state vectors `states`: one residual
 evaluation per saved state, under the mask and reference masses its time had
@@ -319,7 +353,9 @@ evaluation per saved state, under the mask and reference masses its time had
 the derived state and the kernel contributions (the face temperatures and
 mass fluxes among them) in the plain buffers of `ws`. The mask and the
 references are left as after the last event. The outcome is the
-deactivation's once it ended the solve, else `outcome`.
+deactivation's once it ended the solve, else `outcome`. The surface and back
+series read the faces of the tags [`series_tags`](@ref) gives for `surface`
+and `back`.
 """
 function PyrolysisSolution(
     problem,
@@ -333,9 +369,12 @@ function PyrolysisSolution(
     raw;
     deactivation::Union{Nothing,CellDeactivation} = nothing,
     outcome::Symbol = :none,
+    surface::Union{Nothing,Symbol} = nothing,
+    back::Union{Nothing,Symbol} = nothing,
 )
     layout = def.layout
     topo = def.setup.topology
+    surface, back = series_tags(topo; surface, back)
     material = def.setup.material
     NC = n_components(layout)::Int
     n = n_cells(layout)::Int
@@ -363,10 +402,11 @@ function PyrolysisSolution(
     deactivation === nothing || replay_events!(deactivation, layout, -Inf)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, ref.positions, ref.cross_section, topo)
-    has_top = haskey(topo.boundary_tags, :top)
-    has_bottom = haskey(topo.boundary_tags, :bottom)
-    top = has_top ? boundary_faces(topo, :top) : Int[]
-    exposed_area = has_top ? sum(g0.face_area[f] for f in top) : NaN
+    has_surface = surface !== nothing
+    has_back = back !== nothing
+    exposed = has_surface ? boundary_faces(topo, surface) : Int[]
+    exposed_area = has_surface ? sum(g0.face_area[f] for f in exposed) : NaN
+    line = topo isa MeshTopology{1}
     ext = _extension(def)
     for (k, u) in enumerate(states)
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
@@ -402,14 +442,14 @@ function PyrolysisSolution(
         x.condensation_rate[k] /= exposed_area
         x.min_cell_thickness[k] = isfinite(thinnest) ? thinnest : NaN
         x.live_cells[k] = count(ds.active)
-        top_node = has_top ? live_face(topo, ds.active, only(top)) : n_nodes(layout)
+        top_node = line ? live_face(topo, ds.active, n_faces(topo)) : n_nodes(layout)
         if is_moving(layout)
             @views z[:, k] .= ds.x
             @views z[(top_node+1):end, k] .= NaN
             @views correction[:, k] .= ds.c
             @views correction[(top_node+1):end, k] .= NaN
         end
-        x.thickness_history[k] = ds.x[max(top_node, 1)] - ds.x[1]
+        x.thickness_history[k] = line ? ds.x[max(top_node, 1)] - ds.x[1] : NaN
         x.cross_section_area_history[k] = ds.A[]
         x.total_mass[k] = sum(ds.m) / exposed_area
         outflow = 0.0
@@ -439,7 +479,7 @@ function PyrolysisSolution(
             boundary_blowing_ratio[tag][k] =
                 sum(thermal.states[f].blowing_ratio * wt(f) for f in faces)
         end
-        top_faces = has_top ? _live_faces(topo, ds.active, :top) : Int[]
+        top_faces = has_surface ? _live_faces(topo, ds.active, surface) : Int[]
         if isempty(top_faces)
             mass_loss_rate[k] = NaN
             x.MLR_gauge[k] = NaN
@@ -462,7 +502,7 @@ function PyrolysisSolution(
             A_top = sum(ds.geometry.face_area[f] for f in top_faces)
             mass_loss_rate[k] = outflow / A_top
             x.MLR_gauge[k] = outflow / exposed_area
-            q = _face_heat_fluxes(thermal, :top, top_faces, c, ds, topo, material, t[k])
+            q = _face_heat_fluxes(thermal, surface, top_faces, c, ds, topo, material, t[k])
             x.surface_heat_flux_net[k] = q.net
             x.surface_heat_flux_absorbed[k] = q.absorbed
             x.surface_heat_flux_reradiation[k] = q.reradiation
@@ -471,29 +511,21 @@ function PyrolysisSolution(
             f = first(top_faces)
             i = _live_owner(topo, ds.active, f)
             state = thermal.states[f]
-            x.surface_blowing_ratio[k] = boundary_blowing_ratio[:top][k]
+            x.surface_blowing_ratio[k] = boundary_blowing_ratio[surface][k]
             x.surface_pooling_factor[k] = state.pooling_factor
             x.surface_face_fraction[k] = state.face_fraction
             x.surface_face_buoyancy[k] = state.face_buoyancy
             x.surface_emissivity[k] = ds.ε[i]
             x.surface_conductivity[k] = boundary_conductivity(thermal, c, ds, topo, f)
         end
-        bottom_faces = has_bottom ? _live_faces(topo, ds.active, :bottom) : Int[]
+        bottom_faces = has_back ? _live_faces(topo, ds.active, back) : Int[]
         if isempty(bottom_faces)
             x.back_temperature[k] = NaN
             x.back_heat_flux[k] = NaN
         else
-            x.back_temperature[k] = boundary_T[:bottom][k]
-            x.back_heat_flux[k] = _face_heat_fluxes(
-                thermal,
-                :bottom,
-                bottom_faces,
-                c,
-                ds,
-                topo,
-                material,
-                t[k],
-            ).net
+            x.back_temperature[k] = boundary_T[back][k]
+            x.back_heat_flux[k] =
+                _face_heat_fluxes(thermal, back, bottom_faces, c, ds, topo, material, t[k]).net
         end
         if transfer !== nothing
             crossing = radiation_crossing(transfer, ds, t[k])
@@ -505,9 +537,9 @@ function PyrolysisSolution(
     deactivation === nothing || replay_events!(deactivation, layout, Inf)
     deactivation === nothing ||
         append!(x.deactivation_times, e.t for e in deactivation.events)
-    surface_T = haskey(boundary_T, :top) ? copy(boundary_T[:top]) : fill(NaN, nt)
-    if haskey(boundary_mass_flux, :top)
-        x.surface_mass_flux .= boundary_mass_flux[:top]
+    surface_T = has_surface ? copy(boundary_T[surface]) : fill(NaN, nt)
+    if has_surface
+        x.surface_mass_flux .= boundary_mass_flux[surface]
     else
         fill!(x.surface_mass_flux, NaN)
     end
@@ -525,6 +557,8 @@ function PyrolysisSolution(
         mass_loss_rate,
         boundary_mass_flux,
         boundary_blowing_ratio,
+        surface,
+        back,
         x,
         gas_output,
         deactivation === nothing ? DeactivationEvent[] : copy(deactivation.events),

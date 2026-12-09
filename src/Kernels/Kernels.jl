@@ -50,7 +50,7 @@ export ConductionKernel, normal_conductivity, cell_gradient, gradient_support
 export GasTransportKernel, face_peclet
 export RadiativeTransferKernel, MirrorBack, OpenBack, consistent_radiation!
 export radiative_transfer_rows, radiation_reach, incoming_radiation, arriving_radiation
-export radiation_crossing
+export radiation_crossing, entry_face
 export BeamSource
 export DIFFUSIVITY, INTERFACE_FLOOR
 export exposed_face
