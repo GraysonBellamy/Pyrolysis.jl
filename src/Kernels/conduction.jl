@@ -25,7 +25,7 @@ const GRADIENT_SUPPORT = 1e-4
 const INSULATING_NEIGHBOUR = 1e-12
 
 """
-	ConductionKernel{A,F} <: Kernel
+	ConductionKernel{A,F,C} <: Kernel
 
 Fourier conduction across the interior faces between live cells, with `d_o`,
 `d_n` the distances of the owner's and the neighbour's centers from the face
@@ -73,31 +73,66 @@ the gradients and their images.
 `d_floor` holds the per-face floors of the two center-to-face distances. `F`
 is whether the mesh has more than one dimension and every node pinned: its
 metrics then do not depend on the state, and the kernel reads their plain
-values under every derivative pass.
+values under every derivative pass. `contact` holds, on a line with an
+interface of finite contact conductance `h`, each face's contact resistance
+`1/h` (zero on the other faces), the face conductivity there being
+[`face_conductivity`](@ref)'s; `nothing` otherwise.
 """
-struct ConductionKernel{A,F} <: Kernel
+struct ConductionKernel{A,F,C} <: Kernel
     d_floor::Vector{Float64}
     tensor::A
+    contact::C
 end
 
 """
-	ConductionKernel(topology, geometry; tensor = nothing)
+	face_conductivity(contact, f, k_o, k_n, d_o, d_n)
+
+The conductivity of face `f` between cells of conductivities `k_o`, `k_n` at
+distances `d_o`, `d_n` from it: the guarded harmonic mean
+`(d_o + d_n) k_o k_n / (d_o k_n + d_n k_o + η (d_o + d_n))`, and where the
+face has a contact resistance `R = contact[f] > 0`, the series conductivity
+`(d_o + d_n) k_o k_n / (d_o k_n + d_n k_o + η (d_o + d_n) + R k_o k_n)`, so
+that the flux is `−(T_n − T_o)/(d_o/k_o + d_n/k_n + R)` (`η` the guard of
+`guarded_harmonic_mean`).
+"""
+@inline face_conductivity(::Nothing, f, k_o, k_n, d_o, d_n) =
+    guarded_harmonic_mean(k_o, k_n, d_o, d_n)
+@inline function face_conductivity(contact::Vector{Float64}, f, k_o, k_n, d_o, d_n)
+    R = @inbounds contact[f]
+    R == 0 && return guarded_harmonic_mean(k_o, k_n, d_o, d_n)
+    d = d_o + d_n
+    return d * k_o * k_n / (d_o * k_n + d_n * k_o + FACE_MEAN_GUARD * d + R * k_o * k_n)
+end
+
+"""
+	ConductionKernel(topology, geometry; tensor = nothing, contact = nothing)
 
 The conduction kernel with distance floors taken from the reference
 geometry; `tensor` gives each cell's dimensionless conductivity tensor on a
-mesh of more than one dimension (the identity by default).
+mesh of more than one dimension (the identity by default), `contact` the
+faces' contact resistances on a line (refused on more dimensions, where the
+gradient fits would have to treat such a face as a boundary).
 """
 function ConductionKernel(
     topo::MeshTopology{D},
     g::MeshGeometry;
     tensor = nothing,
+    contact::Union{Nothing,Vector{Float64}} = nothing,
 ) where {D}
     d = zeros(n_faces(topo))
     for f = 1:n_faces(topo)
         o = topo.faces[f].cells[1]
         d[f] = DISTANCE_FLOOR_FRACTION * center_to_face_distance(g, topo, f, o)
     end
-    D == 1 && tensor === nothing && return ConductionKernel{Nothing,false}(d, nothing)
+    D == 1 &&
+        tensor === nothing &&
+        return ConductionKernel{Nothing,false,typeof(contact)}(d, nothing, contact)
+    contact === nothing || throw(
+        ArgumentError(
+            "a finite contact conductance is supported on a line only: on more " *
+            "dimensions the gradient fits would have to treat the face as a boundary",
+        ),
+    )
     D == 1 && throw(ArgumentError("a line's conductivity is the scalar of its cells"))
     K = tensor === nothing ? fill(SMatrix{D,D,Float64}(I), n_cells(topo)) : tensor
     length(K) == n_cells(topo) || throw(DimensionMismatch("one tensor per cell"))
@@ -109,7 +144,7 @@ function ConductionKernel(
         )
     end
     A = Vector{SMatrix{D,D,Float64,D * D}}(K)
-    return ConductionKernel{typeof(A),is_fixed(topo)}(d, A)
+    return ConductionKernel{typeof(A),is_fixed(topo),Nothing}(d, A, nothing)
 end
 
 # A metric of the mesh as the kernel reads it: its plain value where it does
@@ -158,7 +193,7 @@ end
 # The two-point flux of the harmonic face conductivity on a line.
 @inline function _face_flux(kernel, ::Nothing, c, ds, g, f, o, nb, d_o, d_n)
     n = g.face_normal[f]
-    k_f = guarded_harmonic_mean(ds.k[o], ds.k[nb], d_o, d_n)
+    k_f = face_conductivity(kernel.contact, f, ds.k[o], ds.k[nb], d_o, d_n)
     return -(k_f * n[1] * n[1] * (ds.T[nb] - ds.T[o]) / (d_o + d_n))
 end
 

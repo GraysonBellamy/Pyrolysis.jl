@@ -17,14 +17,21 @@ the gas flux dominates, the face becomes upwind and first order. Conduction and 
 create no temperature extremum, wherever every changing inventory lies above
 the caloric relation's mass scale (see [`face_peclet`](@ref)). Boundary
 exchange is assembled by the coupled thermal/mass boundary kernel.
+
+`k_f` is the conduction kernel's own: across an interface of finite contact
+conductance the series conductivity of [`face_conductivity`](@ref) (`contact`,
+the faces' contact resistances, or `nothing`). `sealed` lists the faces of
+sealed interfaces, which carry no gas, or is `nothing`.
 """
-struct GasTransportKernel{M,NC,NG,I,L,S} <: Kernel
+struct GasTransportKernel{M,NC,NG,I,L,S,C,O} <: Kernel
     model::M
     gas::NTuple{NC,Bool}
     indices::I
     d_floor::Vector{Float64}
     laws::L
     masses::S
+    contact::C
+    sealed::O
 end
 function GasTransportKernel(
     model::GasTransport,
@@ -32,7 +39,9 @@ function GasTransportKernel(
     g::MeshGeometry,
     bc_set::BoundaryConditionSet,
     material::Material{NC},
-    laws::CaloricLaws,
+    laws::CaloricLaws;
+    contact::Union{Nothing,Vector{Float64}} = nothing,
+    sealed::Union{Nothing,Vector{Bool}} = nothing,
 ) where {NC}
     indices=gas_component_indices(material.components)
     d=[
@@ -47,6 +56,8 @@ function GasTransportKernel(
         typeof(indices),
         typeof(laws),
         typeof(masses),
+        typeof(contact),
+        typeof(sealed),
     }(
         model,
         map(is_gas, material.components),
@@ -54,6 +65,8 @@ function GasTransportKernel(
         d,
         laws,
         masses,
+        contact,
+        sealed,
     )
 end
 
@@ -139,6 +152,7 @@ const SECANT_RESOLUTION = 1e-11
     F,
     h,
     T_f,
+    f,
     o,
     nb,
     d_o,
@@ -148,7 +162,7 @@ const SECANT_RESOLUTION = 1e-11
     T_o, T_n=ds.T[o], ds.T[nb]
     Δ=T_n-T_o
     d=d_o+d_n
-    k_f=guarded_harmonic_mean(ds.k[o], ds.k[nb], d_o, d_n)
+    k_f=face_conductivity(kernel.contact, f, ds.k[o], ds.k[nb], d_o, d_n)
     a_o, a_n=z, z
     if abs(primal(Δ))>SECANT_RESOLUTION*max(abs(primal(T_o)), abs(primal(T_n)))
         for k = 1:NG
@@ -173,6 +187,10 @@ const SECANT_RESOLUTION = 1e-11
     return (primal(excess)>0 ? excess : zero(excess)), k_f
 end
 
+# Whether face `f` is sealed against gas.
+@inline _sealed(::Nothing, f) = false
+@inline _sealed(sealed::Vector{Bool}, f) = @inbounds sealed[f]
+
 function contribute!(
     c::Contributions{NC},
     kernel::GasTransportKernel{M,NC,NG},
@@ -184,6 +202,7 @@ function contribute!(
     @inbounds for f = 1:n_faces(topo)
         o, nb=topo.faces[f].cells
         (nb==0 || !(ds.active[o] && ds.active[nb])) && continue
+        _sealed(kernel.sealed, f) && continue
         F, d_o, d_n=_face_mass_flux(kernel, ds, topo, f, o, nb)
         Ts=(d_n*ds.T[o]+d_o*ds.T[nb])/(d_o+d_n)
         h=component_enthalpies(kernel.laws, Ts, kernel.gas)
@@ -193,7 +212,7 @@ function contribute!(
             c.F_mass[j, f]+=F[k]
             q+=F[k]*h[j]
         end
-        D, _=_added_conductivity(kernel, ds, F, h, Ts, o, nb, d_o, d_n, zero(q))
+        D, _=_added_conductivity(kernel, ds, F, h, Ts, f, o, nb, d_o, d_n, zero(q))
         primal(D)>0 && (q+=D*(ds.T[o]-ds.T[nb])/(d_o+d_n))
         c.F_energy[f]+=q
     end
@@ -216,7 +235,8 @@ with `D` the conductivity of [`GasTransportKernel`](@ref). `diffusion` is zero
 where conduction alone keeps the face's couplings nonnegative and the face is
 second-order accurate; with constant heat capacities on equal half cells it is
 `max(0, peclet/2 − 1)`. A positive value marks a face that is upwind and first
-order. NaN on a boundary face or beside a dead cell.
+order. NaN on a boundary face or beside a dead cell; zero on a sealed face,
+which carries no gas.
 """
 function face_peclet(
     kernel::GasTransportKernel{M,NC,NG},
@@ -226,10 +246,12 @@ function face_peclet(
 ) where {M,NC,NG}
     o, nb=topo.faces[f].cells
     (nb==0 || !(ds.active[o] && ds.active[nb])) && return (peclet = NaN, diffusion = NaN)
+    _sealed(kernel.sealed, f) &&
+        return (peclet = zero(eltype(ds.T)), diffusion = zero(eltype(ds.T)))
     F, d_o, d_n=_face_mass_flux(kernel, ds, topo, f, o, nb)
     T_f=(d_n*ds.T[o]+d_o*ds.T[nb])/(d_o+d_n)
     h=component_enthalpies(kernel.laws, T_f, kernel.gas)
-    D, k_f=_added_conductivity(kernel, ds, F, h, T_f, o, nb, d_o, d_n, zero(T_f))
+    D, k_f=_added_conductivity(kernel, ds, F, h, T_f, f, o, nb, d_o, d_n, zero(T_f))
     s=component_enthalpy_slopes(kernel.laws, T_f)
     C=zero(T_f)
     for k = 1:NG

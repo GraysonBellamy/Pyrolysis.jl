@@ -555,6 +555,77 @@ function gas_can_move(problem::PyrolysisProblem)
     return !closed_transport_channel(mat)
 end
 
+# The interfaces of `problem` that are not in perfect contact and open.
+_material_interfaces(problem) =
+    problem.interfaces === nothing ? () :
+    Tuple(name for (name, c) in pairs(problem.interfaces) if !trivial_contact(c))
+
+# The Lagrangian nodes of a solve: `lagrangian`, and under a correction the
+# nodes of every interface with a finite contact conductance or a seal, which
+# must move with the solid so that no inventory crosses it relative to the
+# mesh (refused when `given` lists the Lagrangian nodes without them). Such
+# interfaces are refused with deactivation and under a prescribed mesh
+# velocity, which moves every node over the solid.
+function _interface_lagrangian(problem, correction, deactivation, lagrangian, given)
+    names = _material_interfaces(problem)
+    isempty(names) && return lagrangian
+    deactivation && throw(
+        ArgumentError(
+            "the interface :$(first(names)) has a finite contact conductance or a " *
+            "seal, which deactivation does not support",
+        ),
+    )
+    correction isa PrescribedCorrection && throw(
+        ArgumentError(
+            "the interface :$(first(names)) has a finite contact conductance or a " *
+            "seal, which a prescribed mesh velocity would move over the solid",
+        ),
+    )
+    correction isa NoCorrection && return lagrangian
+    topo = problem.mesh.topology
+    nodes = sort!(
+        unique!([
+            n for name in names for f in interior_faces(topo, name) for
+            n in topo.faces[f].nodes
+        ]),
+    )
+    if given
+        missing = setdiff(nodes, lagrangian)
+        isempty(missing) || throw(
+            ArgumentError(
+                "under a correction the nodes of the interfaces with a finite contact " *
+                "conductance or a seal move with the solid: lagrangian lacks $missing",
+            ),
+        )
+        return lagrangian
+    end
+    return sort!(unique!(vcat(lagrangian, nodes)))
+end
+
+# The contact resistance `1/h` of every face (zero off the interfaces of
+# finite conductance `h`) and whether each face is sealed; `nothing` for
+# either where no interface needs it.
+function _interface_tables(problem, topo::MeshTopology{D}) where {D}
+    names = _material_interfaces(problem)
+    isempty(names) && return nothing, nothing
+    D == 1 || throw(
+        ArgumentError(
+            "an interface with a finite contact conductance or a seal is supported on a line only",
+        ),
+    )
+    interfaces = problem.interfaces
+    finite = any(name -> isfinite(interfaces[name].conductance), names)
+    sealed = any(name -> interfaces[name].gas === :sealed, names)
+    R = finite ? zeros(n_faces(topo)) : nothing
+    S = sealed ? fill(false, n_faces(topo)) : nothing
+    for name in names, f in interior_faces(topo, name)
+        c = interfaces[name]
+        R === nothing || (R[f] = isfinite(c.conductance) ? 1 / c.conductance : 0.0)
+        S === nothing || (S[f] = c.gas === :sealed)
+    end
+    return R, S
+end
+
 # The kernels in assembler order: reactions, phase changes, gas transport
 # (whose boundary mass fluxes the surface balance reads), in-depth radiation, conduction, the
 # thermal boundary, and under a correction the inventory fluxes relative to
@@ -573,11 +644,23 @@ function _kernels(
     references::Matrix{Float64},
 )
     material = problem.material
+    contact, sealed = _interface_tables(problem, topo)
     reactions = n_reactions(material) > 0 ? (ReactionKernel(material, references),) : ()
     phase = n_phase_changes(material) > 0 ? (PhaseChangeKernel(),) : ()
     transport =
         !gas_can_move(problem) ? () :
-        (GasTransportKernel(gas, topo, g0, problem.bc_set, material, laws),)
+        (
+            GasTransportKernel(
+                gas,
+                topo,
+                g0,
+                problem.bc_set,
+                material,
+                laws;
+                contact,
+                sealed,
+            ),
+        )
     radiation =
         radiation_model === RADIATIVE_TRANSFER ?
         (RadiativeTransferKernel(topo, g0, problem.bc_set, material),) : ()
@@ -596,7 +679,7 @@ function _kernels(
         phase...,
         transport...,
         radiation...,
-        ConductionKernel(topo, g0; tensor = tensors),
+        ConductionKernel(topo, g0; tensor = tensors, contact),
         boundary,
         relative...,
     )
@@ -1016,10 +1099,16 @@ function setup(
     _check_condensed_volume(material, T0, ξ0, use_ale, sources)
     _check_vapour_reservoirs(problem)
     _check_phase_change_start(material, T0, ξ0)
-    lagrangian = something(
-        lagrangian,
-        correction isa EquidistributionCorrection ?
-        _composition_interfaces(ξ0, material) : Int[],
+    lagrangian = _interface_lagrangian(
+        problem,
+        correction,
+        deactivation,
+        something(
+            lagrangian,
+            correction isa EquidistributionCorrection ?
+            _composition_interfaces(ξ0, material) : Int[],
+        ),
+        lagrangian !== nothing,
     )
     topo = _motion(mesh.topology, use_ale, lagrangian)
     n = n_cells(topo)

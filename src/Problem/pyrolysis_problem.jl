@@ -45,7 +45,7 @@ problem = PyrolysisProblem(
 )
 ```
 """
-struct PyrolysisProblem{M,Mat,BCS,FT,Fξ}
+struct PyrolysisProblem{M,Mat,BCS,FT,Fξ,R,I}
     mesh::M
     material::Mat
     bc_set::BCS
@@ -54,7 +54,32 @@ struct PyrolysisProblem{M,Mat,BCS,FT,Fξ}
     tspan::Tuple{Float64,Float64}
     dt_initial::Float64
     output_times::Vector{Float64}
+    regions::R
+    interfaces::I
 end
+
+# A problem without regions or interfaces, from its other fields.
+PyrolysisProblem(
+    mesh,
+    material,
+    bc_set,
+    T_initial,
+    ξ_initial::Vector,
+    tspan::Tuple{Float64,Float64},
+    dt_initial::Float64,
+    output_times::Vector{Float64},
+) = PyrolysisProblem(
+    mesh,
+    material,
+    bc_set,
+    T_initial,
+    ξ_initial,
+    tspan,
+    dt_initial,
+    output_times,
+    nothing,
+    nothing,
+)
 
 # ============================================================================
 # Constructors
@@ -62,8 +87,8 @@ end
 
 """
 	PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
-					 T_initial=z->300.0, ξ_initial=nothing,
-					 tspan, dt_initial=1e-4, output_times=Float64[])
+					 T_initial=z->300.0, ξ_initial=nothing, regions=nothing,
+					 interfaces=nothing, tspan, dt_initial=1e-4, output_times=Float64[])
 
 Create a PyrolysisProblem. Radiative heating, convective coupling and ambient
 temperatures are carried by `bc_set` (`RadiativeFluxBC`, `ConvectiveBC`,
@@ -75,9 +100,18 @@ temperatures are carried by `bc_set` (`RadiativeFluxBC`, `ConvectiveBC`,
 - `bc_set`: BoundaryConditionSet with all boundary conditions
 - `T_initial=z->300.0`: Initial temperature function
 - `ξ_initial=nothing`: Initial concentration functions (defaults from material)
+- `regions=nothing`: a named tuple of [`Region`](@ref)s, which then give the
+  initial concentrations in place of `ξ_initial`
+- `interfaces=nothing`: a named tuple of [`Contact`](@ref)s between regions,
+  by interface name; the problem's `mesh` is then the given mesh with each
+  interface's interior faces tagged with its name
 - `tspan`: Simulation time span (required)
 - `dt_initial=1e-4`: Initial timestep
 - `output_times=Float64[]`: Times to save output (auto-generated if empty)
+
+A problem rebuilt from the fields of another passes `regions =
+problem.regions` and `interfaces = problem.interfaces` with the other fields,
+and `ξ_initial` only when `regions` is `nothing`.
 
 # Example
 ```julia
@@ -102,11 +136,27 @@ function PyrolysisProblem(;
     bc_set::BoundaryConditionSet,
     T_initial = z -> 300.0,
     ξ_initial = nothing,
+    regions::Union{Nothing,NamedTuple} = nothing,
+    interfaces::Union{Nothing,NamedTuple} = nothing,
     tspan::Tuple{Real,Real},
     dt_initial::Real = 1e-4,
     output_times::Vector{<:Real} = Float64[],
 )
     NC = n_components(material)
+    if regions === nothing
+        interfaces === nothing ||
+            throw(ArgumentError("interfaces lie between regions: give the regions"))
+    else
+        ξ_initial === nothing || throw(
+            ArgumentError(
+                "a problem with regions takes its initial concentrations from them: " *
+                "give no ξ_initial",
+            ),
+        )
+        ξ_initial = _region_compositions(material, regions)
+        _cell_regions(mesh, regions)
+        mesh = _interface_mesh(mesh, regions, something(interfaces, (;)))
+    end
 
     # Create default initial concentration functions if not provided
     if ξ_initial === nothing
@@ -147,6 +197,8 @@ function PyrolysisProblem(;
         (Float64(tspan[1]), Float64(tspan[2])),
         Float64(dt_initial),
         output_times_float,
+        regions,
+        interfaces,
     )
 end
 
@@ -178,6 +230,10 @@ function Base.show(io::IO, ::MIME"text/plain", prob::PyrolysisProblem)
     println(io, "  Time span: [$t_start, $t_end] s")
     println(io, "  Initial dt: $(prob.dt_initial) s")
     println(io, "  Output times: $(length(prob.output_times))")
+    prob.regions === nothing ||
+        println(io, "  Regions: ", join((":$r" for r in keys(prob.regions)), ", "))
+    prob.interfaces === nothing ||
+        println(io, "  Interfaces: ", join((":$r" for r in keys(prob.interfaces)), ", "))
     println(io, "  Boundary conditions:")
     for tag in Meshes.boundary_tags(prob.mesh.topology)
         thermal = nameof(typeof(thermal_condition(prob.bc_set, tag)))

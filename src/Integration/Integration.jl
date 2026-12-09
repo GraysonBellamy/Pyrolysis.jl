@@ -52,6 +52,7 @@ using ..Outputs
 using ..Outputs: _extension
 import ..Problem
 using ..Problem: PyrolysisProblem, initial_fields, validate_problem, mass_conditions_at
+using ..Problem: trivial_contact
 
 include("erased.jl")
 include("policy.jl")

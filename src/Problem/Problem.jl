@@ -22,10 +22,11 @@ using ..Physics
 # Include subfiles
 include("pyrolysis_problem.jl")
 include("initial_conditions.jl")
+include("regions.jl")
 include("problem_validation.jl")
 
 # Exports
-export PyrolysisProblem
+export PyrolysisProblem, Region, Contact, trivial_contact
 
 # Initial conditions
 export initial_fields

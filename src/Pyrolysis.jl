@@ -180,7 +180,7 @@ export Planar, Cylindrical, Spherical
 export MeshTopology, MeshGeometry
 
 # Problem & solve
-export PyrolysisProblem, PyrolysisSolution, SolverStatistics
+export PyrolysisProblem, PyrolysisSolution, SolverStatistics, Region, Contact
 export validate_problem
 export solve, setup, integrate, PreparedProblem
 export parameter_sweep

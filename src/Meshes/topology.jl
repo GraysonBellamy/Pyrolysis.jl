@@ -79,8 +79,9 @@ A face of a `D`-dimensional mesh with `K` nodes (one in 1D).
 
 `cells = (owner, neighbour)`; the neighbour is `0` on a boundary face. The
 face normal points from the owner to the neighbour, so on a boundary face it
-points out of the domain. `tag` is `:interior` or the face's boundary tag,
-by which the boundary conditions are keyed.
+points out of the domain. `tag` is the face's boundary tag, by which the
+boundary conditions are keyed, on a boundary face, and `:interior` or the
+name of an interface between regions on an interior face.
 """
 struct Face{D,K}
     nodes::NTuple{K,Int}
@@ -143,6 +144,23 @@ function boundary_faces(t::MeshTopology, tag::Symbol)
 end
 
 """
+	interior_faces(topology, tag) -> Vector{Int}
+
+The interior faces (between two cells) carrying the tag `tag`, in order; an
+interface between regions tags its faces with its name.
+"""
+interior_faces(t::MeshTopology, tag::Symbol) =
+    [f for f in eachindex(t.faces) if t.faces[f].cells[2] != 0 && t.faces[f].tag === tag]
+
+"""
+	interior_tags(topology) -> Vector{Symbol}
+
+The tags of interior faces other than `:interior`, sorted.
+"""
+interior_tags(t::MeshTopology) =
+    sort!(unique!([f.tag for f in t.faces if f.cells[2] != 0 && f.tag !== :interior]))
+
+"""
 	is_fixed(topology) -> Bool
 
 Whether every node is pinned, so the geometry never changes.
@@ -184,4 +202,33 @@ at which the problem's initial conditions are evaluated.
 struct Mesh{D,TopT<:MeshTopology{D}}
     topology::TopT
     positions::Vector{SVector{D,Float64}}
+end
+
+"""
+	retag_interior(mesh, tags) -> Mesh
+
+A copy of `mesh` whose interior faces `f` carry `tags[f]` where it is not
+`nothing`; every other face, the nodes and the positions as they are.
+"""
+function retag_interior(mesh::Mesh, tags::AbstractVector)
+    t = mesh.topology
+    faces = map(eachindex(t.faces)) do f
+        face = t.faces[f]
+        tags[f] === nothing && return face
+        face.cells[2] == 0 && throw(
+            ArgumentError("face $f is a boundary face; only interior faces are retagged"),
+        )
+        return typeof(face)(face.nodes, face.cells, tags[f])
+    end
+    topology = typeof(t)(
+        t.coordinates,
+        faces,
+        t.cells,
+        t.n_nodes,
+        t.boundary_tags,
+        t.pinned,
+        t.lagrangian,
+        t.cross_section,
+    )
+    return Mesh(topology, mesh.positions)
 end
