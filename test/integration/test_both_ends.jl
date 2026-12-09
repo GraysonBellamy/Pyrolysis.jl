@@ -116,7 +116,9 @@ end
 end
 
 # A porous solid that gives off a gas, open to the ambient at both ends.
-function _porous()
+# A hydrate that dehydrates into a dry solid of bulk density `dry_density`,
+# which keeps the volume at 425 kg/m³ and shrinks it above.
+function _porous(; dry_density = 425.0)
     solid = SolidComponent(
         :hydrate,
         ρ = 500.0,
@@ -128,7 +130,7 @@ function _porous()
     )
     dry = SolidComponent(
         :dry,
-        ρ = 425.0,
+        ρ = dry_density,
         ρ_intrinsic = 2600.0,
         λ = 1e-7,
         c = 800.0,
@@ -152,11 +154,11 @@ function _porous()
     )
 end
 
-function _porous_line(mesh, thermal, mass)
+function _porous_line(mesh, thermal, mass; material = _porous())
     n2 = 101325.0 * 0.028 * (1 - 500.0 / 2300.0) / (8.314462618 * 300.0)
     return PyrolysisProblem(
         mesh = mesh,
-        material = _porous(),
+        material = material,
         bc_set = BoundaryConditionSet(; thermal, mass),
         T_initial = z -> 300.0,
         ξ_initial = [z -> 500.0, z -> 0.0, z -> 0.0, z -> n2],
@@ -325,7 +327,11 @@ end
         RadiativeBC(T_inf = 300.0) +
         ConvectiveBC(h = 10.0, T_inf = 300.0)
     swapped = line_mesh(_nodes(0.01, 12); bottom = :top, top = :bottom)
-    sol = solve(_porous_line(swapped, (top = heat,), (top = ambient,)); use_ale = true)
+    shrinking = _porous(dry_density = 600.0)
+    sol = solve(
+        _porous_line(swapped, (top = heat,), (top = ambient,); material = shrinking);
+        use_ale = true,
+    )
     @test sol.retcode === :Success
     @test sol.surface === :top
     @test all(isfinite, sol.z)

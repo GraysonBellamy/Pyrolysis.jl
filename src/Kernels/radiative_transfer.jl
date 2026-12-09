@@ -58,7 +58,7 @@ struct BeamSource{F,A}
 end
 
 """
-	RadiativeTransferKernel{T,B,S} <: Kernel
+	RadiativeTransferKernel{T,B,S,F} <: Kernel
 
 Radiative transfer through the solid, gray, with two hemispherical fluxes per
 face as algebraic unknowns: `q⁻` toward the back and `q⁺` toward the exposed

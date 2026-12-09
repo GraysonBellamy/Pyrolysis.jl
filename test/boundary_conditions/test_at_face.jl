@@ -193,7 +193,36 @@ end
     @test reads_time(HeatFluxBC(AtFace((x, t) -> 1.0)))
     @test !reads_time(HeatFluxBC(1.0))
     @test reads_time(AmbientGasBC(_reservoir(P = AtFace((x, t) -> _P0))))
+    # The slots that may otherwise depend on the surface temperature alone.
+    @test !reads_time(RadiativeBC(ε = T -> 0.9, T_inf = 300.0))
+    @test reads_time(RadiativeBC(ε = AtFace((x, t) -> 0.9), T_inf = 300.0))
+    @test !reads_time(AmbientGasBC(_reservoir(); film = MassTransferFilm(T -> 0.01)))
+    @test reads_time(
+        AmbientGasBC(_reservoir(); film = MassTransferFilm(AtFace((x, t) -> 0.01))),
+    )
+    @test !reads_time(
+        ConvectivePressureBC(_reservoir(); resistance = T -> 1e6, flow = :mass),
+    )
+    @test reads_time(
+        ConvectivePressureBC(
+            _reservoir();
+            resistance = AtFace((x, t) -> 1e6),
+            flow = :mass,
+        ),
+    )
     @test_throws ArgumentError GasReservoir(P = _P0, T = 300.0, mole_fractions = 1.0)
+end
+
+# A callable holding a type, as a blowing rule may.
+struct _TypeHolder
+    T::DataType
+end
+(h::_TypeHolder)(x) = h.T(x)
+
+@testset "the walk for AtFace ends on types it meets again" begin
+    @test !face_dependent(_TypeHolder(Float64))
+    @test !face_dependent((HeatFluxBC(1e4), _TypeHolder(Int)))
+    @test face_dependent((HeatFluxBC(AtFace((x, t) -> 1.0)), _TypeHolder(Int)))
 end
 
 @testset "a constant given as AtFace equals the constant: $kind, use_ale = $ale" for kind in

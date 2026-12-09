@@ -9,6 +9,7 @@ using Test
 using Pyrolysis
 using Pyrolysis.Meshes
 using Pyrolysis.Problem: initial_fields
+using Pyrolysis.Integration: setup
 
 _layered() = Material(
     name = :layered,
@@ -146,4 +147,17 @@ end
     @test q.mesh.topology.faces == p.mesh.topology.faces
     @test initial_fields(q) == initial_fields(p)
     @test q.interfaces === p.interfaces
+    # Rebuilt without its interfaces, the tagged mesh is refused at setup.
+    stray = PyrolysisProblem(
+        mesh = p.mesh,
+        material = p.material,
+        bc_set = p.bc_set,
+        T_initial = p.T_initial,
+        ξ_initial = p.ξ_initial,
+        tspan = p.tspan,
+    )
+    @test occursin(
+        "interior faces :glue, which is no interface",
+        _message(() -> setup(stray)),
+    )
 end

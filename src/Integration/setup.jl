@@ -555,6 +555,22 @@ function gas_can_move(problem::PyrolysisProblem)
     return !closed_transport_channel(mat)
 end
 
+# Interior faces carry the names of the problem's interfaces only: a mesh
+# tagged for interfaces the problem does not hold, as in a problem rebuilt from
+# the fields of another without them, would lose their contact and seals.
+function _check_interface_tags(problem)
+    named = problem.interfaces === nothing ? () : keys(problem.interfaces)
+    stray = setdiff(interior_tags(problem.mesh.topology), named)
+    isempty(stray) || throw(
+        ArgumentError(
+            "the mesh tags interior faces :$(first(stray)), which is no interface of " *
+            "the problem: a problem rebuilt from the fields of another passes " *
+            "regions = problem.regions and interfaces = problem.interfaces",
+        ),
+    )
+    return nothing
+end
+
 # The interfaces of `problem` that are not in perfect contact and open.
 _material_interfaces(problem) =
     problem.interfaces === nothing ? () :
@@ -1065,6 +1081,7 @@ function setup(
     mesh = problem.mesh
     threshold = something(threshold, _default_threshold(material, deactivation))
     T0, ξ0 = initial_fields(problem)
+    _check_interface_tags(problem)
     isfinite(pressure_tolerance) && pressure_tolerance>0 ||
         throw(ArgumentError("pressure_tolerance must be finite and positive"))
     errors=Problem.validate_initial_pore_state(problem)

@@ -104,6 +104,10 @@ that the flux is `−(T_n − T_o)/(d_o/k_o + d_n/k_n + R)` (`η` the guard of
     return d * k_o * k_n / (d_o * k_n + d_n * k_o + FACE_MEAN_GUARD * d + R * k_o * k_n)
 end
 
+# The conduction kernel of a line, its contact table of type `C`.
+_line_conduction(d, contact::C) where {C} =
+    ConductionKernel{Nothing,false,C}(d, nothing, contact)
+
 """
 	ConductionKernel(topology, geometry; tensor = nothing, contact = nothing)
 
@@ -124,9 +128,7 @@ function ConductionKernel(
         o = topo.faces[f].cells[1]
         d[f] = DISTANCE_FLOOR_FRACTION * center_to_face_distance(g, topo, f, o)
     end
-    D == 1 &&
-        tensor === nothing &&
-        return ConductionKernel{Nothing,false,typeof(contact)}(d, nothing, contact)
+    D == 1 && tensor === nothing && return _line_conduction(d, contact)
     contact === nothing || throw(
         ArgumentError(
             "a finite contact conductance is supported on a line only: on more " *

@@ -91,12 +91,16 @@ parameters is returned as it is.
 @inline _primal_parameter(p) = p
 
 # Whether a value of type `T` holds a parameter of type `P` anywhere in its
-# fields.
-function _holds(::Type{P}, ::Type{T}) where {P,T}
+# fields; `seen` holds the types already walked, so that a type reached again
+# (a type's own `DataType`, a recursive structure) ends the walk.
+function _holds(::Type{P}, ::Type{T}, seen = Set{Type}()) where {P,T}
     T <: P && return true
-    T <: Union{Number,Symbol,AbstractString,Function,AbstractArray,Nothing} && return false
+    T <: Union{Number,Symbol,AbstractString,Function,AbstractArray,Nothing,Type,Module} &&
+        return false
     (isconcretetype(T) && isstructtype(T)) || return false
-    return any(F -> _holds(P, F), fieldtypes(T))
+    T in seen && return false
+    push!(seen, T)
+    return any(F -> _holds(P, F, seen), fieldtypes(T))
 end
 
 """

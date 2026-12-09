@@ -45,6 +45,11 @@ end
 
 results = parameter_sweep(problem, grid; modify, extract)
 ```
+
+A problem with regions is rebuilt with `regions = problem.regions` and
+`interfaces = problem.interfaces` in place of `ξ_initial`: `setup` refuses a
+mesh whose interior faces carry the name of an interface the problem does
+not hold.
 """
 function parameter_sweep(
     problem::PyrolysisProblem,
