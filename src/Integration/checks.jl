@@ -224,8 +224,8 @@ end
 """
 	transport_margin(check, ds, gas) -> (margin, cell)
 
-The smallest margin of a live cell of the derived state `ds` to the end of the
-declared transport domain ([`transport_domain`](@ref)), and that cell: with
+The smallest margin of a live cell of the derived state `ds` that holds gas
+to the end of the declared transport domain ([`transport_domain`](@ref)), and that cell: with
 `hi = blend[2]`, the matrix occupancy's `(q − hi)/hi`, and with an endpoint the
 larger of that and `(s_max − s)/hi`, `s` the skeletal occupancy and `s_max` the
 endpoint's `max_skeletal_occupancy`. Continuous in the state, and negative
@@ -240,9 +240,11 @@ function transport_margin(
     material = check.def.setup.material
     hi = model.blend[2]
     endpoint = model.endpoint
+    mask = check.def.setup.mask
     margin, cell = Inf, 0
     for i = 1:n_cells(check.def.layout)
         ds.active[i] || continue
+        holds_gas(mask, i) || continue
         ξ = ntuple(j -> ds.m[j, i] / ds.V[i], Val(NC))
         domain = transport_domain(ξ, ds.T[i], material)
         x = (domain.q - hi) / hi
@@ -411,6 +413,7 @@ end
 
 # Physical pore volume must lie above the guard identity region with a
 # resolved uncertainty margin. This includes mass, caloric and geometry errors.
+# A cell that holds no gas has no pore state to check.
 @inline _porosity_out(
     check::DomainCheck,
     ds::DerivedState{NC},
@@ -483,8 +486,10 @@ end
 function _porosity_out(check::DomainCheck, ds::DerivedState{NC}, ::GasTransport) where {NC}
     layout=check.def.layout
     mat=check.def.setup.material
+    mask=check.def.setup.mask
     for i = 1:n_cells(layout)
         ds.active[i] || continue
+        holds_gas(mask, i) || continue
         ξ=ntuple(j->ds.m[j, i]/ds.V[i], Val(NC))
         φ=1-skeletal_volume_fraction(ξ, ds.T[i], mat)
         δφ=_pore_margin(check, ds, i)

@@ -14,7 +14,7 @@ struct BoundaryPatch{BC}
 end
 
 """
-	ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F} <: Kernel
+	ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F,C} <: Kernel
 
 The energy flux through every boundary face, one [`BoundaryPatch`](@ref) per
 boundary tag, written along the outward face normal, and the face temperature.
@@ -53,8 +53,12 @@ part vanishes and `n·K·n` is the cell's floored conductivity.
 A condition with [`AtFace`](@ref) parameters is bound at each face it applies
 on, at the face's centre and the time: on a fixed mesh (`fixed`, `Val(true)`)
 the plain centre, on a moving one the centre the state gives.
+
+A face whose cell holds no gas ([`ComponentMask`](@ref)) exchanges none,
+whatever its mass condition: it takes the thermal condition alone, as an
+impermeable face does. `closed` marks those faces, or is `nothing`.
 """
-struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F} <: Kernel
+struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F,C} <: Kernel
     patches::P
     d_floor::Vector{Float64}
     states::Vector{BoundaryState}
@@ -65,19 +69,21 @@ struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F} <: Kernel
     exchange::B
     pressure_tolerance::Float64
     fixed::F
+    closed::C
 end
 
 """
 	ThermalBoundaryKernel(topology, geometry, bc_set; radiation_model = SURFACE_ABSORPTION,
-	                      laws = nothing, tensor = nothing, exposed = :top)
+	                      laws = nothing, tensor = nothing, exposed = :top, closed = nothing)
 
 One patch per boundary tag of the mesh, holding the thermal condition the
 boundary-condition set assigns to that tag (adiabatic for a tag it does not
 name; a tag it names that the mesh lacks is refused); `laws` are the caloric
 laws when gas crosses the boundary faces; `tensor` the cells' dimensionless
 conductivity tensors on a mesh of more than one dimension, those of the
-[`ConductionKernel`](@ref), and `exposed` the tag whose condition the faces
-element death exposes take there.
+[`ConductionKernel`](@ref), `exposed` the tag whose condition the faces
+element death exposes take there, and `closed` the faces that exchange no gas
+(by face; `nothing` for none).
 """
 function ThermalBoundaryKernel(
     topo::MeshTopology{D},
@@ -89,6 +95,7 @@ function ThermalBoundaryKernel(
     exposed::Symbol = :top,
     material = nothing,
     pressure_tolerance::Real = 1.0,
+    closed::Union{Nothing,Vector{Bool}} = nothing,
 ) where {D}
     (D == 1) == (tensor === nothing) || throw(
         ArgumentError(
@@ -122,6 +129,7 @@ function ThermalBoundaryKernel(
         Tuple(GasBoundaryBinding(mass_condition(bc_set, tag), material) for tag in tags),
         Float64(pressure_tolerance),
         Val(is_fixed(topo)),
+        closed,
     )
 end
 
@@ -345,6 +353,10 @@ end
     return -r.q_conducted, r.T_s
 end
 
+# Whether boundary face `f` exchanges no gas.
+@inline _closed(::Nothing, f) = false
+@inline _closed(closed::Vector{Bool}, f) = @inbounds closed[f]
+
 @inline _boundary_patches!(c, patches, ::Nothing, kernel, ds, topo, material, t) =
     _patches!(c, patches, kernel, ds, topo, material, t)
 @inline _boundary_patches!(c, ::Tuple{}, ::Tuple{}, kernel, ds, topo, material, t) = nothing
@@ -362,17 +374,22 @@ end
     for f0 in p.faces
         f=live_face(topo, ds.active, f0)
         f==0 && continue
-        _exchange_patch!(
-            c,
-            bound_condition(kernel, p.bc, ds, f, t),
-            bound_condition(kernel, first(exchange), ds, f, t),
-            f,
-            kernel,
-            ds,
-            topo,
-            material,
-            t,
-        )
+        thermal=bound_condition(kernel, p.bc, ds, f, t)
+        if _closed(kernel.closed, f)
+            _closed_patch!(c, thermal, f, kernel, ds, topo, material, t)
+        else
+            _exchange_patch!(
+                c,
+                thermal,
+                bound_condition(kernel, first(exchange), ds, f, t),
+                f,
+                kernel,
+                ds,
+                topo,
+                material,
+                t,
+            )
+        end
     end
     return _boundary_patches!(
         c,

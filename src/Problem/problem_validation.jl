@@ -200,14 +200,18 @@ function validate_initial_condition_funcs(problem)
     return errors
 end
 
-"""Check actual initialized gas-bearing cells, independently of mobility."""
+"""Check actual initialized gas-bearing cells, independently of mobility; a
+cell whose region holds no gas has no pore state to check."""
 function validate_initial_pore_state(problem)
     errors=String[]
     material=problem.material
     has_gas(material) || return errors
     NC=n_components(material)
     length(problem.ξ_initial)==NC || return errors
+    held=held_components(problem)
+    gas=findall(is_gas, material.components)
     for (i, z) in enumerate(cell_centers(problem.mesh))
+        held===nothing || held[first(gas), i] || continue
         T=Float64(problem.T_initial(z))
         ξ=ntuple(j->Float64(problem.ξ_initial[j](z)), NC)
         φ=1-Properties.skeletal_volume_fraction(ξ, T, material)

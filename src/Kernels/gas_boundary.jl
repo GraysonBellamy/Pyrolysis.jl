@@ -595,7 +595,7 @@ function _exchange_patch!(
     return nothing
 end
 
-function _exchange_patch!(
+_exchange_patch!(
     c,
     thermal,
     bound::GasBoundaryBinding{<:ImpermeableBC},
@@ -605,7 +605,10 @@ function _exchange_patch!(
     topo,
     material,
     t,
-)
+) = _closed_patch!(c, thermal, f, kernel, ds, topo, material, t)
+
+# A face that exchanges no gas: the thermal condition alone.
+function _closed_patch!(c, thermal, f, kernel, ds, topo, material, t)
     q, Ts=boundary_energy_flux(thermal, f, kernel, c, ds, topo, material, t)
     c.F_energy[f]+=q
     c.T_face[f]=Ts
@@ -667,9 +670,9 @@ end
 The surface mass fractions the gas exchange solved at face `f` of patch `tag`,
 one per material component (zero for condensed ones), as the face's blowing
 model saw them; `nothing` where the face exchanges gas without a mass film, in
-which case the model saw none either. Recovered from the surface partial
-pressures `c.p_surface` with the material's molar masses, the basis they
-were written in.
+which case the model saw none either, and where the face's cell holds no gas.
+Recovered from the surface partial pressures `c.p_surface` with the
+material's molar masses, the basis they were written in.
 """
 function solved_surface_fractions(
     kernel::ThermalBoundaryKernel,
@@ -678,7 +681,7 @@ function solved_surface_fractions(
     f,
     material,
 )
-    kernel.exchange===nothing && return nothing
+    (kernel.exchange===nothing || _closed(kernel.closed, f)) && return nothing
     i=findfirst(p->p.tag===tag, kernel.patches)
     i===nothing && return nothing
     bound=kernel.exchange[i]

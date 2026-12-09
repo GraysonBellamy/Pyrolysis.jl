@@ -20,8 +20,9 @@ exchange is assembled by the coupled thermal/mass boundary kernel.
 
 `k_f` is the conduction kernel's own: across an interface of finite contact
 conductance the series conductivity of [`face_conductivity`](@ref) (`contact`,
-the faces' contact resistances, or `nothing`). `sealed` lists the faces of
-sealed interfaces, which carry no gas, or is `nothing`.
+the faces' contact resistances, or `nothing`). `sealed` marks the faces that
+carry no gas, those of sealed interfaces and those beside a cell that holds no
+gas ([`ComponentMask`](@ref)), or is `nothing`.
 """
 struct GasTransportKernel{M,NC,NG,I,L,S,C,O} <: Kernel
     model::M
@@ -235,8 +236,9 @@ with `D` the conductivity of [`GasTransportKernel`](@ref). `diffusion` is zero
 where conduction alone keeps the face's couplings nonnegative and the face is
 second-order accurate; with constant heat capacities on equal half cells it is
 `max(0, peclet/2 − 1)`. A positive value marks a face that is upwind and first
-order. NaN on a boundary face or beside a dead cell; zero on a sealed face,
-which carries no gas.
+order. NaN on a boundary face or beside a dead cell; zero on a face closed to
+gas (a sealed interface, or beside a cell that holds no gas), which carries
+none.
 """
 function face_peclet(
     kernel::GasTransportKernel{M,NC,NG},

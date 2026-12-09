@@ -48,26 +48,72 @@ const CONDUCTIVITY_FLOOR = 1e-6
 # ============================================================================
 
 """
+	ComponentMask(held, material)
+
+The components each cell holds, `held[j, i]` for component `j` in cell `i`,
+and whether each cell holds the material's gases (`gas[i]`; a cell holds every
+gas or none). A component a cell does not hold has no mass there: the state
+mapping reads its mass as zero and its row is an identity row.
+"""
+struct ComponentMask
+    held::Matrix{Bool}
+    gas::Vector{Bool}
+end
+function ComponentMask(held::AbstractMatrix{Bool}, material::Material)
+    gases = findall(is_gas, material.components)
+    gas = [any(j -> held[j, i], gases) for i in axes(held, 2)]
+    return ComponentMask(Matrix{Bool}(held), gas)
+end
+
+"""
+	holds(mask, j, i) -> Bool
+
+Whether cell `i` holds component `j` under the [`ComponentMask`](@ref) `mask`
+(every cell holds every component under `nothing`).
+"""
+@inline holds(::Nothing, j, i) = true
+@inline holds(mask::ComponentMask, j, i) = @inbounds mask.held[j, i]
+
+"""
+	holds_gas(mask, i) -> Bool
+
+Whether cell `i` holds the material's gases under the [`ComponentMask`](@ref)
+`mask` (every cell does under `nothing`).
+"""
+@inline holds_gas(::Nothing, i) = true
+@inline holds_gas(mask::ComponentMask, i) = @inbounds mask.gas[i]
+
+"""
 	StateSetup
 
 Everything the state mapping reads besides the state vector: the mesh
 topology, the material, its caloric laws, the per-cell reference data, for
 the inventory form the caloric extension (`nothing` for the temperature
-form), and the [`GasTransport`](@ref) model.
+form), the [`GasTransport`](@ref) model, and the [`ComponentMask`](@ref) of the
+cells' held components (`nothing` when every cell holds every component).
 """
-struct StateSetup{TopT<:MeshTopology,Mat<:Material,LawT<:CaloricLaws,CalT,G<:GasTransport}
+struct StateSetup{
+    TopT<:MeshTopology,
+    Mat<:Material,
+    LawT<:CaloricLaws,
+    CalT,
+    G<:GasTransport,
+    K<:Union{Nothing,ComponentMask},
+}
     topology::TopT
     material::Mat
     laws::LawT
     reference::CellReference
     caloric::CalT
     gas::G
+    mask::K
 end
 
 """
 	StateSetup(topology, material, reference, caloric)
 
-The setup with the material's caloric laws built.
+The setup with the material's caloric laws built, every cell holding every
+component.
 """
 StateSetup(topo::MeshTopology, material::Material, reference::CellReference, caloric) =
     StateSetup(
@@ -77,6 +123,7 @@ StateSetup(topo::MeshTopology, material::Material, reference::CellReference, cal
         reference,
         caloric,
         has_gas(material) ? material.gas_transport : NoGasTransport(),
+        nothing,
     )
 
 # ============================================================================
@@ -228,7 +275,8 @@ Order: the live cells from the layout's mask; the geometry from the node
 positions (a fixed mesh keeps its precomputed geometry), with the node
 velocities or the closure's multipliers, and under a variable cross section
 the area and its lateral rate; the carried fields; the radiation rows; the
-masses and their concentrations, the cell temperatures (the stored
+masses (exactly zero where the setup's [`ComponentMask`](@ref) says the cell
+does not hold the component) and their concentrations, the cell temperatures (the stored
 temperature, or the inversion of the enthalpy inventory), their trial clamp,
 the heat-capacity sum, the sensible enthalpies, the cell properties with the
 absorption coefficients under in-depth radiation, and the pore-gas properties
@@ -279,7 +327,7 @@ function derive!(
         ds.V_eval[i] = Vf
         δ = ref.mass_scale[i]
         for j = 1:NC
-            m = u[mass_index(layout, i, j)]
+            m = _held_mass(setup.mask, u, mass_index(layout, i, j), j, i)
             ds.m[j, i] = m
             ds.ξ[j, i] = m / Vf
             ds.ξ⁺[j, i] = positive_part(m, δ) / Vf
@@ -310,6 +358,12 @@ function derive!(
     end
     return ds
 end
+
+# The mass of component `j` in cell `i`, row `k` of `u`: exactly zero where the
+# cell does not hold the component, so that no row depends on its column.
+@inline _held_mass(::Nothing, u, k, j, i) = @inbounds u[k]
+@inline _held_mass(mask::ComponentMask, u, k, j, i) =
+    holds(mask, j, i) ? (@inbounds u[k]) : zero(eltype(u))
 
 # The node positions and the closure's unknowns of a moving mesh.
 @inline function _motion!(ds, u, layout::StateLayout)

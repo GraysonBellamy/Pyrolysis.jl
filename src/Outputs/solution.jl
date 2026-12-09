@@ -397,6 +397,8 @@ function PyrolysisSolution(
     thermal = find_kernel(ThermalBoundaryKernel, def.kernels)
     conduction = find_kernel(ConductionKernel, def.kernels)
     transfer = find_kernel(RadiativeTransferKernel, def.kernels)
+    phase = find_kernel(PhaseChangeKernel, def.kernels)
+    eligible = phase === nothing ? nothing : phase.eligible
     ds, c = buffers(ws, def, Float64)
     du = zeros(state_length(layout))
     ref = def.setup.reference
@@ -434,7 +436,7 @@ function PyrolysisSolution(
             for j = 1:NC
                 gas[j] && (x.gas_generation_rate[k] += c.S_mass[j, i])
             end
-            evaporation, condensation = phase_change_exchange(material, ds, i)
+            evaporation, condensation = phase_change_exchange(material, ds, i, eligible)
             x.evaporation_rate[k] += evaporation
             x.condensation_rate[k] += condensation
         end

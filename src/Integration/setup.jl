@@ -577,40 +577,44 @@ _material_interfaces(problem) =
     Tuple(name for (name, c) in pairs(problem.interfaces) if !trivial_contact(c))
 
 # The Lagrangian nodes of a solve: `lagrangian`, and under a correction the
-# nodes of every interface with a finite contact conductance or a seal, which
-# must move with the solid so that no inventory crosses it relative to the
+# nodes of every interface with a finite contact conductance or a seal and of
+# every face between cells that hold different components (`mask`), which
+# must move with the solid so that no inventory crosses them relative to the
 # mesh (refused when `given` lists the Lagrangian nodes without them). Such
-# interfaces are refused with deactivation and under a prescribed mesh
-# velocity, which moves every node over the solid.
-function _interface_lagrangian(problem, correction, deactivation, lagrangian, given)
+# interfaces and masks are refused with deactivation and under a prescribed
+# mesh velocity, which moves every node over the solid.
+function _interface_lagrangian(problem, mask, correction, deactivation, lagrangian, given)
     names = _material_interfaces(problem)
-    isempty(names) && return lagrangian
-    deactivation && throw(
-        ArgumentError(
-            "the interface :$(first(names)) has a finite contact conductance or a " *
-            "seal, which deactivation does not support",
-        ),
-    )
+    isempty(names) && mask === nothing && return lagrangian
+    what =
+        isempty(names) ? "the regions hold different components" :
+        "the interface :$(first(names)) has a finite contact conductance or a seal"
+    deactivation && throw(ArgumentError("$what, which deactivation does not support"))
     correction isa PrescribedCorrection && throw(
-        ArgumentError(
-            "the interface :$(first(names)) has a finite contact conductance or a " *
-            "seal, which a prescribed mesh velocity would move over the solid",
-        ),
+        ArgumentError("$what, which a prescribed mesh velocity would move over the solid"),
     )
     correction isa NoCorrection && return lagrangian
     topo = problem.mesh.topology
-    nodes = sort!(
-        unique!([
-            n for name in names for f in interior_faces(topo, name) for
-            n in topo.faces[f].nodes
-        ]),
-    )
+    nodes = Int[]
+    for name in names, f in interior_faces(topo, name)
+        append!(nodes, topo.faces[f].nodes)
+    end
+    if mask !== nothing
+        for face in topo.faces
+            o, nb = face.cells
+            nb == 0 ||
+                view(mask.held, :, o) == view(mask.held, :, nb) ||
+                append!(nodes, face.nodes)
+        end
+    end
+    sort!(unique!(nodes))
     if given
         missing = setdiff(nodes, lagrangian)
         isempty(missing) || throw(
             ArgumentError(
                 "under a correction the nodes of the interfaces with a finite contact " *
-                "conductance or a seal move with the solid: lagrangian lacks $missing",
+                "conductance or a seal, and between regions that hold different " *
+                "components, move with the solid: lagrangian lacks $missing",
             ),
         )
         return lagrangian
@@ -619,19 +623,23 @@ function _interface_lagrangian(problem, correction, deactivation, lagrangian, gi
 end
 
 # The contact resistance `1/h` of every face (zero off the interfaces of
-# finite conductance `h`) and whether each face is sealed; `nothing` for
-# either where no interface needs it.
-function _interface_tables(problem, topo::MeshTopology{D}) where {D}
+# finite conductance `h`) and whether each face is closed to gas, sealed or
+# beside a cell that holds no gas (`mask`); `nothing` for either where no
+# face needs it.
+function _interface_tables(problem, topo::MeshTopology{D}, mask) where {D}
     names = _material_interfaces(problem)
-    isempty(names) && return nothing, nothing
-    D == 1 || throw(
-        ArgumentError(
-            "an interface with a finite contact conductance or a seal is supported on a line only",
-        ),
-    )
+    gasfree = mask !== nothing && has_gas(problem.material) && !all(mask.gas)
+    isempty(names) && !gasfree && return nothing, nothing
+    isempty(names) ||
+        D == 1 ||
+        throw(
+            ArgumentError(
+                "an interface with a finite contact conductance or a seal is supported on a line only",
+            ),
+        )
     interfaces = problem.interfaces
     finite = any(name -> isfinite(interfaces[name].conductance), names)
-    sealed = any(name -> interfaces[name].gas === :sealed, names)
+    sealed = gasfree || any(name -> interfaces[name].gas === :sealed, names)
     R = finite ? zeros(n_faces(topo)) : nothing
     S = sealed ? fill(false, n_faces(topo)) : nothing
     for name in names, f in interior_faces(topo, name)
@@ -639,7 +647,20 @@ function _interface_tables(problem, topo::MeshTopology{D}) where {D}
         R === nothing || (R[f] = isfinite(c.conductance) ? 1 / c.conductance : 0.0)
         S === nothing || (S[f] = c.gas === :sealed)
     end
+    if gasfree && S !== nothing
+        for (f, face) in enumerate(topo.faces)
+            o, nb = face.cells
+            nb == 0 || (mask.gas[o] && mask.gas[nb]) || (S[f] = true)
+        end
+    end
     return R, S
+end
+
+# The boundary faces whose cell holds no gas (`mask`), which exchange none;
+# `nothing` where every cell holds gas or the material has none.
+function _closed_faces(topo, mask, material)
+    (mask === nothing || !has_gas(material) || all(mask.gas)) && return nothing
+    return [face.cells[2] == 0 && !mask.gas[face.cells[1]] for face in topo.faces]
 end
 
 # The kernels in assembler order: reactions, phase changes, gas transport
@@ -658,11 +679,13 @@ function _kernels(
     tensors,
     pressure_tolerance,
     references::Matrix{Float64},
+    mask,
 )
     material = problem.material
-    contact, sealed = _interface_tables(problem, topo)
-    reactions = n_reactions(material) > 0 ? (ReactionKernel(material, references),) : ()
-    phase = n_phase_changes(material) > 0 ? (PhaseChangeKernel(),) : ()
+    contact, sealed = _interface_tables(problem, topo, mask)
+    reactions =
+        n_reactions(material) > 0 ? (ReactionKernel(material, references, mask),) : ()
+    phase = n_phase_changes(material) > 0 ? (PhaseChangeKernel(material, mask),) : ()
     transport =
         !gas_can_move(problem) ? () :
         (
@@ -689,6 +712,7 @@ function _kernels(
         tensor = tensors,
         material,
         pressure_tolerance,
+        closed = _closed_faces(topo, mask, material),
     )
     return (
         reactions...,
@@ -1082,6 +1106,16 @@ function setup(
     threshold = something(threshold, _default_threshold(material, deactivation))
     T0, ξ0 = initial_fields(problem)
     _check_interface_tags(problem)
+    held = Problem.held_components(problem)
+    mask = held === nothing ? nothing : ComponentMask(held, material)
+    mask === nothing ||
+        !_external_mass(sources) ||
+        throw(
+            ArgumentError(
+                "the regions hold different components, and external mass sources " *
+                "would add mass to components a cell does not hold",
+            ),
+        )
     isfinite(pressure_tolerance) && pressure_tolerance>0 ||
         throw(ArgumentError("pressure_tolerance must be finite and positive"))
     errors=Problem.validate_initial_pore_state(problem)
@@ -1099,6 +1133,7 @@ function setup(
         material,
         ξ0;
         moving_support = !(correction isa NoCorrection),
+        held,
     )
     closure = something(closure, D == 1 ? :balance : :potential)
     _require_supported(
@@ -1118,6 +1153,7 @@ function setup(
     _check_phase_change_start(material, T0, ξ0)
     lagrangian = _interface_lagrangian(
         problem,
+        mask,
         correction,
         deactivation,
         something(
@@ -1154,7 +1190,7 @@ function setup(
         CaloricExtension(laws, reference.mass_scale, reference.capacity_floor) : nothing
     gas = _gas_transport(problem)
     references = _reaction_references(material, m0, condensed0, sources)
-    state_setup = StateSetup(topo, material, laws, reference, caloric, gas)
+    state_setup = StateSetup(topo, material, laws, reference, caloric, gas, mask)
     chi = material.lateral_shrinkage_law !== nothing
     history = history || chi
     potential = use_ale && closure === :potential && !(correction isa PrescribedCorrection)
@@ -1241,6 +1277,7 @@ function setup(
         tensors,
         pressure_tolerance,
         references,
+        mask,
     )
     _check_transfer_entry(kernels, topo, deactivation)
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)

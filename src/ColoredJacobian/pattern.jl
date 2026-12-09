@@ -55,15 +55,17 @@ gradients), one otherwise.
   of [`dense_rows`](@ref).
 
 Every row holds its diagonal. The pattern is fixed for a solve: dead rows
-keep their entries and take zero values. A layout with radiation rows needs a
-`radiation_reach`.
+keep their entries and take zero values. The mass row and column of a
+component a cell does not hold ([`ComponentMask`](@ref)) keep their diagonal
+only: the state mapping reads that mass as zero and its row is an identity
+row. A layout with radiation rows needs a `radiation_reach`.
 """
 function jacobian_pattern(def::ResidualDefinition)
     relative = find_kernel(RelativeFluxKernel, def.kernels) !== nothing
     conduction = find_kernel(ConductionKernel, def.kernels)
     cross = conduction !== nothing && conduction.tensor !== nothing
     transfer = find_kernel(RadiativeTransferKernel, def.kernels)
-    return jacobian_pattern(
+    pattern = jacobian_pattern(
         def.layout,
         def.setup.topology;
         closure = def.closure,
@@ -71,6 +73,20 @@ function jacobian_pattern(def::ResidualDefinition)
         reconstruction = relative,
         radiation_reach = transfer === nothing ? nothing : radiation_reach(transfer),
     )
+    return _masked_pattern(pattern, def.setup.mask, def.layout)
+end
+
+# The pattern without the off-diagonal entries of the mass rows and columns
+# of the components the cells do not hold.
+_masked_pattern(pattern, ::Nothing, layout) = pattern
+function _masked_pattern(pattern, mask::ComponentMask, layout::StateLayout)
+    masked = fill(false, size(pattern, 1))
+    for i = 1:n_cells(layout), j = 1:n_components(layout)
+        holds(mask, j, i) || (masked[mass_index(layout, i, j)] = true)
+    end
+    rows, cols, _ = findnz(pattern)
+    keep = [r == c || !(masked[r] || masked[c]) for (r, c) in zip(rows, cols)]
+    return sparse(rows[keep], cols[keep], trues(count(keep)), size(pattern)...)
 end
 
 function jacobian_pattern(

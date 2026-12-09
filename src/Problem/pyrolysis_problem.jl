@@ -154,8 +154,9 @@ function PyrolysisProblem(;
             ),
         )
         ξ_initial = _region_compositions(material, regions)
-        _cell_regions(mesh, regions)
+        owner = _cell_regions(mesh, regions)
         mesh = _interface_mesh(mesh, regions, something(interfaces, (;)))
+        _check_gas_boundaries(mesh, material, regions, something(interfaces, (;)), owner)
     end
 
     # Create default initial concentration functions if not provided

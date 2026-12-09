@@ -127,6 +127,13 @@ function solve(
     )
 end
 
+# Whether `u` has a nonzero mass of a component in a cell that does not hold it.
+_holds_masked_mass(u, layout, ::Nothing) = false
+_holds_masked_mass(u, layout::StateLayout, mask::ComponentMask) = any(
+    !holds(mask, j, i) && !iszero(u[mass_index(layout, i, j)]) for
+    i = 1:n_cells(layout), j = 1:n_components(layout)
+)
+
 """
 	integrate(cp::PreparedProblem; u0 = cp.u0, maxiters = 1_000_000,
 	          dt = cp.problem.dt_initial, adaptive = true, dtmin = 1e-12,
@@ -139,7 +146,8 @@ Integrate a set-up problem from the state `u0`, whose algebraic rows must be
 consistent ([`consistent_state!`](@ref)), with the tolerances it was set up
 with. The keywords are those of [`solve`](@ref); `started` is the time the
 reported solve time counts from. An [`inadmissible`](@ref) `u0` is refused, and
-so is one outside the declared transport domain; a fixed-step solve,
+so is one with mass of a component in a cell whose region does not hold it, or
+one outside the declared transport domain; a fixed-step solve,
 which the domain test never sees, ends with `ReturnCode.Failure` at the
 first accepted state that is inadmissible. A solve that fails ends on the
 last state it accepted. Every call starts with every cell live and, in the inventory
@@ -174,6 +182,12 @@ function integrate(
         ArgumentError(
             "the initial state is inadmissible: a live component mass below its " *
             "tolerance, a live cell at or below absolute zero, or crossed nodes",
+        ),
+    )
+    _holds_masked_mass(u0, layout, def.setup.mask) && throw(
+        ArgumentError(
+            "the initial state holds mass of a component in a cell whose region " *
+            "does not hold it",
         ),
     )
     corr = _layer_correction(def)

@@ -22,15 +22,35 @@ term of the inventory form cancels them
 
 The signed liquid and vapour make both ends restoring: a negative trial liquid
 mass gives a negative activity and draws vapour back, a negative trial vapour
-mass raises the rate. Dead cells contribute nothing. The kernel holds no
-per-cell table; `setup` places it after the reaction kernel, for a material
-with phase changes only.
+mass raises the rate. Dead cells contribute nothing, nor does a phase change
+in a cell that does not hold its liquid ([`ComponentMask`](@ref)), whatever
+its activity at zero moisture: `eligible` says in which cells each phase
+change may run (phase changes × cells), `nothing` when every cell holds every
+component. `setup` places the kernel after the reaction kernel, for a
+material with phase changes only.
 """
-struct PhaseChangeKernel <: Kernel end
+struct PhaseChangeKernel{E<:Union{Nothing,Matrix{Bool}}} <: Kernel
+    eligible::E
+end
+
+"""
+	PhaseChangeKernel(material, mask = nothing)
+
+The phase-change kernel of `material`, with the cells in which each phase
+change may run under the [`ComponentMask`](@ref) `mask`.
+"""
+PhaseChangeKernel(material::Material, mask::ComponentMask) = PhaseChangeKernel([
+    holds(mask, pc.liquid, i) for pc in material.phase_changes, i in axes(mask.held, 2)
+],)
+PhaseChangeKernel(material::Material, ::Nothing = nothing) = PhaseChangeKernel(nothing)
+
+# Whether phase change `k` may run in cell `i`.
+@inline _eligible(::Nothing, k, i) = true
+@inline _eligible(eligible::Matrix{Bool}, k, i) = @inbounds eligible[k, i]
 
 function contribute!(
     c::Contributions{NC},
-    ::PhaseChangeKernel,
+    kernel::PhaseChangeKernel,
     ds::DerivedState{NC},
     topo::MeshTopology,
     material::Material{NC},
@@ -40,15 +60,15 @@ function contribute!(
         ds.active[i] || continue
         ξ = ntuple(j -> ds.ξ[j, i], Val(NC))
         ξ⁺ = ntuple(j -> ds.ξ⁺[j, i], Val(NC))
-        _phase_changes!(c, material.phase_changes, ds, i, ξ, ξ⁺)
+        _phase_changes!(c, material.phase_changes, kernel.eligible, 1, ds, i, ξ, ξ⁺)
     end
     return c
 end
 
-@inline _phase_changes!(c, ::Tuple{}, ds, i, ξ, ξ⁺) = nothing
-@inline function _phase_changes!(c, changes::Tuple, ds, i, ξ, ξ⁺)
-    _phase_change!(c, first(changes), ds, i, ξ, ξ⁺)
-    _phase_changes!(c, Base.tail(changes), ds, i, ξ, ξ⁺)
+@inline _phase_changes!(c, ::Tuple{}, eligible, k, ds, i, ξ, ξ⁺) = nothing
+@inline function _phase_changes!(c, changes::Tuple, eligible, k, ds, i, ξ, ξ⁺)
+    _eligible(eligible, k, i) && _phase_change!(c, first(changes), ds, i, ξ, ξ⁺)
+    _phase_changes!(c, Base.tail(changes), eligible, k + 1, ds, i, ξ, ξ⁺)
     return nothing
 end
 
@@ -71,29 +91,38 @@ end
     @inbounds phase_change_rate(pc, X, ds.T_trial[i], ds.φ[i], ξ[pc.vapour]) * ds.V_eval[i]
 
 """
-	phase_change_exchange(material, ds, i) -> (evaporation, condensation)
+	phase_change_exchange(material, ds, i, eligible = nothing) -> (evaporation, condensation)
 
 The gross exchange [kg/s] of the phase changes of cell `i` that
 [`PhaseChangeKernel`](@ref) adds from the derived state `ds`: over the
 material's phase changes, the sums of `max(ω_v Vᵢ, 0)`, the liquid that
 becomes vapour, and of `max(−ω_v Vᵢ, 0)`, the vapour that condenses, each
-rate read as the kernel reads it. Both are zero in a dead cell and for a
-material without phase changes.
+rate read as the kernel reads it, with the kernel's `eligible` table. Both are
+zero in a dead cell and for a material without phase changes.
 """
-function phase_change_exchange(material::Material{NC}, ds::DerivedState{NC}, i) where {NC}
+function phase_change_exchange(
+    material::Material{NC},
+    ds::DerivedState{NC},
+    i,
+    eligible = nothing,
+) where {NC}
     z = zero(eltype(ds.ξ))
     ds.active[i] || return (z, z)
     ξ = ntuple(j -> ds.ξ[j, i], Val(NC))
     ξ⁺ = ntuple(j -> ds.ξ⁺[j, i], Val(NC))
-    return _exchange(material.phase_changes, ds, i, ξ, ξ⁺, z, z)
+    return _exchange(material.phase_changes, eligible, 1, ds, i, ξ, ξ⁺, z, z)
 end
 
-@inline _exchange(::Tuple{}, ds, i, ξ, ξ⁺, e, c) = (e, c)
-@inline function _exchange(changes::Tuple, ds, i, ξ, ξ⁺, e, c)
+@inline _exchange(::Tuple{}, eligible, k, ds, i, ξ, ξ⁺, e, c) = (e, c)
+@inline function _exchange(changes::Tuple, eligible, k, ds, i, ξ, ξ⁺, e, c)
+    _eligible(eligible, k, i) ||
+        return _exchange(Base.tail(changes), eligible, k + 1, ds, i, ξ, ξ⁺, e, c)
     pc = first(changes)
     ω = _cell_rate(pc, moisture_content(pc, ξ, ξ⁺), ds, i, ξ)
     return _exchange(
         Base.tail(changes),
+        eligible,
+        k + 1,
         ds,
         i,
         ξ,

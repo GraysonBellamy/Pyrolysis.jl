@@ -154,8 +154,9 @@ thermal state. The error direction reconstructs the stepper's unscaled error;
 forward sensitivities propagate through geometry and the selected caloric map.
 The absolute budget is divided among gas species; their absolute pressure
 errors also share one total budget, and neither budget lies below the pressure
-the round-off of the cell's pore volume leaves unresolved. This controls a local
-estimate, not accumulated global solution error.
+the round-off of the cell's pore volume leaves unresolved. A cell that holds
+no gas has no pressure and is skipped. This controls a local estimate, not
+accumulated global solution error.
 """
 function pressure_error(norm::PressureErrorNorm, u, uprev, scaled_error, abstol, reltol)
     cp=norm.cp
@@ -183,6 +184,7 @@ function pressure_error(norm::PressureErrorNorm, u, uprev, scaled_error, abstol,
     worst=0.0
     @inbounds for i = 1:n_cells(layout)
         layout.mask[energy_index(layout, i)] || continue
+        holds_gas(setup.mask, i) || continue
         m=ntuple(j->ud[mass_index(layout, i, j)], Val(NC))
         T=if energy_state(layout) isa TemperatureState
             ud[energy_index(layout, i)]

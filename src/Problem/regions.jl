@@ -3,27 +3,50 @@
 # ============================================================================
 
 """
-	Region(; cells, ξ_initial = (;))
+	Region(; cells, ξ_initial = (;), components = :all)
 
 A region of a problem's mesh: the cells whose centre at the reference
 positions `x` satisfies `cells(x)` (a number on a line, an `SVector` on a mesh
-of more dimensions), and their initial concentrations [kg/m³] by component
-name, each a number or a function of the position; a component the region
-does not name starts at zero there. Every cell of the mesh lies in exactly
-one region.
+of more dimensions), their initial concentrations [kg/m³] by component name,
+each a number or a function of the position (a component the region does not
+name starts at zero there), and the components the region holds: `:all`, or a
+tuple of component names. Every cell of the mesh lies in exactly one region.
+
+A component a region does not hold has no mass in its cells at any time: its
+rows there are identity rows of the solve and drop out of the cells'
+Jacobian columns. The held components are closed under the material's
+changes: a held reactant's products are held, a phase change's liquid and its
+vapour are held together, and a region holds every gas of the material or
+none. A region that holds no gas is closed to gas, at its boundary faces and
+across its interfaces; an interface between it and a region holding gas is
+declared sealed.
 
 ```julia
 regions = (
     sample = Region(cells = z -> z > 0.012, ξ_initial = (virgin = 1190.0,)),
-    board = Region(cells = z -> z <= 0.012, ξ_initial = (insulation = 260.0,)),
+    board = Region(
+        cells = z -> z <= 0.012,
+        ξ_initial = (insulation = 260.0,),
+        components = (:insulation,),
+    ),
 )
 ```
 """
-struct Region{C,X<:NamedTuple}
+struct Region{C,X<:NamedTuple,H}
     cells::C
     ξ_initial::X
+    components::H
 end
-Region(; cells, ξ_initial::NamedTuple = (;)) = Region(cells, ξ_initial)
+function Region(; cells, ξ_initial::NamedTuple = (;), components = :all)
+    components === :all ||
+        components isa Tuple{Vararg{Symbol}} ||
+        throw(
+            ArgumentError(
+                "a region's components are :all or a tuple of component names, got $components",
+            ),
+        )
+    return Region(cells, ξ_initial, components)
+end
 
 """
 	Contact(a, b; conductance = Inf, gas = :open)
@@ -97,6 +120,15 @@ function _cell_regions(mesh, regions::NamedTuple)
     return owner
 end
 
+# Whether region `r` holds each component of `material`.
+_held(material, r::Region) =
+    r.components === :all ? fill(true, n_components(material)) :
+    [c.name in r.components for c in material.components]
+
+# Whether region `r`, with the held components `held`, holds the material's gases.
+_holds_gas(material, held) =
+    any(j -> held[j] && is_gas(material.components[j]), eachindex(held))
+
 # The regions validated against the material, and one initial-concentration
 # function per component composed from them.
 function _region_compositions(material, regions::NamedTuple)
@@ -105,16 +137,114 @@ function _region_compositions(material, regions::NamedTuple)
     for (rn, r) in pairs(regions)
         r isa Region ||
             throw(ArgumentError("region :$rn must be a Region, got $(typeof(r))"))
+        if r.components !== :all
+            for name in r.components
+                name in names || throw(
+                    ArgumentError(
+                        "region :$rn holds :$name, which is not a component of " *
+                        "material $(material.name)",
+                    ),
+                )
+            end
+        end
+        held = _held(material, r)
         for name in keys(r.ξ_initial)
-            name in names || throw(
+            j = findfirst(==(name), names)
+            j === nothing && throw(
                 ArgumentError(
                     "region :$rn gives an initial concentration of :$name, which is not " *
                     "a component of material $(material.name)",
                 ),
             )
+            held[j] || throw(
+                ArgumentError(
+                    "region :$rn gives an initial concentration of :$name, which it " *
+                    "does not hold",
+                ),
+            )
         end
+        _check_closure(material, rn, held)
     end
     return [RegionComposition(regions, name) for name in names]
+end
+
+# The held components of region `rn` closed under the material's changes: every
+# gas or none, a held reactant's products, a phase change's liquid and vapour
+# together.
+function _check_closure(material, rn, held)
+    names = map(c -> c.name, material.components)
+    gases = [j for j in eachindex(held) if is_gas(material.components[j])]
+    isempty(gases) ||
+        any(j -> held[j], gases) == all(j -> held[j], gases) ||
+        throw(
+            ArgumentError(
+                "region :$rn holds some of the gases of material $(material.name) but " *
+                "not all: a region holds every gas or none",
+            ),
+        )
+    for rxn in material.reactions
+        held[rxn.reactant] || continue
+        for (j, yield) in rxn.products
+            yield > 0 &&
+                !held[j] &&
+                throw(
+                    ArgumentError(
+                        "region :$rn holds :$(names[rxn.reactant]), the reactant of " *
+                        "reaction :$(rxn.name), but not its product :$(names[j])",
+                    ),
+                )
+        end
+    end
+    for pc in material.phase_changes
+        held[pc.liquid] == held[pc.vapour] || throw(
+            ArgumentError(
+                "region :$rn holds one of :$(names[pc.liquid]) and " *
+                ":$(names[pc.vapour]), the liquid and vapour of phase change " *
+                ":$(pc.name), without the other",
+            ),
+        )
+    end
+    return nothing
+end
+
+# A region holding gas and one holding none meet only across a sealed
+# interface; `owner` is each cell's region.
+function _check_gas_boundaries(mesh, material, regions, interfaces, owner)
+    has_gas(material) || return nothing
+    rnames = keys(regions)
+    gas = [_holds_gas(material, _held(material, r)) for r in values(regions)]
+    for face in mesh.topology.faces
+        o, nb = face.cells
+        (nb == 0 || gas[owner[o]] == gas[owner[nb]]) && continue
+        a, b = rnames[owner[o]], rnames[owner[nb]]
+        sealed = any(
+            c -> c.gas === :sealed && ((c.a, c.b) == (a, b) || (c.a, c.b) == (b, a)),
+            values(interfaces),
+        )
+        sealed || throw(
+            ArgumentError(
+                "the regions :$a and :$b meet, and one holds gas and the other none: " *
+                "declare the interface between them sealed, " *
+                "Contact(:$a, :$b; gas = :sealed)",
+            ),
+        )
+    end
+    return nothing
+end
+
+"""
+	held_components(problem) -> Union{Nothing,Matrix{Bool}}
+
+Whether each cell holds each component (components × cells), from the regions
+of `problem`; `nothing` when every cell holds every component.
+"""
+function held_components(problem)
+    problem.regions === nothing && return nothing
+    material = problem.material
+    held = [_held(material, r) for r in values(problem.regions)]
+    all(all, held) && return nothing
+    owner = _cell_regions(problem.mesh, problem.regions)
+    return [held[owner[i]][j] for j = 1:n_components(material), i in eachindex(owner)]
 end
 
 # The mesh with the interior faces of each interface tagged with its name;
