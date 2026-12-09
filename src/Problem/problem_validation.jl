@@ -100,7 +100,9 @@ end
 """
 	validate_boundary_conditions(problem) -> Vector{String}
 
-Validate boundary conditions are defined for all mesh boundaries.
+Validate that the boundary conditions name boundary tags of the mesh only (a
+tag they leave unnamed is adiabatic and impermeable) and that every gas
+boundary is complete at the start of the time span.
 """
 function validate_boundary_conditions(problem)
     errors = String[]
@@ -118,19 +120,13 @@ function validate_boundary_conditions(problem)
     return errors
 end
 
-# The mesh's boundary tags: `:top` (the exposed surface) and `:bottom` among
-# them, and a thermal condition for each.
+# The boundary conditions name boundary tags of the mesh only.
 function _validate_boundaries!(errors, mesh, bc_set)
-    tags = Meshes.boundary_tags(mesh.topology)
-    missing = setdiff([:top, :bottom], tags)
-    isempty(missing) || push!(
-        errors,
-        "Mesh missing expected boundary tags: $(missing) (expected :top, the exposed " *
-        "surface, and :bottom)",
-    )
-    for tag in tags
-        haskey(bc_set.thermal, tag) ||
-            push!(errors, "No thermal condition for the mesh's boundary tag :$tag")
+    try
+        check_condition_tags(bc_set, Meshes.boundary_tags(mesh.topology))
+    catch err
+        err isa ArgumentError || rethrow()
+        push!(errors, err.msg)
     end
     return errors
 end

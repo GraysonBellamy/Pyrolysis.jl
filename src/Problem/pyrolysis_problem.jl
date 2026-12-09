@@ -178,12 +178,10 @@ function Base.show(io::IO, ::MIME"text/plain", prob::PyrolysisProblem)
     println(io, "  Time span: [$t_start, $t_end] s")
     println(io, "  Initial dt: $(prob.dt_initial) s")
     println(io, "  Output times: $(length(prob.output_times))")
-    println(
-        io,
-        "  Thermal BCs: top=$(typeof(prob.bc_set.thermal.top)), bottom=$(typeof(prob.bc_set.thermal.bottom))",
-    )
-    println(
-        io,
-        "  Mass BCs: top=$(typeof(prob.bc_set.mass.top)), bottom=$(typeof(prob.bc_set.mass.bottom))",
-    )
+    println(io, "  Boundary conditions:")
+    for tag in Meshes.boundary_tags(prob.mesh.topology)
+        thermal = nameof(typeof(thermal_condition(prob.bc_set, tag)))
+        mass = nameof(typeof(mass_condition(prob.bc_set, tag)))
+        println(io, "    :$tag: $thermal, $mass")
+    end
 end

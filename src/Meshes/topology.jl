@@ -79,8 +79,8 @@ A face of a `D`-dimensional mesh with `K` nodes (one in 1D).
 
 `cells = (owner, neighbour)`; the neighbour is `0` on a boundary face. The
 face normal points from the owner to the neighbour, so on a boundary face it
-points out of the domain. `tag` is `:interior` or the boundary tag the
-boundary conditions are keyed by (`:top`, `:bottom`, …).
+points out of the domain. `tag` is `:interior` or the face's boundary tag,
+by which the boundary conditions are keyed.
 """
 struct Face{D,K}
     nodes::NTuple{K,Int}

@@ -44,6 +44,7 @@ export NeumannPressureBC, ConvectivePressureBC
 
 # Type-stable boundary-condition container
 export BoundaryConditionSet, reads_time
+export thermal_condition, mass_condition, check_condition_tags
 
 # Surface energy balance of a boundary face and its diagnostics
 export BoundaryState

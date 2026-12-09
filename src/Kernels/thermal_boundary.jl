@@ -67,8 +67,9 @@ end
 	                      laws = nothing, tensor = nothing, exposed = :top)
 
 One patch per boundary tag of the mesh, holding the thermal condition the
-boundary-condition set assigns to that tag; `laws` are the caloric laws when
-gas crosses the boundary faces; `tensor` the cells' dimensionless
+boundary-condition set assigns to that tag (adiabatic for a tag it does not
+name; a tag it names that the mesh lacks is refused); `laws` are the caloric
+laws when gas crosses the boundary faces; `tensor` the cells' dimensionless
 conductivity tensors on a mesh of more than one dimension, those of the
 [`ConductionKernel`](@ref), and `exposed` the tag whose condition the faces
 element death exposes take there.
@@ -90,16 +91,10 @@ function ThermalBoundaryKernel(
         ),
     )
     tags = boundary_tags(topo)
-    for tag in keys(bc_set.thermal)
-        tag in tags || throw(
-            ArgumentError(
-                "the boundary conditions name the tag :$tag, which the mesh does not have " *
-                "(mesh tags: $tags)",
-            ),
-        )
-    end
+    check_condition_tags(bc_set, tags)
     patches = Tuple(
-        BoundaryPatch(tag, boundary_faces(topo, tag), bc_set.thermal[tag]) for tag in tags
+        BoundaryPatch(tag, boundary_faces(topo, tag), thermal_condition(bc_set, tag))
+        for tag in tags
     )
     d = zeros(n_faces(topo))
     for f = 1:n_faces(topo)
@@ -119,10 +114,7 @@ function ThermalBoundaryKernel(
         tensor,
         condition,
         material===nothing || !has_gas(material) ? nothing :
-        Tuple(
-            GasBoundaryBinding(get(bc_set.mass, tag, ImpermeableBC()), material) for
-            tag in tags
-        ),
+        Tuple(GasBoundaryBinding(mass_condition(bc_set, tag), material) for tag in tags),
         Float64(pressure_tolerance),
     )
 end

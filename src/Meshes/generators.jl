@@ -83,8 +83,8 @@ end
 	uniform_mesh(L, n_cells; options...) -> Mesh{1}
 
 A line of `n_cells` equal cells from `0` to `L` [m]: node `i` at `(i − 1) L/n_cells`.
-`z = 0` is the back (tag `:bottom`), `z = L` the exposed surface (tag `:top`);
-cell 1 lies at the back. In cylindrical and spherical coordinates the
+The face at `z = 0` is tagged `:bottom` and the face at `z = L` `:top`, unless
+the keywords name them otherwise; cell 1 lies at `z = 0`. In cylindrical and spherical coordinates the
 positions are radii, so the line runs from the axis or the centre to the
 surface at radius `L`. The keywords are those of [`line_mesh`](@ref).
 
@@ -175,7 +175,7 @@ function _side_corners(D::Int, k::Int, s::Int)
 end
 
 """
-	cell_mesh(positions, cells; tag, pinned = (:bottom,), fixed = false,
+	cell_mesh(positions, cells; tag, pinned = nothing, fixed = false,
 	          lagrangian = Int[]) -> Mesh{D}
 
 A planar mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
@@ -191,16 +191,18 @@ boundary face, its normal outward, tagged `tag(i, k, s)` for side
 of its side's remaining axes, transposed where needed so that its area
 vector points along its normal.
 
-The nodes of the faces tagged with a tag in `pinned` are pinned; with
-`fixed = true` every node is. `lagrangian` lists the nodes that always move
-with the solid. The cross-section measure is 1: 2D faces and cells are per
-unit depth.
+The nodes of the faces tagged with a tag in `pinned` are pinned; `pinned =
+nothing` pins the faces tagged `:bottom` where the mesh has that tag and no
+node otherwise (whether a moving mesh without a pinned node is determined is
+its closure's to decide). With `fixed = true` every node is pinned.
+`lagrangian` lists the nodes that always move with the solid. The
+cross-section measure is 1: 2D faces and cells are per unit depth.
 """
 function cell_mesh(
     positions::AbstractVector{<:SVector{D,<:Real}},
     cells::AbstractVector{<:NTuple{K,Integer}};
     tag,
-    pinned = (:bottom,),
+    pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
 ) where {D,K}
@@ -256,6 +258,7 @@ function cell_mesh(
         faces[f] = FT(faces[f].nodes, faces[f].cells, t)
         push!(get!(tags, t, Int[]), f)
     end
+    pinned = something(pinned, haskey(tags, :bottom) ? (:bottom,) : ())
     for t in pinned
         haskey(tags, t) || throw(ArgumentError("cannot pin :$t, which tags no face"))
     end
@@ -286,7 +289,7 @@ _box_tags(::Val{2}) = ((:left, :right), (:bottom, :top))
 _box_tags(::Val{3}) = ((:left, :right), (:front, :back), (:bottom, :top))
 
 """
-	box_mesh(coordinates...; transform = identity, pinned = (:bottom,), fixed = false,
+	box_mesh(coordinates...; transform = identity, pinned = nothing, fixed = false,
 	         lagrangian = Int[]) -> Mesh{D}
 
 A structured mesh of quadrilaterals (two coordinate vectors) or hexahedra
@@ -299,7 +302,7 @@ axis, and in 3D `:front` and `:back` along y. Keywords as [`cell_mesh`](@ref).
 function box_mesh(
     coordinates::Vararg{AbstractVector{<:Real},D};
     transform = identity,
-    pinned = (:bottom,),
+    pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
 ) where {D}

@@ -167,7 +167,7 @@ export GasSpecies,
     fuller_diffusivity
 export BlowingFace, blowing_state, blowing_ratio, blowing_factor
 export NeumannPressureBC, ConvectivePressureBC
-export BoundaryConditionSet
+export BoundaryConditionSet, thermal_condition, mass_condition
 # Background pore-air initialization for gas-bearing problems
 export background_gas_concentration
 
