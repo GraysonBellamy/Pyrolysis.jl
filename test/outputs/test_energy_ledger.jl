@@ -1,6 +1,7 @@
 using Test
 using ForwardDiff
 using LinearAlgebra
+using StaticArrays
 using Pyrolysis
 using Pyrolysis.Properties: guarded_harmonic_mean
 using Pyrolysis.Meshes
@@ -184,6 +185,250 @@ end
             ds.cp_sum[i] * du[energy_index(layout, i)] + sum(dm .* ds.h[:, i])
         scale = abs(cond) + abs(carr) + abs(c.S_energy[i]) + abs(formation)
         @test abs(rate - expected) <= 1e-11 * scale
+    end
+end
+
+# A 2 cm × 1 cm planar slab of `nx × nz` cells of reacting wood, or of an inert
+# solid, heated on top, its bottom adiabatic and its sides adiabatic unless
+# `sides` gives their condition.
+function _planar(;
+    nx = 4,
+    nz = 8,
+    transform = identity,
+    top = RadiativeFluxBC(5e4) +
+          RadiativeBC(T_inf = 300.0) +
+          ConvectiveBC(h = 10.0, T_inf = 300.0),
+    sides = AdiabaticBC(),
+    inert = false,
+)
+    material =
+        inert ?
+        Material(
+            name = :inert,
+            components = (SolidComponent(:solid, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        ) :
+        Material(
+            name = :wood,
+            components = (
+                SolidComponent(
+                    :wood,
+                    ρ_intrinsic = 1500.0,
+                    λ = 0.0,
+                    ρ = 500.0,
+                    c = 1500.0,
+                    k = 0.15,
+                    ε = 0.9,
+                ),
+                SolidComponent(
+                    :char,
+                    ρ_intrinsic = 1800.0,
+                    λ = 0.0,
+                    ρ = 150.0,
+                    c = 1100.0,
+                    k = 0.08,
+                    ε = 0.95,
+                ),
+                GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+            ),
+            reactions = (
+                Reaction(
+                    :pyrolysis,
+                    1 => (2, 3);
+                    A = 1e10,
+                    E = 1.5e5,
+                    h = -3e5,
+                    yields = (0.25, 0.75),
+                ),
+            ),
+        )
+    return PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 0.02; length = nx + 1),
+            collect(range(0.0, 0.01; length = nz + 1));
+            transform,
+        ),
+        material = material,
+        bc_set = BoundaryConditionSet(
+            thermal = (top = top, bottom = AdiabaticBC(), left = sides, right = sides),
+        ),
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = inert ? [x -> 800.0] : [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 2.0),
+    )
+end
+
+# The interior nodes moved off the rectangle's lines, the boundary kept.
+_distorted(x) = SVector(
+    x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
+    x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
+)
+_rotation(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
+# A mesh velocity turning the slab about its centre, its sense alternating.
+_swirl(x, t) = 1e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * sin(2π * t)
+
+# Heat through three tags, a flux that varies along the top; the cross term of
+# a rotated tensor's face flux on distorted cells; a moving metric with the
+# reaction's strain rates under the potential closure and the column's
+# balance rows; a prescribed mesh velocity over a solid at rest, whose faces
+# carry mass and its enthalpy.
+const _PLANAR_DECKS = (
+    "open sides" => (
+        () -> _planar(
+            top = RadiativeFluxBC(
+                AtFace((x, t) -> 5e4 * (1 - 0.3abs(x[1] - 0.01) / 0.01)),
+            ) + RadiativeBC(T_inf = 300.0),
+            sides = ConvectiveBC(h = 15.0, T_inf = 300.0),
+        ),
+        (;),
+    ),
+    "distorted cells, rotated tensor" => (
+        () -> _planar(nx = 5, nz = 4, transform = _distorted),
+        (; tensor = _rotation(π / 6) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rotation(π / 6)'),
+    ),
+    "potential closure" =>
+        (() -> _planar(), (; use_ale = true, slip = (:left => 1, :right => 1))),
+    "column balance" => (() -> _planar(nx = 1), (; use_ale = true, closure = :balance)),
+    "prescribed velocity" => (
+        () -> _planar(inert = true, top = HeatFluxBC(2e4)),
+        (; use_ale = true, correction = PrescribedCorrection(_swirl)),
+    ),
+)
+
+# The time of the evaluation: the swirl at 0.95 of its peak.
+const _T_PLANAR = 0.3
+
+# Physical and trial states of a planar problem: its start, a mixed profile, a
+# hot state, a perturbation of every unknown (the nodes by a twentieth of the
+# smallest extent along each axis, so no cell inverts), every mass and
+# temperature negative. The correction of a prescribed mesh velocity is the
+# state's node velocity, so the nodes move with the field at the evaluation
+# time.
+function _planar_states(cp)
+    L, s = cp.def.layout, cp.def.setup
+    topo = s.topology
+    n = n_cells(L)
+    NC = n_components(L)
+    cell(T, ξ) = begin
+        u = copy(cp.u0)
+        for i = 1:n
+            m = ξ(i)[1:NC] .* s.reference.volume[i]
+            for j = 1:NC
+                u[mass_index(L, i, j)] = m[j]
+            end
+            u[energy_index(L, i)] = energy_state_value(energy_state(L), s, T(i), m, i)
+        end
+        u
+    end
+    inert = NC == 1
+    perturbed = cp.u0 .* (1 .+ 0.2 .* sin.(1:length(cp.u0)))
+    if is_moving(L)
+        x = reduce(vcat, cp.problem.mesh.positions)
+        h = reduce(
+            (a, b) -> min.(a, b),
+            (cell_extents(cell_corners(x, topo, i)) for i = 1:n),
+        )
+        for nd = 1:n_nodes(L), k = 1:2
+            r = position_index(L, nd, k)
+            perturbed[r] = cp.u0[r] + 0.05h[k] * sin(r)
+        end
+    end
+    states = (;
+        start = copy(cp.u0),
+        mixed = cell(
+            i -> 450.0 + 300.0 * i / n,
+            inert ? (i -> (800.0 * (0.4 + 0.5i / n),)) :
+            (i -> (450.0 * (0.4 + 0.5i / n), 20.0 + 60.0i / n, 0.3)),
+        ),
+        hot = cell(i -> 950.0, inert ? (i -> (800.0,)) : (i -> (300.0, 40.0, 1.0))),
+        perturbed,
+        negative = cell(
+            i -> -300.0 - i,
+            inert ? (i -> (-800.0,)) : (i -> (-450.0, -15.0i, -0.5)),
+        ),
+    )
+    closure = cp.def.closure
+    correction =
+        is_moving(L) && hasproperty(closure, :correction) ? closure.correction : nothing
+    if correction isa PrescribedCorrection
+        for u in states, nd = 1:n_nodes(L)
+            w = correction.w(
+                SVector(u[position_index(L, nd, 1)], u[position_index(L, nd, 2)]),
+                _T_PLANAR,
+            )
+            u[velocity_index(L, nd, 1)], u[velocity_index(L, nd, 2)] = w
+        end
+    end
+    return states
+end
+
+# Each cell's rows against its faces and sources: with `σ_f = −1` on the
+# faces the cell owns and `+1` on the others, its enthalpy rate is
+# `Σ_f σ_f F_energy A_f + S_energy + Σ_j S_mass h_j` and each component's mass
+# rate `Σ_f σ_f F_mass A_f + S_mass`; their sums over the cells are the
+# ledger's rates, the interior faces cancelling.
+@testset "the cell rows of a planar mesh against their faces and the ledger: $(deck), $(energy) form" for (
+        deck,
+        (build, options),
+    ) in _PLANAR_DECKS,
+    energy in (:temperature, :enthalpy)
+
+    cp = setup(build(); energy_state = energy, options...)
+    def, ws = cp.def, cp.ws
+    L, topo = def.layout, def.setup.topology
+    NC = n_components(L)
+    for (state, u) in pairs(_planar_states(cp))
+        du = zeros(length(u))
+        residual!(du, u, def, _T_PLANAR, ws)
+        @test all(isfinite, du)
+        ds, c = buffers(ws, def, Float64)
+        A = ds.geometry.face_area
+        flux(f) = c.F_energy[f] * A[f]
+        Σrate, Σmass = 0.0, 0.0
+        for i = 1:n_cells(L)
+            σ(f) = topo.faces[f].cells[1] == i ? -1.0 : 1.0
+            faces = topo.cells[i].faces
+            formation = sum(c.S_mass[j, i] * ds.h[j, i] for j = 1:NC)
+            expected = sum(σ(f) * flux(f) for f in faces) + c.S_energy[i] + formation
+            dm = [du[mass_index(L, i, j)] for j = 1:NC]
+            rate =
+                energy === :enthalpy ? du[energy_index(L, i)] :
+                ds.cp_sum[i] * du[energy_index(L, i)] + sum(dm .* ds.h[:, i])
+            scale =
+                sum(f -> abs(flux(f)), faces) +
+                abs(c.S_energy[i]) +
+                sum(j -> abs(c.S_mass[j, i] * ds.h[j, i]), 1:NC)
+            # The temperature form divides by the heat capacity and the test
+            # multiplies back.
+            @test abs(rate - expected) <= (energy === :enthalpy ? 1e-12 : 1e-11) * scale
+            for j = 1:NC
+                terms = [σ(f) * c.F_mass[j, f] * A[f] for f in faces]
+                @test abs(dm[j] - (sum(terms) + c.S_mass[j, i])) <=
+                      1e-12 * (sum(abs, terms) + abs(c.S_mass[j, i]))
+            end
+            Σrate += rate
+            Σmass += sum(dm)
+        end
+        E, outflow = ledger_rates(def, c, ds)
+        sources = sum(
+            abs(c.S_energy[i]) + sum(j -> abs(c.S_mass[j, i] * ds.h[j, i]), 1:NC) for
+            i = 1:n_cells(L)
+        )
+        @test abs(Σrate - E) <= 1e-12 * (sum(f -> abs(flux(f)), 1:n_faces(topo)) + sources)
+        # A reaction's mass sources cancel in a cell to round-off only.
+        carried = sum(abs(c.F_mass[j, f] * A[f]) for f = 1:n_faces(topo) for j = 1:NC)
+        produced = sum(abs(c.S_mass[j, i]) for i = 1:n_cells(L) for j = 1:NC)
+        @test abs(Σmass + outflow) <= 1e-12 * (carried + produced)
+        state === :negative && continue
+        if deck == "open sides"
+            # Each heated tag carries a share of the boundary's heat, so a sign
+            # error on a side shows.
+            total = sum(abs(flux(f)) for f = 1:n_faces(topo) if topo.faces[f].cells[2] == 0)
+            for tag in (:top, :left, :right)
+                @test sum(f -> abs(flux(f)), boundary_faces(topo, tag)) >= 1e-3 * total
+            end
+        elseif deck == "prescribed velocity"
+            @test maximum(abs, c.F_mass) > 0
+        end
     end
 end
 
