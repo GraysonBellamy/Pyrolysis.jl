@@ -1,4 +1,5 @@
 using Test
+using StaticArrays
 using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, R_GAS
 using Pyrolysis.Outputs
@@ -682,4 +683,282 @@ end
     end
     @test abs(fine.audit.energy.relative) <= 3e-6
     @test abs(fine.vapour.relative) <= 1e-3
+end
+
+# The recorder on planar meshes: the full tier only (the pull-request workflow
+# sets `PYROLYSIS_TEST_FAST=1`).
+_fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
+
+# A 2 cm × 1 cm slab of 4 × 8 cells of reacting wood, or of an inert solid,
+# heated on top, its bottom adiabatic and its sides adiabatic unless `sides`
+# gives their condition, for two seconds.
+function _slab(;
+    top = RadiativeFluxBC(5e4) +
+          RadiativeBC(T_inf = 300.0) +
+          ConvectiveBC(h = 10.0, T_inf = 300.0),
+    sides = AdiabaticBC(),
+    inert = false,
+    tspan = (0.0, 2.0),
+)
+    material =
+        inert ?
+        Material(
+            name = :inert,
+            components = (SolidComponent(:solid, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        ) :
+        Material(
+            name = :wood,
+            components = (
+                SolidComponent(
+                    :wood,
+                    ρ_intrinsic = 1500.0,
+                    λ = 0.0,
+                    ρ = 500.0,
+                    c = 1500.0,
+                    k = 0.15,
+                    ε = 0.9,
+                ),
+                SolidComponent(
+                    :char,
+                    ρ_intrinsic = 1800.0,
+                    λ = 0.0,
+                    ρ = 150.0,
+                    c = 1100.0,
+                    k = 0.08,
+                    ε = 0.95,
+                ),
+                GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+            ),
+            reactions = (
+                Reaction(
+                    :pyrolysis,
+                    1 => (2, 3);
+                    A = 1e10,
+                    E = 1.5e5,
+                    h = -3e5,
+                    yields = (0.25, 0.75),
+                ),
+            ),
+        )
+    return PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 0.02; length = 5),
+            collect(range(0.0, 0.01; length = 9)),
+        ),
+        material = material,
+        bc_set = BoundaryConditionSet(
+            thermal = (top = top, bottom = AdiabaticBC(), left = sides, right = sides),
+        ),
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = inert ? [x -> 800.0] : [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = tspan,
+    )
+end
+
+# A mesh velocity turning the slab about its centre, its sense alternating.
+_swirl(x, t) = 1e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * sin(2π * t)
+
+# Heat through three tags under a flux that varies along the top; a moving
+# metric with the reaction's strain rates; a prescribed mesh velocity over a
+# solid at rest, whose faces carry mass and its enthalpy both ways.
+const _PLANAR_DECKS = (
+    "open sides" => (
+        () -> _slab(
+            top = RadiativeFluxBC(
+                AtFace((x, t) -> 5e4 * (1 - 0.3abs(x[1] - 0.01) / 0.01)),
+            ) + RadiativeBC(T_inf = 300.0),
+            sides = ConvectiveBC(h = 15.0, T_inf = 300.0),
+        ),
+        (;),
+    ),
+    "potential closure" =>
+        (() -> _slab(), (; use_ale = true, slip = (:left => 1, :right => 1))),
+    "prescribed velocity" => (
+        () -> _slab(inert = true, top = HeatFluxBC(2e4)),
+        (; use_ale = true, correction = PrescribedCorrection(_swirl)),
+    ),
+)
+
+function _planar_audit(problem, options, energy, reltol)
+    rec = ConservationRecorder()
+    sol = Integration.solve(
+        problem;
+        energy_state = energy,
+        reltol,
+        abstol = reltol / 100,
+        callback = rec,
+        options...,
+    )
+    @test sol.retcode === :Success
+    @test rec.steps == sol.statistics.accepted
+    audit = conservation_audit(sol, rec)
+    @test audit.mass.final ≈ sol.extras.live_mass[end] rtol = 1e-12
+    # No net mass crosses the boundary: no face carries any without a
+    # prescribed velocity, and a rotation's net flux is zero. The mass is the
+    # start's to round-off.
+    @test abs(audit.mass.defect) <= 1e-12 * audit.mass.initial
+    return audit
+end
+
+if !_fast()
+    @testset "the recorder on a planar mesh: $(deck), $(energy) form" for (
+            deck,
+            (build, options),
+        ) in _PLANAR_DECKS,
+        energy in (:temperature, :enthalpy)
+
+        coarse = _planar_audit(build(), options, energy, 1e-6)
+        deck == "prescribed velocity" || @test coarse.mass.inflow == 0
+        if energy === :enthalpy
+            @test abs(coarse.energy.relative) <= 1e-6
+        else
+            # The temperature form's defect is the integrator's: it falls with
+            # the tolerance.
+            fine = _planar_audit(build(), options, energy, 1e-8)
+            @info "planar recorder ($deck, temperature form), reltol 1e-6 and 1e-8" coarse.energy fine.energy
+            @test abs(fine.energy.defect) < abs(coarse.energy.defect) / 10
+        end
+    end
+end
+
+# A column compressed under a prescribed mesh velocity: an inert solid on
+# nodes at 0.01 (b/8)^1.6 m, b = 0:8, heated at the top by 2e4 W/m², its mesh
+# moving at w = −s z over the solid at rest. Every height shrinks by e^{−st},
+# and the top face sweeps the solid out through it, carrying its mass and
+# enthalpy: half the mass has left when the thinnest cell (the bottom row of
+# a box), or a line's whole thickness, has halved, at ln 2 / s.
+const _S = 0.2
+const _T_STOP = log(2) / _S
+const _HEIGHTS = 0.01 .* (collect(0:8) ./ 8) .^ 1.6
+const _Q = 2e4
+
+function _compressed(mesh, thermal)
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = Material(
+            name = :inert,
+            components = (SolidComponent(:solid, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        ),
+        bc_set = BoundaryConditionSet(thermal = thermal),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 6.0),
+        output_times = collect(0.0:0.5:6.0),
+    )
+end
+
+# Each deck: the problem, the solve's options, its exposed area per metre of
+# depth (`NaN` where the stop's time is not known in closed form) and the
+# warning that names the cell the stop ends on (`nothing` on a line, whose
+# stop measures the whole thickness). The reacting slab's top cell of column
+# 3, under the peak of the flux, thins fastest (cell 31).
+const _STOP_DECKS = (
+    "line" => (
+        () -> _compressed(
+            line_mesh(_HEIGHTS),
+            (top = HeatFluxBC(_Q), bottom = AdiabaticBC()),
+        ),
+        (;
+            use_ale = true,
+            correction = PrescribedCorrection((z, t) -> -_S * z),
+            min_thickness = 0.005,
+        ),
+        1.0,
+        nothing,
+    ),
+    "box" => (
+        () -> _compressed(
+            box_mesh(range(0.0, 0.02; length = 5), _HEIGHTS),
+            (
+                top = HeatFluxBC(_Q),
+                bottom = AdiabaticBC(),
+                left = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+        ),
+        (;
+            use_ale = true,
+            correction = PrescribedCorrection((x, t) -> SVector(0.0, -_S * x[2])),
+            min_thickness = _HEIGHTS[2] / 2,
+        ),
+        0.02,
+        # The four bottom cells' extents agree to an ulp: any of them.
+        r"cell [1-4] is",
+    ),
+    "reacting slab" => (
+        () -> _slab(
+            top = RadiativeFluxBC(
+                AtFace((x, t) -> 5e4 * (1 - 0.6abs(x[1] - 0.0125) / 0.0125)),
+            ) + RadiativeBC(T_inf = 300.0),
+            tspan = (0.0, 60.0),
+        ),
+        (;
+            use_ale = true,
+            slip = (:left => 1, :right => 1),
+            min_thickness = 0.97 * 0.01 / 8,
+        ),
+        NaN,
+        r"cell 31 is",
+    ),
+)
+
+# The stop falls inside a step: `integrate` sets no stopping times, so the
+# step that reaches it is one the controller proposed past it, the event cuts
+# it at the root and the recorder books the step up to the cut.
+if !_fast()
+    @testset "the recorder across the thickness stop: $(deck), $(name) policy, $(energy) form" for (
+            deck,
+            (build, options, A, named),
+        ) in _STOP_DECKS,
+        (name, policy) in (("default", default_policy()), ("KenCarp4", kencarp4_policy())),
+        energy in (:temperature, :enthalpy)
+
+        rec = ConservationRecorder()
+        solved() = Integration.solve(
+            build();
+            energy_state = energy,
+            reltol = 1e-6,
+            abstol = 1e-8,
+            callback = rec,
+            integrator_policy = policy,
+            options...,
+        )
+        sol =
+            named === nothing ? solved() :
+            (@test_logs (:warn, named) match_mode = :any solved())
+        @test sol.retcode === :Terminated &&
+              sol.outcome === :min_thickness &&
+              succeeded(sol)
+        if isfinite(A)
+            # Ten times the largest offset measured over both policies and
+            # forms, 1.09e-7 s (the box under KenCarp4, inventory form).
+            @test abs(sol.t[end] - _T_STOP) <= 1.1e-6
+        end
+        thickness =
+            deck == "line" ? sol.extras.thickness_history[end] :
+            sol.extras.min_cell_thickness[end]
+        @test thickness ≈ options.min_thickness rtol = 1e-3
+        # The last step was booked up to the cut, not whole and not `NaN`.
+        @test !isnan(rec.cut) && isapprox(sol.t[end], rec.cut; rtol = 1e-10)
+        @test rec.steps == sol.statistics.accepted
+        @test snapshot_times(sol)[end] == sol.t[end]
+        audit = conservation_audit(sol, rec)
+        @test isfinite(audit.mass.defect) && isfinite(audit.energy.defect)
+        if isfinite(A)
+            # Half the mass leaves; the heat applied less the enthalpy the
+            # leaving mass carries is not small.
+            @test abs(audit.mass.inflow) > 0.1 * audit.mass.initial
+            @test abs(audit.energy.inflow) > 0.05 * _Q * A * _T_STOP
+            @test abs(audit.energy.inflow) > 1e3 * abs(audit.energy.defect)
+        else
+            @test audit.mass.inflow == 0
+            @test abs(audit.mass.defect) <= 1e-12 * audit.mass.initial
+        end
+        if energy === :enthalpy
+            isfinite(A) && @test abs(audit.mass.relative) <= 1e-6
+            @test abs(audit.energy.relative) <= 1e-6
+        else
+            @info "recorder across the stop ($deck, $name policy, temperature form)" audit.mass audit.energy
+        end
+    end
 end

@@ -561,6 +561,185 @@ end
     end
 end
 
+# After integration, in the full tier only: the pull-request workflow sets
+# `PYROLYSIS_TEST_FAST=1`.
+_fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
+
+# A uniform 1 cm column of twenty cells of the same wood from 300 K under the
+# same heating, for a minute, and the box of `M` such columns, both through
+# `solve`; the box's fields are read from its snapshots, kept at the output
+# times.
+const _N = 20
+const _SAVEAT = collect(0.0:10.0:60.0)
+
+_integrated_line() = PyrolysisProblem(
+    mesh = uniform_mesh(0.01, _N),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = AdiabaticBC())),
+    T_initial = z -> 300.0,
+    ξ_initial = [z -> 450.0, z -> 15.0, z -> 0.5],
+    tspan = (0.0, 60.0),
+)
+
+_integrated_box(M) = PyrolysisProblem(
+    mesh = box_mesh(collect(0.0:1.0:M), collect(range(0.0, 0.01; length = _N + 1))),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _top(),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 60.0),
+)
+
+_solved(problem; kwargs...) = solve(problem; saveat = _SAVEAT, kwargs...)
+
+_counts(@nospecialize(s)) = (s.statistics.accepted, s.statistics.rejected)
+
+# The largest differences of the box from the line over the output times:
+# every cell temperature, the spread of a level across the columns, the
+# surface and bottom temperatures, the inventories over `M` relative to the
+# line's, and on a moving mesh the top of every column line.
+function _differences(@nospecialize(line), @nospecialize(box), M)
+    T, spread, top = 0.0, 0.0, 0.0
+    for k in eachindex(box.t)
+        snap = snapshot(box, k)
+        for l = 1:_N, c = 1:M
+            T = max(T, abs(snap.T[cellid(c, l, M)] - line.T[l, k]))
+            spread = max(spread, abs(snap.T[cellid(c, l, M)] - snap.T[cellid(1, l, M)]))
+        end
+        isempty(line.z) && continue
+        for a = 1:(M+1)
+            top = max(top, abs(snap.x[nodeid(a, _N + 1, M)][2] - line.z[end, k]))
+        end
+    end
+    relative(a, b) = maximum(abs.(a ./ M .- b) ./ abs.(b))
+    return (;
+        T,
+        spread,
+        top,
+        surface = maximum(abs, box.surface_T .- line.surface_T),
+        bottom = maximum(abs, box.boundary_T[:bottom] .- line.boundary_T[:bottom]),
+        mass = relative(box.extras.live_mass, line.extras.live_mass),
+        energy = relative(box.extras.live_energy, line.extras.live_energy),
+    )
+end
+
+# The same steps and the same temperatures to round-off of the tolerance.
+function _strict(@nospecialize(line), @nospecialize(box), M)
+    @test line.retcode === box.retcode === :Success
+    @test snapshot_times(box) == box.t == line.t
+    @test _counts(box) == _counts(line)
+    d = _differences(line, box, M)
+    @test d.T <= 1e-8
+    @test d.spread <= 1e-10
+    @test d.surface <= 1e-8 && d.bottom <= 1e-8
+    @test d.mass <= 1e-12 && d.energy <= 1e-12
+    return nothing
+end
+
+# The first step is 0.1 s on both sides. At the default first step of 1e-4 s
+# from a uniform start the first error estimate is round-off, and the next
+# step amplifies it to the size of the tolerance, so two problems that differ
+# only in the last bits of their arithmetic take different steps. Step times
+# are not compared: at a relative tolerance of 1e-8 they differ by about 2e-6
+# relative, with the same counts.
+function _fixed_first_step(energy, reltol)
+    line = _solved(_integrated_line(); energy_state = energy, reltol, dt = 0.1)
+    for M in (1, 2, 4)
+        box = _solved(_integrated_box(M); energy_state = energy, reltol, dt = 0.1)
+        @testset "fixed, M = $M, first step 0.1 s, reltol $reltol, $energy form" begin
+            _strict(line, box, M)
+        end
+    end
+end
+
+# At the default first step the round-off of the first error estimate
+# (2e-14 on the line, up to 3.3e-14 on a box, at a tolerance of 1e-6) moves
+# the steps, so the box is held to a tolerance statement: its counts within
+# twice the largest measured difference (4 rejected steps, inventory form,
+# 1e-8, M = 4), its temperatures within ten times the largest difference
+# measured over the output times, `M` and the forms, as a multiple of the
+# tolerance (4.29e-5 K at 1e-6, inventory form, M = 2; 1.45e-6 K at 1e-8,
+# inventory form, M = 4).
+const _DEFAULT_STEP_BOUND = Dict(1e-6 => 430, 1e-8 => 1450)
+
+function _default(@nospecialize(line), @nospecialize(box), M, reltol)
+    @test line.retcode === box.retcode === :Success
+    @test all(abs.(_counts(box) .- _counts(line)) .<= 8)
+    @test _differences(line, box, M).T <= _DEFAULT_STEP_BOUND[reltol] * reltol
+    return nothing
+end
+
+function _default_first_step(energy, reltol)
+    line = _solved(_integrated_line(); energy_state = energy, reltol)
+    for M in (1, 2, 4)
+        box = _solved(_integrated_box(M); energy_state = energy, reltol)
+        @testset "fixed, M = $M, default first step, reltol $reltol, $energy form" begin
+            _default(line, box, M, reltol)
+        end
+    end
+end
+
+# A moving box against the line under its balance rows: the box's error
+# norms average over rows the line does not have, so the steps differ and the
+# difference is the integrators' error, falling with the tolerance.
+function _falls(@nospecialize(lines), @nospecialize(boxes), M, member)
+    @info "steps of the line and the box ($member, M = $M), reltol 1e-6 and 1e-8" line =
+        _counts.(lines) box = _counts.(boxes)
+    @test all(s -> s.retcode === :Success, (lines..., boxes...))
+    coarse, fine = _differences(lines[1], boxes[1], M), _differences(lines[2], boxes[2], M)
+    @test coarse.T <= 3e-5 && fine.T <= 1e-6
+    @test fine.T <= coarse.T / 10
+    @test coarse.top <= 1e-10 && fine.top <= coarse.top / 10
+    @test coarse.spread <= 1e-10 && fine.spread <= 1e-10
+    @test all(b -> b.statistics.largest_constraint_residual <= 1, boxes)
+    return nothing
+end
+
+function _moving_members(energy)
+    solved(problem; kwargs...) = [
+        _solved(
+            problem;
+            energy_state = energy,
+            reltol,
+            dt = 0.1,
+            use_ale = true,
+            kwargs...,
+        ) for reltol in (1e-6, 1e-8)
+    ]
+    lines = solved(_integrated_line())
+    for M in (1, 2, 4)
+        boxes = solved(_integrated_box(M); slip = _SLIP)
+        @testset "potential, M = $M, after integration, $energy form" begin
+            _falls(lines, boxes, M, "potential")
+        end
+    end
+    boxes = solved(_integrated_box(1); closure = :balance)
+    @testset "balance, M = 1, after integration, $energy form" begin
+        _falls(lines, boxes, 1, "balance")
+    end
+end
+
+if !_fast()
+    @testset "the box of M columns reproduces the line after integration: $(energy) form" for energy in
+                                                                                              (
+        :temperature,
+        :enthalpy,
+    )
+        for reltol in (1e-6, 1e-8)
+            _fixed_first_step(energy, reltol)
+            _default_first_step(energy, reltol)
+        end
+        _moving_members(energy)
+    end
+end
+
 # The pattern holds every nonzero of the dense Jacobian and the colored
 # Jacobian equals it entry by entry, at a state where the residual is finite.
 function _contained(@nospecialize(cp), u)
