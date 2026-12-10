@@ -1,0 +1,7 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"accepted steps, box − line",0.0,NaN,0.0,0.5,true
+20,"rejected steps, box − line",0.0,NaN,0.0,0.5,true
+20,"largest |T_box − T_line| over cells and output times",2.0463630789890885e-12,NaN,2.0463630789890885e-12,1.0e-8,true
+20,"largest |surface T_box − surface T_line|",2.3305801732931286e-12,NaN,2.3305801732931286e-12,1.0e-8,true
+20,"largest spread across the columns",1.7053025658242404e-12,NaN,1.7053025658242404e-12,1.0e-10,true
+20,"largest |box energy / 4 − line energy| / line energy",1.3081861028652753e-15,NaN,1.3081861028652753e-15,1.0e-12,true

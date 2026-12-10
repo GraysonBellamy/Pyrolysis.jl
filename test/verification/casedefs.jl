@@ -13,8 +13,10 @@ exact solutions use depth x = L − z.
 using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, STEFAN_BOLTZMANN
 using Pyrolysis.Kernels: RadiativeTransferKernel, find_kernel, radiation_crossing
-using Pyrolysis.States: derive!
-using Pyrolysis.Problem: step_profile
+using Pyrolysis.States: derive!, energy_index, is_moving
+using Pyrolysis.Problem: step_profile, cell_centers, cell_volumes
+using Pyrolysis.Assembly: residual!, NoSources, ResidualDefinition, VolumetricSources
+using Pyrolysis.ColoredJacobian: jacobian!, jac_prototype
 using Pyrolysis.Physics: ideal_gas_pressure, background_gas_concentration
 using Pyrolysis.Properties: skeletal_volume_fraction
 using Statistics: mean
@@ -39,16 +41,19 @@ if !isdefined(@__MODULE__, :VerificationCase)
 
     """
     Spatial convergence spot check: solve `build(n)` for each `n ∈ n_cells`,
-    reduce each solution to a scalar error norm via `error_fn`, and assert the
-    observed order between consecutive resolutions. `build === nothing` reuses
-    the case's own builder. Δz ∝ 1/n is used for the order fit, so `n_cells`
-    must refine the same mesh family.
+    each solve required to return the case's `expected_retcode`, reduce each
+    solution to a scalar error norm via `error_fn`, and assert every observed
+    order between consecutive resolutions in `(min_order, max_order)` and
+    their mean above `min_mean_order`. `build === nothing` reuses the case's
+    own builder. Δz ∝ 1/n is used for the order fit, so `n_cells` must refine
+    the same mesh family.
     """
     Base.@kwdef struct ConvergenceSpec
         n_cells::Vector{Int}
         error_fn::Function
         expected_order::Float64
         min_order::Float64
+        max_order::Float64 = Inf
         min_mean_order::Float64
         solve_kwargs::NamedTuple = (;)
         build::Union{Nothing,Function} = nothing
@@ -116,6 +121,10 @@ if !isdefined(@__MODULE__, :VerificationCase)
 
     - `n_cells_ladder::Vector{Int}` — Richardson resolution ladder
       (fallback: single run at `ci.n_cells`).
+    - `resolution::String` — what the ladder's `n` counts, naming it in the
+      tables, the CSVs and the convergence figure (fallback: `"n_cells"`, the
+      cell count of a line); a case whose `n` is not its cell count names it,
+      e.g. `"cells a side"`.
     - `cost_n_cells::Vector{Int}` — further cell counts timed only for the
       cost comparison (`scripts/timing/pyrolysis_matched.jl`), where a finer
       external run is more accurate than the ladder's finest rung; the
@@ -177,6 +186,65 @@ if !isdefined(@__MODULE__, :VerificationCase)
 
     observed_orders(errors, hs) =
         [log(errors[i-1] / errors[i]) / log(hs[i-1] / hs[i]) for i = 2:length(errors)]
+
+    """
+        field_error(sol, k, exact) -> (; L2, Linf)
+
+    The error of the cell temperatures of snapshot `k` of `sol` against
+    `exact(x, t)` at the cell centroids [K]: `L2` weighted by the cell volumes,
+    `sqrt(Σ eᵢ² Vᵢ / Σ Vᵢ)`, and `Linf` the largest `|eᵢ|`. The centroids and
+    volumes are the reference ones, so a solve whose mesh moves is refused;
+    snapshot `k` must be at the saved time `k`.
+    """
+    function field_error(sol, k::Integer, exact)
+        is_moving(sol.definition.layout) &&
+            throw(ArgumentError("field_error reads a fixed mesh; this solve's mesh moves"))
+        t = sol.t[k]
+        snapshot_times(sol)[k] == t || throw(
+            ArgumentError(
+                "snapshot $k is not at the saved time $k; keep the default snapshots",
+            ),
+        )
+        x = cell_centers(sol.problem.mesh)
+        V = cell_volumes(sol.problem.mesh)
+        T = snapshot(sol, k).T
+        e = [T[i] - exact(x[i], t) for i in eachindex(T)]
+        return (; L2 = sqrt(sum(e .^ 2 .* V) / sum(V)), Linf = maximum(abs, e))
+    end
+
+    """
+        discrete_steady_temperatures(cp::PreparedProblem) -> (; T, residual)
+
+    The steady state of the set-up problem's discretization: two Newton steps
+    on its energy rows from `cp.u0`, every other unknown held, at the start of
+    its time span. Returns the cell temperatures `T` [K] and the largest
+    energy-row residual left, relative to the largest energy-row source (the
+    residual's part from `cp.def.sources`), so a state that did not converge
+    shows. For a problem whose energy rows are linear in their unknowns, as
+    for a conductor of constant properties.
+    """
+    function discrete_steady_temperatures(cp)
+        def, layout = cp.def, cp.def.layout
+        rows = [energy_index(layout, i) for i = 1:Pyrolysis.Meshes.n_cells(layout)]
+        t = first(cp.problem.tspan)
+        u = copy(cp.u0)
+        du = zeros(length(u))
+        J = jac_prototype(cp.jacobian)
+        for _ = 1:2
+            residual!(du, u, def, t, cp.ws)
+            jacobian!(J, cp.jacobian, u, t)
+            u[rows] .-= J[rows, rows] \ du[rows]
+        end
+        residual!(du, u, def, t, cp.ws)
+        bare =
+            ResidualDefinition(def.layout, def.setup, def.kernels, def.closure, NoSources())
+        du_bare = zeros(length(u))
+        residual!(du_bare, u, bare, t, cp.ws)
+        source = maximum(abs, du[rows] .- du_bare[rows])
+        ds = cp.ws.derived
+        derive!(ds, u, layout, def.setup)
+        return (; T = copy(ds.T), residual = maximum(abs, du[rows]) / source)
+    end
 
     """
     Third-party solver outputs committed for report-mode overlays (FDS, Gpyro,

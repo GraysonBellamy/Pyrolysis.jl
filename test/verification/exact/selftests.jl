@@ -165,6 +165,83 @@
         @test slab_convective_theta(0.3, 0.1, λs_big) ≈ θ_ref rtol = 1e-6
     end
 
+    @testset "slab convective eigenseries: mean and products" begin
+        x, w = _gauss_legendre(64)
+        for Bi in (1.0, 2.0, 4.0)
+            λs = biot_eigenvalues(Bi, 80)
+            # 1. The mean against Gauss–Legendre quadrature of the profile.
+            for Fo in (7.5e-3, 0.03, 0.3)
+                quadrature =
+                    sum(
+                        w[i] * slab_convective_theta((x[i] + 1) / 2, Fo, λs) for
+                        i in eachindex(x)
+                    ) / 2
+                @test slab_convective_theta_mean(Fo, λs) ≈ quadrature atol = 1e-12
+            end
+            # 2. The slab's energy balance: d⟨θ⟩/dFo = −Bi θ(1, Fo).
+            for Fo in (0.01, 0.1, 0.5)
+                δ = 1e-5
+                rate =
+                    (
+                        slab_convective_theta_mean(Fo + δ, λs) -
+                        slab_convective_theta_mean(Fo - δ, λs)
+                    ) / (2δ)
+                @test rate ≈ -Bi * slab_convective_theta(1.0, Fo, λs) rtol = 1e-6
+            end
+        end
+        # 3. The product of two slab series solves the rectangle's conduction,
+        #    ∂T/∂t = α_x ∂²T/∂x² + α_z ∂²T/∂z², with each direction's Biot and
+        #    Fourier number (the rectangle of V-HC-06, both tensors).
+        α, h, k, L_x, L_z = 2e-7, 20.0, 0.2, 0.04, 0.02
+        for (a_x, a_z) in ((1.0, 1.0), (4.0, 1.0))
+            λx = biot_eigenvalues(h * L_x / (k * a_x), 80)
+            λz = biot_eigenvalues(h * L_z / (k * a_z), 80)
+            T(x, z, t) =
+                293.15 +
+                180.0 *
+                slab_convective_theta(x / L_x, α * a_x * t / L_x^2, λx) *
+                slab_convective_theta(z / L_z, α * a_z * t / L_z^2, λz)
+            δx, δt = 2e-5, 0.05
+            for (x, z, t) in
+                ((0.01, 0.005, 150.0), (0.025, 0.012, 150.0), (0.035, 0.017, 300.0))
+                ∂t = (T(x, z, t + δt) - T(x, z, t - δt)) / (2δt)
+                ∂xx = (T(x + δx, z, t) - 2T(x, z, t) + T(x - δx, z, t)) / δx^2
+                ∂zz = (T(x, z + δx, t) - 2T(x, z, t) + T(x, z - δx, t)) / δx^2
+                @test ∂t ≈ α * (a_x * ∂xx + a_z * ∂zz) rtol = 1e-5
+            end
+        end
+    end
+
+    @testset "manufactured steady conduction on the unit square (planar_mms.jl)" begin
+        K = PLANAR_MMS_K
+        # 1. The source against a central difference of ∇·(K∇T).
+        δ = 1e-4
+        for (x1, x2) in ((0.5, 0.5), (0.2, 0.3), (0.7, 0.4), (0.35, 0.85), (0.9, 0.6))
+            T(a, b) = planar_mms_T(SVector(a, b))
+            Txx = (T(x1 + δ, x2) - 2T(x1, x2) + T(x1 - δ, x2)) / δ^2
+            Tyy = (T(x1, x2 + δ) - 2T(x1, x2) + T(x1, x2 - δ)) / δ^2
+            Txy =
+                (
+                    T(x1 + δ, x2 + δ) - T(x1 + δ, x2 - δ) - T(x1 - δ, x2 + δ) +
+                    T(x1 - δ, x2 - δ)
+                ) / (4δ^2)
+            div = K[1, 1] * Txx + 2 * K[1, 2] * Txy + K[2, 2] * Tyy
+            @test planar_mms_source(SVector(x1, x2), 0.0) ≈
+                  -PLANAR_MMS_k * div / (PLANAR_MMS_ρ * PLANAR_MMS_c) rtol = 1e-6
+        end
+        # 2. The tensor: symmetric, eigenvalues 4 and 1, the first along 30°.
+        @test K ≈ K' atol = 1e-15
+        @test K * SVector(cos(π / 6), sin(π / 6)) ≈ 4 * SVector(cos(π / 6), sin(π / 6))
+        @test K * SVector(-sin(π / 6), cos(π / 6)) ≈ SVector(-sin(π / 6), cos(π / 6))
+        # 3. T = 300 K on the outline, and the distortion keeps every side.
+        for s in range(0.0, 1.0; length = 11)
+            for p in (SVector(0.0, s), SVector(1.0, s), SVector(s, 0.0), SVector(s, 1.0))
+                @test planar_mms_T(p) ≈ 300.0 atol = 1e-12
+                @test planar_mms_square(p) ≈ p atol = 1e-15
+            end
+        end
+    end
+
     @testset "isothermal kinetics closed forms" begin
         # 1. nth-order: dξ/dt = −k ξ₀ (ξ/ξ₀)ⁿ verified by central finite
         #    difference, before the burnout of the orders below one.

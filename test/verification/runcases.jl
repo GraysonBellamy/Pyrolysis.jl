@@ -70,6 +70,7 @@ if !isdefined(@__MODULE__, :run_case_ci)
                         hs = Float64[]
                         for n in conv.n_cells
                             s = _case_solve(case, build(n); conv.solve_kwargs...)
+                            @test s.retcode == case.expected_retcode
                             push!(errors, conv.error_fn(s))
                             push!(hs, 1.0 / n)
                         end
@@ -77,10 +78,9 @@ if !isdefined(@__MODULE__, :run_case_ci)
                         _print_qois() && println(
                             "[QoI] $(case.id) | convergence | errors=$(errors) rates=$(rates)",
                         )
-                        if !all(r -> r > conv.min_order, rates)
-                            @info "convergence rates" case.id errors rates
-                        end
-                        @test all(r -> r > conv.min_order, rates)
+                        within = all(r -> conv.min_order < r < conv.max_order, rates)
+                        within || @info "convergence rates" case.id errors rates
+                        @test within
                         @test mean(rates) > conv.min_mean_order
                     end
                 end

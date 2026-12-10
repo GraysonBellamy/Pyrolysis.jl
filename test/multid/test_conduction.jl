@@ -532,32 +532,20 @@ using Pyrolysis.ColoredJacobian: jacobian!, jac_prototype
 using Pyrolysis.Integration: setup
 
 # T = 300 + 100 sin(πx) sin(πy) on the unit square, held at 300 K on every
-# face, under the conductivity k A, A = R diag(4, 1) Rᵀ rotated by 30°: the
-# source −∇·(kA∇T) / (ρc), evaluated at the cell centroids, makes it steady.
-# ρc is well above the heat-capacity floor.
-const _ρ, _c, _k = 1000.0, 1000.0, 1000.0
-const _K = _tensor(π / 6)
-_exact(x) = 300.0 + 100.0 * sin(π * x[1]) * sin(π * x[2])
-function _source(x, t)
-    s1, s2 = sin(π * x[1]), sin(π * x[2])
-    c1, c2 = cos(π * x[1]), cos(π * x[2])
-    div = 100π^2 * (-(_K[1, 1] + _K[2, 2]) * s1 * s2 + 2 * _K[1, 2] * c1 * c2)
-    return -_k * div / (_ρ * _c)
-end
-# A smooth distortion that keeps the square's outline.
-_square(x::SVector{2}) = SVector(
-    x[1] + 0.04sin(π * x[1]) * sin(2π * x[2]),
-    x[2] + 0.04sin(π * x[2]) * sin(2π * x[1]),
-)
+# face, under the conductivity k A, A = R diag(4, 1) Rᵀ rotated by 30°, on a
+# distorted mesh: the field, its source, the tensor and the distortion are the
+# verification suite's (V-MMS-06 integrates the same problem to its steady
+# state).
+include(joinpath(@__DIR__, "..", "verification", "exact", "planar_mms.jl"))
 
 function _poisson_error(n)
-    s = SolidComponent(:s, ρ = _ρ, c = _c, k = _k)
+    s = SolidComponent(:s, ρ = PLANAR_MMS_ρ, c = PLANAR_MMS_c, k = PLANAR_MMS_k)
     held = DirichletThermalBC(300.0)
     problem = PyrolysisProblem(
         mesh = box_mesh(
             range(0.0, 1.0; length = n + 1),
             range(0.0, 1.0; length = n + 1);
-            transform = _square,
+            transform = planar_mms_square,
             fixed = true,
         ),
         material = Material(name = :conductor, components = (s,), reactions = ()),
@@ -565,10 +553,14 @@ function _poisson_error(n)
             thermal = (left = held, right = held, bottom = held, top = held),
         ),
         T_initial = x -> 300.0,
-        ξ_initial = [x -> _ρ],
+        ξ_initial = [x -> PLANAR_MMS_ρ],
         tspan = (0.0, 1.0),
     )
-    cp = setup(problem; tensor = _K, sources = VolumetricSources(nothing, _source))
+    cp = setup(
+        problem;
+        tensor = PLANAR_MMS_K,
+        sources = VolumetricSources(nothing, planar_mms_source),
+    )
     layout = cp.def.layout
     rows = [energy_index(layout, i) for i = 1:n_cells(layout)]
     u = copy(cp.u0)
@@ -580,9 +572,10 @@ function _poisson_error(n)
         u[rows] .-= J[rows, rows] \ du[rows]
     end
     residual!(du, u, cp.def, 0.0, cp.ws)
-    @test maximum(abs, du[rows]) <= 1e-8 * maximum(abs, _source(SVector(0.5, 0.5), 0.0))
+    @test maximum(abs, du[rows]) <=
+          1e-8 * maximum(abs, planar_mms_source(SVector(0.5, 0.5), 0.0))
     g = cp.ws.derived.geometry
-    e = [u[rows[i]] - _exact(g.cell_center[i]) for i = 1:n_cells(layout)]
+    e = [u[rows[i]] - planar_mms_T(g.cell_center[i]) for i = 1:n_cells(layout)]
     return sqrt(sum(e .^ 2 .* g.cell_volume) / sum(g.cell_volume)), maximum(abs, e)
 end
 

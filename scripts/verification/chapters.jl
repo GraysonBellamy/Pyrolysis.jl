@@ -140,7 +140,9 @@ function _write_member!(io, r::CaseReportResult)
     n_finest = r.ladder_ns[end]
     qois = isempty(r.qois) ? QoIResult[] : r.qois[end]
 
-    println(io, "### Quantities of interest (n = $(n_finest))\n")
+    label = report_resolution(case)
+    n_phrase = label == "n_cells" ? "n = $(n_finest)" : "n = $(n_finest) $(label)"
+    println(io, "### Quantities of interest ($(n_phrase))\n")
     if isempty(qois)
         println(io, "_QoI evaluation unavailable at this resolution._\n")
     else
@@ -241,7 +243,7 @@ function _write_member!(io, r::CaseReportResult)
         _md_table(
             io,
             vcat(
-                ["n_cells", "h"],
+                [label, "h"],
                 r.timings_recorded ? ["wall (s)"] : String[],
                 string.(norm_names),
             ),

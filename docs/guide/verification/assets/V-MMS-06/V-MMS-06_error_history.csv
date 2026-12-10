@@ -1,0 +1,5 @@
+"series","t (s)","L² error (K)","exact"
+"solve; line: the discrete steady state's error",0.0,0.0,0.022301777668103387
+"solve; line: the discrete steady state's error",500.0,0.02230177767150408,0.022301777668103387
+"solve; line: the discrete steady state's error",900.0,0.02230177766805063,0.022301777668103387
+"solve; line: the discrete steady state's error",1000.0,0.022301777668140232,0.022301777668103387
