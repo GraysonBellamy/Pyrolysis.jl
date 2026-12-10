@@ -6123,6 +6123,7 @@ The full keyword set, with defaults, is:
 | `outflow` | `nothing` → every boundary tag | The boundary tags whose outflow `mass_loss_rate` counts; §9.2 |
 | `snapshots` | `nothing` → the output times | On a mesh of two or three dimensions, the times at which the state is kept; §8.12 |
 | `snapshot_file` | `nothing` → in memory | On a mesh of two or three dimensions, the file the snapshots are written to; §8.12 |
+| `probes` | `(;)` → none | On a mesh of two or three dimensions, named points whose cell is recorded at every output time; §9.1 |
 
 `surface`, `back` and `outflow` change nothing in the solve, only which faces the solution
 reports as its surface, its back and its mass loss; a tag the mesh does not have is refused (`surface = :top is not a
@@ -8991,7 +8992,7 @@ up once and integrate it several times, or drive the integration yourself.
 
 | `setup` (what the problem is) | `integrate` (how it is run) |
 |---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12) |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12), `probes` (§9.1) |
 
 `setup` returns a `PreparedProblem`: the problem, the definition the residual
 reads (`cp.def`), its buffers (`cp.ws`), the consistent initial state
@@ -13037,6 +13038,7 @@ faces name an interface the problem does not hold; with deactivation, a
 | `outflow` | `Symbol`, a collection of them, or `nothing` | `nothing`, every boundary tag | The boundary tags whose outflow is the numerator of `mass_loss_rate` and `extras.MLR_gauge`, whose denominators stay the surface's current and initial areas; a tag the mesh lacks is refused; it changes nothing in the solve |
 | `snapshots` | a spacing, a vector of times, `Float64[]`, or `nothing` | `nothing`, the output times | On a mesh of two or three dimensions, the times at which the state is kept, read as `saveat` is (`Float64[]`: every accepted step), the state the solve ends on always; the fields of each through `snapshot(sol, k)`; refused on a line |
 | `snapshot_file` | a path or `nothing` | `nothing`, in memory | On a mesh of two or three dimensions, a file the snapshots are written to as they are taken, read back with `open_snapshots`; a path that exists is refused, and so is the keyword on a line and in `parameter_sweep` |
+| `probes` | `(name = point, …)` | `(;)`, none | On a mesh of two or three dimensions, named points of the reference mesh, each located once in the cell that holds it (a point in no cell is refused), whose cell temperature and concentrations `sol.probes[name]` records at every output time; the cell moves with the solid; refused on a line and under a prescribed mesh velocity |
 
 An unknown keyword is an ordinary Julia `MethodError`. Chapter 8 explains each
 keyword in context.
@@ -13149,7 +13151,7 @@ integrate(cp::PreparedProblem; kwargs...) -> PyrolysisSolution
 | `integrate` keyword | Default | Meaning |
 |---|---|---|
 | `u0` | `cp.u0` | initial state; its algebraic rows must be consistent (`Pyrolysis.Integration.consistent_state!(u, cp.def, cp.ws, t)`), and an inadmissible one is refused, as is one with mass of a component in a cell whose region does not hold it |
-| `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `surface`, `back`, `outflow`, `snapshots`, `snapshot_file` | as in §16.7, with `dt = cp.problem.dt_initial` and `saveat = cp.problem.output_times` | as in §16.7 |
+| `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `surface`, `back`, `outflow`, `snapshots`, `snapshot_file`, `probes` | as in §16.7, with `dt = cp.problem.dt_initial` and `saveat = cp.problem.output_times` | as in §16.7 |
 | `started` | `time()` | the wall-clock time the reported `solve_time` counts from |
 
 Every call of `integrate` starts with every cell live, the layer times not yet

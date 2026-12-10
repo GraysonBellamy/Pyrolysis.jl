@@ -43,7 +43,7 @@ using RecipesBase: @recipe, @series
         sol.snapshots === nothing || throw(
             ArgumentError(
                 "the :heatmap of a line's cells over time; on a mesh of more than one " *
-                "dimension plot the fields of snapshot(sol, k)",
+                "dimension plot the fields of snapshot(sol, k), probe or line_profile",
             ),
         )
         seriestype --> :heatmap

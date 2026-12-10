@@ -13,7 +13,7 @@
 	      deactivation = false, band = nothing, correction = nothing,
 	      lagrangian = nothing, closure = nothing, slip = (), tensor = nothing,
 	      surface = nothing, back = nothing, outflow = nothing, snapshots = nothing,
-	      snapshot_file = nothing) -> PyrolysisSolution
+	      snapshot_file = nothing, probes = (;)) -> PyrolysisSolution
 
 Solve `problem`: [`validate_problem`](@ref), [`setup`](@ref), [`integrate`](@ref).
 `surface` and `back` name the boundary tags whose faces the solution's surface
@@ -30,10 +30,15 @@ ends on always) by an observer of every accepted step, each from a residual
 evaluation of its own, and the fields are kept as snapshots at the times of
 `snapshots` (by default the output times, read by the same rules): in memory,
 or with `snapshot_file` written to that file as they are taken
-([`SnapshotStore`](@ref), [`snapshot`](@ref)). The integrator saves no state
+([`SnapshotStore`](@ref), [`snapshot`](@ref)). `probes = (name = point, …)`
+names points of the reference mesh, each located once in the cell that holds
+it (a point in no cell is refused), whose cell temperature and concentrations
+`sol.probes[name]` records at every output time; the cell moves with the
+solid, and under a prescribed mesh velocity, which moves the mesh over a
+solid at rest, `probes` is refused. The integrator saves no state
 but the one it ends on, and its steps are those of a solve without outputs.
-A line keeps its fields at every saved time and refuses `snapshots` and
-`snapshot_file`.
+A line keeps its fields at every saved time and refuses `snapshots`,
+`snapshot_file` and `probes`.
 
 The integrator is handed the mass-matrix system with the colored Jacobian, the
 per-row absolute tolerances (`abstol` is the temperature tolerance [K]; the mass
@@ -124,11 +129,15 @@ function solve(
     outflow = nothing,
     snapshots = nothing,
     snapshot_file::Union{Nothing,AbstractString} = nothing,
+    probes = (;),
 )
     validate_problem(problem)
-    series_tags(problem.mesh.topology; surface, back)
-    outflow_tags(problem.mesh.topology, outflow)
-    _refuse_line_snapshots(problem.mesh.topology, snapshots, snapshot_file)
+    topo = problem.mesh.topology
+    series_tags(topo; surface, back)
+    outflow_tags(topo, outflow)
+    _refuse_line_snapshots(topo, snapshots, snapshot_file, probes)
+    _refuse_prescribed_probes(correction isa PrescribedCorrection, probes)
+    locate_probes(topo, reinterpret(Float64, problem.mesh.positions), probes)
     started = time()
     cp = setup(
         problem;
@@ -167,6 +176,7 @@ function solve(
         outflow,
         snapshots,
         snapshot_file,
+        probes,
     )
 end
 
@@ -184,7 +194,7 @@ _holds_masked_mass(u, layout::StateLayout, mask::ComponentMask) = any(
 	          min_thickness = 1e-6, integrator_policy = default_policy(),
 	          progress = false, started = time(), surface = nothing,
 	          back = nothing, outflow = nothing, snapshots = nothing,
-	          snapshot_file = nothing) -> PyrolysisSolution
+	          snapshot_file = nothing, probes = (;)) -> PyrolysisSolution
 
 Integrate a set-up problem from the state `u0`, whose algebraic rows must be
 consistent ([`consistent_state!`](@ref)), with the tolerances it was set up
@@ -224,10 +234,18 @@ function _integrate(
     outflow = nothing,
     snapshots = nothing,
     snapshot_file::Union{Nothing,AbstractString} = nothing,
+    probes = (;),
 ) where {observed}
-    series_tags(cp.def.setup.topology; surface, back)
-    outflow_tags(cp.def.setup.topology, outflow)
-    _refuse_line_snapshots(cp.def.setup.topology, snapshots, snapshot_file)
+    topo = cp.def.setup.topology
+    series_tags(topo; surface, back)
+    outflow_tags(topo, outflow)
+    _refuse_line_snapshots(topo, snapshots, snapshot_file, probes)
+    closure = cp.def.closure
+    _refuse_prescribed_probes(
+        closure isa BalanceRowClosure && closure.correction isa PrescribedCorrection,
+        probes,
+    )
+    located = locate_probes(topo, cp.def.setup.reference.positions, probes)
     min_thickness > 0 ||
         throw(ArgumentError("min_thickness must be positive, got $min_thickness"))
     def, ws, cj = cp.def, cp.ws, cp.jacobian
@@ -326,8 +344,16 @@ function _integrate(
     start = MethodDerivative(ode.u0, _algebraic_rows(def, cp.T0))
     outputs =
         observed ?
-        _OutputObserver(cp, saveat, snapshots, snapshot_file, surface, back, outflow) :
-        nothing
+        _OutputObserver(
+            cp,
+            saveat,
+            snapshots,
+            snapshot_file,
+            surface,
+            back,
+            outflow,
+            located,
+        ) : nothing
     deactivations = cells === nothing ? DeactivationEvent[] : cells.events
     recorder = DiscreteCallback(
         (u, t, integrator) -> true,
@@ -461,14 +487,20 @@ function _observed_solution(o::_OutputObserver, cp, raw, cells, outcome, elapsed
         raw,
         cp.def;
         snapshots = o.store,
+        probes = o.ctx.probes,
     )
 end
 
-# A line keeps its fields at the saved times: it takes no snapshot schedule.
-_refuse_line_snapshots(::MeshTopology, snapshots, file) = nothing
-function _refuse_line_snapshots(::MeshTopology{1}, snapshots, file)
-    for (name, v) in (("snapshots", snapshots), ("snapshot_file", file))
-        v === nothing || throw(
+# A line keeps its fields at the saved times: it takes no snapshot schedule
+# and no probes.
+_refuse_line_snapshots(::MeshTopology, snapshots, file, probes) = nothing
+function _refuse_line_snapshots(::MeshTopology{1}, snapshots, file, probes)
+    for (name, given) in (
+        ("snapshots", snapshots !== nothing),
+        ("snapshot_file", file !== nothing),
+        ("probes", !isempty(probes)),
+    )
+        given && throw(
             ArgumentError(
                 "$name is refused on a line, whose solution holds its fields at every " *
                 "saved time (saveat)",
@@ -477,6 +509,18 @@ function _refuse_line_snapshots(::MeshTopology{1}, snapshots, file)
     end
     return nothing
 end
+
+# A probe's cell follows the solid; a prescribed mesh velocity moves the mesh
+# over a solid at rest.
+_refuse_prescribed_probes(prescribed::Bool, probes) =
+    prescribed &&
+    !isempty(probes) &&
+    throw(
+        ArgumentError(
+            "probes is refused under a prescribed mesh velocity, which moves the mesh " *
+            "over a solid at rest: a cell does not follow the material point",
+        ),
+    )
 
 # Whether the residual of `cp` can read the time: through its boundary
 # conditions, its external sources or a prescribed mesh velocity.

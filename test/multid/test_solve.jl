@@ -472,7 +472,7 @@ end
 
 @testset "an output evaluation writes nothing the integrator's evaluations read" begin
     cp = setup(_example(); use_ale = true, slip = _SLIP)
-    own = Pyrolysis.Integration._observer_definition(cp.def)
+    own = Pyrolysis.Outputs._observer_definition(cp.def)
     k = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
     k_own = find_kernel(ThermalBoundaryKernel, own.kernels)
     @test all(f -> k_own.states[f] !== k.states[f], eachindex(k.states))

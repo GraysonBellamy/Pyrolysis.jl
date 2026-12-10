@@ -46,17 +46,6 @@ mutable struct _OutputObserver{Dd<:ResidualDefinition,W<:ResidualWorkspace,C}
     next_snapshot::Int
 end
 
-# The residual definition `def` with a thermal boundary kernel of its own.
-_own(k) = k
-_own(k::ThermalBoundaryKernel) = with_fresh_states(k)
-_observer_definition(def::ResidualDefinition) = ResidualDefinition(
-    def.layout,
-    def.setup,
-    map(_own, def.kernels),
-    def.closure,
-    def.sources,
-)
-
 # The bytes a store of `count` snapshots of `S` rows holds.
 _store_bytes(count, S) = 8.0 * count * (S + 1)
 const _STORE_REPORT = 1e9
@@ -76,8 +65,9 @@ function _OutputObserver(
     surface,
     back,
     outflow,
+    probes::Vector{ProbeLocation},
 )
-    def = _observer_definition(cp.def)
+    def = Outputs._observer_definition(cp.def)
     tspan = cp.problem.tspan
     output = _Schedule(saveat, tspan)
     snapshot = snapshots === nothing ? output : _Schedule(snapshots, tspan)
@@ -86,7 +76,7 @@ function _OutputObserver(
     count === nothing || _report_store(count, S)
     store = SnapshotStore(def; file = snapshot_file)
     surface, back = series_tags(def.setup.topology; surface, back)
-    ctx = Outputs._SeriesContext(def, surface, back, outflow)
+    ctx = Outputs._SeriesContext(def, surface, back, outflow, probes)
     capacity = something(_count(output), 64)
     return _OutputObserver(
         def,

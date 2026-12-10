@@ -3,12 +3,14 @@
 
 The solution: the saved times and, at each, the
 fields reconstructed from the state through the state mapping and the
-kernels; its accessors; and the conservation ledger of the live region with
+kernels; its accessors, among them the fields at points, along segments, on
+boundary faces and at level sets; and the conservation ledger of the live region with
 its per-step recorder and the audit that closes it.
 """
 module Outputs
 
-using StaticArrays: SVector
+using LinearAlgebra: det, dot, tr
+using StaticArrays: SMatrix, SVector
 using ..Meshes
 using ..States
 using ..States: state_length
@@ -21,14 +23,17 @@ using ..Deactivation
 
 include("gas_diagnostics.jl")
 include("snapshots.jl")
+include("locate.jl")
 include("solution.jl")
 include("conservation.jl")
 include("accessors.jl")
+include("probes.jl")
 
 export GasDiagnostics, get_gas_composition, get_boundary_exchange, gas_species_audit
 export PyrolysisSolution, SolutionExtras, SolverStatistics, series_tags
 export succeeded, completed
 export SnapshotStore, snapshot, snapshot_times, open_snapshots
+export probe, line_profile, boundary_distribution, contour
 export get_profile, interior_events, displaced_residue
 export ConservationRecorder, conservation_audit, ledger_rates, live_inventories
 

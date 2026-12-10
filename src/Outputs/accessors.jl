@@ -31,7 +31,8 @@ temperatures), `:ξ` (the concentrations, `NC × n_cells`) or `:ξj` for
 component `j`, `:m` (the component masses, `NC × n_cells`) or `:mj`, and `:z`
 (the node positions; on a fixed mesh the mesh's). Deactivated cells are
 `NaN`, and so are the nodes beyond the outermost live one. A line's only: on a
-mesh of more dimensions the fields are those of [`snapshot`](@ref).
+mesh of more dimensions the fields are those of [`snapshot`](@ref), at points
+[`probe`](@ref) and along segments [`line_profile`](@ref).
 """
 function get_profile(sol::PyrolysisSolution, field::Symbol, i::Integer)
     _refuse_fields(sol, "get_profile")
@@ -65,7 +66,8 @@ _refuse_fields(sol::PyrolysisSolution, name) =
     sol.snapshots === nothing || throw(
         ArgumentError(
             "$name reads a line's fields; on a mesh of more than one dimension read " *
-            "the kept states with snapshot(sol, k) at snapshot_times(sol)",
+            "the kept states with snapshot(sol, k) at snapshot_times(sol), a field " *
+            "at a point with probe and along a segment with line_profile",
         ),
     )
 
@@ -117,7 +119,8 @@ between the saved states through the state mapping, with the mask and the
 tables of the last deactivation event at or before `t`. The interpolant between two saved
 states that an event separates is not the trajectory, so a `t` strictly
 inside such an interval is refused. A line's only: on a mesh of more
-dimensions the fields are those of [`snapshot`](@ref) at its kept times.
+dimensions the fields are those of [`snapshot`](@ref) at its kept times, at
+points [`probe`](@ref) and along segments [`line_profile`](@ref).
 """
 function (sol::PyrolysisSolution)(t::Real)
     _refuse_fields(sol, "sol(t)")

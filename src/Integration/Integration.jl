@@ -50,6 +50,7 @@ using ..Deactivation
 using ..ColoredJacobian
 using ..Outputs
 using ..Outputs: _extension, outflow_tags, take_snapshot!, close_snapshots!
+using ..Outputs: ProbeLocation, locate_probes
 import ..Problem
 using ..Problem: PyrolysisProblem, initial_fields, validate_problem, mass_conditions_at
 using ..Problem: trivial_contact

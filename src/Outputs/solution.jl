@@ -149,6 +149,16 @@ const HeatFluxSeries = @NamedTuple{
 }
 const PositionSeries =
     @NamedTuple{mean::Vector{Float64}, min::Vector{Float64}, max::Vector{Float64}}
+# Per probe: the cell temperature and concentrations at every saved time.
+const ProbeSamples = @NamedTuple{T::Vector{Float64}, ξ::Matrix{Float64}}
+# Per probe: its point, its cell and local coordinates there, and its samples.
+const ProbeSeries = @NamedTuple{
+    point::Vector{Float64},
+    cell::Int,
+    coordinates::Vector{Float64},
+    T::Vector{Float64},
+    ξ::Matrix{Float64},
+}
 
 """
 	PyrolysisSolution{P}
@@ -209,6 +219,11 @@ The solution at the saved times:
 - `snapshots`: on a mesh of more than one dimension the
   [`SnapshotStore`](@ref) of the states kept at the `snapshots` schedule
   ([`snapshot`](@ref)); `nothing` on a line
+- `probes`: per name of [`solve`](@ref)'s `probes`, the `point` [m], the
+  `cell` of the reference mesh that holds it and its local `coordinates` in
+  that cell's reference cell `[0, 1]^D`, and the cell's temperature `T` [K]
+  and concentrations `ξ` (`NC × n_times`) [kg/m³] at every saved time; empty
+  on a line
 - `events`: the [`DeactivationEvent`](@ref)s of the solve, in order
 - `outcome`: `:none` unless an event ended the solve, with `retcode`
   `:Terminated`: the deactivation (`:burned_out`, `:interior`), the thickness
@@ -250,6 +265,7 @@ struct PyrolysisSolution{P,D<:ResidualDefinition}
     extras::SolutionExtras
     gas::GasDiagnostics
     snapshots::Union{Nothing,SnapshotStore}
+    probes::Dict{Symbol,ProbeSeries}
     events::Vector{DeactivationEvent}
     outcome::Symbol
     retcode::Symbol
@@ -311,46 +327,53 @@ _live_faces(topo, active, tag) =
 _face_mass_fluxes(c::Contributions{NC}, f, topo, active) where {NC} =
     ntuple(j -> _outward_sign(topo, active, f)*c.F_mass[j, f], Val(NC))
 
-# The area-weighted heat fluxes of the faces `faces` under their thermal
-# condition, bound at each face: the applied (net), absorbed, re-radiated and
-# convected fluxes of the condition at the solved face temperatures, and the
-# conducted flux.
+# The heat fluxes of face `f` of tag `tag` under its thermal condition `bc`,
+# bound at the face: the applied flux (net; under a prescribed temperature the
+# conducted flux), the absorbed, re-radiated and convected fluxes of the
+# condition at the solved face temperature, and the conducted flux.
+function _face_heat_flux(thermal, bc, tag, f, c, ds, topo, material, t)
+    i = _live_owner(topo, ds.active, f)
+    T_s = c.T_face[f]
+    J = _face_mass_fluxes(c, f, topo, ds.active)
+    q = compute_boundary_heat_fluxes(
+        bound_condition(thermal, bc, ds, f, t),
+        T_s,
+        Float64(t),
+        ds.ε[i],
+        thermal.radiation_model,
+        BlowingFace(
+            J,
+            T_s,
+            material;
+            surface_mass_fractions = solved_surface_fractions(thermal, tag, c, f, material),
+        );
+        a_eff = ds.a[i],
+    )
+    q_cond = conducted_flux(thermal, c, ds, topo, f)
+    return (;
+        net = bc isa DirichletThermalBC ? q_cond : q.net,
+        absorbed = q.absorbed,
+        reradiation = q.reradiation,
+        convection = q.convection,
+        conduction = q_cond,
+    )
+end
+
+# The area-weighted heat fluxes of the faces `faces` of tag `tag`
+# (`_face_heat_flux` per face).
 function _face_heat_fluxes(thermal, tag, faces, c, ds, topo, material, t)
     bc = boundary_condition(thermal, tag)
     net, absorbed, reradiation, convection, conduction = 0.0, 0.0, 0.0, 0.0, 0.0
     A_total = sum(ds.geometry.face_area[f] for f in faces)
     A = 0.0
     for f in faces
-        i = _live_owner(topo, ds.active, f)
-        T_s = c.T_face[f]
-        J = _face_mass_fluxes(c, f, topo, ds.active)
-        q = compute_boundary_heat_fluxes(
-            bound_condition(thermal, bc, ds, f, t),
-            T_s,
-            Float64(t),
-            ds.ε[i],
-            thermal.radiation_model,
-            BlowingFace(
-                J,
-                T_s,
-                material;
-                surface_mass_fractions = solved_surface_fractions(
-                    thermal,
-                    tag,
-                    c,
-                    f,
-                    material,
-                ),
-            );
-            a_eff = ds.a[i],
-        )
-        q_cond = conducted_flux(thermal, c, ds, topo, f)
+        q = _face_heat_flux(thermal, bc, tag, f, c, ds, topo, material, t)
         a = A_total > 0 ? ds.geometry.face_area[f] : 1.0
-        net += (bc isa DirichletThermalBC ? q_cond : q.net) * a
+        net += q.net * a
         absorbed += q.absorbed * a
         reradiation += q.reradiation * a
         convection += q.convection * a
-        conduction += q_cond * a
+        conduction += q.conduction * a
         A += a
     end
     return (;
@@ -425,15 +448,29 @@ struct _Series
     mass_loss_rate::Vector{Float64}
     extras::SolutionExtras
     gas::GasDiagnostics
+    probes::Dict{Symbol,ProbeSamples}
 end
 
 _heat_flux_series(nt) = HeatFluxSeries(ntuple(_ -> zeros(nt), 5))
 _position_series(nt) = PositionSeries(ntuple(_ -> zeros(nt), 3))
 
+# The residual definition `def` with a thermal boundary kernel of its own,
+# whose boundary states no other evaluation writes or reads: the definition
+# the outputs of a mesh of more than one dimension are evaluated in.
+_own(k) = k
+_own(k::ThermalBoundaryKernel) = with_fresh_states(k)
+_observer_definition(def::ResidualDefinition) = ResidualDefinition(
+    def.layout,
+    def.setup,
+    map(_own, def.kernels),
+    def.closure,
+    def.sources,
+)
+
 # What the reduction of a state reads besides the state: the kernels, the
-# tags, the reference area of the surface and each tag's mean outward normal
-# at the reference positions (`NaN` for a tag whose faces close on
-# themselves).
+# tags, the reference area of the surface, each tag's mean outward normal at
+# the reference positions (`NaN` for a tag whose faces close on themselves)
+# and the probes' cells.
 struct _SeriesContext{K,C,R,P,N}
     thermal::K
     conduction::C
@@ -447,9 +484,16 @@ struct _SeriesContext{K,C,R,P,N}
     normals::Dict{Symbol,N}
     gas::Vector{Bool}
     extension::Any
+    probes::Vector{ProbeLocation}
 end
 
-function _SeriesContext(def::ResidualDefinition, surface, back, outflow)
+function _SeriesContext(
+    def::ResidualDefinition,
+    surface,
+    back,
+    outflow,
+    probes::Vector{ProbeLocation} = ProbeLocation[],
+)
     topo = def.setup.topology
     ref = def.setup.reference
     phase = find_kernel(PhaseChangeKernel, def.kernels)
@@ -472,6 +516,7 @@ function _SeriesContext(def::ResidualDefinition, surface, back, outflow)
         Dict(tag => _mean_normal(g0, topo, tag) for tag in tags),
         collect(Bool, map(is_gas, def.setup.material.components)),
         _extension(def),
+        probes,
     )
 end
 
@@ -503,6 +548,10 @@ function _Series(ctx::_SeriesContext, material, n, nf, nt)
         zeros(nt),
         _extras(nt),
         GasDiagnostics(material, n, nf, nt, tags),
+        Dict{Symbol,ProbeSamples}(
+            p.name => ProbeSamples((zeros(nt), zeros(length(material.components), nt))) for
+            p in ctx.probes
+        ),
     )
 end
 
@@ -713,6 +762,14 @@ function _reduce!(s::_Series, k, u, t, def::ResidualDefinition, ws, ctx::_Series
         x.radiation_emitted[k] = crossing.emitted
         x.radiation_back[k] = crossing.back
     end
+    for p in ctx.probes
+        r = s.probes[p.name]
+        i = p.cell
+        r.T[k] = ds.active[i] ? ds.T[i] : NaN
+        for j = 1:NC
+            r.ξ[j, k] = ds.active[i] ? ds.ξ[j, i] : NaN
+        end
+    end
     return s
 end
 
@@ -844,6 +901,7 @@ function _solution(
     raw,
     def;
     snapshots::Union{Nothing,SnapshotStore} = nothing,
+    probes::Vector{ProbeLocation} = ProbeLocation[],
 )
     x = s.extras
     deactivation === nothing ||
@@ -879,6 +937,15 @@ function _solution(
         x,
         s.gas,
         snapshots,
+        Dict{Symbol,ProbeSeries}(
+            p.name => ProbeSeries((
+                p.point,
+                p.cell,
+                p.coordinates,
+                s.probes[p.name].T,
+                s.probes[p.name].ξ,
+            )) for p in probes
+        ),
         deactivation === nothing ? DeactivationEvent[] : copy(deactivation.events),
         outcome,
         retcode,
