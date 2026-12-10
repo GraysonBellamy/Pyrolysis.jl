@@ -781,29 +781,34 @@ quantify an approximation (a large value is a regime warning, not a bug).
 The component masses are the states and every face flux is scattered antisymmetrically
 (§13.3.3), so the live mass changes only by the outflow through the live boundary faces
 and by the masses deactivation removes (§16.3). The recorder integrates the outflow over
-each accepted step by three-point Gauss–Legendre quadrature on the step's interpolant,
-up to an event that ends a step early (§16.5.3), and the audit writes the defect
+each accepted step, up to an event that ends a step early, by the integrator's own
+quadrature over the step's stages in the inventory form under KenCarp4 and Rodas5P and by
+three-point Gauss–Legendre quadrature on the step's interpolant otherwise (§16.5.3), and
+the audit writes the defect
 
 $$
 d_m=\big[m_\text{live}(t_1)-m_\text{live}(t_0)\big]+\int_{t_0}^{t_1}\dot m_\text{out}\,dt+\sum_em^\text{lost}_e ,
 $$
 
-which closes to the integrator's tolerance; a defect that does not fall with the
-tolerance is a flux-assembly or event bookkeeping bug. The module tests
-(`test/outputs/test_conservation.jl`) assert at `abstol = 1e-8`, `reltol = 1e-6` a mass
-defect of at most $10^{-8}$ of the inventory on a gasifying column; across deactivation
-events on fixed and moving meshes a fall by more than tenfold from `reltol = 1e-6` to
-`1e-8`; and on a venting column whose cross section shrinks a relative defect of at most
-$10^{-7}$ with the outflow integrated at the current face area (§16.5.4). The burnout
-cases carry their own per-step ledger of the same construction (the live mass drop
-against the integrated outflow and the vented mass): V-BO-01 and its variants require it
-within $3\times10^{-5}$ (it closes to at most $5.2\times10^{-7}$ in the temperature form
-and $3.2\times10^{-6}$ in the enthalpy form on the moving-mesh cases at their CI
-resolution), and V-BO-02 within $3\times10^{-4}$, since each deactivation on a fixed mesh
-leaves a gas transient (observed $6.1\times10^{-5}$ at 60 cells, $1.9\times10^{-8}$ at
-`reltol = 1e-8`). V-GT-01 asserts total-mass conservation of a diffusing gas pulse in a
-sealed column, and V-CPL-03 total-mass conservation in every shrink/swell permutation,
-the sealed char-and-gas column among them.
+which closes to the residual of the stage solves under the stage quadrature (round-off
+under Rodas5P) and to the integrator's tolerance otherwise; a defect above that, or one
+that does not fall with the tolerance, is a flux-assembly or event bookkeeping bug. The
+module tests (`test/outputs/test_conservation.jl`) assert at `abstol = 1e-8`,
+`reltol = 1e-6` a mass defect of at most $10^{-8}$ of the inventory on a gasifying
+column; across deactivation events on fixed and moving meshes, in the temperature form a
+fall by more than tenfold from `reltol = 1e-6` to `1e-8` and in the inventory form a
+relative defect of at most $10^{-12}$ at both; and on a venting column whose cross
+section shrinks a relative defect of at most $10^{-7}$ with the outflow integrated at
+the current face area (§16.5.4). The burnout cases carry their own per-step ledger of
+the same construction (the live mass drop against the integrated outflow and the vented
+mass): V-BO-01 and its variants require it within $3\times10^{-5}$ (it closes to at most
+$5.2\times10^{-7}$ in the temperature form and $3.2\times10^{-6}$ in the enthalpy form
+on the moving-mesh cases at their CI resolution), and V-BO-02 within $3\times10^{-4}$,
+since each deactivation on a fixed mesh leaves a gas transient (observed
+$6.1\times10^{-5}$ at 60 cells, $1.9\times10^{-8}$ at `reltol = 1e-8`). V-GT-01 asserts
+total-mass conservation of a diffusing gas pulse in a sealed column, and V-CPL-03
+total-mass conservation in every shrink/swell permutation, the sealed char-and-gas
+column among them.
 
 ### 18.4.2 Energy ledger
 
@@ -818,8 +823,11 @@ round-off (at most $10^{-13}$ of the integrated rate in
 `test/outputs/test_energy_ledger.jl`); in the temperature form the closure converges at
 the integrator's order under fixed-step refinement (§16.5.2). With the recorder, the module tests assert a relative energy defect of
 at most $10^{-6}$ in both energy forms on a gasifying column whose escaping gas carries
-its enthalpy out, and at the tighter tolerance across deactivation events (§16.5.4). A
-defect that does not fall with the tolerance is a bookkeeping bug.
+its enthalpy out, and at the tighter tolerance across deactivation events; in the
+inventory form, where the recorder takes the integrator's stage quadrature, at most
+$10^{-12}$ across deactivation events and $10^{-11}$ on a sealed wet slab, at each
+tolerance tested (§16.5.4). A defect that does not fall with the tolerance, or one above the
+residual of the stage solves, is a bookkeeping bug.
 
 **The boundary flux.** The ledger's boundary term is the energy flux of the live
 boundary faces: reservoir-control-surface heat minus the signed donor-enthalpy sum (§9.5). The ledger *audits

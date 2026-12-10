@@ -638,15 +638,19 @@ equals their sensible enthalpy `Σⱼ mⱼ hⱼ(T)` away from empty cells and is
 deactivation event conserves. On a moving mesh a merge loses nothing; on a fixed mesh the
 vented gas and its enthalpy are the `lost` terms, so the ledger still closes.
 
-**With a recorder** (`method = :recorder`), the integrals come from three-point
-Gauss–Legendre quadrature on every accepted step's interpolant, up to the time where an
-event ends a step early, and the inventories are recorded at the start and after every
-step; the defect is then the integrator's error and falls with the tolerance. On the deck
-of §9.1 at the default tolerances it closes mass to 4e-7 and energy to 5e-5 relative
-(measured on that run). The recorder's own fields are `mass_outflow` [kg],
-`energy_inflow` [J], `initial` and `final` (each `(energy, mass)`) and `steps` (the
-accepted steps it saw). A step a callback of your own ends early is one it cannot account
-for; its integrals, and with them the audit, become `NaN`.
+**With a recorder** (`method = :recorder`), the integrals are taken over every accepted
+step, up to the time where an event ends a step early, and the inventories are recorded
+at the start and after every step. In the inventory form (`energy_state = :enthalpy`)
+under KenCarp4 and Rodas5P the recorder integrates by the integrator's own quadrature
+over the step's stages, the one by which the step changes the inventories: the defect is
+then the residual of the stage solves, round-off under Rodas5P. In the temperature form,
+or under FBDF, it integrates by three-point Gauss–Legendre quadrature on the step's
+interpolant: the defect is then the integrator's error and falls with the tolerance. On
+the deck of §9.1 at the default tolerances, in the temperature form, it closes mass to
+4e-7 and energy to 5e-5 relative (measured on that run). The recorder's own fields are
+`mass_outflow` [kg], `energy_inflow` [J], `initial` and `final` (each `(energy, mass)`)
+and `steps` (the accepted steps it saw). A step a callback of your own ends early is one
+it cannot account for; its integrals, and with them the audit, become `NaN`.
 
 **Without a recorder** (`method = :trapezoid`), the integrals are the trapezoid rule over
 the saved series `extras.mass_outflow` and `extras.energy_rate`, from the first to the last

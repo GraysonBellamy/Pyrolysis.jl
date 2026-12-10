@@ -6747,10 +6747,12 @@ condition on a cell needs the state's layout; §8.11 shows how to reach it.
 ### The conservation recorder
 
 `ConservationRecorder()` is a read-only observer that integrates the live
-region's boundary mass outflow and enthalpy rate over each accepted step
-(three-point Gauss–Legendre quadrature on the step's interpolant, up to the
-time where an event ends the step early) and records the live inventories at
-the start and after every step. Pass it as the callback, alone or with others,
+region's boundary mass outflow and enthalpy rate over each accepted step (in
+the inventory form under KenCarp4 and Rodas5P by the integrator's own
+quadrature over the step's stages, otherwise by three-point Gauss–Legendre
+quadrature on the step's interpolant, up to the time where an event ends the
+step early) and records the live inventories at the start and after every
+step. Pass it as the callback, alone or with others,
 and close the ledger afterwards with `conservation_audit`:
 
 ```julia
@@ -7615,15 +7617,19 @@ equals their sensible enthalpy `Σⱼ mⱼ hⱼ(T)` away from empty cells and is
 deactivation event conserves. On a moving mesh a merge loses nothing; on a fixed mesh the
 vented gas and its enthalpy are the `lost` terms, so the ledger still closes.
 
-**With a recorder** (`method = :recorder`), the integrals come from three-point
-Gauss–Legendre quadrature on every accepted step's interpolant, up to the time where an
-event ends a step early, and the inventories are recorded at the start and after every
-step; the defect is then the integrator's error and falls with the tolerance. On the deck
-of §9.1 at the default tolerances it closes mass to 4e-7 and energy to 5e-5 relative
-(measured on that run). The recorder's own fields are `mass_outflow` [kg],
-`energy_inflow` [J], `initial` and `final` (each `(energy, mass)`) and `steps` (the
-accepted steps it saw). A step a callback of your own ends early is one it cannot account
-for; its integrals, and with them the audit, become `NaN`.
+**With a recorder** (`method = :recorder`), the integrals are taken over every accepted
+step, up to the time where an event ends a step early, and the inventories are recorded
+at the start and after every step. In the inventory form (`energy_state = :enthalpy`)
+under KenCarp4 and Rodas5P the recorder integrates by the integrator's own quadrature
+over the step's stages, the one by which the step changes the inventories: the defect is
+then the residual of the stage solves, round-off under Rodas5P. In the temperature form,
+or under FBDF, it integrates by three-point Gauss–Legendre quadrature on the step's
+interpolant: the defect is then the integrator's error and falls with the tolerance. On
+the deck of §9.1 at the default tolerances, in the temperature form, it closes mass to
+4e-7 and energy to 5e-5 relative (measured on that run). The recorder's own fields are
+`mass_outflow` [kg], `energy_inflow` [J], `initial` and `final` (each `(energy, mass)`)
+and `steps` (the accepted steps it saw). A step a callback of your own ends early is one
+it cannot account for; its integrals, and with them the audit, become `NaN`.
 
 **Without a recorder** (`method = :trapezoid`), the integrals are the trapezoid rule over
 the saved series `extras.mass_outflow` and `extras.energy_rate`, from the first to the last
@@ -8779,17 +8785,17 @@ the step's ends. The algebraic rows (the node velocities, the radiative face flu
 the cross section under lateral shrinkage) are interpolated linearly between
 the ends, which leaves them off the values their constraints give at the
 interpolated differential rows; the cross section sets every cell's pore
-volume, and with it the pore pressure. The saved states and the conservation
-recorder's quadrature points therefore start each step's interpolant from the
-method's own derivative, the end derivative of the step before, unless an
-event moved or modified the state there, and take the algebraic rows from
-their constraints. On a step an event ends or modifies, the saved states keep
-the integrator's own interpolant, the one the event was located on, while the
-recorder's points are corrected as on any other step. The trajectory is the
-same either way. On example 07 at 70 cells under KenCarp4, the mass-loss rate
-at the saved states then matches the rate of the saved total mass to 1.1e-3
-g/(m²·s) rms, as under Rodas5P, against 0.48 g/(m²·s) from the re-evaluated
-derivative (measured).
+volume, and with it the pore pressure. The saved states, and the conservation
+recorder's quadrature points where it reads the interpolant (the temperature
+form), therefore start each step's interpolant from the method's own
+derivative, the end derivative of the step before, unless an event moved or
+modified the state there, and take the algebraic rows from their constraints.
+On a step an event ends or modifies, the saved states keep the integrator's
+own interpolant, the one the event was located on, while the recorder's points
+are corrected as on any other step. The trajectory is the same either way. On
+example 07 at 70 cells under KenCarp4, the mass-loss rate at the saved states
+then matches the rate of the saved total mass to 1.1e-3 g/(m²·s) rms, as under
+Rodas5P, against 0.48 g/(m²·s) from the re-evaluated derivative (measured).
 
 `solve` applies the rule inside each discrete callback you pass, after its
 `affect!`, so a read-only callback leaves the trajectory unchanged under
@@ -11899,12 +11905,14 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    more Jacobian colors; the rows are banded, and the step count follows where the
    heater's energy is absorbed. Do not pay for radiative transfer the optical
    thickness does not call for (§15.9.3).
-7. **Observers.** A `ConservationRecorder` evaluates the residual four times per
-   accepted step (three Gauss–Legendre points and the inventories after the
-   step) in a workspace of its own: use it for audits, not for production
-   sweeps. Saving more times does not change the steps; each saved state costs
-   one residual evaluation when `solve` reconstructs the fields. `progress = true`
-   draws a progress bar at the cost of one update per accepted step.
+7. **Observers.** A `ConservationRecorder` evaluates the residual, per
+   accepted step, once per stage in the inventory form under KenCarp4 (six)
+   and Rodas5P (eight, and one more in dual numbers), three times on the
+   interpolant otherwise, and twice for the inventories after the step, in a
+   workspace of its own: use it for audits, not for production sweeps. Saving
+   more times does not change the steps; each saved state costs one residual
+   evaluation when `solve` reconstructs the fields. `progress = true` draws a
+   progress bar at the cost of one update per accepted step.
 8. **Parallelise sweeps** (§15.11) and **keep one Julia session for many solves**
    (§15.12.2).
 
@@ -13452,12 +13460,14 @@ conservation_audit(sol[, recorder]) -> (; method, mass, energy)
 ```
 
 `ConservationRecorder()` is a read-only observer: over each accepted step it
-integrates the live region's mass outflow and enthalpy rate by three-point
-Gauss–Legendre quadrature on the step's interpolant (up to the time where an
-event ends the step early), and it records the live inventories at the start
-and after every step. Its fields are `mass_outflow` [kg], `energy_inflow` [J],
-`initial` and `final` (each `(energy, mass)`) and `steps`. A step a callback of
-yours ends early cannot be accounted for; its integrals become `NaN`.
+integrates the live region's mass outflow and enthalpy rate (in the inventory
+form under KenCarp4 and Rodas5P by the integrator's own quadrature over the
+step's stages, otherwise by three-point Gauss–Legendre quadrature on the step's
+interpolant, up to the time where an event ends the step early), and it records
+the live inventories at the start and after every step. Its fields are
+`mass_outflow` [kg], `energy_inflow` [J], `initial` and `final` (each `(energy,
+mass)`) and `steps`. A step a callback of yours ends early cannot be accounted
+for; its integrals become `NaN`.
 
 `conservation_audit` returns `method` (`:recorder`, or `:trapezoid` without a
 recorder, the trapezoid rule over the saved series from the first to the last

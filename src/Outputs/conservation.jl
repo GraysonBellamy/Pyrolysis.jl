@@ -75,13 +75,18 @@ _extension(def::ResidualDefinition) = CaloricExtension(
 
 A read-only observer to pass as `solve`'s `callback` (alone, or in a tuple
 with other callbacks): over each accepted step it integrates the live
-region's mass outflow and enthalpy rate ([`ledger_rates`](@ref)) by
-three-point Gauss–Legendre quadrature on the step's interpolant, up to the
-time where an event ends the step early, and it records the live inventories
-([`live_inventories`](@ref)) at the start and after every step.
-[`conservation_audit`](@ref) closes them against each other. A step it
-cannot account for (one a callback of the caller's ends early) leaves its
-integrals `NaN`.
+region's mass outflow and enthalpy rate ([`ledger_rates`](@ref)), and each
+gas species' production, escape and ingress, up to the time where an event
+ends the step early, and it records the live inventories
+([`live_inventories`](@ref)) at the start and after every step. In the
+inventory form under KenCarp4 and Rodas5P it integrates the rates by the
+method's own quadrature over the step's stages, the one by which the method
+changes the inventories, so the ledgers close to the stage solves'
+residuals; in the temperature form, or under any other method, by
+three-point Gauss–Legendre quadrature on the step's interpolant.
+[`conservation_audit`](@ref) closes them against each other. A
+step it cannot account for (one a callback of the caller's ends early)
+leaves its integrals `NaN`.
 
 Fields: `mass_outflow` [kg], `energy_inflow` [J], `initial` and `final`
 (each `(energy, mass)`, [J] and [kg]), `steps`.

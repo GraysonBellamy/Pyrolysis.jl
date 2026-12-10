@@ -1774,10 +1774,12 @@ closes exactly in both, to round-off in the inventory form and at the integrator
 order in the temperature form (§16.5.2). On a gasifying PMMA column (5 mm, 20 cells,
 a 50 kW·m⁻² heat flux with re-radiation, 120 s, `abstol = 1e-8`, `reltol = 1e-6`),
 audited with `ConservationRecorder` and `conservation_audit`, the relative energy
-defect is $5.1\times10^{-5}$ in the temperature form and $1.6\times10^{-6}$ in the
-inventory form, and the final surface temperatures differ by $4\times10^{-4}$ K; both
-defects include the recorder's quadrature of the rates on the step interpolant
-(§16.5.3), which is why the inventory form's is not at round-off.
+defect of the temperature form is $5.1\times10^{-5}$, which includes the recorder's
+quadrature of the rates on the step interpolant (§16.5.3), and the final surface
+temperatures of the two forms differ by $4\times10^{-4}$ K. In the inventory form the
+recorder integrates the rates by the integrator's own quadrature over each step's
+stages, and the energy defect is the residual of the stage solves, round-off under the
+default Rodas5P (§16.5.3).
 
 The absolute tolerances follow the unknown: a temperature row takes `abstol` [K]; an
 enthalpy row takes $\varepsilon_m\,m^s_i(0)\,c_{p,\mathrm{ref}}\,$`abstol` [J], so that a
@@ -16122,13 +16124,18 @@ the defect itself is the quantity to read.
 
 Because $dm_\mathrm{live}/dt=-\dot m_\mathrm{out}$ holds at every state, the
 mass defect of a recorded solve is the difference between the integrator's
-update of the mass states and the recorder's quadrature of the outflow on the
-step's interpolant (§16.5.3). It is set by the interpolant's accuracy and
-falls with the tolerance: across deactivation events the module test
-(`test/outputs/test_conservation.jl`) asserts a fall of more than tenfold from
-`reltol = 1e-6` to `1e-8` and a relative mass defect of at most $10^{-7}$ at the
-tighter tolerance, on fixed and moving meshes. Three other sources are of a
-different kind:
+update of the mass states and the recorder's quadrature of the outflow
+(§16.5.3). In the inventory form under KenCarp4 and Rodas5P that quadrature is
+the integrator's own over the step's stages, and the defect is the residual of
+the stage solves: round-off under Rodas5P, the Newton solves' residual under
+KenCarp4. Otherwise it is the quadrature on the step's interpolant, set by the
+interpolant's accuracy, and the defect falls with the tolerance. Across
+deactivation events, on fixed and moving meshes, the module test
+(`test/outputs/test_conservation.jl`) asserts in the temperature form a fall of
+more than tenfold from `reltol = 1e-6` to `1e-8` and a relative mass defect of at
+most $10^{-7}$ at the tighter tolerance, and in the inventory form a relative
+defect of at most $10^{-12}$ at both. Three other sources are of a different
+kind:
 
 1. **Saved-series integration.** Without a recorder the audit integrates the
    saved rates by the trapezoid (§16.8.3), whose error is the saving
@@ -16271,8 +16278,53 @@ pre-asymptotic approach.
 ### 16.5.3 Per-step accumulation: the recorder
 
 Over each accepted step $[t_n,t_{n+1}]$ of length $\Delta t$ the recorder
-integrates both rates on the step's interpolant $\mathbf u_h(t)$ by
-three-point Gauss–Legendre quadrature,
+integrates the rates $R$: the enthalpy rate, the mass outflow, and for each gas
+species its production, escape and ingress. A Runge–Kutta or Rosenbrock step
+changes a linear function of the state by the method's own quadrature of that
+function's rate over the step's stages, which an interpolant of the step does
+not reproduce between its ends. In the inventory form every live inventory is
+linear in the state and its rate is a sum of the residual's rows, so under
+KenCarp4 and Rodas5P the recorder integrates the rates by that quadrature, from
+the integrator's stage increments and tableau, which it reads and never writes.
+
+- **KenCarp4**, a stiffly accurate ESDIRK with an explicit first stage, steps by
+  $\mathbf u_{n+1}=\mathbf u_n+\sum_i a_{si}\mathbf z_i$ over the stage states
+  $\mathbf Y_1=\mathbf u_n$, $\mathbf Y_i=\mathbf u_n+\sum_{j\le i}a_{ij}\mathbf z_j$ and
+  $\mathbf Y_s=\mathbf u_{n+1}$, each increment $\mathbf z_i=\Delta t\,\mathbf f(\mathbf Y_i)$
+  to the tolerance of its Newton solve. The recorder books
+
+$$
+\int_{t_n}^{t_{n+1}}R\,dt \approx \Delta t\sum_{i=1}^{s}a_{si}\,R\big(\mathbf Y_i,\,t_n+c_i\Delta t\big).
+$$
+
+- **Rodas5P** solves its stages
+  $(M/(\gamma\Delta t)-J)\,\mathbf k_i=\mathbf f(\mathbf U_i)+\Delta t\,d_i\,\partial_t\mathbf f+\sum_{j<i}(c_{ij}/\Delta t)\,M\mathbf k_j$
+  at $\mathbf U_i=\mathbf u_n+\sum_{j<i}a_{ij}\mathbf k_j$, with $J$ and $\partial_t\mathbf f$
+  taken at $(\mathbf u_n,t_n)$, and steps by $\mathbf u_{n+1}=\mathbf u_n+\sum_ib_i\mathbf k_i$.
+  The recorder carries the integral as a row $Q'=R$ appended to the system, with
+  its Jacobian row $\partial R/\partial\mathbf u$ exact (one residual evaluation in dual
+  numbers whose partials are the $\mathbf k_i$) and its derivative in time the
+  integrator's own difference:
+
+$$
+e_i=\gamma\Delta t\Big(R(\mathbf U_i)+\Delta t\,d_i\,\partial_tR+\sum_{j<i}\frac{c_{ij}}{\Delta t}\,e_j+\frac{\partial R}{\partial\mathbf u}\cdot\mathbf k_i\Big),
+\qquad
+\int_{t_n}^{t_{n+1}}R\,dt \approx \sum_i b_i e_i .
+$$
+
+Where $R$ is a sum of the residual's rows, the appended row is that sum of the
+state's rows plus a constant, and the ledgers close to the residuals of the
+stage solves: to round-off under Rodas5P, whose stages are linear solves, and to
+the Newton solves' residual under KenCarp4, $4\times10^{-9}$ to $4\times10^{-7}$ of
+the inflow at `reltol = 1e-6` on the line and planar decks measured (compressed,
+reacting, gasifying and burning-out columns and slabs); read on the step's
+interpolant, the same ledgers are off by up to $3\times10^{-5}$ of the inflow.
+
+In the temperature form the energy inventory is not linear in the state and no
+reading closes its ledger, which converges at the integrator's order
+(§16.5.2). There, and under any other method (FBDF), the recorder integrates the
+rates on the step's interpolant $\mathbf u_h(t)$ by three-point Gauss–Legendre
+quadrature,
 
 $$
 \int_{t_n}^{t_{n+1}}\dot H_\mathrm{in}\,dt \approx
@@ -16282,7 +16334,7 @@ t_k=\frac{t_n+t_{n+1}}{2}+\frac{\Delta t}{2}x_k ,
 $$
 
 with $x=(-\sqrt{3/5},\,0,\,\sqrt{3/5})$ and $w=(5/9,\,8/9,\,5/9)$, and the
-outflow likewise. Each rate evaluation is one residual evaluation at the
+other rates likewise. Each rate evaluation is one residual evaluation at the
 interpolated state in the recorder's own workspace. The rule is exact for
 polynomials of degree five in $t$, so the accumulated integral carries the
 interpolant's error, which the integrator's tolerance controls. Under KenCarp4
@@ -16302,7 +16354,12 @@ never crosses zero, so that it sees each step and never fires. When one of the
 event conditions it knows crosses zero downward inside the step (the threshold
 margin of a located deactivation, the activation margin of the layer times,
 the thickness margin of the `min_thickness` stop), it locates the first
-crossing by 60 bisections on the interpolant and integrates up to it as well.
+crossing by 60 bisections on the interpolant and integrates up to it as well:
+under the stage quadrature by the method's dense output of the integral (under
+KenCarp4 the cubic Hermite with the rates at the step's ends as its derivatives,
+under Rodas5P its rows $H$ applied to the $e_i$), the image of the interpolant
+the event places the state by; on the interpolant by the same rule up to the
+crossing.
 After the step's events it **commits**: the whole step's integrals if the step
 ran to its end; the integrals up to the crossing if an event ended the step
 there (the step's end within $10^{-10}$ relative of the crossing); `NaN`
@@ -16315,8 +16372,9 @@ This ordering keeps an event's state change out of every step's integral: the
 inventories after the event include it, and the event record carries what it
 removed (§16.7).
 
-> **Implementation note.** `_BoundRecorder`, `_step_integrals`,
-> `_read_step!`, `_commit_step!` and `_reader` in
+> **Implementation note.** `_BoundRecorder`, `_step_integrals!` (with
+> `_stage_integrals!` and `_gauss_integrals!`), `_read_step!`, `_commit_step!`
+> and `_reader` in
 > `src/Integration/observers.jl`. The commit runs in the last callback of the
 > solve's callback set, after every other callback of the step.
 
@@ -16338,19 +16396,22 @@ with the event terms of §16.7. The module tests assert, at `abstol = 1e-8`,
 `reltol = 1e-6` on a gasifying column whose escaping gas carries its enthalpy
 out, $|d_H^\mathrm{rel}|\le10^{-6}$ in both energy forms and a mass defect of at
 most $10^{-8}$ of the inventory; across deactivation events, on fixed and moving
-meshes, a fall of both defects by more than tenfold from `reltol = 1e-6` to
-`1e-8` and $|d_H^\mathrm{rel}|\le10^{-6}$ at the tighter tolerance; and on a venting
+meshes, in the temperature form a fall of both defects by more than tenfold from
+`reltol = 1e-6` to `1e-8` and $|d_H^\mathrm{rel}|\le10^{-6}$ at the tighter tolerance,
+and in the inventory form relative defects of at most $10^{-12}$ at both; and on a venting
 column whose cross section shrinks, relative defects of at most $10^{-7}$ (mass)
 and $10^{-6}$ (energy) with the outflow integrated at the current face area.
 
 ### 16.5.5 Why it closes — and what it does *not* prove
 
 The closure is exact for the semi-discrete system (§16.3.2, §16.5.2): its
-defect is the integration error of the trajectory, the recorder's quadrature
-of the rates, and nothing else. A defect that does not fall with the tolerance
-is a **bookkeeping defect**: a flux computed but not scattered, a source
-missing from a row or from the rate, an event that moved an inventory without
-recording it, a sign error in a term.
+defect is the integration error of the trajectory as the recorder's quadrature
+of the rates reads it (in the inventory form under KenCarp4 and Rodas5P the
+residual of the stage solves alone), and nothing else. A defect that does not
+fall with the tolerance, or one above that residual, is a **bookkeeping
+defect**: a flux computed but not scattered, a source missing from a row or from
+the rate, an event that moved an inventory without recording it, a sign error in
+a term.
 
 The ledger **cannot detect a double count.** If the residual added a surface
 gas-enthalpy term on top of the enthalpy the face flux already carries, the
@@ -16514,9 +16575,12 @@ to the set-up problem (resetting it, so a recorder can be reused), and
 installs its reader among the observers and its commit last. The recorder
 changes nothing in the integration: a solve with it and one without give
 bit-identical trajectories (asserted in `test/outputs/test_conservation.jl`).
-Its cost is four residual evaluations per accepted step (three quadrature
-nodes and the inventories), and three more on a step inside which an event
-condition crosses zero.
+Its cost per accepted step is one residual evaluation per stage in the
+inventory form under KenCarp4 (six) and Rodas5P (eight, one more in dual
+numbers carrying the eight stage increments, and two for the derivative in time
+when the residual reads the time); three on the interpolant otherwise, and three
+more on a step inside which an event condition crosses zero; and two for the
+inventories after the step.
 
 ### 16.8.2 `conservation_audit`
 
@@ -16663,9 +16727,12 @@ Guide §§9.5 and 9.8 shows which observables and audit quantities to compare.
 | Mass | $m_\mathrm{live}=\sum_{i\in\mathrm{live}}\sum_j m_{j,i}$ | $\dot m_\mathrm{out}=\sum_{f\in\mathcal F_\mathrm{live}}\sum_j F_{j,f}A_f$ (positive leaving) | $\sum_e\sum_j m^\mathrm{lost}_{j,e}$ | $\Delta m_\mathrm{live}+\int\dot m_\mathrm{out}\,dt+\sum_e m^\mathrm{lost}_e$ | linear invariant in both forms |
 | Energy | $H_\mathrm{live}=\sum_{i\in\mathrm{live}}H_i$ (extended caloric relation) | $\dot H_\mathrm{in}=\sum_{f\in\mathcal F_\mathrm{live}}(-F^E_fA_f)+\sum_{i\in\mathrm{live}}\big[S_{E,i}+\sum_j \omega_{j,i}\tilde V_i\,h_j(T_i)\big]$ (positive entering) | $\sum_e(H^\mathrm{lost}_e+H^\mathrm{reg}_e)$ | $\Delta H_\mathrm{live}-\int\dot H_\mathrm{in}\,dt+\sum_e(H^\mathrm{lost}_e+H^\mathrm{reg}_e)$ | linear invariant in the inventory form; at the integrator's order in the temperature form |
 
-With the recorder the integrals are three-point Gauss–Legendre on each
-accepted step's interpolant, and the defect falls with the tolerance; without
-it they are the trapezoid on the saved series. The relative defect divides by
+With the recorder the integrals are, in the inventory form under KenCarp4 and
+Rodas5P, the integrator's own quadrature over each accepted step's stages, and
+the defect is the residual of the stage solves (round-off under Rodas5P);
+otherwise three-point Gauss–Legendre on each accepted step's interpolant, and
+the defect falls with the tolerance; without it they are the trapezoid on the
+saved series. The relative defect divides by
 the largest of $|\text{change}|$, $|\text{inflow}|$ and $|\text{lost}|$.
 
 Sign-convention reminders: $F_{j,f}$ and $F^E_f$ along a boundary face's outward
@@ -18360,29 +18427,34 @@ quantify an approximation (a large value is a regime warning, not a bug).
 The component masses are the states and every face flux is scattered antisymmetrically
 (§13.3.3), so the live mass changes only by the outflow through the live boundary faces
 and by the masses deactivation removes (§16.3). The recorder integrates the outflow over
-each accepted step by three-point Gauss–Legendre quadrature on the step's interpolant,
-up to an event that ends a step early (§16.5.3), and the audit writes the defect
+each accepted step, up to an event that ends a step early, by the integrator's own
+quadrature over the step's stages in the inventory form under KenCarp4 and Rodas5P and by
+three-point Gauss–Legendre quadrature on the step's interpolant otherwise (§16.5.3), and
+the audit writes the defect
 
 $$
 d_m=\big[m_\text{live}(t_1)-m_\text{live}(t_0)\big]+\int_{t_0}^{t_1}\dot m_\text{out}\,dt+\sum_em^\text{lost}_e ,
 $$
 
-which closes to the integrator's tolerance; a defect that does not fall with the
-tolerance is a flux-assembly or event bookkeeping bug. The module tests
-(`test/outputs/test_conservation.jl`) assert at `abstol = 1e-8`, `reltol = 1e-6` a mass
-defect of at most $10^{-8}$ of the inventory on a gasifying column; across deactivation
-events on fixed and moving meshes a fall by more than tenfold from `reltol = 1e-6` to
-`1e-8`; and on a venting column whose cross section shrinks a relative defect of at most
-$10^{-7}$ with the outflow integrated at the current face area (§16.5.4). The burnout
-cases carry their own per-step ledger of the same construction (the live mass drop
-against the integrated outflow and the vented mass): V-BO-01 and its variants require it
-within $3\times10^{-5}$ (it closes to at most $5.2\times10^{-7}$ in the temperature form
-and $3.2\times10^{-6}$ in the enthalpy form on the moving-mesh cases at their CI
-resolution), and V-BO-02 within $3\times10^{-4}$, since each deactivation on a fixed mesh
-leaves a gas transient (observed $6.1\times10^{-5}$ at 60 cells, $1.9\times10^{-8}$ at
-`reltol = 1e-8`). V-GT-01 asserts total-mass conservation of a diffusing gas pulse in a
-sealed column, and V-CPL-03 total-mass conservation in every shrink/swell permutation,
-the sealed char-and-gas column among them.
+which closes to the residual of the stage solves under the stage quadrature (round-off
+under Rodas5P) and to the integrator's tolerance otherwise; a defect above that, or one
+that does not fall with the tolerance, is a flux-assembly or event bookkeeping bug. The
+module tests (`test/outputs/test_conservation.jl`) assert at `abstol = 1e-8`,
+`reltol = 1e-6` a mass defect of at most $10^{-8}$ of the inventory on a gasifying
+column; across deactivation events on fixed and moving meshes, in the temperature form a
+fall by more than tenfold from `reltol = 1e-6` to `1e-8` and in the inventory form a
+relative defect of at most $10^{-12}$ at both; and on a venting column whose cross
+section shrinks a relative defect of at most $10^{-7}$ with the outflow integrated at
+the current face area (§16.5.4). The burnout cases carry their own per-step ledger of
+the same construction (the live mass drop against the integrated outflow and the vented
+mass): V-BO-01 and its variants require it within $3\times10^{-5}$ (it closes to at most
+$5.2\times10^{-7}$ in the temperature form and $3.2\times10^{-6}$ in the enthalpy form
+on the moving-mesh cases at their CI resolution), and V-BO-02 within $3\times10^{-4}$,
+since each deactivation on a fixed mesh leaves a gas transient (observed
+$6.1\times10^{-5}$ at 60 cells, $1.9\times10^{-8}$ at `reltol = 1e-8`). V-GT-01 asserts
+total-mass conservation of a diffusing gas pulse in a sealed column, and V-CPL-03
+total-mass conservation in every shrink/swell permutation, the sealed char-and-gas
+column among them.
 
 ### 18.4.2 Energy ledger
 
@@ -18397,8 +18469,11 @@ round-off (at most $10^{-13}$ of the integrated rate in
 `test/outputs/test_energy_ledger.jl`); in the temperature form the closure converges at
 the integrator's order under fixed-step refinement (§16.5.2). With the recorder, the module tests assert a relative energy defect of
 at most $10^{-6}$ in both energy forms on a gasifying column whose escaping gas carries
-its enthalpy out, and at the tighter tolerance across deactivation events (§16.5.4). A
-defect that does not fall with the tolerance is a bookkeeping bug.
+its enthalpy out, and at the tighter tolerance across deactivation events; in the
+inventory form, where the recorder takes the integrator's stage quadrature, at most
+$10^{-12}$ across deactivation events and $10^{-11}$ on a sealed wet slab, at each
+tolerance tested (§16.5.4). A defect that does not fall with the tolerance, or one above the
+residual of the stage solves, is a bookkeeping bug.
 
 **The boundary flux.** The ledger's boundary term is the energy flux of the live
 boundary faces: reservoir-control-surface heat minus the signed donor-enthalpy sum (§9.5). The ledger *audits

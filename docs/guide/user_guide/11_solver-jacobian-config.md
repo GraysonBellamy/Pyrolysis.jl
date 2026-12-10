@@ -208,17 +208,17 @@ the step's ends. The algebraic rows (the node velocities, the radiative face flu
 the cross section under lateral shrinkage) are interpolated linearly between
 the ends, which leaves them off the values their constraints give at the
 interpolated differential rows; the cross section sets every cell's pore
-volume, and with it the pore pressure. The saved states and the conservation
-recorder's quadrature points therefore start each step's interpolant from the
-method's own derivative, the end derivative of the step before, unless an
-event moved or modified the state there, and take the algebraic rows from
-their constraints. On a step an event ends or modifies, the saved states keep
-the integrator's own interpolant, the one the event was located on, while the
-recorder's points are corrected as on any other step. The trajectory is the
-same either way. On example 07 at 70 cells under KenCarp4, the mass-loss rate
-at the saved states then matches the rate of the saved total mass to 1.1e-3
-g/(m²·s) rms, as under Rodas5P, against 0.48 g/(m²·s) from the re-evaluated
-derivative (measured).
+volume, and with it the pore pressure. The saved states, and the conservation
+recorder's quadrature points where it reads the interpolant (the temperature
+form), therefore start each step's interpolant from the method's own
+derivative, the end derivative of the step before, unless an event moved or
+modified the state there, and take the algebraic rows from their constraints.
+On a step an event ends or modifies, the saved states keep the integrator's
+own interpolant, the one the event was located on, while the recorder's points
+are corrected as on any other step. The trajectory is the same either way. On
+example 07 at 70 cells under KenCarp4, the mass-loss rate at the saved states
+then matches the rate of the saved total mass to 1.1e-3 g/(m²·s) rms, as under
+Rodas5P, against 0.48 g/(m²·s) from the re-evaluated derivative (measured).
 
 `solve` applies the rule inside each discrete callback you pass, after its
 `affect!`, so a read-only callback leaves the trajectory unchanged under
@@ -421,7 +421,7 @@ up once and integrate it several times, or drive the integration yourself.
 
 | `setup` (what the problem is) | `integrate` (how it is run) |
 |---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12) |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12), `probes` (§9.1) |
 
 `setup` returns a `PreparedProblem`: the problem, the definition the residual
 reads (`cp.def`), its buffers (`cp.ws`), the consistent initial state

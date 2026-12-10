@@ -144,14 +144,14 @@ function _verification_case_vrad06()
                 name = "energy closure of the live region",
                 value = audit.energy.relative,
                 error = abs(audit.energy.relative),
-                tol = 2.3e-7,  # 3× observed: 7.6e-8 (temperature form), 1.1e-8 (enthalpy)
+                tol = 2.3e-7,  # 3× observed: 7.6e-8 (temperature form), 3.1e-13 (enthalpy)
                 comment = "change − inflow + lost over the largest of them; inflow $(round(audit.energy.inflow, sigdigits = 4)) J",
             ),
             QoIResult(
                 name = "mass closure of the live region",
                 value = audit.mass.relative,
                 error = abs(audit.mass.relative),
-                tol = 4.6e-9,  # 3× observed: 1.5e-9 (temperature form), 1.0e-9 (enthalpy)
+                tol = 4.6e-9,  # 3× observed: 1.5e-9 (temperature form), 8.0e-14 (enthalpy)
                 comment = "lost $(round(audit.mass.lost, sigdigits = 4)) kg of $(round(audit.mass.initial, sigdigits = 4)) kg",
             ),
             QoIResult(

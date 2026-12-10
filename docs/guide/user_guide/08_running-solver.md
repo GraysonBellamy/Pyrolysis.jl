@@ -74,6 +74,7 @@ The full keyword set, with defaults, is:
 | `outflow` | `nothing` → every boundary tag | The boundary tags whose outflow `mass_loss_rate` counts; §9.2 |
 | `snapshots` | `nothing` → the output times | On a mesh of two or three dimensions, the times at which the state is kept; §8.12 |
 | `snapshot_file` | `nothing` → in memory | On a mesh of two or three dimensions, the file the snapshots are written to; §8.12 |
+| `probes` | `(;)` → none | On a mesh of two or three dimensions, named points whose cell is recorded at every output time; §9.1 |
 
 `surface`, `back` and `outflow` change nothing in the solve, only which faces the solution
 reports as its surface, its back and its mass loss; a tag the mesh does not have is refused (`surface = :top is not a
@@ -697,10 +698,12 @@ condition on a cell needs the state's layout; §8.11 shows how to reach it.
 ### The conservation recorder
 
 `ConservationRecorder()` is a read-only observer that integrates the live
-region's boundary mass outflow and enthalpy rate over each accepted step
-(three-point Gauss–Legendre quadrature on the step's interpolant, up to the
-time where an event ends the step early) and records the live inventories at
-the start and after every step. Pass it as the callback, alone or with others,
+region's boundary mass outflow and enthalpy rate over each accepted step (in
+the inventory form under KenCarp4 and Rodas5P by the integrator's own
+quadrature over the step's stages, otherwise by three-point Gauss–Legendre
+quadrature on the step's interpolant, up to the time where an event ends the
+step early) and records the live inventories at the start and after every
+step. Pass it as the callback, alone or with others,
 and close the ledger afterwards with `conservation_audit`:
 
 ```julia

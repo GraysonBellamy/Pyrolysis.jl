@@ -607,10 +607,12 @@ closes exactly in both, to round-off in the inventory form and at the integrator
 order in the temperature form (§16.5.2). On a gasifying PMMA column (5 mm, 20 cells,
 a 50 kW·m⁻² heat flux with re-radiation, 120 s, `abstol = 1e-8`, `reltol = 1e-6`),
 audited with `ConservationRecorder` and `conservation_audit`, the relative energy
-defect is $5.1\times10^{-5}$ in the temperature form and $1.6\times10^{-6}$ in the
-inventory form, and the final surface temperatures differ by $4\times10^{-4}$ K; both
-defects include the recorder's quadrature of the rates on the step interpolant
-(§16.5.3), which is why the inventory form's is not at round-off.
+defect of the temperature form is $5.1\times10^{-5}$, which includes the recorder's
+quadrature of the rates on the step interpolant (§16.5.3), and the final surface
+temperatures of the two forms differ by $4\times10^{-4}$ K. In the inventory form the
+recorder integrates the rates by the integrator's own quadrature over each step's
+stages, and the energy defect is the residual of the stage solves, round-off under the
+default Rodas5P (§16.5.3).
 
 The absolute tolerances follow the unknown: a temperature row takes `abstol` [K]; an
 enthalpy row takes $\varepsilon_m\,m^s_i(0)\,c_{p,\mathrm{ref}}\,$`abstol` [J], so that a

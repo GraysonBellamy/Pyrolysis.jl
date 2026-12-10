@@ -278,9 +278,19 @@ end
     # The events' terms are the events' records.
     @test fine.mass.lost == sum(sum(e.lost_mass) for e in sol.events)
     @test fine.energy.lost == sum(e.lost_enthalpy + e.regularization for e in sol.events)
-    # The defect is the integrator's error: it falls with the tolerance.
-    @test abs(fine.mass.defect) < abs(coarse.mass.defect) / 10
-    @test abs(fine.energy.defect) < abs(coarse.energy.defect) / 10
+    if energy === :enthalpy
+        # The inventories are linear in the state and the recorder takes the
+        # method's own quadrature of their rates: the ledgers close to
+        # round-off at either tolerance.
+        for audit in (coarse, fine)
+            @test abs(audit.mass.relative) <= 1e-12
+            @test abs(audit.energy.relative) <= 1e-12
+        end
+    else
+        # The defect is the integrator's error: it falls with the tolerance.
+        @test abs(fine.mass.defect) < abs(coarse.mass.defect) / 10
+        @test abs(fine.energy.defect) < abs(coarse.energy.defect) / 10
+    end
     @test abs(fine.mass.relative) <= 1e-7
     @test abs(fine.energy.relative) <= 1e-6
     if moving
@@ -618,10 +628,13 @@ function _sealed_wet(n)
 end
 
 # The pore vapour is a trace on its cell's mass scale, and the exchange
-# multiplies the error of its interpolant by the exchange rate: the vapour's
+# multiplies the error of its interpolant by the exchange rate: in the
+# temperature form, where the recorder reads the interpolant, the vapour's
 # production, and the latent heat with it, is integrated to the tolerance only
 # once the vapour is resolved. At a relative tolerance of 1e-6 the energy
-# ledger of this slab closes to 6e-3; the defect falls with the tolerance.
+# ledger of this slab closes to 6e-3 there; the defect falls with the
+# tolerance. In the inventory form the recorder takes the method's own
+# quadrature over the steps' stages and the ledgers close to round-off.
 @testset "the recorder on a sealed wet slab: $(energy) form" for energy in
                                                                  (:temperature, :enthalpy)
     runs = map((1e-8, 1e-10)) do reltol
@@ -653,12 +666,20 @@ end
         @test run.vapour.escape == 0 && run.vapour.ingress == 0
     end
     # The heat through the face is what the slab's energy gained, the phase
-    # change's heat included; the defect is the integrator's.
+    # change's heat included, and the vapour's change is its production: in
+    # the inventory form to round-off at either tolerance, in the temperature
+    # form to the integrator's error, which falls with the tolerance.
     @test abs(fine.audit.energy.inflow) > 0
-    @test abs(fine.audit.energy.defect) < abs(coarse.audit.energy.defect) / 10
-    @test abs(fine.audit.energy.relative) <= 3e-6
-    # The vapour's change is its production.
     @test abs(fine.vapour.production) > 0
-    @test abs(fine.vapour.defect) < abs(coarse.vapour.defect) / 10
+    if energy === :enthalpy
+        for run in runs
+            @test abs(run.audit.energy.relative) <= 1e-11
+            @test abs(run.vapour.defect) <= 1e-12 * run.audit.mass.initial
+        end
+    else
+        @test abs(fine.audit.energy.defect) < abs(coarse.audit.energy.defect) / 10
+        @test abs(fine.vapour.defect) < abs(coarse.vapour.defect) / 10
+    end
+    @test abs(fine.audit.energy.relative) <= 3e-6
     @test abs(fine.vapour.relative) <= 1e-3
 end

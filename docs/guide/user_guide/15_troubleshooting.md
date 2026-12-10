@@ -774,12 +774,14 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    more Jacobian colors; the rows are banded, and the step count follows where the
    heater's energy is absorbed. Do not pay for radiative transfer the optical
    thickness does not call for (§15.9.3).
-7. **Observers.** A `ConservationRecorder` evaluates the residual four times per
-   accepted step (three Gauss–Legendre points and the inventories after the
-   step) in a workspace of its own: use it for audits, not for production
-   sweeps. Saving more times does not change the steps; each saved state costs
-   one residual evaluation when `solve` reconstructs the fields. `progress = true`
-   draws a progress bar at the cost of one update per accepted step.
+7. **Observers.** A `ConservationRecorder` evaluates the residual, per
+   accepted step, once per stage in the inventory form under KenCarp4 (six)
+   and Rodas5P (eight, and one more in dual numbers), three times on the
+   interpolant otherwise, and twice for the inventories after the step, in a
+   workspace of its own: use it for audits, not for production sweeps. Saving
+   more times does not change the steps; each saved state costs one residual
+   evaluation when `solve` reconstructs the fields. `progress = true` draws a
+   progress bar at the cost of one update per accepted step.
 8. **Parallelise sweeps** (§15.11) and **keep one Julia session for many solves**
    (§15.12.2).
 

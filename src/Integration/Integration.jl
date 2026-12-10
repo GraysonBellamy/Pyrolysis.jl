@@ -21,7 +21,7 @@ using SciMLBase: NullParameters, NoInit, FullSpecialize, derivative_discontinuit
 using SciMLBase: terminate!
 using SciMLBase: ODEFunction, ODEProblem, DiscreteCallback, CallbackSet, ContinuousCallback
 using SciMLBase: ReturnCode, set_proposed_dt!
-using OrdinaryDiffEqRosenbrock: Rodas5P
+using OrdinaryDiffEqRosenbrock: Rodas5P, RosenbrockMutableCache
 import OrdinaryDiffEqCore
 import OrdinaryDiffEqDifferentiation
 using OrdinaryDiffEqBDF: FBDF, NLNewton
@@ -29,7 +29,7 @@ using SciMLBase: SciMLBase, get_proposed_dt, auto_dt_reset!
 # `solve` is a method of the SciML ecosystem's common `solve`, so `using
 # Pyrolysis` beside `using OrdinaryDiffEq` names one function.
 import SciMLBase: solve
-using OrdinaryDiffEqSDIRK: KenCarp4
+using OrdinaryDiffEqSDIRK: KenCarp4, ESDIRKIMEXCache
 using LinearSolve: LinearSolve, KLUFactorization
 using ADTypes: AutoFiniteDiff
 using ProgressMeter: ProgressMeter, Progress

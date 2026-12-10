@@ -162,7 +162,7 @@ push!(
                 "observed 5.13e-10 K (temperature) and 1.18e-10 K (enthalpy)",
             ),
             vapour = (5.4e-9, "observed 1.77e-9 (temperature) and 4.10e-10 (enthalpy)"),
-            ledger = (7.6e-9, "observed 2.51e-9 (temperature) and 1.04e-9 (enthalpy)"),
+            ledger = (7.6e-9, "observed 2.51e-9 (temperature) and 1.37e-13 (enthalpy)"),
         ),
     ),
 )
@@ -178,7 +178,7 @@ push!(
                 "observed 5.35e-10 K (temperature) and 3.38e-10 K (enthalpy)",
             ),
             vapour = (6.6e-9, "observed 1.90e-9 (temperature) and 2.17e-9 (enthalpy)"),
-            ledger = (7.6e-9, "observed 2.51e-9 (temperature) and 1.09e-9 (enthalpy)"),
+            ledger = (7.6e-9, "observed 2.51e-9 (temperature) and 6.75e-14 (enthalpy)"),
         ),
     ),
 )
@@ -194,7 +194,7 @@ push!(
                 "observed 5.13e-10 K (temperature) and 1.81e-10 K (enthalpy)",
             ),
             vapour = (3.0e-9, "observed 9.73e-10 (temperature) and 4.18e-10 (enthalpy)"),
-            ledger = (6.1e-9, "observed 2.03e-9 (temperature) and 9.11e-10 (enthalpy)"),
+            ledger = (6.1e-9, "observed 2.03e-9 (temperature) and 4.44e-14 (enthalpy)"),
             end_T = (3.3e-11, "observed 5.9e-12 K (temperature) and 1.1e-11 K (enthalpy)"),
             end_x = (1.3e-12, "observed 2.3e-13 (temperature) and 4.2e-13 (enthalpy)"),
         ),
