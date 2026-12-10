@@ -115,6 +115,7 @@ using .Outputs: GasDiagnostics, get_gas_composition, get_boundary_exchange
 using .Outputs:
     gas_species_audit, succeeded, completed, get_profile, interior_events, displaced_residue
 using .Outputs: ConservationRecorder, conservation_audit
+using .Outputs: write_vtk
 using .Integration: solve, setup, integrate, PreparedProblem, parameter_sweep
 using .Integration: default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy
 using .Integration: StructuredKLU
@@ -199,6 +200,7 @@ export StructuredKLU
 export GasDiagnostics, get_gas_composition, get_boundary_exchange, gas_species_audit
 export succeeded, completed, get_profile, interior_events, displaced_residue
 export ConservationRecorder, conservation_audit
+export write_vtk
 
 # ============================================================================
 # Precompile workload — solves the canonical configurations so that a

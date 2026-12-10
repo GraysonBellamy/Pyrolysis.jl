@@ -28,6 +28,7 @@ include("solution.jl")
 include("conservation.jl")
 include("accessors.jl")
 include("probes.jl")
+include("vtk.jl")
 
 export GasDiagnostics, get_gas_composition, get_boundary_exchange, gas_species_audit
 export PyrolysisSolution, SolutionExtras, SolverStatistics, series_tags
@@ -36,5 +37,6 @@ export SnapshotStore, snapshot, snapshot_times, open_snapshots
 export probe, line_profile, boundary_distribution, contour
 export get_profile, interior_events, displaced_residue
 export ConservationRecorder, conservation_audit, ledger_rates, live_inventories
+export write_vtk
 
 end # module Outputs

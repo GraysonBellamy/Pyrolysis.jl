@@ -1,0 +1,311 @@
+# The VTK writer, the extension on WriteVTK: a fixed and a moving slab of
+# quadrilaterals and a fixed box of hexahedra are solved, written and read
+# back; a line is refused; without WriteVTK the call names the package to
+# load; JET analyses the extension's methods at the solutions' types.
+#
+# Run:  julia --project=test/vtk test/vtk/runtests.jl [DIR]
+# The files go to DIR when it is given, with `expected.json`, the figures
+# `paraview_check.py` asserts (`pvpython test/vtk/paraview_check.py DIR`);
+# otherwise to a temporary directory.
+using Test
+using JET
+using StaticArrays
+using WriteVTK
+using Pyrolysis
+using Pyrolysis.Meshes: MeshGeometry, geometry!, n_cells, n_nodes
+
+const EXT = Base.get_extension(Pyrolysis, :PyrolysisVTKExt)
+const DIR = isempty(ARGS) ? mktempdir() : mkpath(abspath(ARGS[1]))
+
+# A char-forming solid whose gas does not move.
+function _wood()
+    virgin = SolidComponent(
+        :wood,
+        ρ_intrinsic = 1500.0,
+        λ = 0.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+    )
+    char = SolidComponent(
+        :char,
+        ρ_intrinsic = 1800.0,
+        λ = 0.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
+end
+
+const ADIABATIC = AdiabaticBC()
+_top() = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0)
+
+# A 2 cm × 1 cm slab of 4 × 3 cells, distorted smoothly inside a fixed outline,
+# heated on top, its sides adiabatic.
+_inside(x) = SVector(
+    x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
+    x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
+)
+_slab() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 4);
+        transform = _inside,
+    ),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = _top(), bottom = ADIABATIC, left = ADIABATIC, right = ADIABATIC),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+    output_times = [0.0, 0.5, 1.0],
+)
+
+# A box of 2 × 2 × 3 hexahedra, sheared (its faces stay planes), heated on
+# top, its sides adiabatic.
+_box() = PyrolysisProblem(
+    mesh = box_mesh(
+        [0.0, 0.01, 0.02],
+        [0.0, 0.01, 0.02],
+        [0.0, 0.002, 0.005, 0.01];
+        transform = x -> SVector(x[1] + 0.5 * x[3], x[2] + 0.25 * x[3], x[3]),
+        fixed = true,
+    ),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _top(),
+            bottom = ADIABATIC,
+            left = ADIABATIC,
+            right = ADIABATIC,
+            front = ADIABATIC,
+            back = ADIABATIC,
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[3],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+    output_times = [0.0, 0.5, 1.0],
+)
+
+const CASES = (
+    (name = "slab", D = 2, sol = solve(_slab(); dt = 1e-3)),
+    (
+        name = "moving_slab",
+        D = 2,
+        sol = solve(_slab(); use_ale = true, slip = (:left => 1, :right => 1), dt = 1e-3),
+    ),
+    (name = "box", D = 3, sol = solve(_box(); dt = 1e-3)),
+)
+const NAMES = ("wood", "char", "gas")
+const ARRAYS = ["T"; ["xi_$n" for n in NAMES]; ["m_$n" for n in NAMES]; "active"]
+
+# The text of a `.vtu` before its appended data, if any.
+function _xml(path)
+    bytes = read(path)
+    r = findfirst(codeunits("<AppendedData"), bytes)
+    return String(r === nothing ? bytes : bytes[1:(first(r)-1)])
+end
+_attribute(s, name) = match(Regex("\\b$name=\"([^\"]*)\""), s)[1]
+
+# The `DataArray`s of `xml` in order: each one's name and, written as ASCII,
+# its values.
+function _arrays(xml)
+    out = Pair{String,Vector{Float64}}[]
+    for m in eachmatch(r"<DataArray([^>]*?)(?:/>|>([^<]*)</DataArray>)"s, xml)
+        values = m[2] === nothing ? Float64[] : parse.(Float64, split(m[2]))
+        push!(out, _attribute(m[1], "Name") => values)
+    end
+    return out
+end
+_cell_arrays(xml) = _arrays(match(r"<CellData[^>]*>(.*)</CellData>"s, xml)[1])
+_cell_data(xml) = Dict(_cell_arrays(xml))
+_cell_names(xml) = first.(_cell_arrays(xml))
+
+# The time index's times and files, in order.
+function _collection(path)
+    s = read(path, String)
+    sets = collect(eachmatch(r"<DataSet([^>]*)/>", s))
+    return [parse(Float64, _attribute(m[1], "timestep")) for m in sets],
+    [_attribute(m[1], "file") for m in sets]
+end
+
+# The total measure of the cells at snapshot `s`: area [m²] or volume [m³].
+function _measure(sol, s)
+    topo = sol.definition.setup.topology
+    g = MeshGeometry{Float64}(topo)
+    geometry!(g, reduce(vcat, s.x), topo.cross_section, topo)
+    return sum(g.cell_volume)
+end
+
+_json(x::AbstractString) = "\"" * x * "\""
+_json(x::Integer) = string(x)
+_json(x::AbstractFloat) = repr(Float64(x))
+_json(v::AbstractVector) = "[" * join(map(_json, v), ", ") * "]"
+_json(nt::NamedTuple) =
+    "{" * join(["\"$k\": $(_json(v))" for (k, v) in pairs(nt)], ", ") * "}"
+
+@testset "the extension on WriteVTK" begin
+    @test EXT isa Module
+    @test which(write_vtk, (PyrolysisSolution, String)).module === EXT
+    @test which(write_vtk, (PyrolysisSolution, Int)).module === Pyrolysis.Outputs
+    @test length(methods(write_vtk)) == 2
+    fallback, method = sort(collect(methods(write_vtk)); by = m -> m.module === EXT)
+    @test !Base.isambiguous(fallback, method)
+    # A component's name in an array name: as it is in ASCII, else its index.
+    @test EXT._ascii_name((name = :char,), 2) == "char"
+    @test EXT._ascii_name((name = :β_char,), 2) == "2"
+end
+
+@testset "the solutions move where they should" begin
+    for c in CASES
+        @test c.sol.retcode === :Success
+        @test snapshot_times(c.sol) == [0.0, 0.5, 1.0]
+    end
+    x0, x1 = snapshot(CASES[2].sol, 1).x, snapshot(CASES[2].sol, 3).x
+    @test maximum(maximum(abs, a - b) for (a, b) in zip(x0, x1)) > 1e-5
+    @test snapshot(CASES[1].sol, 3).x == snapshot(CASES[1].sol, 1).x
+end
+
+const EXPECTED = []
+
+@testset "write_vtk: $(c.name)" for c in CASES
+    sol = c.sol
+    topo = sol.definition.setup.topology
+    n, nn = n_cells(topo), n_nodes(topo)
+    times = snapshot_times(sol)
+    corners = c.D == 2 ? (1, 2, 4, 3) : (1, 2, 4, 3, 5, 6, 8, 7)
+
+    # The default files: compressed binary data appended to each file.
+    files = write_vtk(sol, joinpath(DIR, c.name))
+    @test files == [
+        joinpath(DIR, "$(c.name).pvd")
+        [joinpath(DIR, "$(c.name)_$k.vtu") for k in eachindex(times)]
+    ]
+    t, vtus = _collection(files[1])
+    @test t == times
+    @test vtus == ["$(c.name)_$k.vtu" for k in eachindex(times)]
+    for k in eachindex(times)
+        xml = _xml(files[k+1])
+        @test _attribute(xml, "type") == "UnstructuredGrid"
+        @test _attribute(xml, "compressor") == "vtkZLibDataCompressor"
+        @test parse(Int, _attribute(xml, "NumberOfCells")) == n
+        @test parse(Int, _attribute(xml, "NumberOfPoints")) == nn
+        @test _cell_names(xml) == ARRAYS
+    end
+
+    # The same as ASCII, read back value by value against the snapshots.
+    mkpath(joinpath(DIR, "ascii"))
+    ascii_files =
+        write_vtk(sol, joinpath(DIR, "ascii", c.name); append = false, ascii = true)
+    @test _collection(ascii_files[1])[1] == times
+    for k in eachindex(times)
+        s = snapshot(sol, k)
+        xml = _xml(ascii_files[k+1])
+        arrays = Dict(_arrays(xml))
+        @test arrays["Points"] == reduce(vcat, [[x; zeros(3 - c.D)] for x in s.x])
+        @test arrays["connectivity"] ==
+              [cell.nodes[a] - 1 for cell in topo.cells for a in corners]
+        @test arrays["offsets"] == length(corners) .* (1:n)
+        @test arrays["types"] == fill(c.D == 2 ? 9 : 12, n)
+        data = _cell_data(xml)
+        @test _cell_names(xml) == ARRAYS
+        @test isequal(data["T"], s.T)
+        for (j, name) in enumerate(NAMES)
+            @test isequal(data["xi_$name"], s.ξ[j, :])
+            @test data["m_$name"] == s.m[j, :]
+        end
+        @test data["active"] == s.active
+    end
+
+    # A subset of the fields, and the path given with its extension.
+    some = write_vtk(sol, joinpath(DIR, "ascii", c.name * "_T.pvd"); fields = (:T,))
+    @test some[1] == joinpath(DIR, "ascii", c.name * "_T.pvd")
+    @test _cell_names(_xml(some[2])) == ["T", "active"]
+
+    # The figures the ParaView check asserts.
+    live_T = [filter(isfinite, snapshot(sol, k).T) for k in eachindex(times)]
+    push!(
+        EXPECTED,
+        (
+            name = c.name,
+            pvd = "$(c.name).pvd",
+            dimension = c.D,
+            cells = n,
+            points = nn,
+            arrays = sort(ARRAYS),
+            times = times,
+            T_min = minimum.(live_T),
+            T_max = maximum.(live_T),
+            measure = [_measure(sol, snapshot(sol, k)) for k in eachindex(times)],
+        ),
+    )
+    for k in eachindex(times)
+        println(
+            "$(c.name) t $(times[k]) cells $n points $nn measure $(EXPECTED[end].measure[k]) ",
+            "T $(EXPECTED[end].T_min[k]) $(EXPECTED[end].T_max[k])",
+        )
+    end
+end
+
+open(joinpath(DIR, "expected.json"), "w") do io
+    println(io, "[")
+    println(io, join(map(_json, EXPECTED), ",\n"))
+    println(io, "]")
+end
+println("files in ", DIR)
+
+@testset "refusals" begin
+    # A line: the first of the package's precompile workloads.
+    line = Pyrolysis._precompile_workloads()[1][2]()
+    @test_throws "a line's fields are sol.T and get_profile" write_vtk(
+        line,
+        joinpath(DIR, "line"),
+    )
+    @test_throws "unknown field :q" write_vtk(
+        CASES[1].sol,
+        joinpath(DIR, "q");
+        fields = (:q,),
+    )
+    @test !isfile(joinpath(DIR, "q.pvd"))
+end
+
+# The package's own method, in the main test environment, which has no WriteVTK.
+@testset "without WriteVTK the call names the package to load" begin
+    script = """
+    using Pyrolysis
+    Base.get_extension(Pyrolysis, :PyrolysisVTKExt) === nothing || error("the extension is loaded")
+    try
+        write_vtk(Pyrolysis._precompile_workloads()[1][2](), "never")
+    catch e
+        print(sprint(showerror, e))
+    end
+    """
+    project = normpath(joinpath(@__DIR__, ".."))
+    out =
+        read(`$(Base.julia_cmd()) --project=$project --startup-file=no -e $script`, String)
+    @test out ==
+          "load WriteVTK (`using WriteVTK`) to write VTK files; " *
+          "write_vtk(sol, path) takes the path as a string"
+end
+
+# JET on the extension's methods at the concrete types of each solution, the
+# default and the ASCII keywords; reports are those of the extension's code.
+@testset "JET on the extension: $(c.name)" for c in CASES
+    path = joinpath(DIR, "jet")
+    @test_call target_modules = (EXT,) write_vtk(c.sol, path)
+    @test_call target_modules = (EXT,) write_vtk(c.sol, path; append = false, ascii = true)
+end

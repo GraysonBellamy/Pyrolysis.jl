@@ -52,3 +52,26 @@ jobs:
         run: julia --project=test/quality -e 'using Pkg; Pkg.instantiate()'
       - name: Run JET
         run: julia --project=test/quality test/quality/jet.jl
+
+  # The VTK writer, the extension on WriteVTK, in its own environment; the
+  # main test environment runs the call without WriteVTK. The ParaView check
+  # (test/vtk/paraview_check.py) is local: the runner has no ParaView.
+  vtk:
+    name: VTK writer (extension)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v2
+      - name: Instantiate the VTK environment
+        run: julia --project=test/vtk -e 'using Pkg; Pkg.instantiate()'
+      # The test environment only loads Pyrolysis here (the call without
+      # WriteVTK), so its other packages are not precompiled.
+      - name: Instantiate the test environment
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: "0"
+        run: julia --project=test -e 'using Pkg; Pkg.instantiate()'
+      - name: Run the VTK writer's tests
+        run: julia --project=test/vtk test/vtk/runtests.jl

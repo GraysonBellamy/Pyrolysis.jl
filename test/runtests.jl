@@ -35,11 +35,12 @@ end
 
 # The directories of module suites, each run file by file in its own module.
 # `verification` holds the verification cases (`domains`); `gates` holds
-# measurement scripts, `quality` the package-hygiene environment and
-# `type_analysis` a suite that runs in a process of its own.
+# measurement scripts, `quality` the package-hygiene environment, `vtk` the
+# environment of the VTK writer's tests and `type_analysis` a suite that runs
+# in a process of its own.
 const _SUITE_DIRS = filter(sort(readdir(@__DIR__))) do d
     isdir(joinpath(@__DIR__, d)) &&
-        !(d in ("verification", "gates", "quality", "type_analysis"))
+        !(d in ("verification", "gates", "quality", "type_analysis", "vtk"))
 end
 
 # `PYROLYSIS_TEST_GROUP` runs one part of the tests, so CI can run the parts
