@@ -133,7 +133,7 @@ function ConductionKernel(
     if D == 1
         tensor === nothing ||
             throw(ArgumentError("a line's conductivity is the scalar of its cells"))
-        return ConductionKernel{Nothing,false,typeof(contact)}(d, nothing, contact)
+        return _line_kernel(d, contact)
     end
     contact === nothing || throw(
         ArgumentError(
@@ -154,6 +154,10 @@ function ConductionKernel(
     A = Vector{SMatrix{D,D,Float64,D * D}}(tensor)
     return ConductionKernel{typeof(A),is_fixed(topo),Nothing}(d, A, nothing)
 end
+
+# The kernel of a line, the type of its contact table a parameter of its own.
+_line_kernel(d, contact::C) where {C} =
+    ConductionKernel{Nothing,false,C}(d, nothing, contact)
 
 # A metric of the mesh as the kernel reads it: its plain value where it does
 # not depend on the state.

@@ -835,7 +835,7 @@ function PyrolysisSolution(
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
         residual!(du, u, def, t[k], ws)
         _reduce!(series, k, u, t[k], def, ws, ctx)
-        line || (take_snapshot!(store, t[k], u); continue)
+        store === nothing || (take_snapshot!(store, t[k], u); continue)
         @views T[:, k] .= ds.T
         @views ξ[:, :, k] .= ds.ξ
         @views m[:, :, k] .= ds.m

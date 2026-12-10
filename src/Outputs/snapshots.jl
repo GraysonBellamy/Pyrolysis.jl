@@ -129,14 +129,15 @@ end
 function take_snapshot!(store::SnapshotStore, t::Real, u::AbstractVector)
     length(u) == store.length ||
         throw(DimensionMismatch("a state of length $(length(u)), not $(store.length)"))
-    if store.io === nothing
+    io = store.io
+    if io === nothing
         push!(store.states, Vector{Float64}(u))
     else
-        write(store.io, htol(Float64(t)))
+        write(io, htol(Float64(t)))
         for x in u
-            write(store.io, htol(Float64(x)))
+            write(io, htol(Float64(x)))
         end
-        flush(store.io)
+        flush(io)
     end
     push!(store.times, Float64(t))
     return store
@@ -144,7 +145,8 @@ end
 
 # Close the store's file, if it writes one.
 function close_snapshots!(store::SnapshotStore)
-    store.io === nothing || close(store.io)
+    io = store.io
+    io === nothing || close(io)
     store.io = nothing
     return store
 end

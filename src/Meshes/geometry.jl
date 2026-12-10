@@ -271,8 +271,8 @@ On a line both values are `x₁ − x₀`. On a quadrilateral the determinant is
 affine in each reference coordinate, so the four corners bound it over the
 whole cell; on a hexahedron the eight corners do not.
 """
-@inline function corner_jacobians(p::NTuple{K,SVector{D,T}}) where {K,D,T}
-    return ntuple(Val(K)) do a
+@inline function corner_jacobians(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T}
+    return ntuple(Val(length(p))) do a
         J = SMatrix{D,D,T}(ntuple(Val(D * D)) do e
             r, k = (e - 1) % D + 1, (e - 1) ÷ D + 1
             lo = a - (_corner(a, k) << (k - 1))
@@ -291,9 +291,9 @@ every corner's is. Zero exactly where the map of a line's cell or of a
 quadrilateral is invertible; a hexahedron with no invalid corner may still
 fold inside.
 """
-@inline function invalid_corner(p::NTuple{K,SVector{D,T}}) where {K,D,T}
+@inline function invalid_corner(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T}
     J = corner_jacobians(p)
-    for a = 1:K
+    for a in eachindex(J)
         J[a] > 0 || return a
     end
     return 0
@@ -305,7 +305,8 @@ end
 Whether the cell with corners `p` has a positive Jacobian determinant at
 every corner ([`invalid_corner`](@ref)).
 """
-@inline cell_valid(p::NTuple{K,SVector{D,T}}) where {K,D,T} = invalid_corner(p) == 0
+@inline cell_valid(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T} =
+    invalid_corner(p) == 0
 
 # The area vector of side `s ∈ (0, 1)` of axis `k` of the cell with corners `p`
 # in the planar metric of unit cross-section measure, up to its sign: one on a
@@ -336,7 +337,7 @@ the planar metric of unit cross-section measure whatever the coordinate
 system, so the extent is a length. The node distance on a line, `Δx` and
 `Δy` on a rectangle.
 """
-@inline function cell_extents(p::NTuple{K,SVector{D,T}}) where {K,D,T}
+@inline function cell_extents(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T}
     V = cell_volume_quadrature(p)
     P = zero(SVector{D,T})
     for k = 1:D, s = 0:1
