@@ -26,7 +26,8 @@ names another (§9.2).
 in `src/Outputs/solution.jl`. You never construct it yourself: after the integration,
 `solve` reconstructs the fields at every saved time from the saved states (one residual
 evaluation per saved state, under the deactivation mask of that time) and hands the
-result back.
+result back. On a mesh of two or three dimensions the series are recorded during the
+integration and the fields kept as snapshots instead (§8.12).
 
 The examples in this chapter use a 2 mm PMMA layer on 20 cells under 50 kW/m², on a
 moving mesh with deactivation and a conservation recorder:
@@ -89,38 +90,108 @@ the default `min_thickness`. The solve time depends on the machine.
 `PyrolysisProblem`, `PyrolysisSolution`, `solve`, every accessor of §9.4 and the
 conservation recorder and audit of §9.8 are exported by `using Pyrolysis`.
 
+### On a mesh of two or three dimensions
+
+The solution of a solve on a mesh of two or three dimensions is the same
+`PyrolysisSolution`. Its series (`t`, `surface_T`, `mass_loss_rate`, the per-tag
+series of §9.2, `extras`) are at the output times; its line-shaped fields `T`, `ξ`, `m`,
+`z`, `correction_velocity` and `cell_centers` are empty, and the states are kept in
+`solution.snapshots`, read through `snapshot(solution, k)` at
+`snapshot_times(solution)` (§8.12, §9.4). `probes = (name = point, …)` names points of
+the reference mesh, each `D` coordinates [m]: each is located once in the cell that
+holds it (a point in no cell is refused), and `solution.probes[name]` records that
+cell's temperature and concentrations at every output time, with the `point`, the
+`cell` and the point's local `coordinates` in it. On a fixed mesh and under the closures,
+which move the mesh with the solid, the cell holds the same material throughout, so a
+probe follows it; under a prescribed mesh velocity, which moves the mesh over a solid at
+rest, `probes` is refused.
+
+A 2 cm × 1 cm inert slab on 20 × 10 cells, heated over the left half of its top:
+
+```julia
+using Pyrolysis
+
+slab = Material(
+    name = :inert,
+    components = (SolidComponent(:solid, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+)
+problem = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 21), range(0.0, 0.01; length = 11)),
+    material = slab,
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = HeatFluxBC(AtFace((x, t) -> x[1] < 0.01 ? 2e4 : 0.0)),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 60.0),
+    output_times = collect(0.0:5.0:60.0),
+)
+sol = solve(problem; probes = (heated = (0.0055, 0.0095), unheated = (0.0155, 0.0095)))
+
+sol.probes[:heated].T              # the temperature of the probe's cell at each output time [K]
+sol.boundary_T[:top]               # the top's area-weighted surface temperature [K]
+sol.boundary_area[:top]            # the top's area per metre of depth [m²/m]
+sol.boundary_heat_flux[:top].net   # its area-weighted applied flux [W/m²]
+
+k = length(snapshot_times(sol))    # the last snapshot, at 60 s
+s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active)
+probe(sol, :T, (0.0105, 0.0095); snapshot = k)                      # the cell's temperature
+probe(sol, :T, (0.0105, 0.0095); snapshot = k, interpolate = true)  # with its gradient
+lp = line_profile(sol, :T, (0.0, 0.0095), (0.02, 0.0095); n = 41, snapshot = k)
+lp.distance, lp.values             # along the segment [m], the temperatures [K]
+d = boundary_distribution(sol, :top; snapshot = k)
+d.center, d.T, d.heat_flux         # per face of the top: centre, surface temperature, applied flux
+lines = contour(sol, :T, 320.0; snapshot = k)   # the 320 K isotherm, as polylines [m]
+```
+
+With `WriteVTK` loaded, `write_vtk(sol, "out/slab")` writes the same snapshots for
+ParaView (§11.6).
+
 ---
 
 ## 9.2 Core fields
 
 Every field is present after every solve. The time-indexed arrays are filled at every
 saved time (`solution.t`), so an index `i` into the time vector selects a consistent
-snapshot across all of them. `n_t` is the number of saved times, `NC` the number of
-components.
+snapshot across all of them; on a mesh of two or three dimensions the arrays shaped by
+cells and nodes are empty and the fields are those of `solution.snapshots` (§9.1).
+`n_t` is the number of saved times, `NC` the number of components.
 
 | Field | Type | Shape | Meaning / units |
 |---|---|---|---|
 | `problem` | `PyrolysisProblem` | — | The problem that was solved; its mesh is the mesh you built, unchanged |
 | `t` | `Vector{Float64}` | `(n_t,)` | Saved times [s] |
-| `T` | `Matrix{Float64}` | `(n_cells, n_t)` | Cell temperatures [K]; `NaN` in a deactivated cell |
-| `ξ` | `Array{Float64,3}` | `(NC, n_cells, n_t)` | Concentrations `ξ_j` [kg·m⁻³]; `NaN` in a deactivated cell |
-| `m` | `Array{Float64,3}` | `(NC, n_cells, n_t)` | Component masses per cell [kg]; zero in a deactivated cell |
-| `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh | Node positions [m]; on a line, `NaN` beyond the outermost live node |
-| `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; on a line, `NaN` beyond the outermost live node |
-| `cell_centers` | `Matrix{Float64}` | `(n_cells, n_t)` | Cell-centre positions [m]; `NaN` in a deactivated cell |
+| `T` | `Matrix{Float64}` | `(n_cells, n_t)`; empty on more dimensions | Cell temperatures [K]; `NaN` in a deactivated cell |
+| `ξ` | `Array{Float64,3}` | `(NC, n_cells, n_t)`; empty on more dimensions | Concentrations `ξ_j` [kg·m⁻³]; `NaN` in a deactivated cell |
+| `m` | `Array{Float64,3}` | `(NC, n_cells, n_t)`; empty on more dimensions | Component masses per cell [kg]; zero in a deactivated cell |
+| `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node positions [m]; on a line, `NaN` beyond the outermost live node |
+| `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; on a line, `NaN` beyond the outermost live node |
+| `cell_centers` | `Matrix{Float64}` | `(n_cells, n_t)`; empty on more dimensions | Cell-centre positions [m]; `NaN` in a deactivated cell |
 | `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted surface temperature of each boundary tag's faces [K]; after cells beyond a tag's faces are deactivated, of the face bounding the live cells on that side |
 | `surface_T` | `Vector{Float64}` | `(n_t,)` | Surface temperature of the surface faces, `T_s` [K]; `NaN` without a surface |
-| `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through every boundary face, per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
+| `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through the boundary tags `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
 | `boundary_mass_flux` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Outward mass flux of every component summed, area-weighted over the tag's faces [kg·m⁻²·s⁻¹] |
 | `boundary_blowing_ratio` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted ratio `h/h₀` the tag's convective condition applied (1 without outflow or without a blowing model) |
+| `boundary_area` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Current area of the tag's live faces [m²; per metre of depth on a mesh of two dimensions], zero once no live cell borders it; the per-tag means are means over it |
+| `boundary_heat_flux` | `Dict{Symbol,NamedTuple}` | per tag, `(; net, absorbed, reradiation, convection, conduction)`, each `(n_t,)` | The tag's heat-flux decomposition, area-weighted over its faces, as the surface's `extras` define it [W·m⁻²] |
+| `boundary_outflow` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Mass leaving through the tag's live faces [kg·s⁻¹; per metre of depth on a mesh of two dimensions], the integral of `boundary_mass_flux` |
+| `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)`, each `(n_t,)` | Area-weighted mean, least and greatest signed coordinate `x_f·n̄` of the tag's live face centres along `n̄`, its area-weighted mean outward normal at the reference positions [m]; `NaN` for a tag whose faces close on themselves |
 | `surface`, `back` | `Symbol` or `nothing` | — | The boundary tags whose faces the surface and the back series read; `nothing` for none |
 | `extras` | `SolutionExtras` | — | Secondary series (§9.3) |
+| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers) and the assembled boundary exchange per tag (`get_boundary_exchange`); on more dimensions the cell and face arrays are empty and the per-tag exchange remains |
+| `snapshots` | `SnapshotStore` or `nothing` | — | On a mesh of two or three dimensions the kept states (§8.12, §9.4); `nothing` on a line |
+| `probes` | `Dict{Symbol,NamedTuple}` | per name, `(; point, cell, coordinates, T, ξ)`; `T` `(n_t,)`, `ξ` `(NC, n_t)` | The probes of `solve` (§9.1); empty on a line |
 | `events` | `Vector{DeactivationEvent}` | — | The deactivation events, in order (§9.3) |
-| `outcome` | `Symbol` | — | `:none` unless the deactivation or the thickness stop ended the solve: `:burned_out`, `:interior` or `:min_thickness` |
+| `outcome` | `Symbol` | — | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
 | `retcode` | `Symbol` | — | The integrator's return code |
 | `solve_time` | `Float64` | — | Wall time of the solve [s] |
 | `statistics` | `SolverStatistics` | — | The solver's counters (§9.3) |
-| `raw_solution` | ODE solution | — | The integrator's solution: the raw states and the interpolant |
+| `raw_solution` | ODE solution | — | The integrator's solution: the raw states and the interpolant; on more dimensions the state the solve ended on |
 | `definition` | `ResidualDefinition` | — | The definition of the solve, through which `solution(t)` reconstructs the fields |
 | `deactivation` | `CellDeactivation` or `nothing` | — | The deactivation state of the solve, whose tables `solution(t)` replays |
 
@@ -138,7 +209,8 @@ A few points worth internalizing:
   components in the `Material` constructor. These are *mass concentrations*
   `ξ_j = Y_j ρ` in kg·m⁻³, not mass fractions (Technical Reference §3, §4). The masses
   `m = ξ V` are the solver's states, per cell, for the mesh's cross section (1 m² by
-  default for a planar mesh, so then they are also per unit area).
+  default for a planar mesh, so then they are also per unit area; per metre of depth on a
+  mesh of two dimensions).
 
 - **`z` is empty on a fixed mesh.** Without `use_ale = true` no node moves and
   `solution.z` is a `0×0` matrix; `solution.cell_centers` gives the cell centres on
@@ -170,8 +242,24 @@ A few points worth internalizing:
   ```
 
   and solving again with `surface = :rear, back = :front` swaps the series and leaves
-  `sol.T` as it was. `boundary_T`, `boundary_mass_flux` and `boundary_blowing_ratio` hold
-  every tag whatever the two keywords name.
+  `sol.T` as it was. `boundary_T`, `boundary_mass_flux`, `boundary_blowing_ratio` and the
+  four series below hold every tag whatever the two keywords name.
+
+- **Every boundary tag has its area, heat flux, outflow and position.**
+  `boundary_area[tag]` is the current area of the tag's live faces, over which every
+  per-tag mean (`boundary_T`, `boundary_mass_flux`, `boundary_blowing_ratio`,
+  `boundary_heat_flux`, `gas.boundary[tag]`) is taken, so a mean's integral over the tag
+  is the product. `boundary_heat_flux[tag]` decomposes the tag's condition as `extras`
+  decomposes the surface's (§9.3); `extras.surface_heat_flux_*` and `back_heat_flux` are
+  the surface's and the back's entries. `boundary_outflow[tag]` is the tag's outward mass
+  flow [kg/s]: `mass_loss_rate` divides the sum over the tags `solve`'s `outflow` names
+  (every boundary tag by default) by the current area of the surface faces, and
+  `extras.mass_outflow` counts every tag. `boundary_position[tag]` follows the tag along
+  its mean outward normal at the start, signed (a line's back at the origin reads
+  `-0.0`): on a moving mesh `boundary_position[:top].mean[1] - boundary_position[:top].mean[end]`
+  is the top's recession. On a mesh of two dimensions areas and flows are per metre of
+  depth, and on a mesh of more than one dimension the gas stays in its cell, so the
+  outflow is zero except under a prescribed mesh velocity (§6.8).
 
 - **On a line the outermost live node is that of its last face.** `z`,
   `correction_velocity` and `extras.thickness_history` read the nodes in order, from the
@@ -204,7 +292,9 @@ present. Each series holds one value per saved time, indexed like the core field
 noted. Quantities of the surface faces (the tag `solution.surface`) or the back faces
 (`solution.back`) are `NaN` without such a tag, or once no live cell borders it (after a
 complete burnout, for example). Per-area quantities divide by the current area of the faces
-they name unless noted.
+they name unless noted; means over faces are area-weighted (plain means where the faces'
+area is zero), and on a mesh of two dimensions areas, masses and energies are per metre of
+depth.
 
 | `extras` key | Units | Meaning |
 |---|---|---|
@@ -213,19 +303,19 @@ they name unless noted.
 | `back_temperature` | K | Temperature of the back faces (`== boundary_T[solution.back]`) |
 | `total_mass` | kg·m⁻² | The summed component masses, per unit initial area of the surface faces |
 | `thickness_history` | m | On a line, the distance from the first node to the outermost live node; `NaN` on a mesh of more dimensions |
-| `min_cell_thickness` | m | Thickness of the thinnest live cell |
+| `min_cell_thickness` | m | Smallest extent of a live cell (its mean chord along an axis, §8.3); on a line the thickness of the thinnest live cell |
 | `surface_mass_flux` | kg·m⁻²·s⁻¹ | Outward mass flux of the surface faces only (cf. `mass_loss_rate`) |
 | `surface_heat_flux_net` | W·m⁻² | Heat flux the surface condition applies at the face, positive into the domain (under a prescribed temperature, the conducted flux); under `RADIATIVE_TRANSFER` radiation crosses the face through the radiation rows and is not part of it |
 | `surface_heat_flux_absorbed` | W·m⁻² | Incident radiation absorbed at the face (zero under `RADIATIVE_TRANSFER`) |
 | `surface_heat_flux_reradiation` | W·m⁻² | Re-radiative loss, positive leaving (zero under `RADIATIVE_TRANSFER`) |
 | `surface_heat_flux_convection` | W·m⁻² | Convective loss, positive leaving |
 | `surface_heat_flux_conduction` | W·m⁻² | Flux conducted from the surface faces into their cells, `k (T_s − T_cell)/d` |
-| `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | Blowing diagnostics of the surface balance (1, 1, 0 and 1 without outflow or without a blowing model; §5.2.3) |
+| `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | Blowing diagnostics of the surface balance, area-weighted over the surface faces (1, 1, 0 and 1 without outflow or without a blowing model; §5.2.3) |
 | `radiation_absorbed` | W·m⁻² | Radiation crossing the exposed face inward: the diffuse radiation arriving at the face times its cell's `ε_eff`, plus every beam entering; zero unless `radiation_model = RADIATIVE_TRANSFER` |
 | `radiation_emitted` | W·m⁻² | Radiation crossing the exposed face outward; zero unless `RADIATIVE_TRANSFER` |
 | `radiation_back` | W·m⁻² | Net radiation leaving through the back face, zero at a mirror; zero unless `RADIATIVE_TRANSFER` |
-| `surface_emissivity` | – | Emissivity of the cell under the first surface face (under `RADIATIVE_TRANSFER` the exposed face's transmissivity, both ways) |
-| `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to the first surface face with which it conducts into its cell (on a mesh of more dimensions `n·K·n` of the cell's complete tensor) |
+| `surface_emissivity` | – | Emissivity of the cell under each surface face, area-weighted over the faces (under `RADIATIVE_TRANSFER` the exposed face's transmissivity, both ways) |
+| `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to each surface face with which it conducts into its cell, area-weighted over the faces (on a mesh of more dimensions `n·K·n` of the cell's complete tensor) |
 | `back_heat_flux` | W·m⁻² | Heat flux the back condition applies, positive into the domain |
 | `MLR_gauge` | kg·m⁻²·s⁻¹ | Mass-loss rate per unit initial area of the surface faces (cone gauge convention) |
 | `cross_section_area_history` | m² | The cross-section measure, `A(t)` (varies only under a lateral-shrinkage law) |
@@ -233,7 +323,7 @@ they name unless noted.
 | `deactivation_times` | s | Time of every deactivation, one entry per deactivated cell, in order; not indexed by saved time |
 | `live_mass` | kg | Mass of the live cells |
 | `live_energy` | J | Energy of the live cells (§9.8) |
-| `mass_outflow` | kg·s⁻¹ | Mass outflow of the live region through its boundary faces |
+| `mass_outflow` | kg·s⁻¹ | Mass outflow of the live region through its boundary faces, every tag included whatever `outflow` names |
 | `energy_rate` | W | Enthalpy rate of the live region (§9.8) |
 | `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line) |
 | `gradient_support` | – | Smallest normalized determinant of the live cells' gradient fits, 1 for neighbours spread evenly over every direction (meshes of more dimensions; NaN on a line) |
@@ -319,8 +409,14 @@ All accessors are exported by `using Pyrolysis`:
 
 | Function | Returns |
 |---|---|
-| `get_profile(sol, field, i)` | One field at saved time `i` |
-| `sol(t)` | The fields reconstructed at any time `t` |
+| `get_profile(sol, field, i)` | One field at saved time `i` (a line) |
+| `sol(t)` | The fields reconstructed at any time `t` (a line) |
+| `snapshot(sol, k)`, `snapshot_times(sol)` | The fields of snapshot `k`; the snapshots' times (on a line, the saved times) |
+| `probe(sol, field, point; snapshot, interpolate = false)` | A field at a point of the reference mesh (two or three dimensions) |
+| `line_profile(sol, field, a, b; n = 50, snapshot, interpolate = false)` | A field at points along a segment (two or three dimensions) |
+| `boundary_distribution(sol, tag; snapshot)` | Per live face of a tag: its centre, area, surface temperature, heat and mass flux (two or three dimensions) |
+| `contour(sol, field, level; snapshot)` | A level set of a cell field, as polylines (two dimensions) |
+| `open_snapshots(path, cp)`, `snapshot(store, cp, k)` | The snapshots a file holds, and their fields, without a solution (§8.12) |
 | `interior_events(sol)` | The events whose cell left from under spent cells (§10.7) |
 | `succeeded(sol)`, `completed(sol)` | How the solve ended |
 | `conservation_audit(sol[, recorder])` | The mass and energy closures (§9.8) |
@@ -334,7 +430,9 @@ Pulls a single field at one saved time index. `field` is `:T` (the cell temperat
 `:ξ` (the concentrations, `NC × n_cells`) or `:ξj` / `:xij` for component `j`, `:m` (the
 component masses, `NC × n_cells`) or `:mj`, or `:z` (the node positions; on a fixed mesh
 the mesh's). Deactivated cells are `NaN`, the masses included, and so are the nodes beyond
-the outermost live one. Any other symbol raises an `ArgumentError`.
+the outermost live one. Any other symbol raises an `ArgumentError`. It reads a line's
+fields: on a mesh of more dimensions it is refused, the message pointing to `snapshot`,
+`probe` and `line_profile`.
 
 ```julia
 T_prof   = get_profile(solution, :T, 10)     # == solution.T[:, 10]
@@ -354,7 +452,8 @@ time of the solution holds them: a NamedTuple `(; t, T, ξ, m, z, cell_centers)`
 reconstructed from the integrator's interpolant between the saved states, through the
 same state mapping the solver uses, with the deactivation mask of the last event at or
 before `t` applied; `z` is empty on a fixed mesh. At a saved time it returns exactly the
-saved fields.
+saved fields. Like `get_profile` it reads a line's fields and is refused on a mesh of more
+dimensions, whose fields are those of the snapshots at their own times.
 
 ```julia
 f = solution(42.7)
@@ -399,6 +498,55 @@ termination by a callback of your own are not. `completed(solution)` is the stri
 return code `:Success`, the end of the time span reached. The solve of §9.1 is
 `succeeded` but not `completed`.
 
+### Snapshots, probes, profiles, distributions and contours
+
+On a mesh of two or three dimensions the fields are read from the snapshots (§8.12);
+§9.1 has an example of each function.
+
+- **`snapshot(sol, k)`** maps the kept state `k` through the state mapping to the
+  NamedTuple `(; t, T, ξ, m, x, cell_centers, active)`: the time, the cell temperatures
+  [K], the concentrations [kg/m³] and the component masses [kg, per metre of depth in two
+  dimensions] (`NC × n_cells`), the node positions and the cell centres as `SVector`s [m],
+  and which cells are live (`T` and `ξ` are `NaN` in a cell that is not).
+  `snapshot_times(sol)` gives the times. On a line `snapshot(sol, k)` collects saved time
+  `k`'s columns in the same tuple, and `snapshot_times(sol)` is `sol.t`.
+- **`probe(sol, field, point; snapshot, interpolate = false)`** reads `field` (`:T`, `:ξ`
+  or `:ξj`, `:m` or `:mj`) at `point`, `D` coordinates of the reference mesh, in snapshot
+  `snapshot`. The point is located once, by its cell and its local coordinates in it
+  (Newton's method on the cell's map), and a point in no cell is refused. The value is
+  the cell's; with `interpolate = true` it adds the cell's least-squares gradient over its
+  live face neighbours' centres times the offset from the cell's centre to the point's
+  position in the snapshot (its local coordinates mapped through the snapshot's nodes),
+  exact for a linear field; where those centres do not span every direction (a column one
+  cell wide) the value stays the cell's. On a moving mesh the point is a material point:
+  its cell is located on the reference mesh.
+- **`line_profile(sol, field, a, b; n = 50, snapshot, interpolate = false)`** probes `n`
+  points evenly spaced from `a` to `b`, ends included, and returns `(; distance, points,
+  values)`: the distance of each from `a` [m], the points, and the values (a vector, or
+  for `:ξ` and `:m` a matrix with one column per point).
+- **`boundary_distribution(sol, tag; snapshot)`** evaluates the residual once at the
+  snapshot's state and returns, per live face of `tag`, `(; t, faces, center, area, T,
+  heat_flux, mass_flux)`: the snapshot's time, the faces, their centres [m] and areas [m²,
+  per metre of depth in two dimensions], the surface temperature [K], the flux the
+  condition applies, positive into the domain [W/m²], and the outward mass flux of every
+  component summed [kg/(m²·s)]. Their area-weighted means are the tag's series at that time
+  (`boundary_T`, `boundary_heat_flux`, `boundary_mass_flux`).
+- **`contour(sol, field, level; snapshot)`** is the level set `field = level` of a scalar
+  cell field (`:T`, `:ξj` or `:mj`) on a mesh of two dimensions, a vector of polylines of
+  the snapshot's positions [m]. The field is carried to each node as the mean, over the
+  live cells around it, of the cell's value plus its least-squares gradient times the
+  offset to the node, so a linear field's node values are exact wherever those cells' fits
+  span every direction; each quadrilateral is cut by marching squares, a saddle resolved by
+  the cell's own value. A polyline is closed when its first and last points are the same.
+  A mesh of three dimensions is refused. Plots.jl exports a `contour` of its own: with
+  both packages loaded, call this one `Pyrolysis.contour`.
+
+`probe`, `line_profile`, `boundary_distribution` and `contour` refuse a line, whose fields
+are `solution.T` and `get_profile`. A run that died
+leaves its snapshot file: `store = open_snapshots(path, cp)` reads it for the problem set
+up as the solve set it up (`cp = setup(problem; …)`), and `snapshot(store, cp, k)` gives the
+fields of each whole record (§8.12).
+
 ---
 
 ## 9.5 Mass-loss rate (MLR) and gas generation
@@ -406,7 +554,8 @@ return code `:Success`, the end of the time span reached. The solve of §9.1 is
 Three related but distinct quantities are available. Choosing correctly matters when the
 cross section changes (a lateral-shrinkage law) or for cone-gauge comparison.
 
-1. **`solution.mass_loss_rate`**: the mass leaving through every boundary face, per unit
+1. **`solution.mass_loss_rate`**: the mass leaving through every boundary face (or
+   through the tags `solve`'s `outflow` names), per unit
    *current* area `A(t)` of the surface faces [kg·m⁻²·s⁻¹]. The back face contributes only
    when its mass condition passes gas (zero for the default impermeable holder); the
    strictly surface-face flux is `solution.extras.surface_mass_flux`. With a constant cross
@@ -497,6 +646,10 @@ Notes that follow from the recipe:
 - `:heatmap` puts the **cell index** on the y axis, not the physical depth; deactivated
   cells (`NaN`) are left blank. For a depth axis in metres, plot profiles against
   `solution.cell_centers` (below).
+- On a mesh of two or three dimensions `:surface_T` and `:mlr` plot the series as on a
+  line, and `:heatmap` is refused with an `ArgumentError`: plot the fields of
+  `snapshot`, `probe`, `line_profile` or `contour` yourself (§9.4), or write them for
+  ParaView with `write_vtk` (§11.6).
 
 Because these are standard recipes, the usual `Plots.jl` attributes pass through:
 
@@ -533,7 +686,8 @@ To plot a species field instead, swap `solution.T[:, i]` for `solution.ξ[k, :, 
 
 When you solve with `use_ale = true`, the node positions are part of the state and the
 mesh recedes or expands in time (Technical Reference §11). This changes how you read
-profiles:
+profiles on a line (on a mesh of two or three dimensions the positions are the snapshots',
+`snapshot(solution, k).x`, and `boundary_position` follows each tag, §9.2):
 
 - **`solution.z`** is `(n_nodes, n_t)`: the node positions in metres at each saved time,
   with `n_nodes = n_cells + 1`, `NaN` beyond the outermost live node.
@@ -742,18 +896,22 @@ solution = solve(problem)
 ```julia
 # Core fields (always present; index i selects a saved time):
 solution.t                      # times [s]
-solution.T[:, i]                # cell temperatures at time i [K]   (bottom→top; NaN where dead)
-solution.ξ[k, :, i]             # component k concentration profile [kg/m³]
-solution.m[k, :, i]             # component k masses per cell [kg]
-solution.z[:, i]                # node positions [m] (moving mesh; 0×0 on a fixed one)
-solution.cell_centers[:, i]     # cell centres [m]
+solution.T[:, i]                # cell temperatures at time i [K]   (bottom→top; NaN where dead; a line's)
+solution.ξ[k, :, i]             # component k concentration profile [kg/m³] (a line's)
+solution.m[k, :, i]             # component k masses per cell [kg] (a line's)
+solution.z[:, i]                # node positions [m] (moving line; 0×0 on a fixed one)
+solution.cell_centers[:, i]     # cell centres [m] (a line's)
 solution.surface_T[i]           # exposed-face surface temperature [K]
 solution.boundary_T[:bottom][i] # back-face temperature [K]
-solution.mass_loss_rate[i]      # MLR per current area (every boundary face) [kg/(m²·s)]
+solution.mass_loss_rate[i]      # MLR per current area (the outflow tags, every one by default) [kg/(m²·s)]
+solution.boundary_area[:top][i]             # the tag's live area [m²; per metre of depth in 2D]
+solution.boundary_heat_flux[:top].net[i]    # the tag's flux decomposition [W/m²]
+solution.boundary_outflow[:top][i]          # the tag's outward mass flow [kg/s]
+solution.boundary_position[:top].mean[i]    # the tag's position along its outward normal [m]
 solution.surface, solution.back # the tags the surface and back series read (:top, :bottom)
 solution.events                 # deactivation events
 solution.retcode                # :Success / :Terminated / :Failure / ...
-solution.outcome                # :none / :burned_out / :interior / :min_thickness
+solution.outcome                # :none / :burned_out / :interior / :min_thickness / ...
 solution.statistics             # accepted, rejected, jacobians, ..., invocations
 solution.solve_time             # wall-clock [s]
 
@@ -768,15 +926,24 @@ solution.extras.gas_generation_rate       # volumetric gas production [kg/(m²·
 solution.extras.surface_heat_flux_net     # net surface flux [W/m²]
 
 # Accessors (exported by `using Pyrolysis`):
-get_profile(solution, :T, i)              # field at one time index (:T, :ξ, :ξj, :m, :mj, :z)
-solution(t)                               # fields at continuous t
+get_profile(solution, :T, i)              # field at one time index (:T, :ξ, :ξj, :m, :mj, :z), a line's
+solution(t)                               # fields at continuous t, a line's
 succeeded(solution), completed(solution)  # finished / reached tspan[2]
 conservation_audit(solution, recorder)    # mass and energy closures
+
+# Two or three dimensions (§9.4):
+snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k; their times
+solution.probes[:name].T                              # a probe's cell temperature at each output time
+probe(solution, :T, point; snapshot = k)              # a field at a reference point
+line_profile(solution, :T, a, b; n = 50, snapshot = k)  # along a segment
+boundary_distribution(solution, :top; snapshot = k)   # per face of a tag
+contour(solution, :T, level; snapshot = k)            # a level set, as polylines (2D)
+write_vtk(solution, "out/run")                        # VTK files for ParaView (`using WriteVTK`)
 
 # Plotting recipes (need `using Plots`):
 plot(solution)                  # :surface_T (default)
 plot(solution; kind = :mlr)     # mass-loss rate
-plot(solution; kind = :heatmap) # T(cell, t) by cell index
+plot(solution; kind = :heatmap) # T(cell, t) by cell index (a line's)
 ```
 
 See the Technical Reference for the physics behind these outputs: energy assembly (§7),

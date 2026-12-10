@@ -8,7 +8,7 @@ with the [User Guide](guide/user_guide/01_introduction-installation.md).
 | Path | Contents |
 |:---|:---|
 | `src/` | The package, organised into submodules in load order: `Materials`, `Properties`, `BoundaryConditions`, `Physics` (the shared physics layers), `Meshes`, `States`, `Kernels`, `Closures`, `Assembly`, `Deactivation`, `ColoredJacobian` (the discretization), `Problem`, `Outputs`, `Integration`, plus the `Internal` umbrella. |
-| `ext/` | Package extension (Plots recipes). |
+| `ext/` | Package extensions (Plots recipes; the VTK writer on WriteVTK). |
 | `test/` | Test suite mirroring the `src/` module layout (a directory per module, plus `jacobian/`, `multid/`, `type_analysis/` and `code_scan/`), the verification cases (`verification/`), and measurement scripts (`gates/`); `runtests.jl` walks the directories. |
 | `benchmark/` | PkgBenchmark.jl regression suite over the canonical problems. |
 | `examples/` | End-to-end studies with their own project environment. |
@@ -43,6 +43,7 @@ Formatting and static-quality checks run in isolated environments (the CI
 julia --project=scripts scripts/format.jl --check   # JuliaFormatter (gating)
 julia --project=test/quality test/quality/aqua.jl   # Aqua package hygiene
 julia --project=test/quality test/quality/jet.jl    # JET analysis (advisory)
+julia --project=test/vtk test/vtk/runtests.jl        # the VTK writer's extension, with WriteVTK
 ```
 
 Run `scripts/format.jl` without `--check` to apply formatting.

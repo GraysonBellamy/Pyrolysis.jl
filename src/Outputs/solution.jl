@@ -167,11 +167,13 @@ The solution at the saved times:
 
 - `problem`: the problem that was solved
 - `t`: saved times [s]
-- `T`: cell temperatures, `n_cells × n_times` [K], `NaN` in a deactivated cell
-- `ξ`: concentrations, `NC × n_cells × n_times` [kg/m³], `NaN` in a
-  deactivated cell
-- `m`: component masses per cell, `NC × n_cells × n_times` [kg], zero in a
-  deactivated cell
+- `T`: cell temperatures, `n_cells × n_times` [K] on a line, `NaN` in a
+  deactivated cell; empty on a mesh of more dimensions, whose fields are its
+  snapshots ([`snapshot`](@ref))
+- `ξ`: concentrations, `NC × n_cells × n_times` [kg/m³] on a line, `NaN` in a
+  deactivated cell; empty on a mesh of more dimensions
+- `m`: component masses per cell, `NC × n_cells × n_times` [kg] on a line,
+  zero in a deactivated cell; empty on a mesh of more dimensions
 - `z`: node positions, `n_nodes × n_times` [m] on a moving line, `NaN` beyond
   the outermost live node; `0 × 0` on a fixed mesh and on a mesh of more
   dimensions
@@ -179,15 +181,15 @@ The solution at the saved times:
   relative to the solid's, `n_nodes × n_times` [m/s] on a moving line (zero
   without a correction), `NaN` beyond the outermost live node; `0 × 0` on a
   fixed mesh and on a mesh of more dimensions
-- `cell_centers`: cell-center positions, `n_cells × n_times` [m], `NaN` in a
-  deactivated cell
+- `cell_centers`: cell-center positions, `n_cells × n_times` [m] on a line,
+  `NaN` in a deactivated cell; empty on a mesh of more dimensions
 - `boundary_T`: per boundary tag, the area-weighted surface temperature of
   its faces at every saved time [K]; after cells beyond a tag's faces are
   deactivated, of the face bounding the live cells on that side
 - `surface_T`: the surface temperature of the surface faces (`NaN` without a
   surface) [K]
 - `mass_loss_rate`: the mass leaving through the boundary tags `outflow`
-  names ([`solve`](@ref); every boundary tag by default), per unit current
+  names (`solve`; every boundary tag by default), per unit current
   area of the surface faces [kg/(m²·s)]
 - `boundary_mass_flux`: per boundary tag, the outward mass flux of every
   component summed, area-weighted over its faces [kg/(m²·s)]
@@ -212,14 +214,14 @@ The solution at the saved times:
   (`|Σ A_f n_f| < 10⁻¹² Σ A_f`); signed, so a line's back at the origin reads
   `-0.0`
 - `surface`, `back`: the boundary tags whose faces the surface and back series
-  read ([`solve`](@ref)'s keywords of the same names), `nothing` for none
+  read (`solve`'s keywords of the same names), `nothing` for none
 - `extras`: the [`SolutionExtras`](@ref) series
 - `gas`: the [`GasDiagnostics`](@ref); on a mesh of more than one dimension
   its per-tag exchange series only, its cell and face arrays empty
 - `snapshots`: on a mesh of more than one dimension the
   [`SnapshotStore`](@ref) of the states kept at the `snapshots` schedule
   ([`snapshot`](@ref)); `nothing` on a line
-- `probes`: per name of [`solve`](@ref)'s `probes`, the `point` [m], the
+- `probes`: per name of `solve`'s `probes`, the `point` [m], the
   `cell` of the reference mesh that holds it and its local `coordinates` in
   that cell's reference cell `[0, 1]^D`, and the cell's temperature `T` [K]
   and concentrations `ξ` (`NC × n_times`) [kg/m³] at every saved time; empty
@@ -789,7 +791,7 @@ than one dimension the saved states are the solution's snapshots and the
 fields of a line's shape are empty. The surface and back
 series read the faces of the tags [`series_tags`](@ref) gives for `surface`
 and `back`, and `mass_loss_rate` the outflow of the tags `outflow` names
-(every boundary tag for `nothing`; [`solve`](@ref)).
+(every boundary tag for `nothing`; `solve`).
 """
 function PyrolysisSolution(
     problem,

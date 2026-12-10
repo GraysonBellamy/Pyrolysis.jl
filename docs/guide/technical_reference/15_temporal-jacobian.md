@@ -270,7 +270,9 @@ equation (§15.9):
 
   the solid velocity $w-c$ satisfying the cell's volume balance. The rows are
   bidiagonal from the pinned node. Under a prescribed mesh velocity every row
-  is $0=w_n-w(z_n,t)$.
+  is $0=w_n-w(z_n,t)$. On a single column of more dimensions cell $k$'s balance
+  sits on the axial velocity of one node of the face it adds, the face's other
+  nodes are tied to it and the lateral components are at rest (§11.3.5).
 - **The radiation rows** (`RadiativeTransferKernel`, §8.3.3): per face the two
   hemispherical fluxes and one row per beam direction, each the exact transfer across
   one cell, $0=I^-_d-[\mathcal B_i+(I^-_u-\mathcal B_i)e^{-\tau_i/\bar\mu}]$ and its
@@ -280,8 +282,10 @@ equation (§15.9):
   $0=A-A_0\,\mathrm{law}(\bar\chi_c)$ and
   $0=\theta_A-\frac{d}{dt}\log\mathrm{law}(\bar\chi_c)$, with $\bar\chi_c$ the
   column's conversion smoothly clamped into a neighbourhood of $[0,1]$.
-- **The multipliers** of the potential closure on meshes of more dimensions,
-  one per cell (residual level, §14.5).
+- **The multipliers** $\phi_i$ of the potential closure on meshes of more
+  dimensions, one per cell, each the volume balance of its cell,
+  $0=\sum_f s_{i,f}\sum_q\mathbf s_{q,f}\cdot\mathbf w_q-(\theta_i-\theta_A)V_i$, at the
+  node velocities $\mathbf w=W^{-1}D^{\mathsf T}\phi$ (§11.3.5).
 
 Each block is solvable for its own unknowns given the differential ones: the
 balance rows by one sweep from the pinned node, the radiation rows by the
@@ -399,7 +403,10 @@ therefore stops Newton at $\kappa=10^{-4}$ against the method's $10^{-2}$.
 ### 15.5.3 Output times, callbacks and observers
 
 States are saved at `saveat` (default `problem.output_times`); the state a solve
-ends on is always saved. A solve its controller stopped saves its last
+ends on is always saved. On a mesh of more dimensions the integrator saves that
+state only, and the accepted-state recorder records the series at the `saveat`
+times and keeps the states at the `snapshots` times (§12.9.1), adding no stop time,
+so the step sequence is that of a solve without outputs. A solve its controller stopped saves its last
 proposal, which it rejected, at the last accepted time; `integrate` reports the
 accepted state there instead. Every callback reaches the problem through a
 fixed-signature function wrapper (§15.5.7) and is assembled into one
@@ -411,12 +418,12 @@ fixed-signature function wrapper (§15.5.7) and is assembled into one
 | located deactivation | continuous, on the threshold margin (`deactivation`) | §14.3.5 |
 | deactivation safety net | discrete, every accepted step (`deactivation`) | §14.3.5 |
 | layer times | continuous, on the activation margin (every moving mesh) | sets the layers' equidistribution times (§14.2.2) |
-| thickness stop | continuous, on the live thickness minus `min_thickness` (moving mesh) | ends the solve with outcome `:min_thickness` |
+| thickness stop | continuous, on the live thickness minus `min_thickness` (moving mesh; on more dimensions the smallest extent of a live cell, read at the steps' ends) | ends the solve with outcome `:min_thickness`, on more dimensions with a warning naming the cell (§14.6) |
 | transport domain's end | continuous, on the margin $\mu$ of §9.3.3 (every solve; infinite without gas transport) | ends the solve at the crossing, on its inside, with outcome `:matrix_exhausted` or `:unsupported_endpoint_occupancy` and a warning naming the cell |
 | conservation recorders | continuous, never firing (one per `ConservationRecorder` in `callback`) | read each step's end before its events (§16) |
 | progress bar | discrete (`progress = true`) | a read-only observer |
 | the caller's `callback` | as given | a read-only observer: the flag rule follows each discrete callback's `affect!` |
-| accepted-state recorder | discrete, every accepted step, last | records the accepted state and commits the recorders' step integrals; applies the flag rule |
+| accepted-state recorder | discrete, every accepted step, last | records the accepted state and commits the recorders' step integrals; on a mesh of more dimensions records the outputs of the step's output and snapshot times (§12.9.1); applies the flag rule |
 
 Continuous callbacks are located inside the step on the integrator's
 interpolant, and the earliest crossing ends the step there; the discrete ones
@@ -452,8 +459,10 @@ controller's smallest factor, when
 - it is **inadmissible** (`inadmissible`): a live component mass more negative
   than its absolute tolerance; a live cell at or below absolute zero (its
   energy state at or below the value of zero kelvin at its masses,
-  `below_absolute_zero`); on a moving mesh a live cell whose nodes have crossed
-  (a non-positive volume); or a non-positive cross-section area. The test reads
+  `below_absolute_zero`); on a moving mesh a live cell that is not valid, the
+  Jacobian determinant of its map not positive at one of its corners
+  (`invalid_corner`; on a line, crossed nodes; §11.8); or a non-positive
+  cross-section area. The test reads
   the raw state, never through a guard: the trial clamp keeps such a state
   evaluable, and this test keeps it from being accepted;
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
@@ -472,8 +481,10 @@ controller's smallest factor, when
 
   | Row | Scale $s_r$ | $\mathrm{atol}_r$ |
   |---|---|---|
-  | balance row of cell $k$ | $(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f A_f\lvert w_f\rvert+\sum_f A_f\lvert c_f\rvert$ | the node's velocity tolerance times its face area |
-  | pinned or prescribed velocity | $\lvert w_n\rvert$ | the node's velocity tolerance |
+  | balance row of cell $k$ on a line | $(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f A_f\lvert w_f\rvert+\sum_f A_f\lvert c_f\rvert$ | the node's velocity tolerance times its face area |
+  | balance row of cell $k$ of a single column of more dimensions | $S_k=(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f\sum_q\lvert\mathbf s_{q,f}\cdot\mathbf w_q\rvert$ | the velocity tolerance of its node times the row's derivative along a change of the velocity of the nodes the cell adds to the column that keeps their ties: the area of its top face on a flat-topped column, the line's budget |
+  | pinned, tied, lateral or prescribed velocity (each component on more dimensions) | $\lvert w_n\rvert$ | the node's velocity tolerance |
+  | multiplier row of cell $i$ (potential closure) | $S_i$, as the column's balance row | the multiplier's tolerance $a_{\phi,i}$ times the row's derivative in its own multiplier, $\sum_{n\in i,\,W_n>0}W_n^{-1}\sum_{k\ \text{free at}\ n}\big(\sum_{f\in i}\sigma_{i,f}\,\mathbf s_{q(n),f}\big)_k^2$ over the cell's nodes of positive lumped volume and their free components; where that sum is not positive and finite, $a_{\phi,i}/h_i$ (the velocity tolerance of the cell's smallest extent $h_i$) times the sum of its face areas |
   | radiation row | $\lvert I\rvert$, the row's own flux | its tolerance |
   | area | $\lvert A\rvert$ | its tolerance |
   | lateral rate | $\lvert\theta_A\rvert$ plus the volume-weighted mean $\lvert\theta\rvert$ | its tolerance |
@@ -491,7 +502,12 @@ state. After more than `MAX_CONSTRAINT_REJECTIONS` $=50$ consecutive constraint
 rejections the state is accepted and the monitor marked failed, and the step
 observer ends the solve with `ReturnCode.Failure` and a warning. A proposal
 rejected for a cell at or below absolute zero is recorded, and a solve that
-stops there warns naming the cell and the time.
+stops there warns naming the cell and the time. On a moving mesh of more
+dimensions a proposal rejected for a cell that is not valid records the first such
+live cell and its corner node, outcome `:invalid_cell`, which the next passing
+proposal clears; a solve that stops while those rejections last ends with that
+outcome and a warning naming them (§14.6). A line's crossed nodes record no
+outcome.
 
 The end of the declared transport domain is not among the rejections. Those
 above guard trial states that the solve may cross transiently and recover
@@ -1074,11 +1090,14 @@ checked against the dense forward-mode reference.
 
 ## 15.16 Limitations and open issues
 
-- **Full solves on meshes of more dimensions.** The layout, the pattern, the
-  coloring and the residual handle `Mesh{2}` and `Mesh{3}` meshes with the
-  potential closure, but gas transport, in-depth radiation, the variable cross
-  section, the equidistribution correction and deactivation are a line's, and
-  full solves on such meshes are not a supported path.
+- **A thermal subset on meshes of more dimensions.** The layout, the pattern,
+  the coloring, the residual and the integration handle `Mesh{2}` and `Mesh{3}`
+  meshes, fixed or moving in the configurations of §1.2.2, but gas transport,
+  in-depth radiation, the variable cross section, the equidistribution correction
+  and deactivation are a line's, and hexahedral meshes run without verification
+  cases. `setup` checks the potential closure's rank on the dense sweep
+  operator (`rank_check`), whose cost grows with the cube of the cell count and
+  bounds the size of a moving mesh it builds in reasonable time.
 - **The time derivative.** No policy differentiates the residual in time
   alone by dual numbers; where the residual reads the time, its time derivative
   is a finite difference.

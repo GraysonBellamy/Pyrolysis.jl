@@ -92,7 +92,7 @@ Conventions:
 | $\mathcal{E}_i(T; m)$ | Extended caloric relation of cell *i*: its sensible-enthalpy inventory as a function of the temperature at the masses $m$, $\sum_j (m_j)^{+} h_j(T) + C_{\text{reg},i}(m)(T - T_{\text{ref}})$ (§13.10.4, §14.3.3) | J |
 | $F$ | Radiative view factor (overload F1) | – |
 | $F_b(x)$ | Film factor $x/(e^x - 1)$ of the blowing models (§12.3.3; overload F1) | – |
-| $F_i$ | Deformation gradient of cell *i* (meshes of more dimensions, residual level; §15.3.2; overload F1) | – |
+| $F_i$ | Deformation gradient of cell *i* (meshes of more dimensions, `setup`'s `deformation`; §15.3.2; overload F1) | – |
 | $F_f$, $F_{j,f}$ | Face flux per unit area along the face normal (of component *j*: the mass flux the kernels write) | (flux units)·m⁻² |
 | $F^E_f$, $F^E_{\text{rel},f}$ | Face energy flux per unit area along the normal, $q_f + \sum_j F_{j,f} h_j(T_f)$: conduction (at an interior face with the gas transport's added conduction $D_f (T_o - T_n)/(d_o + d_n)$) plus the sensible enthalpy the mass fluxes carry; $F^E_{\text{rel},f}$ its relative-flux part (§1.4.4, §7.3.3, §11.6.4, §16.5.1) | W·m⁻² |
 | $\mathcal{F}_{\text{live}}$ | Set of live boundary faces: for each boundary face of the mesh, the face that bounds the live cells on its side (§16.3.2) | – |

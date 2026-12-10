@@ -110,7 +110,7 @@ tags (tag → face ids), the coordinate system and the cross-section measure
 is fixed. `lagrangian` lists the nodes that always move with the solid (layer
 interfaces); with the mesh velocity equal to the solid velocity every node does.
 `material_axis` is the material axis a line runs along (1, 2 or 3; see
-[`PerAxis`](@ref)), or `nothing`.
+`PerAxis`), or `nothing`.
 """
 struct MeshTopology{D,C<:CoordinateSystem,FT<:Face{D},CT<:Cell{D}}
     coordinates::C

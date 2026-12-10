@@ -73,8 +73,9 @@ validation:
 1. **Kernel-level and exact-solution checks** (§18.2): the kernels tested in
    isolation (`test/kernels/`, `test/physics/`), and the cases of the verification
    suite compared against closed-form or manufactured solutions — conduction,
-   kinetics, radiative transfer, gas transport, coupled fronts, the geometric
-   conservation law, burnout through a deactivation event.
+   on a line and on a planar mesh with a conductivity tensor, kinetics, radiative
+   transfer, gas transport, coupled fronts, the geometric conservation law,
+   burnout through a deactivation event.
 2. **Jacobian verification** (§18.3): the colored Jacobian compared per entry with
    the dense forward-mode reference of the whole residual, in the test suite. There
    is no in-solve Jacobian check; a user's problem is checked with the same
@@ -110,9 +111,10 @@ environment should not carry.
   case and not compilation; the timed solve at the case's CI resolution, asserting
   `sol.retcode == case.expected_retcode` and each quantity of interest (QoI) below
   its pinned tolerance; where the case defines one, a spatial-convergence spot check
-  asserting every observed order between consecutive resolutions above a minimum
-  and their mean above a second one; and the wall time below five times the case's
-  budget. It plots nothing and writes no files. Three environment variables steer
+  whose every solve must return the case's expected return code, asserting every
+  observed order between consecutive resolutions above a minimum and, where the
+  case sets one, below a maximum, and their mean above a second minimum; and the
+  wall time below five times the case's budget. It plots nothing and writes no files. Three environment variables steer
   it: `PYROLYSIS_VERIFICATION_PRINT_QOIS=1` prints every observed QoI and
   convergence rate (how tolerances are re-pinned, at about three times the
   observed error); `PYROLYSIS_TEST_FAST=1` skips the convergence spot checks;
@@ -158,18 +160,24 @@ include it from its isolated environment. Each file in `test/verification/cases/
 defines a `VerificationCase` with
 
 - identity and provenance: `id`, `title`, physics `tags`, `references`;
-- `build(n_cells) -> PyrolysisProblem`, optional `solve_kwargs`, a `solve_fn` when
-  the case solves through its own path (the manufactured-solution cases use
-  `solve_mms`, the burnout cases a solve with their step recorder), and
-  `expected_retcode` (`:Success` by default, `:Terminated` when the stop is the
-  answer);
+- `build(n) -> PyrolysisProblem`, `n` the resolution: the cell count of a line, or
+  on a mesh of more dimensions the cell count along one axis (the rectangle of
+  V-HC-06 has $2n\times n$ cells, the square of V-MMS-06 $n\times n$); optional
+  `solve_kwargs`; a `solve_fn` when the case solves through its own path (the
+  manufactured-solution cases on a line use `solve_mms`, V-MMS-06 passes its tensor
+  and its source to `suite_solve`, V-HC-07 solves the box and then its line, the
+  burnout cases a solve with their step recorder); and `expected_retcode`
+  (`:Success` by default, `:Terminated` when the stop is the answer);
 - `qois(sol) -> Vector{QoIResult}`: each QoI's value, exact value, error and
   tolerance, with a `comment` recording the tolerance's provenance;
 - `ci::CIConfig`: the CI resolution, the wall-time budget and an optional
   `ConvergenceSpec` (resolutions, error functional, expected order, minimum
-  observed order and minimum mean order);
+  observed order, an optional maximum observed order, `max_order`, and minimum
+  mean order);
 - `report::NamedTuple`: the report-mode keys — the resolution ladder
-  `n_cells_ladder`, `curves(sol) -> Vector{ReportCurve}` (plain data: `CurveSeries`
+  `n_cells_ladder` and `resolution`, what its `n` counts, which names it in the
+  tables, the CSVs and the convergence figure (`n_cells` by default),
+  `curves(sol) -> Vector{ReportCurve}` (plain data: `CurveSeries`
   samples, each with an optional `exact` callable on the same abscissa from which
   the pointwise error is derived), `error_norms`, `expected_order`, report
   `solve_kwargs`, and optional temporal or parameter sweeps. A case with
@@ -182,10 +190,15 @@ prints, so the published chapter cannot drift from what the test runs. Reference
 solutions are computed in the run at high precision (series summed to machine
 tolerance, transcendental roots by bisection), never hard-coded; they live in the
 shared library `test/verification/exact/` (series, roots, the manufactured-solution
-driver), which carries its own self-tests.
+driver), which carries its own self-tests. `casedefs.jl` also holds the two
+helpers of the planar cases: `field_error(sol, k, exact)`, the error of snapshot
+`k`'s cell temperatures at the reference centroids, its $L^2$ norm weighted by the
+cell volumes and its $L^\infty$ norm; and `discrete_steady_temperatures(cp)`, the
+steady state of a set-up problem's discretization by two Newton steps on its
+energy rows, with the residual left relative to the largest source term.
 
 **Case catalogue.** Each case family has one file in `test/verification/cases/`;
-lettered members (V-HC-02a–d, V-HC-04a–d, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
+lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
 V-RX-06a–c, V-GT-03b–d, V-GT-07a/b, V-GT-08a/b, V-CPL-01b, V-CPL-02b) share the family's
 file and its report chapter. Most families compare
 against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
@@ -193,13 +206,13 @@ against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
 
 | Family | Cases | Reference solution | What it verifies |
 |---|---|---|---|
-| Heat conduction | V-HC-01 – V-HC-05 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05) |
+| Heat conduction | V-HC-01 – V-HC-07 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides with an isotropic and a diagonal tensor (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07) |
 | Kinetics and surface radiation | V-RX-01 – V-RX-08 | Bateman chain, Khawam–Flanagan isothermal integrals, parallel-reaction splits, implicit radiative-cooling law, insulated-reaction logarithmic temperature history, conversion-basis burnout on fixed and moving meshes (V-RX-06), a series scheme on conversions with an order other than one on the intermediate (V-RX-07), a graded conversion in the closed form cell by cell (V-RX-08) | multi-step coupling, reaction order and the depletion limiter (V-RX-02d keeps it on as a guard), two-product yields and heat superposition, `RadiativeBC` through the surface Newton, reaction heat and sensible-enthalpy formation with unequal species heat capacities |
 | Radiative transfer | V-RAD-01 – V-RAD-07 | closed forms of the two-stream rows, exact gray transfer, an independent method-of-lines solution of the same rows | equilibrium in an enclosure at the slab's temperature (V-RAD-01), a diffuse, collimated or cone heater through a slab (V-RAD-02), an isothermal slab's emission (V-RAD-03), a linear emissive power (V-RAD-04), the two-stream closure against exact transfer on burning profiles (V-RAD-05), the radiative energy ledger through burnout (V-RAD-06), in-depth heating with emission and a sub-surface temperature peak (V-RAD-07) |
 | Gas transport | V-GT-01 – V-GT-09 | Gaussian plane source, integrated wall/Darcy resistance, binary dusty-gas exchange, coupled thermal-film solution, Robin diffusion, prescribed-inflow Darcy $P^2$ profile, linear trace friction equation | wall transport and conservation, pressure closure and upwinding, interfaces and flow reversal, binary exchange, nonisothermal transport, transient mass-film uptake, imposed gas inflow and pressure outflow, multicomponent exchange with trace and absent species |
 | Coupled physics | V-CPL-01 – V-CPL-05 | Neumann two-phase Stefan solution, Landau ablation wave, exact shrink/swell endpoints, Frank-Kamenetskii slab, 0D TGA curve | a latent-heat front (apparent heat capacity, V-CPL-01; gated reaction, V-CPL-01b), surface regression on a moving mesh (V-CPL-02, 02b), volume change and the lateral-shrinkage law, the reaction–conduction bifurcation, the boundary and volume coupling of the kinetics |
 | Phase change | V-PC-01 – V-PC-05 | quadrature and Runge–Kutta integration of the uniform sealed cell, the total enthalpy of a closed cycle, the Neumann drying front with Kirchhoff's latent heat, Crank's uptake by a plane sheet | relaxation to the isotherm without (V-PC-01) and with its heat (V-PC-02), the energy of a heating and cooling cycle on free and bound water (V-PC-03a, b), a drying front of free water against the exchange rate and from the boiling point (V-PC-04a–c), sorption from a humid reservoir under lumped and dusty-gas transfer (V-PC-05) |
-| Manufactured solutions | V-MMS-01 – V-MMS-05 | the manufactured-solution driver of §18.2 | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05) |
+| Manufactured solutions | V-MMS-01 – V-MMS-06 | the manufactured-solution driver of §18.2; a steady planar field (V-MMS-06) | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05), order of a rotated conductivity tensor's flux on a distorted planar mesh at its steady state (V-MMS-06) |
 | Burnout | V-BO-01 – V-BO-12 | exact exponential thickness (V-BO-04); otherwise exact mass and thickness budgets, conservation ledgers and termination constraints | deactivation through complete burnout on a moving mesh under radiative transfer (V-BO-01) and on a fixed mesh under surface absorption (V-BO-02); the radiation leaving through a transparent substrate (V-BO-03); the interior-void stop (V-BO-05, `expected_retcode = :Terminated`); a graded mesh (V-BO-06), a layer of mixed composition (V-BO-07) and a thin layer on a deep substrate (V-BO-08); burnout through the event path on the exact conversion at orders 0.5 and 1.2 (V-BO-09a, b); heated burnout without a residue at orders 0, 0.5 and 1.2 with its threshold and mesh pairs (V-BO-10a–c); a cell that dies under a live one at order one against the corrected default (V-BO-11) |
 
 **Gpyro guide adaptations.** V-GT-07a/b, V-GT-08a/b and V-RX-05a–c cite
@@ -297,7 +310,11 @@ Both FDS and Gpyro cover V-HC-01/02/04/05, V-RX-01, V-RX-02a–c, V-RX-04,
 V-RX-05a–b, V-CPL-03 P1/P2/P3 and the subcritical V-CPL-04 steady profile.
 Gpyro additionally covers V-HC-03, the apparent-heat-capacity route
 of V-CPL-01, V-GT-07/08 and V-RX-05c. The FDS flux-input restriction is
-discussed in §12.11.3.
+discussed in §12.11.3. No page shows another code for the planar cases. FDS
+6.11.1's three-dimensional solid conduction (`HT3D`) runs the problem of V-HC-06a
+on two meshes, the finer at two time steps (`test/verification/reference/fds/README.md`),
+and its comparison with the exact solution and with Pyrolysis.jl is recorded
+outside the published pages.
 A series marked `crosscode = true` is drawn as a muted
 context layer in a separate `_vs_codes` variant of each affected figure, so the base
 figure keeps the solver's own error on its own scale; for exact-solution cases the
@@ -340,7 +357,8 @@ which the colored Jacobian differentiates with the rest of the residual, so the
 Jacobian stays exact with the sources active (§13.5.4). The cases are V-MMS-01
 (the coupled system on a fixed mesh), V-MMS-02 (free-stream preservation under
 prescribed motion), V-MMS-03 (order under prescribed motion) and V-MMS-04 (order
-under reaction-driven motion).
+under reaction-driven motion); V-MMS-05 adds radiative transfer (§18.2.3), and
+V-MMS-06 a rotated conductivity tensor on a planar mesh, below.
 
 Mesh motion enters in two ways. Under **prescribed motion**, `solve_mms` passes the
 mesh velocity to `solve` as `correction = PrescribedCorrection(w)`: the mesh moves over a
@@ -358,6 +376,29 @@ with $w^*$ the integral of the manufactured strain rate $\theta^*$; the temperat
 source is assembled in the same frame. Because the boundary values a condition fixes
 enter through a one-sided difference over the half-cell (§13.12), the driver imposes
 fluxes rather than face temperatures, so the boundary does not cap the observed order.
+
+**On a planar mesh (V-MMS-06).** The manufactured temperature
+$T=300+100\sin(\pi x_1)\sin(\pi x_2)$ K on the unit square is held at 300 K on the
+four sides, under the conductivity $k\mathbf K$ with
+$\mathbf K=\mathbf R\operatorname{diag}(4,1)\mathbf R^{\mathsf T}$, $\mathbf R$ the
+rotation by $30^\circ$, and $\rho=c=k=1000$ in SI units; the temperature-rate source
+$-\nabla\cdot(k\mathbf K\nabla T)/\rho c$, evaluated at the cell centroids and passed
+to `solve` as `VolumetricSources` with the tensor (`test/verification/exact/planar_mms.jl`),
+makes it steady. The mesh is the $n\times n$ box mesh of the square moved by a smooth
+distortion that keeps its outline, so no face is axis-aligned or orthogonal to the
+line joining its centroids and the tensor's cross terms enter every face flux
+(§7.1.3). The solve starts from the manufactured field and runs to 1000 s, past the
+slowest mode's decay time of at most 51 s, and is compared with the discrete steady
+state $T_{ss}$ of two Newton steps on the energy rows (`discrete_steady_temperatures`):
+the steadiness $s=\lVert T(1000\,\mathrm s)-T_{ss}\rVert/\lVert T_{ss}-T^*\rVert$
+(volume-weighted $L^2$ at the centroids) must stay below $10^{-3}$, so the transient
+does not enter the measured order. It is at most $3.1\times10^{-12}$ on 8 to 64 cells
+a side in both energy forms. The $L^2$ error falls at orders 1.929, 1.966 and 1.988,
+each within 0.1 of two as the case requires (assert mode checks the pair from 16 to 32
+cells a side), and the $L^\infty$ error at 1.70, 1.87 and 1.965, reaching order two once
+the mesh resolves the distortion; the case requires 1.9 of its finest pair. The sides
+hold the field's own boundary value of 300 K, through the half-cell difference of
+§13.12.
 
 > **What MMS cannot see: wrong-equation defects.** MMS verifies that the
 > discretization solves the code's *own* target equations at the designed order —
@@ -428,6 +469,43 @@ using `line_mesh`; the prescribed and represented geometries then
 coincide. Both c and d report the two error measures separately and use the
 same physical native-solver comparisons. V-HC-05 measures the discretization error of a $k(T)$ slab against
 the Kirchhoff-transform solution, with a convergence check.
+
+**On a planar mesh** the conduction carries each cell's tensor $\mathbf K_i=k_i\mathbf A_i$
+(§7.1.3). V-HC-06 cools a rectangle $L_x\times L_z=0.04\times0.02$ m ($k=0.2$
+W m⁻¹ K⁻¹, $\rho c=10^6$ J m⁻³ K⁻¹), uniformly at 473.15 K, by convection to 293.15 K
+with $h=20$ W m⁻² K⁻¹ on its right and top sides, the left and bottom adiabatic, with
+$\mathbf A$ the identity (V-HC-06a) or $\operatorname{diag}(4,1)$ (V-HC-06b). The
+problem separates,
+
+$$
+\frac{T-T_\infty}{T_i-T_\infty}=\theta\Big(\frac{x}{L_x},\mathrm{Fo}_x\Big)\,
+\theta\Big(\frac{z}{L_z},\mathrm{Fo}_z\Big),\qquad
+\mathrm{Fo}_\bullet=\frac{\alpha_\mathrm{th}a_\bullet t}{L_\bullet^2},
+$$
+
+each factor the convective slab series of V-HC-02 with its own Biot number
+$hL_\bullet/ka_\bullet$ (4 and 2 in member a, 1 and 2 in member b), and a side's mean
+temperature is the factor at the side times the other factor's mean over its slab
+(`slab_convective_theta_mean`), against which the side's area-weighted series
+`sol.boundary_T` is checked. On the uniform $2n\times n$ mesh no face has a tangential
+part, so the case verifies the tensor's scaling of the normal conduction along each axis
+and the convective sides; V-MMS-06 (§18.2) verifies the cross terms. The volume-weighted
+$L^2$ error of the cell temperatures at 600 s falls at orders 2.0015, 2.0004 and 2.0001
+(a) and 2.0023, 2.0006 and 2.0001 (b) from 10 to 80 cells along $z$, each within 0.1 of
+two (assert mode checks V-HC-06a from 10 to 20).
+
+V-HC-07 is an identity with no closed form. A 10 mm conductor whose $c$ and $k$ rise
+linearly with the temperature, heated on its top by 30 kW m⁻² while it reradiates and
+convects, its bottom adiabatic, is solved on a line of $n$ cells graded by 1.05 toward
+the top and on a box of four 1 m columns over the same node heights, its sides
+adiabatic, where no heat crosses a side face and each column is the line. With a first
+step of 0.1 s the two solves take the same accepted and rejected steps, every box cell
+holds its line cell's temperature within $10^{-8}$ K (measured $2.0\times10^{-12}$ K in
+the temperature form and $4.5\times10^{-12}$ K in the inventory form at $n=20$), the
+columns agree within $10^{-10}$ K and the box's energy per column is the line's within
+$10^{-12}$ relative. From the default first step of $10^{-4}$ s round-off enters the
+first error estimate and the two solves part by up to $3.6\times10^{-8}$ K. The test
+suite holds the same identity row by row (`test/multid/test_reduction.jl`, §18.9.2).
 
 > **Implementation note.** `ConductionKernel` (`src/Kernels/conduction.jl`) writes
 > the flux on the interior faces between two live cells and skips every other face;
@@ -900,7 +978,11 @@ exact solutions where it can: expected order 2 (each observed order above 1.5 an
 mean above 1.8) for V-HC-01, 02c, 03 and 05, V-GT-01, V-CPL-04 and V-MMS-01 and 03,
 above 1.7 with a mean above 1.9 for V-MMS-04, and above 1.8 for the radiative transfer
 of V-RAD-07 and V-MMS-05, with means above 1.8 and 1.85; V-HC-01 observes 1.991 and
-1.998. V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
+1.998. On a planar mesh the cases bound the order from both sides (`max_order`):
+V-HC-06a and V-MMS-06 assert each $L^2$ order within $[1.9, 2.1]$, and their report
+ladders observe 2.0015, 2.0004 and 2.0001 (V-HC-06a, 10 to 80 cells along $z$), 2.0023,
+2.0006 and 2.0001 (V-HC-06b) and 1.929, 1.966 and 1.988 (V-MMS-06, 8 to 64 cells a
+side; §18.2). V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
 first-order upwind Darcy advection (§13.7.3, §18.7.3). The boundary faces are first-order
 (§13.12); the manufactured-solution cases impose fluxes there so that they do not cap
 the observed order.
@@ -1434,9 +1516,15 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   (`test/type_analysis/`, run in a fresh process by `Pkg.test()`) applies JET's
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a
-  moving mesh under the equidistribution correction; both energy forms). A type
+  moving mesh under the equidistribution correction; a planar mesh of quadrilaterals,
+  fixed and moving between slip walls; both energy forms). A type
   instability or a dynamic dispatch in the hot paths would slow the solve and threaten the
   dual-number evaluation the colored Jacobian relies on.
+- **The VTK extension** — `julia --project=test/vtk test/vtk/runtests.jl` tests
+  `PyrolysisVTKExt` in an environment of its own with WriteVTK: the files it writes for
+  fixed and moving meshes of two dimensions and a fixed mesh of three, read back; the
+  fallback's message without WriteVTK; and JET's `@test_call` on the extension's
+  methods, which the whole-package analysis does not reach.
 - **The code scan** — `test/code_scan/` asserts that no file of the source, test,
   example, script, extension, benchmark and workflow trees names an identifier from its
   list of names the package does not define (`removed_names.txt`), so a stale name in a
@@ -1463,7 +1551,19 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   `test/assembly/test_residual_jacobian.jl` (the antisymmetric scatter), and
   `test/boundary_conditions/test_boundary_temperature.jl` (no gas enthalpy in the surface
   balance for a prescribed-heat condition), plus `test/kernels/test_gas_exchange.jl`
-  for donor enthalpy and thermal-film conversion.
+  for donor enthalpy and thermal-film conversion. On planar meshes,
+  `test_energy_ledger.jl` holds each cell's rows against its faces and sources and their
+  sum against the ledger's rates (fixed, distorted with a rotated tensor, moving under
+  either closure, and under a prescribed mesh velocity, at physical and trial states),
+  and `test_conservation.jl` runs the recorder on planar decks and across the thickness
+  stop.
+- The planar path against the line: `test/multid/test_reduction.jl` lifts a line to a
+  box of one, two and four columns with adiabatic sides and compares every row kind at
+  physical and trial states (fixed, between slip walls under the potential closure, and
+  as a single column), then the integrated solutions: from a first step of 0.1 s the
+  same step counts and cell temperatures within $10^{-8}$ K, from the default first step
+  counts within a few steps and temperatures within a stated multiple of the tolerance,
+  and on a moving mesh a difference that falls with the tolerance.
 - The verification suite: `test/verification/runcases.jl` runs every case of
   `test/verification/cases/` in assert mode (§18.1.3).
 - Radiation: `test/kernels/test_radiative_transfer.jl` (the rows against the exact
@@ -1503,7 +1603,11 @@ The V&V coverage above has gaps that a user should weigh:
    on a fixed mesh (conduction with temperature-dependent properties, two-step kinetics
    with reaction heat, lumped wall gas transport), the moving mesh under prescribed and
    reaction-driven motion, and radiative transfer with a smooth, uniform absorption
-   coefficient and no beam (V-MMS-05). Gas transport, the variable cross section and
+   coefficient and no beam (V-MMS-05). On a planar mesh one manufactured case covers
+   steady conduction with a rotated tensor on a fixed, distorted mesh (V-MMS-06); the
+   moving planar mesh, the reactions on a planar mesh and the hexahedra have no
+   manufactured order study (the reduction identities of `test/multid/test_reduction.jl`
+   compare a box of columns with its line on fixed and moving meshes). Gas transport, the variable cross section and
    deactivation are verified by exact solutions and ledgers (V-GT-02, V-CPL-03, V-BO-04)
    rather than by a manufactured order study, and the boundary faces enter the
    manufactured cases as imposed fluxes only.

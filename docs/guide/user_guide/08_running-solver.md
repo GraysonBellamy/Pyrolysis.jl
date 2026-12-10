@@ -30,12 +30,14 @@ solution = solve(problem)   # all defaults: Rodas5P, StructuredKLU, fixed mesh, 
 That call validates the problem (`validate_problem`), builds the problem the
 integrator runs (`setup`: the initial inventories at the cell centres, the
 kernels, the per-row tolerances and the colored Jacobian), integrates it
-(`integrate`) and reconstructs a `PyrolysisSolution` at the saved times. The
+(`integrate`) and reconstructs a `PyrolysisSolution` at the saved times (on a
+mesh of two or three dimensions an observer of the accepted steps records the
+series and the snapshots as the solve reaches their times instead, §8.12). The
 two halves are exported, so a script can set a problem up once and integrate
 it several times (§8.11). `solve` leaves `problem` unchanged: the mesh is never
 modified, every node position the solve moves lives in the state vector, and
 the solution holds the geometry at each saved time (`solution.z`,
-`solution.cell_centers`). The same problem can therefore be solved again, or
+`solution.cell_centers`; on a mesh of two or three dimensions in its snapshots). The same problem can therefore be solved again, or
 shared by the points of a parameter sweep, and always starts from the mesh you
 built. The problem is kept as `solution.problem`.
 
@@ -59,15 +61,18 @@ The full keyword set, with defaults, is:
 | `dtmax` | `Inf` | Maximum step [s]; §8.3 |
 | `energy_state` | `:temperature` | Energy variable per cell, `:temperature` or `:enthalpy`; §8.6 |
 | `use_ale` | `false` | Moving mesh; §8.7 |
-| `min_thickness` | `1e-6` | End a moving-mesh solve when the live thickness falls below it [m]; §8.7, §8.9 |
+| `min_thickness` | `1e-6` | End a moving-mesh solve when the live thickness falls below it [m] (on a mesh of two or three dimensions the smallest extent of a live cell); §8.7, §8.9 |
 | `correction` | `nothing` → by rule | Mesh correction (`NoCorrection()`, `EquidistributionCorrection(...)`, `PrescribedCorrection(w)`); §8.7, Chapter 10 |
 | `lagrangian` | `nothing` → the layer interfaces (and the interface and mask nodes of §7.1.4 under a correction) | Node ids that always move with the solid; §8.7 |
+| `closure` | `nothing` → `:balance` on a line, `:potential` on more dimensions | The closure of a moving mesh of two or three dimensions; §8.7 |
+| `slip` | `()` | `tag => k` pairs holding velocity component `k` at zero on a tag's nodes (two or three dimensions); §8.7 |
+| `tensor` | `nothing` → the identity | Each cell's dimensionless conductivity tensor (two or three dimensions); §6.8 |
 | `radiation_model` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER`; §8.8 |
 | `deactivation` | `false` | Deactivate burned-out cells during the solve; §8.9 |
 | `band` | `nothing` → 0.1 under a moving correction, else `threshold` | `ε_band`, the near-threshold band; §8.9 |
 | `callback` | `nothing` | Your callbacks and `ConservationRecorder`s; §8.10 |
 | `progress` | `false` | Draw a progress bar; §8.10 |
-| `saveat` | `problem.output_times` | Saved times (a vector, or a spacing); §8.12 |
+| `saveat` | `problem.output_times` | Saved times (a vector, or a spacing); on a mesh of two or three dimensions the times of the series; §8.12 |
 | `sources` | `NoSources()` | External volumetric sources (verification); §8.11 |
 | `surface` | `nothing` → `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; §9.2 |
 | `back` | `nothing` → `:bottom` where the mesh has it | The boundary tag whose faces the solution's back series read; §9.2 |
@@ -186,14 +191,18 @@ alone; the absolute tolerances are set **per row** by `setup` from `abstol`, `re
 | Temperature (temperature form) | `abstol` [K] |
 | Enthalpy inventory (enthalpy form) | `threshold · m_s,i(0) · c_p,ref · abstol` [J], so a cell at the threshold resolves its temperature to `abstol` |
 | Component mass of cell `i` | `reltol · threshold · m_s,i(0)` [kg] (every component of the cell, a product included) |
-| Node position (moving mesh) | `reltol · threshold · h_n`, `h_n` the smallest initial size of the cells around node `n`; no relative share |
+| Node position (moving mesh) | `reltol · threshold · h_n,k` for coordinate `k`, `h_n,k` the smallest initial extent along axis `k` of the cells around node `n` (on a line the node distance); no relative share |
 | Node velocity (moving mesh) | the position tolerance over the time scale `dt` |
+| Multiplier of cell `i` (potential closure, two or three dimensions) | `reltol · threshold · h_i² / dt`, `h_i` the cell's smallest initial extent |
 | Radiation row (`RADIATIVE_TRANSFER`) | `reltol` times `q_scale`: the largest radiation arriving from outside over the time span (heaters and the surroundings' `F·σ·T_∞⁴`) or `σT⁴` of the hottest initial cell, whichever is larger, and at least 1 W/m²; the whole time span is read, so a run extended to a later end can take a larger scale and differs from the shorter run within that tolerance |
 | Cross-section area and its lateral rate (lateral shrinkage) | `reltol · A₀`; the velocity tolerance over the initial thickness |
 
 A cell that starts with no condensed mass takes its total initial mass for
-`m_s,i(0)`, or 1 kg/m³ times its volume when it starts empty. Three
-consequences follow:
+`m_s,i(0)`, or 1 kg/m³ times its volume when it starts empty. The extent of a
+cell along axis `k` is its mean chord `|Ω|/P_k`, its measure over half the sum of
+its faces' areas projected normal to that axis: `Δx` and `Δy` on a rectangle, the
+node distance on a line, so a thin direction of a cell gets a tight tolerance.
+Four consequences follow:
 
 - **`abstol` is a temperature tolerance in kelvin.** It is never compared with
   a concentration or a mass; those rows take their tolerances from `reltol`
@@ -202,8 +211,8 @@ consequences follow:
   masses resolved to the relative accuracy `reltol` of what it holds at the
   deactivation threshold, so tightening `reltol` tightens the mass rows too.
   Changing `threshold` changes the tolerances even when `deactivation` is off.
-- **`dt` scales the node-velocity tolerances** on a moving mesh, besides being
-  the first step.
+- **`dt` scales the node-velocity and multiplier tolerances** on a moving mesh,
+  besides being the first step.
 - **A node position is held to its absolute tolerance alone.** Its value is a
   coordinate, whose size depends on where the origin lies, so a relative share
   `reltol · |x|` would let a thin cell far from the origin change by a large
@@ -254,17 +263,17 @@ Besides its error test, the integrator applies a **domain test**
 rejected, and the step cut by the controller's smallest factor, when
 
 - it is inadmissible: a live component mass more negative than its absolute
-  tolerance, a live cell at or below absolute zero, or on a moving mesh
-  crossed nodes (a non-positive cell volume) or a non-positive cross-section
-  area;
+  tolerance, a live cell at or below absolute zero, or on a moving mesh a live
+  cell that is not valid (the Jacobian determinant of its map not positive at a
+  corner; on a line, crossed nodes) or a non-positive cross-section area;
 - under gas transport a live cell's porosity leaves `[0, 1]` by more
   than the skeletal volume of its mass tolerances (outcome `:pore_closure`), a
   pore gas is more negative than its pressure tolerance
   (`:negative_gas_pressure`), or a reconstructed boundary pressure is negative
   (`:negative_surface_pressure`);
-- an algebraic row (a node velocity, a radiative face flux, the cross-section area
-  or its lateral rate) misses its own equation by more than `reltol` times the
-  equation's scale plus the unknown's absolute tolerance.
+- an algebraic row (a node velocity, a cell's multiplier, a radiative face flux,
+  the cross-section area or its lateral rate) misses its own equation by more than
+  `reltol` times the equation's scale plus the unknown's absolute tolerance.
 
 The test is part of every policy and has no keyword. Its counters are in
 `solution.statistics`: `domain_rejections` (the proposals it rejected) and
@@ -286,6 +295,13 @@ and `solve` warns with the cell:
 
 ```
 solve(): stopped at t = …: the domain test rejected the proposals after the last accepted state, pore_closure: cell 8: raw porosity … is outside the resolved pore domain (uncertainty …)
+```
+
+On a moving mesh of two or three dimensions a cell that is not valid is
+recorded the same way, outcome `:invalid_cell`:
+
+```
+solve(): stopped at t = …: the domain test rejected the proposals after the last accepted state, invalid_cell: cell 7 is not valid: the Jacobian of its map is not positive at its corner node 12
 ```
 
 The integrator's own `dt <= dtmin` warning, printed with it, does not know the
@@ -437,7 +453,12 @@ With `use_ale = true`:
   when the live thickness (from the back node to the outermost live node)
   falls below `min_thickness` (default `1e-6` m). Set it to your physical
   stopping criterion, for example `min_thickness = 0.5e-3`. It must be
-  positive, and it is read on a moving mesh only.
+  positive, and it is read on a moving mesh only. On a mesh of two or three
+  dimensions the stop reads the smallest extent of a live cell (§8.3), at the
+  ends of the steps: the solve ends where the thinnest cell reaches
+  `min_thickness`, with a warning naming the cell, and `integrate` refuses a
+  start with a cell not thicker than it (`cell 3 is … m across at the start,
+  not more than min_thickness = … m`).
 - If the material carries a lateral-shrinkage law, the conversion-history pair
   and the cross-section area with its lateral rate join the state, and the
   area `A(t)` varies (§8.12, Technical Reference §10). A lateral-shrinkage law
@@ -453,6 +474,23 @@ solve(problem;
       min_thickness   = 0.5e-3)          # stop below 0.5 mm
 ```
 
+On a mesh of two or three dimensions (§6.8) the nodes move by one of two
+closures, chosen by `closure`. The potential closure (`:potential`, the
+default) carries one multiplier per cell in place of the node velocities: the
+velocities are those of least lumped-volume norm that satisfy every live cell's
+volume balance, with the pinned nodes at rest and, on each `tag => k` of `slip`,
+the component `k` zero. It models a slab between slip walls with one free
+surface; without walls it runs, but it is not a model of a body shrinking freely
+on several sides. `closure = :balance` takes the line's balance rows on a single
+column of cells along the last axis, and refuses a mesh of more columns. A
+`PrescribedCorrection` prescribes every node's velocity whatever `closure`
+names.
+
+```julia
+solve(problem; use_ale = true, slip = (:left => 1, :right => 1))   # a slab between slip walls
+solve(column;  use_ale = true, closure = :balance)                # a single column of cells
+```
+
 Two keywords shape the motion:
 
 - **`correction`** sets how the mesh moves relative to the solid. With the
@@ -465,8 +503,9 @@ Two keywords shape the motion:
   and leave together; Chapter 10 describes it and its parameters. A
   correction other than `NoCorrection()` requires `use_ale = true`.
   `PrescribedCorrection(w)`, with `w(x, t)` [m/s] a function of the node position
-  and time, prescribes every node's velocity, moving the mesh over a solid at
-  rest. It is a verification hook: the material must not react, cells are not
+  and time (on a mesh of two or three dimensions `x` and the velocity are
+  `SVector`s), prescribes every node's velocity, moving the mesh over a solid
+  at rest. It is a verification hook: the material must not react, cells are not
   deactivated under it, and it is refused with regions that hold different
   components or an interface of finite contact conductance or a seal (§7.1.4),
   over which it would move the mesh.
@@ -650,8 +689,9 @@ the Newton-failure step cap and the policy's flag rule), the deactivation
 events (`deactivation`), the layer-time event of the equidistribution
 correction (moving mesh), the thickness stop (moving mesh), the readers of any
 conservation recorders, the progress bar (`progress = true`), your callback,
-and last a recorder of the accepted state. You supply only the last two kinds
-of input, through `callback` and `progress`.
+and last a recorder of the accepted state, which on a mesh of two or three
+dimensions also records the solution's outputs (§8.12). You supply only the last
+two kinds of input, through `callback` and `progress`.
 
 ### Your callback
 
@@ -739,12 +779,12 @@ sol2 = integrate(cp; saveat = collect(0.0:1.0:300.0))   # bit-identical to sol1
 
 `setup` takes the keywords that define the problem the integrator runs
 (`energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`,
-`correction`, `lagrangian`, `deactivation`, `band`, `sources`,
+`correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `tensor`, `sources`,
 and `time_scale`, the time scale of the velocity tolerances that `solve` sets
 from `dt`); `integrate` takes those of the integration (`maxiters`, `dt`,
 `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`,
-`integrator_policy`, `progress`, `surface`, `back`, and an
-initial state `u0`, by default the set-up one). Every call of `integrate`
+`integrator_policy`, `progress`, `surface`, `back`, `outflow`, `snapshots`,
+`snapshot_file`, `probes`, and an initial state `u0`, by default the set-up one). Every call of `integrate`
 starts with every cell live and from the set-up temperatures, so repeated
 integrations of one problem are bit-identical. An initial state `u0` of your
 own must have consistent algebraic rows; an inadmissible one is refused, and so
@@ -802,14 +842,55 @@ Each saved state costs one residual evaluation when the solution is
 reconstructed, and its fields' memory; for values between saved times, use
 `solution(t)` (Chapter 9).
 
+### Saving on a mesh of two or three dimensions
+
+On a mesh of two or three dimensions the integrator keeps only the state it
+ends on (`solution.raw_solution`), and an observer of the accepted steps
+records the rest without changing a step. `saveat` names the times of the
+solution's series (`solution.t`, `surface_T`, `mass_loss_rate`, the per-tag
+series, `extras` and `probes`), read as on a line: a spacing `Δ` gives the start,
+every `t₀ + kΔ` in the span and the end; a vector gives its times inside the
+span, and the start only if it lists it; `Float64[]` gives the start and every
+accepted step. The state the solve ends on is always recorded, and no time
+twice. At each time the observer takes the state a line's solve would save
+there (the step's interpolant inside it, the step's end state at its end),
+evaluates the residual once, in a definition and a workspace of its own, and
+appends one entry to every series; where that evaluation fails, the entry is
+unknown (`NaN`) and a warning names the time.
+
+The fields are kept as **snapshots**, the state vector at each time of the
+`snapshots` keyword, by default the output times and read by the same rules:
+
+```julia
+sol = solve(problem; saveat = 1.0, snapshots = [0.0, 30.0, 60.0])  # series every second, fields three times
+snapshot_times(sol)               # [0.0, 30.0, 60.0] over tspan = (0, 60); the end state is always kept
+```
+
+A snapshot costs one state vector, 8 bytes per row; `integrate` reports the
+store's size before it integrates when it exceeds 1 GB (with `Float64[]`, at the
+end). With `snapshot_file = path` the snapshots go to that file as they are
+taken, each record flushed, and only their times stay in memory; a path that
+exists is refused, and `parameter_sweep` refuses the keyword, since one path
+cannot serve its points. The file is a header, the format name `PYROSNAP`, its
+version, a byte-order mark, the state length, the energy form, the dimension,
+the counts of cells, nodes and components and a 64-bit fingerprint of the state
+layout and the reference node positions, followed by one record per snapshot,
+its time and its state, every number little-endian. `open_snapshots(path, cp)`
+reads it back for the problem `cp = setup(problem; …)` set up as the solve set it
+up, refusing a file of another problem, format or version; a truncated last
+record, from a run that died while writing it, is dropped with a warning naming
+the records read. `snapshot(store, cp, k)` then gives the fields of snapshot `k`
+without a solution (§9.4).
+
 ### Mass-loss-rate gauge normalization
 
 The mass-loss rate is reported two ways:
 
-- `solution.mass_loss_rate[i]`: the mass leaving through every boundary face,
-  per unit **current** area `A(t)` of the surface faces (`:top` unless `solve`
-  names another `surface`, §9.2), in kg·m⁻²·s⁻¹ (the back face's share is zero
-  for the default impermeable holder).
+- `solution.mass_loss_rate[i]`: the mass leaving through every boundary face
+  (or through the tags `solve`'s `outflow` names), per unit **current** area
+  `A(t)` of the surface faces (`:top` unless `solve` names another `surface`,
+  §9.2), in kg·m⁻²·s⁻¹ (the back face's share is zero for the default
+  impermeable holder).
 - `solution.extras.MLR_gauge[i]`: the same mass per unit **initial** area
   `A₀`, that is `mass_loss_rate × A(t)/A₀`. This is the cone-calorimeter
   convention, since a cone gauge measures mass loss per fixed sample
@@ -839,7 +920,9 @@ A short checklist for fast, reliable solves:
    the default tolerance before you rely on it.
 4. **Save only what you need.** Fewer saved times mean fewer reconstructions
    (§8.12); a `ConservationRecorder` gives an accurate ledger without dense
-   saving (§9.8).
+   saving (§9.8). On a mesh of two or three dimensions keep fewer snapshots
+   than output times (`snapshots`), or write them to a file
+   (`snapshot_file`).
 5. **Disable the progress bar** (`progress = false`, the default) and keep the
    `extract` closures small in parameter sweeps (Chapter 12).
 
@@ -870,7 +953,7 @@ Common return codes:
 | `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
-| `:DtLessThanMin` | The step fell below `dtmin` | Read the warning that names the cell; check the problem before lowering `dtmin` |
+| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell, §8.3) | Read the warning that names the cell; check the problem before lowering `dtmin` |
 
 `succeeded(solution)` is `true` for `:Success` and for `:Terminated` with the
 outcome `:burned_out` or `:min_thickness`; it is `false` for `:interior`, for

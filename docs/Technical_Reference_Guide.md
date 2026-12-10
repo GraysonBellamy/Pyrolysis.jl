@@ -31,7 +31,7 @@ _This document is the canonical source; the per-chapter views in `docs/guide/tec
 
 # 1. Introduction, Scope, and Modeling Philosophy
 
-This chapter establishes what Pyrolysis.jl is, the class of physical problems it solves, and the modeling decisions that govern every later chapter. Pyrolysis.jl is a one-dimensional (through-thickness) condensed-phase pyrolysis solver: it integrates the coupled heat-conduction, multi-species reaction-transport, and (optionally) gas-pressure equations that describe a solid heated to thermal decomposition. We position the code relative to the three established reference solvers it is most often compared to — ThermaKin2Ds, Gpyro V2, and the FDS solid-phase pyrolysis model — and we state the binding conventions (coordinate orientation, flux sign, divergence sign, heat-of-reaction sign) and the energy equation that the remainder of the Technical Reference Guide derives and exploits. Everything asserted here is grounded in the actual implementation; where a textbook form and the code differ, the code is authoritative and the deviation is flagged.
+This chapter establishes what Pyrolysis.jl is, the class of physical problems it solves, and the modeling decisions that govern every later chapter. Pyrolysis.jl is a one-dimensional (through-thickness) condensed-phase pyrolysis solver, which also runs a thermal subset on planar meshes of two dimensions (§1.2.2): it integrates the coupled heat-conduction, multi-species reaction-transport, and (optionally) gas-pressure equations that describe a solid heated to thermal decomposition. We position the code relative to the three established reference solvers it is most often compared to — ThermaKin2Ds, Gpyro V2, and the FDS solid-phase pyrolysis model — and we state the binding conventions (coordinate orientation, flux sign, divergence sign, heat-of-reaction sign) and the energy equation that the remainder of the Technical Reference Guide derives and exploits. Everything asserted here is grounded in the actual implementation; where a textbook form and the code differ, the code is authoritative and the deviation is flagged.
 
 ---
 
@@ -57,7 +57,7 @@ A typical reading path for a first-time reader is: §1 (this chapter) → §3 (t
 
 ## 1.2 Scope: the class of problems modeled
 
-Pyrolysis.jl targets the **one-dimensional, through-thickness** decomposition of a planar sample. The spatial domain is a column of material of thickness $L$ and cross-sectional area $A$; the only resolved spatial coordinate is the axial coordinate $z$ (see §1.5.1). The unresolved lateral plane carries the area $A$, which may itself vary in time to represent lateral (radial) shrinkage or swelling (§10). A line may also be read in cylindrical or spherical coordinates, $z$ then being the radius (the mesh's `coordinates`, §13).
+Pyrolysis.jl targets the **one-dimensional, through-thickness** decomposition of a planar sample. The spatial domain is a column of material of thickness $L$ and cross-sectional area $A$; the only resolved spatial coordinate is the axial coordinate $z$ (see §1.5.1). A planar mesh of two dimensions resolves a second coordinate for conduction and reactions without gas transport (§1.2.2). The unresolved lateral plane carries the area $A$, which may itself vary in time to represent lateral (radial) shrinkage or swelling (§10). A line may also be read in cylindrical or spherical coordinates, $z$ then being the radius (the mesh's `coordinates`, §13).
 
 The state of the material is described, in every finite-volume cell $i$, by:
 
@@ -79,7 +79,7 @@ The solver is designed for, and validated against, the following experiment and 
 
 The scope boundary is as important as the scope itself. The following are explicitly out of scope:
 
-- **Multi-dimensional geometry.** Full solves are one-dimensional in $z$. The cross-section $A$ is a scalar gauge, not a resolved 2-D/3-D field; lateral shrinkage is a column-global area scaling driven by an empirical law (§10), not a resolved lateral transport. Meshes of two and three dimensions (`box_mesh`, `cell_mesh`) exist at the residual level — a potential closure of the mesh motion, conductivity tensors and element death are implemented and tested there (§11.3.5, §14.5) — but `setup` refuses gas transport, in-depth radiation, the variable cross section, the equidistribution correction and cell deactivation on them, and they are not a supported path for full solves.
+- **Multi-dimensional geometry beyond a thermal subset.** On a line the cross-section $A$ is a scalar gauge, not a resolved 2-D/3-D field, and lateral shrinkage is a column-global area scaling driven by an empirical law (§10), not a resolved lateral transport. On a planar mesh of quadrilaterals (`box_mesh`, `cell_mesh`; dimension $D=2$) `solve` runs a thermal subset: conduction, isotropic or with a dimensionless conductivity tensor per cell, $\mathbf K_i=k_i\mathbf A_i$ (§7.1.3), the material's reactions, and per-tag thermal conditions. The mesh is fixed, or it moves in one of three configurations: a slab between slip walls with one free surface (the potential closure with `slip`, §11.3.5), a single column of cells (`closure = :balance`), or a prescribed mesh velocity (§11.7.7). The potential closure without walls runs, but it is not a model of a body shrinking freely on several sides: its minimum-norm velocities are not the body's mechanics. No gas moves: `setup` refuses gas transport, so a gas a reaction produces stays in its cell, and the outflow through the boundary is zero except where a prescribed mesh velocity carries every component through a moving boundary face (§12.9.1). `setup` also refuses on such a mesh in-depth radiation, the variable cross section, the equidistribution correction, deactivation (element death, §14.5, is a building block `solve` does not call), an interface with a finite contact conductance or a seal (§12.8.4) and per-axis properties (`PerAxis`, §4.4.11). Areas, volumes and every extensive output of a planar 2-D mesh are per metre of depth (§13.2.5). Meshes of hexahedra ($D=3$) run on the same code without verification cases; on them the validity test of a moving mesh, positive Jacobian determinants at the cell corners, does not prove a trilinear cell unfolded (§11.8). A material's phase changes (§6.7) and regions that hold different components (§12.8.4) are not refused on a planar mesh either: they run on the same code, without a test or a verification case on such a mesh.
 - **Full two-temperature gas.** The gas phase is *not* given its own energy equation with a separate gas temperature. Gas is assumed to be in local thermal equilibrium with the matrix at the cell temperature $T$: it stores sensible heat like every other phase, and its flux relative to the skeleton carries its sensible enthalpy across the cell faces (§1.4.3, §7).
 - **Liquid-water transport.** Moisture is water held in the cell wall: it rides the skeleton and leaves or arrives only through its vapour, by the phase change of §6.7, which also condenses and resorbs the vapour driven inward from the drying front. Below the fibre saturation point (a moisture content of about 0.3, dry basis) the bound water itself is immobile; its diffusion along the column, across the grain or along it, is what the vapour transfer coefficient of virgin wood stands for, as a constant. Across the grain its measured size rises from about $0.05$ to $2\times10^{-6}$ m²/s between 5 and 18 % moisture; along the grain it is 2–100 times larger (§9.2.1). Above fibre saturation, capillary flow of free water is missing (§1.8.1).
 - **Multi-reactant reactions.** A `Reaction` has one reactant by construction: its `reactant` field is one component index. The reactant is consumed with unit mass stoichiometry and products are explicit yields summing to 1.0 (§6). ThermaKin supports bimolecular reactions and Gpyro V2 supports gas-consuming oxidative schemes; these cannot generally be reproduced by sequences of single-reactant steps. Several reactants, each with its own order and mass stoichiometry, are an open item (§1.8.1).
@@ -100,13 +100,14 @@ The organizing principle of Pyrolysis.jl is a **single generalized model with op
 | Choice | Decided by | What it changes |
 |---|---|---|
 | Energy state | `energy_state` (`:temperature`, the default, or `:enthalpy`) | the energy row of every cell carries $T_i$ or $H_i$ (§1.4.2, §3.3.5) |
-| Mesh motion | `use_ale` | node positions (differential) and node velocities (algebraic, the balance rows of `BalanceRowClosure`) join the state; without it every node is pinned |
+| Mesh motion | `use_ale`; on a mesh of two or three dimensions `closure` and `slip` | node positions (differential) and node velocities (algebraic, the balance rows of `BalanceRowClosure`) join the state; on a mesh of more dimensions under the potential closure (`PotentialClosure`, the default there) one multiplier per cell replaces the velocities, `slip` holding velocity components at zero on tags (§11.3.5); without it every node is pinned |
+| Conductivity tensor | `tensor` (two or three dimensions) | each cell's dimensionless tensor $\mathbf A_i$, the conductivity $k_i\mathbf A_i$ (§7.1.3); the identity by default |
 | Mesh correction | `correction`; by default a rule | `EquidistributionCorrection` where the mesh moves, cells are deactivated and some cell, converted completely, would fall below the deactivation threshold; the inventories then cross the faces at the relative velocity (`RelativeFluxKernel`, §11.7) |
 | Radiation | `radiation_model` | under `RADIATIVE_TRANSFER` the face fluxes of the radiation field (algebraic) and `RadiativeTransferKernel`; otherwise the incident flux enters the surface energy balance (§8) |
 | Gas transport | material model and mass conditions | `LumpedTransfer` or `DustyGas`; sealed gas retains its pore EOS |
 | Cross section | the material's `lateral_shrinkage_law` | the conversion-history pair per cell and the global rows of $A$ and $\theta_A$ (`LateralShrinkage`, §10); needs `use_ale = true` |
 | Burnout | `deactivation`, `threshold`, `band` | `CellDeactivation`: an event that removes cells whose reactive inventory falls below the threshold (§14) |
-| Material axis | the line's `material_axis` | a material with per-axis $k$, $\kappa$ or $\lambda$ (`PerAxis`) is solved along that axis (`along_axis`, §4.4.11); refused without one |
+| Material axis | the line's `material_axis` | a material with per-axis $k$, $\kappa$ or $\lambda$ (`PerAxis`) is solved along that axis (`along_axis`, §4.4.11); refused without one and on a mesh of more dimensions |
 | Regions and interfaces | the problem's `regions` and `interfaces` | the `ComponentMask` of the components each cell holds (identity rows for the others), the per-face contact resistances of `ConductionKernel`, the faces `GasTransportKernel` closes to gas, and the Lagrangian nodes of such interfaces under a correction (§12.8.4) |
 
 The kernels run in a fixed order, each present only when its physics is: `ReactionKernel`, `PhaseChangeKernel`, `GasTransportKernel`, `RadiativeTransferKernel`, `ConductionKernel`, `ThermalBoundaryKernel`, `RelativeFluxKernel` (`_kernels`, `src/Integration/setup.jl`). The order matters where one kernel reads another's output: the surface energy balance of the thermal boundary kernel reads the outward gas fluxes of the gas transport for its blowing models and for the enthalpy those fluxes carry (§7.6, §15.3).
@@ -286,12 +287,12 @@ All quantities are SI (see §2 for the complete table). Three conventions are re
 
 ### 1.5.1 Coordinate orientation
 
-The single spatial coordinate is the **axial / through-thickness coordinate $z$** [m]:
+On a line the single spatial coordinate is the **axial / through-thickness coordinate $z$** [m]:
 
 - $z=0$ is the **bottom / substrate**, at face 1 and the pinned node 1, tagged `:bottom` by default;
 - $z=L$ is the **top / exposed surface**, at face $n+1$, tagged `:top` by default.
 
-Heat enters from the **top** (the irradiated face); a charring/receding material shrinks **downward** toward the substrate. The lateral plane carries the cross-sectional area $A$. Boundary conditions are keyed by tag, any symbol the mesh gives a boundary face; there are no numeric boundary ids. Cells are numbered $i=1,\dots,n$ from bottom to top, and the state vector interleaves node and cell blocks in the order node 1, cell 1, node 2, …, cell $n$, node $n+1$ (§3.1.2, §15.1); a user who needs a field should read it through the solution (`sol.T`, `get_profile`, User Guide §9) rather than index the state.
+Heat enters from the **top** (the irradiated face); a charring/receding material shrinks **downward** toward the substrate. The lateral plane carries the cross-sectional area $A$. Boundary conditions are keyed by tag, any symbol the mesh gives a boundary face; there are no numeric boundary ids. Cells are numbered $i=1,\dots,n$ from bottom to top, and the state vector interleaves node and cell blocks in the order node 1, cell 1, node 2, …, cell $n$, node $n+1$ (§3.1.2, §15.1); a user who needs a field should read it through the solution (`sol.T`, `get_profile`, User Guide §9) rather than index the state. On a mesh of two dimensions the last axis plays the part of $z$: `box_mesh` tags its sides `:bottom` and `:top` along it and `:left` and `:right` along $x$, and the fields are read from the solution's snapshots (`snapshot`, `probe`; User Guide §9.4).
 
 ### 1.5.2 Flux and divergence sign conventions
 
@@ -394,7 +395,7 @@ discrepancy between the 6.11.0 manual and source.
 
 | Aspect | Pyrolysis.jl | ThermaKin2Ds | Gpyro V2 | FDS 6.11.0 solid wall |
 |:---|:---|:---|:---|:---|
-| Geometry in this comparison | supported full pyrolysis solves in 1D (§1.2.2) | 1D, Cartesian/axisymmetric 2D | deforming 1D; multidimensional transport also available | standard 1D wall; `HT3D` separately documented |
+| Geometry in this comparison | full pyrolysis solves in 1D; planar 2D conduction and reactions without gas transport (§1.2.2) | 1D, Cartesian/axisymmetric 2D | deforming 1D; multidimensional transport also available | standard 1D wall; `HT3D` separately documented |
 | Pore-gas heat storage | included | included | optional in thermal equilibrium; no separate gas-enthalpy solve | no pore-gas inventory |
 | Heat sign, positive | endothermic | exothermic | endothermic | endothermic |
 | Gas transport | lumped superficial transfer or dusty-gas friction, each with optional Darcy flow | volume-fraction-gradient law | Darcy and mass-fraction diffusion when enabled (§9.12.2) | instantaneous release |
@@ -438,9 +439,11 @@ chapter. Equation mappings state their assumptions and do not establish
 whole-model equivalence. Numerical agreement requires matched runs; performance
 claims also require matched workloads and timing boundaries.
 
-All Gpyro verification overlays use the pinned V2 revision, and all
-ThermaKin2Ds overlays use ThermaKin2Ds 7 built from its source with only a
-start-time-banner portability change (§18.1.3). Each comparison runs at
+All Gpyro verification overlays use the pinned V2 revision, all FDS overlays
+run FDS 6.11.1, whose solid-phase formulation the comparison sections read in
+the 6.11.0 manual and source cited above, and all ThermaKin2Ds overlays use
+ThermaKin2Ds 7 built from its source with only a start-time-banner portability
+change (§18.1.3). Each comparison runs at
 coarser and finer time steps and a finer mesh, with mesh spacing and
 observation conventions documented for each case. The same runs are timed,
 and each case compares cost at matched accuracy.
@@ -470,7 +473,7 @@ Part II (the User Guide) mirrors this structure at the workflow level, beginning
 
 The model carries several known limitations, recorded here so that users size their expectations correctly (each is revisited in the relevant chapter):
 
-1. **Dimensionality and lateral transport.** Full solves are 1-D (meshes of more dimensions exist at the residual level only, §1.2.2); lateral shrinkage is a column-global area scaling driven by an *empirical* law $A/A_0=\mathrm{law}(\bar\chi)$, not a resolved 2-D field. The physical justification of the shrinkage law and its interaction with multi-dimensional geometry is an open question (§10); the column-wide law stretches unreacted cells as the area shrinks and suits modest area changes (§10.12).
+1. **Dimensionality and lateral transport.** Full solves are 1-D; a planar mesh of two dimensions runs a thermal subset only, without gas transport, in-depth radiation or burnout, and hexahedral meshes run without verification cases (§1.2.2); lateral shrinkage is a column-global area scaling driven by an *empirical* law $A/A_0=\mathrm{law}(\bar\chi)$, not a resolved 2-D field. The physical justification of the shrinkage law and its interaction with multi-dimensional geometry is an open question (§10); the column-wide law stretches unreacted cells as the area shrinks and suits modest area changes (§10.12).
 2. **One temperature.** The matrix and the pore gas share one temperature (local thermal equilibrium); there is no two-temperature gas energy equation, so regimes with very fast, hot gas throughput are outside the model (§3.9).
 3. **Single-reactant kinetics only.** Multi-reactant (bimolecular, competitive) reactions are unsupported, as are temperature-dependent activation energy, pressure dependence, and distributed-activation-energy tooling (§6).
 4. **The heat-of-reaction datum.** The energy balance takes the heats of reaction at the local temperature (the DSC-style, inverse-calibrated convention), which the formation term $\sum_j\omega_j h_j(T)$ of (1.1) converts to the sensible-enthalpy datum exactly. A heat quoted at the datum $T_{\text{ref}}$ differs from the local-temperature heat by Kirchhoff's law, $h_r(T) = h_r(T_{\text{ref}}) + \sum_j\nu_{r,j}h_j(T)$, and must be converted before it is supplied (§6.6.3). The datum decides which heat is released, not whether energy is conserved: the energy ledger closes exactly in both energy forms for any composition change (§16.5.2).
@@ -478,7 +481,7 @@ The model carries several known limitations, recorded here so that users size th
 6. **Burnout inside an envelope; sensitivities across events.** Cell deactivation is verified under joint refinement of the mesh and the tolerance inside the envelope stated in User Guide §10.9 — the threshold, the band, the cells across a vanishing layer, the tolerance — and outside it the end-of-layer transient need not converge with resolution (§14.2.4). Finite-difference parameter sensitivities remain valid across located deactivation events, whose times are smooth functions of the parameters, but an objective that samples an event at the data's times can be rough at small steps, so the step is chosen by a convergence check (§17.7.3).
 7. **Material calibration.** Experimental comparison requires the complete species and energy boundary closure, declared pore structure and transport model. Numerical convergence does not establish the validity of material parameters (§18). A char's bulk density sets the residue thickness and is tied to the char conductivity through $k\rho$, so it is defined by the measured residue thickness at the heat flux of interest (§10.2).
 
-These limitations bound the model's domain of applicability; within that domain — 1-D, single-reactant, atmospheric-to-moderate-pressure condensed-phase pyrolysis — local roots, constitutive branches, solution accuracy and conservation must be qualified for each application.
+These limitations bound the model's domain of applicability; within that domain — 1-D, single-reactant, atmospheric-to-moderate-pressure condensed-phase pyrolysis, and its planar 2-D thermal subset — local roots, constitutive branches, solution accuracy and conservation must be qualified for each application.
 
 ### 1.8.1 Known gaps and missing physics
 
@@ -513,7 +516,7 @@ The physics below is absent from the model. It is ordered by its expected effect
 - Species-pair-dependent molecular diffusivities and thermal-transpiration effects beyond the declared common-diffusivity dusty-gas closure.
 - Liquid free-water capillarity (relevant only above the fiber-saturation point, about 30 % moisture content). Bound-water diffusion is carried by the vapour transfer coefficient as a constant (§9.2.1); a coefficient that rises with the moisture content would be a property law on the existing transport.
 - Flux-dependent swelling: strain is a function of composition alone, so a product density fitted at one heat flux does not predict the expansion of an intumescent or foaming material at another (§10.2).
-- Mechanics (char cracking, delamination, spalling), anisotropic conduction and transport within a column (a line takes the conductivity, permeability and transfer coefficient along the one material axis it declares, §4.4.11, so heat and gas leaving a sample sideways or through its end grain are not modeled), melting and dripping, and 2-D/3-D edge burning (about a 10–20 % effect on late-time MLR in cone tests; item 1 above).
+- Mechanics (char cracking, delamination, spalling), anisotropic transport within a column (a line takes the conductivity, permeability and transfer coefficient along the one material axis it declares, §4.4.11; a planar 2-D mesh conducts heat sideways, with a tensor per cell where one is given, §7.1.3, but moves no gas, so gas leaving a sample sideways or through its end grain is not modeled), melting and dripping, and 2-D/3-D edge burning (about a 10–20 % effect on late-time MLR in cone tests; item 1 above).
 
 ---
 
@@ -611,7 +614,7 @@ Conventions:
 | $\mathcal{E}_i(T; m)$ | Extended caloric relation of cell *i*: its sensible-enthalpy inventory as a function of the temperature at the masses $m$, $\sum_j (m_j)^{+} h_j(T) + C_{\text{reg},i}(m)(T - T_{\text{ref}})$ (§13.10.4, §14.3.3) | J |
 | $F$ | Radiative view factor (overload F1) | – |
 | $F_b(x)$ | Film factor $x/(e^x - 1)$ of the blowing models (§12.3.3; overload F1) | – |
-| $F_i$ | Deformation gradient of cell *i* (meshes of more dimensions, residual level; §15.3.2; overload F1) | – |
+| $F_i$ | Deformation gradient of cell *i* (meshes of more dimensions, `setup`'s `deformation`; §15.3.2; overload F1) | – |
 | $F_f$, $F_{j,f}$ | Face flux per unit area along the face normal (of component *j*: the mass flux the kernels write) | (flux units)·m⁻² |
 | $F^E_f$, $F^E_{\text{rel},f}$ | Face energy flux per unit area along the normal, $q_f + \sum_j F_{j,f} h_j(T_f)$: conduction (at an interior face with the gas transport's added conduction $D_f (T_o - T_n)/(d_o + d_n)$) plus the sensible enthalpy the mass fluxes carry; $F^E_{\text{rel},f}$ its relative-flux part (§1.4.4, §7.3.3, §11.6.4, §16.5.1) | W·m⁻² |
 | $\mathcal{F}_{\text{live}}$ | Set of live boundary faces: for each boundary face of the mesh, the face that bounds the live cells on its side (§16.3.2) | – |
@@ -6313,10 +6316,10 @@ overwrites another's, and a face beyond the live cells carries nothing. The inte
 conduction and the boundary conditions are thus separated by face, and the colored Jacobian
 (§15) differentiates both with the rest of the residual.
 
-On a mesh of more than one dimension (residual level only, not a supported path for full
-solves; §13) each cell carries the complete conductivity tensor
+On a mesh of more than one dimension (the thermal subset of §1.2.2; §13) each cell carries
+the complete conductivity tensor
 $\mathbf K_i=k_i\mathbf A_i$: $\mathbf A_i$ is the cell's dimensionless symmetric
-positive-definite tensor (the `tensor` of `setup`) and $k_i$ its effective conductivity,
+positive-definite tensor (the `tensor` keyword of `solve` and `setup`) and $k_i$ its effective conductivity,
 unfloored. Only the product is physical, so the operator reads nothing else: the residual is
 the same for $(k_i,\mathbf A_i)$ and $(s\,k_i,\mathbf A_i/s)$, whatever the size of $k_i$.
 
@@ -10501,12 +10504,12 @@ concentrated by a shrinking cell and diluted by an expanding one without a term 
 could drift from the volume change, and the mass of each component is conserved to
 round-off whatever the mesh does.
 
-### 11.3.5 Meshes of more than one dimension (residual level)
+### 11.3.5 Meshes of more than one dimension
 
-The mesh closure is defined on meshes of quadrilaterals and hexahedra as well; these
-are building blocks at the residual level, not a supported path for full solves
-(`setup` refuses gas transport, in-depth radiation, the variable cross section, the
-equidistribution correction and deactivation on them). Two closures exist there:
+The mesh closure is defined on meshes of quadrilaterals and hexahedra as well, and
+`solve` reaches it through `use_ale`, `closure` and `slip` in the thermal subset of
+§1.2.2 (`setup` refuses gas transport, in-depth radiation, the variable cross section,
+the equidistribution correction and deactivation on them). Two closures exist there:
 
 - **`PotentialClosure`**, one multiplier $\phi_i$ per cell: the node velocities of
   minimum discrete norm $\sum_n W_n|\mathbf w_n|^2$, with $W_n$ the node's lumped
@@ -10522,9 +10525,17 @@ equidistribution correction and deactivation on them). Two closures exist there:
 - **`BalanceRowClosure` in column mode**: a single column of cells along the last
   axis, the lateral components and the pinned nodes at rest, cell $k$'s balance on
   the axial velocity of one node of the face it adds and that face's other nodes tied
-  to it, so the column's levels stay level and the rows are the line's.
+  to it, so the column's levels stay level and the rows are the line's
+  (`closure = :balance`; a mesh of more than one column is refused).
 
-On such meshes the cells can also carry the deformation gradient
+The potential closure (`closure = :potential`, the default) models a slab between slip
+walls with one free surface: with the back pinned and the sides' normal components held
+by `slip`, a laterally uniform slab moves as its line does. Without walls it runs, but the
+velocities of least norm spread each cell's volume change over every free direction, which
+no mechanics of the body decides, so it is not a model of a body shrinking freely on
+several sides. A prescribed mesh velocity (§11.7.7) replaces either closure's rows.
+
+On such meshes `setup`'s `deformation` lets the cells also carry the deformation gradient
 $\mathbf F$, with rows $d\mathbf F_i/dt = (\nabla\mathbf v_s)_i\,\mathbf F_i$ and the
 cell-mean solid velocity gradient from the faces' sweep vectors, and the relative
 fluxes are first-order upwind (§11.6.5).
@@ -10794,8 +10805,8 @@ where $\mathbf c \ne 0$.
 
 ### 11.6.5 More dimensions
 
-On a mesh of quadrilaterals or hexahedra (residual level, §11.3.5) the relative fluxes
-are first-order upwind: through each face every inventory moves at the solid's
+On a mesh of quadrilaterals or hexahedra (§11.3.5), where the only correction is a
+prescribed mesh velocity (§11.7.7), the relative fluxes are first-order upwind: through each face every inventory moves at the solid's
 velocity relative to the face, $v_{\text{rel},f}A_f = -\sum_q\mathbf s_{q,f}\cdot\mathbf
 c_q$ over the face's nodes, carrying the upwind cell's positive-part concentrations,
 their enthalpy at its temperature and its per-solid-mass history values; a boundary
@@ -11047,13 +11058,16 @@ accepted steps.
 
 For verification by manufactured solutions `correction = PrescribedCorrection(w)`, a
 function `w(x, t)`, prescribes the velocity of every node: every velocity row is
-$0 = w_i - w(z_i, t)$ and the correction is the node velocity itself,
+$0 = w_i - w(z_i, t)$, on a mesh of more dimensions every component of
+$\mathbf w_n - \mathbf w(\mathbf x_n, t)$ (`w(x::SVector, t)` returning an `SVector`,
+whatever `closure` names), and the correction is the node velocity itself,
 $\mathbf c = \mathbf w$, so the mesh moves over a solid at rest, $\mathbf v_s = 0$.
 Every inventory then crosses every face, the boundary faces included, at $-\mathbf w$
 through the relative fluxes. The material must not react (a reacting solid would
 move), cells are not deactivated, and the correction needs `use_ale = true`. It is
 refused with an interface of finite contact conductance or a seal and with regions
-that hold different components (§12.8.4), whose faces it would move over the solid.
+that hold different components (§12.8.4), whose faces it would move over the solid,
+and with `probes` (§12.9.1), whose cells would not follow the material.
 V-MMS-02 and V-MMS-03 use it (§11.5.2).
 
 ---
@@ -11069,19 +11083,30 @@ mechanisms keep a solve inside the physical domain:
   finite derivative at any real state: the volume used for $m/V$ is smoothly floored at
   $10^{-8}$ of the initial volume, every centre-to-face distance at $10^{-8}$ of its
   reference value, and the activation's thickness likewise (Chapter 13).
-- **The domain test.** A proposal is inadmissible when a live cell's nodes have
-  crossed (a non-positive volume), when the cross-section area is non-positive, when a
-  live component mass is more negative than its tolerance, or when a live cell is at or
-  below absolute zero, all read from the raw state without a guard; the integrator's
-  domain test rejects such a step (`DomainCheck`, Chapter 15).
+- **The domain test.** A proposal is inadmissible when a live cell is not valid, when
+  the cross-section area is non-positive, when a live component mass is more negative
+  than its tolerance, or when a live cell is at or below absolute zero, all read from the
+  raw state without a guard; the integrator's domain test rejects such a step
+  (`DomainCheck`, Chapter 15). A cell is valid when the Jacobian determinant of its
+  multilinear map is positive at each of its $2^D$ corners (`corner_jacobians`,
+  `invalid_corner`): on a line the single value $x_1-x_0$, so the test is the nodes'
+  order; on a quadrilateral the determinant is affine in each reference coordinate, so the
+  four corners decide its sign over the whole cell and the test is exact; on a hexahedron
+  it is necessary, not sufficient, since a trilinear cell can fold inside with every
+  corner positive. `box_mesh` and `cell_mesh` refuse a cell that fails it. On a mesh of
+  more dimensions the domain monitor records the first live cell that fails and its
+  corner node, and a solve that stops on such rejections ends with outcome
+  `:invalid_cell` (§14.6).
 - **Deactivation.** A cell whose condensed mass falls below $\varepsilon_m$ of its
   initial condensed mass is deactivated before it collapses, its inventories and its
   volume going to the live cell beneath (Chapter 14); the correction of §11.7 keeps the
   cells of a vanishing layer from thinning one at a time.
 - **The thickness stop.** The `min_thickness` keyword of `solve` (default
   $10^{-6}$ m) ends the solve with return code `:Terminated` and outcome
-  `:min_thickness` through a continuous callback when the distance from the first node
-  to the outermost live one falls below it.
+  `:min_thickness` through a continuous callback: on a line when the distance from the
+  first node to the outermost live one falls below it; on a mesh of more dimensions when
+  the smallest extent of a live cell, $\min_i\min_k e_{i,k}$ (§15.5.6), reaches it,
+  with a warning naming the cell (§14.6).
 
 ---
 
@@ -11150,11 +11175,13 @@ using their current coordinates rather than initial node positions.
 
 The principal limitations and open issues are:
 
-1. **Dimensionality.** Full solves run on a line. The mesh, the state layout, the
-   closures (`PotentialClosure`, the column mode of `BalanceRowClosure`), the
-   first-order relative fluxes and the deformation-gradient rows exist on meshes of
-   quadrilaterals and hexahedra at the residual level (§11.3.5), but gas transport,
-   in-depth radiation, the variable cross section, the equidistribution correction and
+1. **Dimensionality.** On meshes of quadrilaterals and hexahedra the mesh moves in
+   three configurations only: a slab between slip walls under `PotentialClosure`, a
+   single column under the column mode of `BalanceRowClosure`, and a prescribed mesh
+   velocity, with first-order relative fluxes (§11.3.5, §11.6.5). The potential
+   closure without walls is not a model of free shrinkage on several sides, and a moving
+   hexahedral mesh is checked at its corners only (§11.8). Gas transport, in-depth
+   radiation, the variable cross section, the equidistribution correction and
    deactivation are a line's, and `setup` refuses them elsewhere.
 
 2. **Separation of axial and lateral motion.** A variable cross section is a
@@ -12147,7 +12174,8 @@ that is not a boundary tag of the mesh is refused. The surface series are
 `surface_T`, `mass_loss_rate`, `extras.surface_mass_flux`, the heat-flux
 decomposition above, the surface blowing diagnostics, `surface_emissivity` and
 `surface_conductivity`, and the area that normalises the per-area series:
-`mass_loss_rate` divides the outflow through every live boundary face by the
+`mass_loss_rate` divides the outflow through the live faces of the tags `outflow`
+names (`solve(problem; outflow)`, every boundary tag by default) by the
 current area of the live surface faces, `MLR_gauge`, `total_mass`,
 `gas_generation_rate`, `evaporation_rate` and `condensation_rate` by their initial
 area $A_{s,0}$. The back series are `back_temperature` and `back_heat_flux`. Without
@@ -12160,6 +12188,49 @@ corrections `correction_velocity` and `extras.thickness_history` are masked
 (`NaN`) beyond the outermost live node of the line's last face, the face at its
 last node, in node order whatever its tag; on a mesh of more dimensions
 `thickness_history` is `NaN`.
+
+**Every tag.** Each boundary tag has, at every saved time, the current area of its
+live faces, $A_t=\sum_{f\in t}A_f$ (`sol.boundary_area[tag]`); the per-tag means
+(`boundary_T`, `boundary_mass_flux`, `boundary_blowing_ratio`, the exchange series
+`sol.gas.boundary[tag]`) are means over it, weighted by $A_f$ (plain means where
+$A_t=0$), so a mean's integral over the tag is its product with $A_t$. The heat-flux
+decomposition above is taken on every tag, `sol.boundary_heat_flux[tag]` with its `net`,
+`absorbed`, `reradiation`, `convection` and `conduction`, and the surface's and back's
+series are its entries for their tags; the five per-face surface diagnostics
+(the pooling factor, face fraction, buoyancy, emissivity and conductivity) are area
+means by the same rule, a one-face tag reading its face's value. The tag's outward mass flow
+is $\dot m_t=\sum_{f\in t}\sum_jF_{j,f}A_f$ [kg s⁻¹] (`sol.boundary_outflow[tag]`),
+whose sum over the tags `outflow` names is the numerator of `mass_loss_rate` and
+`MLR_gauge`; `extras.mass_outflow` sums every tag (§16.3.2). The tag's position is
+`sol.boundary_position[tag]`, the area-weighted mean, least and greatest over its live
+faces of $\mathbf x_f\cdot\bar{\mathbf n}_t$, with $\mathbf x_f$ the face centre and
+$\bar{\mathbf n}_t$ the tag's area-weighted mean outward unit normal at the reference
+positions; it is signed (a line's back at the origin reads $-0$) and `NaN` for a tag that
+closes on itself ($|\sum_fA_f\mathbf n_f|<10^{-12}\sum_fA_f$). The smallest extent of a
+live cell (§15.5.6) is `extras.min_cell_thickness`.
+
+**On a mesh of more dimensions** the series are not reconstructed afterwards. The
+integrator keeps the state it ends on, and an observer of each accepted step, run after
+the step's callbacks, takes the state at each output time the step reached (the time
+grid of `saveat` read as on a line; `Float64[]` the start and every accepted step; the
+end always) as the line's saving would take it: the method's interpolant on an intact
+step, the integrator's on one an event ended, the step's end state at its end. It
+evaluates the residual there once, in a definition whose thermal boundary kernel holds
+boundary states of its own and in a workspace of its own, so nothing it writes is read
+by the integrator and the steps are those of a solve without outputs, and appends one
+entry to every series; a residual that raises a transport failure leaves that entry
+`NaN`, with a warning naming the time. The states at the times of `snapshots` are kept,
+in memory or written to a file as they are taken (`SnapshotStore`), and the fields are
+derived from them on demand (`snapshot`). On a planar mesh of two dimensions the areas,
+the flows and the extensive series are per metre of depth (§13.2.5).
+
+**Without gas transport.** Gas transport is refused on a mesh of more dimensions
+(§1.2.2), so a gas a reaction produces stays in its cell and stores its heat there. On a
+fixed mesh and on a mesh that moves with the solid no mass crosses a boundary face:
+`boundary_outflow` is zero on every tag and `mass_loss_rate` zero where the mesh has a
+surface tag (`NaN` where it has none). Under a prescribed mesh velocity the relative
+fluxes carry every component through a boundary face the mesh crosses, at $-\mathbf w$
+(§11.6.5, §11.7.7), and the outflow series are not zero.
 
 ### 12.9.2 Energy-balance check
 
@@ -12564,7 +12635,7 @@ volume approaches $10^{-8}$ of its initial value, and `smooth_floor` is the
 identity above twice the floor (§13.10.3), so on every admissible state the
 floored value is the geometric one.
 
-### 13.2.5 Meshes of more than one dimension (residual level)
+### 13.2.5 Meshes of more than one dimension
 
 `MeshGeometry` also stores the face normals and centres, the **sweep vectors**
 `face_sweep[q, f]` $=\int_f N_q\,\mathbf n\,dA$ (the volume face $f$ sweeps per unit
@@ -12581,12 +12652,15 @@ volumes from the divergence identity
 $V_i=\tfrac1D\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}$, and the
 centroids and corner volumes by Gauss quadrature of the multilinear map;
 `cell_volume_quadrature` is an independent path the tests compare against
-(`test/multid/test_meshes.jl`). These meshes are assembled and differentiated at
-the residual level (the reactions, conduction with conductivity tensors, the
-thermal boundary, element death §14.5, the potential closure §11.3.5); they are
-not a supported path for full solves. In-depth radiation, gas transport, the
+(`test/multid/test_meshes.jl`). The cross-section measure of such a mesh is one, so
+on a planar mesh of two dimensions every area, volume, mass, energy and flow, and
+every extensive output, is per metre of depth. `solve` runs the thermal subset of
+§1.2.2 on these meshes: the reactions, conduction with conductivity tensors
+(§13.6.4, §13.7.1), the thermal boundary, and on a moving mesh the closures of
+§11.3.5 or a prescribed mesh velocity. In-depth radiation, gas transport, the
 variable cross section, deactivation and the equidistribution correction are a
-line's: `setup` refuses them on a mesh of more dimensions.
+line's: `setup` refuses them on a mesh of more dimensions, and element death (§14.5)
+is a building block `solve` does not call.
 
 ---
 
@@ -13009,6 +13083,9 @@ rotated-tensor jump on sheared and on distorted quadrilaterals and on sheared
 hexahedra, and $\mathbf I$ against $\operatorname{diag}(1,100)$ aligned with an
 orthogonal grid), whose temperature errors fall at $L^2$ orders between 1.99 and
 2.18 from 8 to 64 cells a side (4 to 32 on hexahedra) in every one of the seven.
+The rotated-tensor field is shared with the verification suite
+(`test/verification/exact/planar_mms.jl`), whose V-MMS-06 integrates it to its steady
+state through `solve` (§18.2).
 
 ---
 
@@ -13262,7 +13339,7 @@ The widths fall by the factor 1.2 toward the surface, the finest equals
 $L(s-1)/(s^n-1)=1.3438$ mm, the bottom face's normal points out through the back,
 and the two distances of face 2 are the half-widths of cells 1 and 2.
 
-### 13.9.6 Quadrilaterals and hexahedra (residual level)
+### 13.9.6 Quadrilaterals and hexahedra
 
 `box_mesh(xs, ys[, zs]; transform = identity, pinned = nothing, fixed = false,
 lagrangian = Int[])` builds a structured planar mesh of quadrilaterals or hexahedra
@@ -13274,7 +13351,10 @@ matching faces by their node sets and tagging each boundary face `tag(i, k, s)` 
 side $s$ of axis $k$ of cell $i$. `pinned` lists the tags whose faces' nodes are
 pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no
 node otherwise, and whether a moving mesh without a pinned node is determined is its
-closure's to decide (§11.3.5). These meshes serve the residual-level machinery of §13.2.5.
+closure's to decide (§11.3.5). Every cell must be valid, the Jacobian determinant of
+its multilinear map positive at each corner (§11.8): the constructors refuse a cell
+that is not, naming the corner node. These meshes carry the thermal subset of §1.2.2
+(§13.2.5).
 
 ---
 
@@ -13407,7 +13487,8 @@ from the origin it exceeds the cell's own thickness by orders of magnitude
 (at $x=13$ mm, $r=10^{-6}$, a 2.6 µm cell may change by 1 % of its volume within
 one step's error). The internal error norm therefore weights each position's
 scaled error by $(a_k+r\,|x_k|)/a_k$, measuring it against
-$a_k=r\,\varepsilon_m h_n$ alone, and the domain test's pore-volume margin
+$a_k=r\,\varepsilon_m h_{n,k}$ alone ($h_{n,k}$ the smallest initial extent along
+axis $k$ of the cells around node $n$, §15.5.6), and the domain test's pore-volume margin
 uses the same position uncertainty (`_origin_free_rms`, `_pore_margin`).
 
 The internal error norm also reconstructs each unscaled local error at the
@@ -13621,11 +13702,11 @@ describes resolution studies; time-integration differences follow in §15.14.
    off planar coordinates and on meshes of more dimensions, where the two-stream rows
    do not generalize; beams enter through one end of the line (§8.4, §8.10).
 
-5. **More dimensions at the residual level.** Meshes of quadrilaterals and
-   hexahedra are assembled and differentiated (§13.2.5, §13.6.4) but are not a
-   supported path for full solves: gas transport, in-depth radiation, the variable
-   cross section, deactivation and the equidistribution correction are a line's, and
-   the relative fluxes are first-order there (§11.6.5).
+5. **More dimensions: a thermal subset.** Meshes of quadrilaterals run conduction
+   and reactions through `solve` (§13.2.5, §13.6.4); gas transport, in-depth
+   radiation, the variable cross section, deactivation and the equidistribution
+   correction are a line's, and the relative fluxes are first-order there (§11.6.5).
+   Hexahedral meshes run on the same code without verification cases (§1.2.2).
 
 6. **Interfaces and masks on a line, without deactivation.** A finite contact
    conductance and a gas seal between regions are supported on a line only, where
@@ -14442,11 +14523,11 @@ neighbouring column, so it leaves by **element death** instead
   leave the system;
 - the state length and the Jacobian's pattern never change.
 
-Element death is a residual-level building block. `setup` refuses
+Element death is a building block of the residual. `setup` refuses
 `deactivation = true` on a mesh of more than one dimension (deactivation, like
 gas transport, in-depth radiation, the variable cross section and the
-equidistribution correction, is a line's), so `solve` never calls it, and full
-solves on such meshes are not a supported path. The test applies it to a
+equidistribution correction, is a line's), so `solve`, which runs the thermal
+subset of §1.2.2 on such meshes, never calls it. The test applies it to a
 3 × 3 mesh, a corner cell and then an edge cell sharing its nodes, in both
 energy forms: the live rows equal those of the mesh without the dead cells to
 $10^{-12}$, with the faces it exposes under the exposed condition, and the unchanged
@@ -14498,15 +14579,24 @@ A solve ends in one of these ways:
 | the time span reached | `:Success` | `:none` | `true` |
 | the last live cell went (§14.3.4, step 3) | `:Terminated` | `:burned_out` | `true` |
 | the live thickness fell below `min_thickness` (moving mesh) | `:Terminated` | `:min_thickness` | `true` |
+| on a moving mesh of more dimensions, the domain test was rejecting a cell that is not valid when the integrator stopped (§11.8) | the integrator's, as a rule `:DtLessThanMin` | `:invalid_cell` | `false` |
 | a cell below the threshold beneath live cells it cannot leave through, a cavity (§14.3.4) | `:Terminated` | `:interior` | `false` |
 | a cell reached the end of its transport domain (§9.3.3) | `:Terminated` | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
-`completed(sol)` is the strict test, `:Success` only. The thickness stop is a
-continuous callback on the distance from the first node to the outermost live
+`completed(sol)` is the strict test, `:Success` only. On a line the thickness stop
+is a continuous callback on the distance from the first node to the outermost live
 one, $z_{\rm top\,live}-z_1-h_{\min}$ with $h_{\min}=$ `min_thickness` (default
-$10^{-6}$ m), so it ends the solve at the located crossing.
+$10^{-6}$ m), so it ends the solve at the located crossing. On a mesh of more
+dimensions its margin is the smallest extent of a live cell less $h_{\min}$,
+$\min_i\min_k e_{i,k}-h_{\min}$ with $e_{i,k}$ the cell's mean chord along axis $k$
+at the current positions (§15.5.6). It is read at the steps' ends only, the event
+fires at its first root from above, a warning names the cell (`thinnest_cell`, the
+lowest index among the cells within an ulp of the least extent), and `integrate`
+refuses a start whose margin is not positive, so the stop is always a crossing from
+above. A margin that dips below zero inside a step and recovers by its end is not a
+stop on such a mesh. The conservation recorders read the same margin (§16.5.3).
 
 **Example.** A 1 mm slab of a solid that gasifies completely ($\rho=1190$
 kg m⁻³, $c_p=1420$ J kg⁻¹ K⁻¹, $k=0.21$ W m⁻¹ K⁻¹, one first-order reaction
@@ -15030,7 +15120,9 @@ equation (§15.9):
 
   the solid velocity $w-c$ satisfying the cell's volume balance. The rows are
   bidiagonal from the pinned node. Under a prescribed mesh velocity every row
-  is $0=w_n-w(z_n,t)$.
+  is $0=w_n-w(z_n,t)$. On a single column of more dimensions cell $k$'s balance
+  sits on the axial velocity of one node of the face it adds, the face's other
+  nodes are tied to it and the lateral components are at rest (§11.3.5).
 - **The radiation rows** (`RadiativeTransferKernel`, §8.3.3): per face the two
   hemispherical fluxes and one row per beam direction, each the exact transfer across
   one cell, $0=I^-_d-[\mathcal B_i+(I^-_u-\mathcal B_i)e^{-\tau_i/\bar\mu}]$ and its
@@ -15040,8 +15132,10 @@ equation (§15.9):
   $0=A-A_0\,\mathrm{law}(\bar\chi_c)$ and
   $0=\theta_A-\frac{d}{dt}\log\mathrm{law}(\bar\chi_c)$, with $\bar\chi_c$ the
   column's conversion smoothly clamped into a neighbourhood of $[0,1]$.
-- **The multipliers** of the potential closure on meshes of more dimensions,
-  one per cell (residual level, §14.5).
+- **The multipliers** $\phi_i$ of the potential closure on meshes of more
+  dimensions, one per cell, each the volume balance of its cell,
+  $0=\sum_f s_{i,f}\sum_q\mathbf s_{q,f}\cdot\mathbf w_q-(\theta_i-\theta_A)V_i$, at the
+  node velocities $\mathbf w=W^{-1}D^{\mathsf T}\phi$ (§11.3.5).
 
 Each block is solvable for its own unknowns given the differential ones: the
 balance rows by one sweep from the pinned node, the radiation rows by the
@@ -15159,7 +15253,10 @@ therefore stops Newton at $\kappa=10^{-4}$ against the method's $10^{-2}$.
 ### 15.5.3 Output times, callbacks and observers
 
 States are saved at `saveat` (default `problem.output_times`); the state a solve
-ends on is always saved. A solve its controller stopped saves its last
+ends on is always saved. On a mesh of more dimensions the integrator saves that
+state only, and the accepted-state recorder records the series at the `saveat`
+times and keeps the states at the `snapshots` times (§12.9.1), adding no stop time,
+so the step sequence is that of a solve without outputs. A solve its controller stopped saves its last
 proposal, which it rejected, at the last accepted time; `integrate` reports the
 accepted state there instead. Every callback reaches the problem through a
 fixed-signature function wrapper (§15.5.7) and is assembled into one
@@ -15171,12 +15268,12 @@ fixed-signature function wrapper (§15.5.7) and is assembled into one
 | located deactivation | continuous, on the threshold margin (`deactivation`) | §14.3.5 |
 | deactivation safety net | discrete, every accepted step (`deactivation`) | §14.3.5 |
 | layer times | continuous, on the activation margin (every moving mesh) | sets the layers' equidistribution times (§14.2.2) |
-| thickness stop | continuous, on the live thickness minus `min_thickness` (moving mesh) | ends the solve with outcome `:min_thickness` |
+| thickness stop | continuous, on the live thickness minus `min_thickness` (moving mesh; on more dimensions the smallest extent of a live cell, read at the steps' ends) | ends the solve with outcome `:min_thickness`, on more dimensions with a warning naming the cell (§14.6) |
 | transport domain's end | continuous, on the margin $\mu$ of §9.3.3 (every solve; infinite without gas transport) | ends the solve at the crossing, on its inside, with outcome `:matrix_exhausted` or `:unsupported_endpoint_occupancy` and a warning naming the cell |
 | conservation recorders | continuous, never firing (one per `ConservationRecorder` in `callback`) | read each step's end before its events (§16) |
 | progress bar | discrete (`progress = true`) | a read-only observer |
 | the caller's `callback` | as given | a read-only observer: the flag rule follows each discrete callback's `affect!` |
-| accepted-state recorder | discrete, every accepted step, last | records the accepted state and commits the recorders' step integrals; applies the flag rule |
+| accepted-state recorder | discrete, every accepted step, last | records the accepted state and commits the recorders' step integrals; on a mesh of more dimensions records the outputs of the step's output and snapshot times (§12.9.1); applies the flag rule |
 
 Continuous callbacks are located inside the step on the integrator's
 interpolant, and the earliest crossing ends the step there; the discrete ones
@@ -15212,8 +15309,10 @@ controller's smallest factor, when
 - it is **inadmissible** (`inadmissible`): a live component mass more negative
   than its absolute tolerance; a live cell at or below absolute zero (its
   energy state at or below the value of zero kelvin at its masses,
-  `below_absolute_zero`); on a moving mesh a live cell whose nodes have crossed
-  (a non-positive volume); or a non-positive cross-section area. The test reads
+  `below_absolute_zero`); on a moving mesh a live cell that is not valid, the
+  Jacobian determinant of its map not positive at one of its corners
+  (`invalid_corner`; on a line, crossed nodes; §11.8); or a non-positive
+  cross-section area. The test reads
   the raw state, never through a guard: the trial clamp keeps such a state
   evaluable, and this test keeps it from being accepted;
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
@@ -15232,8 +15331,10 @@ controller's smallest factor, when
 
   | Row | Scale $s_r$ | $\mathrm{atol}_r$ |
   |---|---|---|
-  | balance row of cell $k$ | $(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f A_f\lvert w_f\rvert+\sum_f A_f\lvert c_f\rvert$ | the node's velocity tolerance times its face area |
-  | pinned or prescribed velocity | $\lvert w_n\rvert$ | the node's velocity tolerance |
+  | balance row of cell $k$ on a line | $(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f A_f\lvert w_f\rvert+\sum_f A_f\lvert c_f\rvert$ | the node's velocity tolerance times its face area |
+  | balance row of cell $k$ of a single column of more dimensions | $S_k=(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f\sum_q\lvert\mathbf s_{q,f}\cdot\mathbf w_q\rvert$ | the velocity tolerance of its node times the row's derivative along a change of the velocity of the nodes the cell adds to the column that keeps their ties: the area of its top face on a flat-topped column, the line's budget |
+  | pinned, tied, lateral or prescribed velocity (each component on more dimensions) | $\lvert w_n\rvert$ | the node's velocity tolerance |
+  | multiplier row of cell $i$ (potential closure) | $S_i$, as the column's balance row | the multiplier's tolerance $a_{\phi,i}$ times the row's derivative in its own multiplier, $\sum_{n\in i,\,W_n>0}W_n^{-1}\sum_{k\ \text{free at}\ n}\big(\sum_{f\in i}\sigma_{i,f}\,\mathbf s_{q(n),f}\big)_k^2$ over the cell's nodes of positive lumped volume and their free components; where that sum is not positive and finite, $a_{\phi,i}/h_i$ (the velocity tolerance of the cell's smallest extent $h_i$) times the sum of its face areas |
   | radiation row | $\lvert I\rvert$, the row's own flux | its tolerance |
   | area | $\lvert A\rvert$ | its tolerance |
   | lateral rate | $\lvert\theta_A\rvert$ plus the volume-weighted mean $\lvert\theta\rvert$ | its tolerance |
@@ -15251,7 +15352,12 @@ state. After more than `MAX_CONSTRAINT_REJECTIONS` $=50$ consecutive constraint
 rejections the state is accepted and the monitor marked failed, and the step
 observer ends the solve with `ReturnCode.Failure` and a warning. A proposal
 rejected for a cell at or below absolute zero is recorded, and a solve that
-stops there warns naming the cell and the time.
+stops there warns naming the cell and the time. On a moving mesh of more
+dimensions a proposal rejected for a cell that is not valid records the first such
+live cell and its corner node, outcome `:invalid_cell`, which the next passing
+proposal clears; a solve that stops while those rejections last ends with that
+outcome and a warning naming them (§14.6). A line's crossed nodes record no
+outcome.
 
 The end of the declared transport domain is not among the rejections. Those
 above guard trial states that the solve may cross transiently and recover
@@ -15834,11 +15940,14 @@ checked against the dense forward-mode reference.
 
 ## 15.16 Limitations and open issues
 
-- **Full solves on meshes of more dimensions.** The layout, the pattern, the
-  coloring and the residual handle `Mesh{2}` and `Mesh{3}` meshes with the
-  potential closure, but gas transport, in-depth radiation, the variable cross
-  section, the equidistribution correction and deactivation are a line's, and
-  full solves on such meshes are not a supported path.
+- **A thermal subset on meshes of more dimensions.** The layout, the pattern,
+  the coloring, the residual and the integration handle `Mesh{2}` and `Mesh{3}`
+  meshes, fixed or moving in the configurations of §1.2.2, but gas transport,
+  in-depth radiation, the variable cross section, the equidistribution correction
+  and deactivation are a line's, and hexahedral meshes run without verification
+  cases. `setup` checks the potential closure's rank on the dense sweep
+  operator (`rank_check`), whose cost grows with the cube of the cell count and
+  bounds the size of a moving mesh it builds in reasonable time.
 - **The time derivative.** No policy differentiates the residual in time
   alone by dual numbers; where the residual reads the time, its time derivative
   is a finite difference.
@@ -15949,7 +16058,9 @@ boundary of the condensed phase; on a fixed mesh it is fixed between events.
 (A prescribed mesh velocity, the verification hook `PrescribedCorrection`, moves the
 mesh over a solid at rest instead; the faces' relative fluxes then carry
 inventory across $\partial\Omega$, and the ledger counts them with the other
-boundary fluxes.)
+boundary fluxes.) On a mesh of more dimensions $\Omega(t)$ is the union of its
+live cells, bounded by the live faces of every boundary tag, and on a planar mesh
+of two dimensions every inventory and rate of the ledger is per metre of depth.
 
 ### 16.2.1 Mass
 
@@ -16468,7 +16579,11 @@ conducted flux under a prescribed temperature),
 `surface_heat_flux_absorbed`, `surface_heat_flux_reradiation` and
 `surface_heat_flux_convection` (its members), `surface_heat_flux_conduction`
 ($k(T_s-T_\mathrm{cell})/d$), and `back_heat_flux` for the back condition (the tag
-`sol.back`, `:bottom` by default).
+`sol.back`, `:bottom` by default). Every boundary tag has the same decomposition,
+`sol.boundary_heat_flux[tag]`, with its live area `sol.boundary_area[tag]`, so that
+$A_t$ times a component is that component's flow through the tag [W], and its outward
+mass flow `sol.boundary_outflow[tag]` (§12.9.1); on a planar mesh of two dimensions
+these are per metre of depth.
 Under `RADIATIVE_TRANSFER` radiation is not part of the net surface flux: it
 crosses the exposed face and the back through the radiation rows, reported per unit
 face area as `radiation_absorbed` (inward through the exposed face),
@@ -16758,8 +16873,9 @@ The following are the known gaps of the ledger. They are caveats on
 4. **One aggregate per quantity.** The ledger closes the live region's total
    mass and total sensible enthalpy; it does not decompose the boundary term
    into radiation, convection and conduction, or the mass into components. The
-   solution's `extras` give the exposed and back faces' flux components at the
-   saved times (§16.6).
+   solution gives every boundary tag's flux components, area and outward mass
+   flow at the saved times (`boundary_heat_flux`, `boundary_area`,
+   `boundary_outflow`; §12.9.1, §16.6).
 5. **Bookkeeping, not physics.** The ledger is built from the terms the
    residual assembles and cannot detect a mechanism counted twice
    (§16.5.5).
@@ -17719,8 +17835,9 @@ validation:
 1. **Kernel-level and exact-solution checks** (§18.2): the kernels tested in
    isolation (`test/kernels/`, `test/physics/`), and the cases of the verification
    suite compared against closed-form or manufactured solutions — conduction,
-   kinetics, radiative transfer, gas transport, coupled fronts, the geometric
-   conservation law, burnout through a deactivation event.
+   on a line and on a planar mesh with a conductivity tensor, kinetics, radiative
+   transfer, gas transport, coupled fronts, the geometric conservation law,
+   burnout through a deactivation event.
 2. **Jacobian verification** (§18.3): the colored Jacobian compared per entry with
    the dense forward-mode reference of the whole residual, in the test suite. There
    is no in-solve Jacobian check; a user's problem is checked with the same
@@ -17756,9 +17873,10 @@ environment should not carry.
   case and not compilation; the timed solve at the case's CI resolution, asserting
   `sol.retcode == case.expected_retcode` and each quantity of interest (QoI) below
   its pinned tolerance; where the case defines one, a spatial-convergence spot check
-  asserting every observed order between consecutive resolutions above a minimum
-  and their mean above a second one; and the wall time below five times the case's
-  budget. It plots nothing and writes no files. Three environment variables steer
+  whose every solve must return the case's expected return code, asserting every
+  observed order between consecutive resolutions above a minimum and, where the
+  case sets one, below a maximum, and their mean above a second minimum; and the
+  wall time below five times the case's budget. It plots nothing and writes no files. Three environment variables steer
   it: `PYROLYSIS_VERIFICATION_PRINT_QOIS=1` prints every observed QoI and
   convergence rate (how tolerances are re-pinned, at about three times the
   observed error); `PYROLYSIS_TEST_FAST=1` skips the convergence spot checks;
@@ -17804,18 +17922,24 @@ include it from its isolated environment. Each file in `test/verification/cases/
 defines a `VerificationCase` with
 
 - identity and provenance: `id`, `title`, physics `tags`, `references`;
-- `build(n_cells) -> PyrolysisProblem`, optional `solve_kwargs`, a `solve_fn` when
-  the case solves through its own path (the manufactured-solution cases use
-  `solve_mms`, the burnout cases a solve with their step recorder), and
-  `expected_retcode` (`:Success` by default, `:Terminated` when the stop is the
-  answer);
+- `build(n) -> PyrolysisProblem`, `n` the resolution: the cell count of a line, or
+  on a mesh of more dimensions the cell count along one axis (the rectangle of
+  V-HC-06 has $2n\times n$ cells, the square of V-MMS-06 $n\times n$); optional
+  `solve_kwargs`; a `solve_fn` when the case solves through its own path (the
+  manufactured-solution cases on a line use `solve_mms`, V-MMS-06 passes its tensor
+  and its source to `suite_solve`, V-HC-07 solves the box and then its line, the
+  burnout cases a solve with their step recorder); and `expected_retcode`
+  (`:Success` by default, `:Terminated` when the stop is the answer);
 - `qois(sol) -> Vector{QoIResult}`: each QoI's value, exact value, error and
   tolerance, with a `comment` recording the tolerance's provenance;
 - `ci::CIConfig`: the CI resolution, the wall-time budget and an optional
   `ConvergenceSpec` (resolutions, error functional, expected order, minimum
-  observed order and minimum mean order);
+  observed order, an optional maximum observed order, `max_order`, and minimum
+  mean order);
 - `report::NamedTuple`: the report-mode keys — the resolution ladder
-  `n_cells_ladder`, `curves(sol) -> Vector{ReportCurve}` (plain data: `CurveSeries`
+  `n_cells_ladder` and `resolution`, what its `n` counts, which names it in the
+  tables, the CSVs and the convergence figure (`n_cells` by default),
+  `curves(sol) -> Vector{ReportCurve}` (plain data: `CurveSeries`
   samples, each with an optional `exact` callable on the same abscissa from which
   the pointwise error is derived), `error_norms`, `expected_order`, report
   `solve_kwargs`, and optional temporal or parameter sweeps. A case with
@@ -17828,10 +17952,15 @@ prints, so the published chapter cannot drift from what the test runs. Reference
 solutions are computed in the run at high precision (series summed to machine
 tolerance, transcendental roots by bisection), never hard-coded; they live in the
 shared library `test/verification/exact/` (series, roots, the manufactured-solution
-driver), which carries its own self-tests.
+driver), which carries its own self-tests. `casedefs.jl` also holds the two
+helpers of the planar cases: `field_error(sol, k, exact)`, the error of snapshot
+`k`'s cell temperatures at the reference centroids, its $L^2$ norm weighted by the
+cell volumes and its $L^\infty$ norm; and `discrete_steady_temperatures(cp)`, the
+steady state of a set-up problem's discretization by two Newton steps on its
+energy rows, with the residual left relative to the largest source term.
 
 **Case catalogue.** Each case family has one file in `test/verification/cases/`;
-lettered members (V-HC-02a–d, V-HC-04a–d, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
+lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
 V-RX-06a–c, V-GT-03b–d, V-GT-07a/b, V-GT-08a/b, V-CPL-01b, V-CPL-02b) share the family's
 file and its report chapter. Most families compare
 against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
@@ -17839,13 +17968,13 @@ against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
 
 | Family | Cases | Reference solution | What it verifies |
 |---|---|---|---|
-| Heat conduction | V-HC-01 – V-HC-05 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05) |
+| Heat conduction | V-HC-01 – V-HC-07 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides with an isotropic and a diagonal tensor (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07) |
 | Kinetics and surface radiation | V-RX-01 – V-RX-08 | Bateman chain, Khawam–Flanagan isothermal integrals, parallel-reaction splits, implicit radiative-cooling law, insulated-reaction logarithmic temperature history, conversion-basis burnout on fixed and moving meshes (V-RX-06), a series scheme on conversions with an order other than one on the intermediate (V-RX-07), a graded conversion in the closed form cell by cell (V-RX-08) | multi-step coupling, reaction order and the depletion limiter (V-RX-02d keeps it on as a guard), two-product yields and heat superposition, `RadiativeBC` through the surface Newton, reaction heat and sensible-enthalpy formation with unequal species heat capacities |
 | Radiative transfer | V-RAD-01 – V-RAD-07 | closed forms of the two-stream rows, exact gray transfer, an independent method-of-lines solution of the same rows | equilibrium in an enclosure at the slab's temperature (V-RAD-01), a diffuse, collimated or cone heater through a slab (V-RAD-02), an isothermal slab's emission (V-RAD-03), a linear emissive power (V-RAD-04), the two-stream closure against exact transfer on burning profiles (V-RAD-05), the radiative energy ledger through burnout (V-RAD-06), in-depth heating with emission and a sub-surface temperature peak (V-RAD-07) |
 | Gas transport | V-GT-01 – V-GT-09 | Gaussian plane source, integrated wall/Darcy resistance, binary dusty-gas exchange, coupled thermal-film solution, Robin diffusion, prescribed-inflow Darcy $P^2$ profile, linear trace friction equation | wall transport and conservation, pressure closure and upwinding, interfaces and flow reversal, binary exchange, nonisothermal transport, transient mass-film uptake, imposed gas inflow and pressure outflow, multicomponent exchange with trace and absent species |
 | Coupled physics | V-CPL-01 – V-CPL-05 | Neumann two-phase Stefan solution, Landau ablation wave, exact shrink/swell endpoints, Frank-Kamenetskii slab, 0D TGA curve | a latent-heat front (apparent heat capacity, V-CPL-01; gated reaction, V-CPL-01b), surface regression on a moving mesh (V-CPL-02, 02b), volume change and the lateral-shrinkage law, the reaction–conduction bifurcation, the boundary and volume coupling of the kinetics |
 | Phase change | V-PC-01 – V-PC-05 | quadrature and Runge–Kutta integration of the uniform sealed cell, the total enthalpy of a closed cycle, the Neumann drying front with Kirchhoff's latent heat, Crank's uptake by a plane sheet | relaxation to the isotherm without (V-PC-01) and with its heat (V-PC-02), the energy of a heating and cooling cycle on free and bound water (V-PC-03a, b), a drying front of free water against the exchange rate and from the boiling point (V-PC-04a–c), sorption from a humid reservoir under lumped and dusty-gas transfer (V-PC-05) |
-| Manufactured solutions | V-MMS-01 – V-MMS-05 | the manufactured-solution driver of §18.2 | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05) |
+| Manufactured solutions | V-MMS-01 – V-MMS-06 | the manufactured-solution driver of §18.2; a steady planar field (V-MMS-06) | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05), order of a rotated conductivity tensor's flux on a distorted planar mesh at its steady state (V-MMS-06) |
 | Burnout | V-BO-01 – V-BO-12 | exact exponential thickness (V-BO-04); otherwise exact mass and thickness budgets, conservation ledgers and termination constraints | deactivation through complete burnout on a moving mesh under radiative transfer (V-BO-01) and on a fixed mesh under surface absorption (V-BO-02); the radiation leaving through a transparent substrate (V-BO-03); the interior-void stop (V-BO-05, `expected_retcode = :Terminated`); a graded mesh (V-BO-06), a layer of mixed composition (V-BO-07) and a thin layer on a deep substrate (V-BO-08); burnout through the event path on the exact conversion at orders 0.5 and 1.2 (V-BO-09a, b); heated burnout without a residue at orders 0, 0.5 and 1.2 with its threshold and mesh pairs (V-BO-10a–c); a cell that dies under a live one at order one against the corrected default (V-BO-11) |
 
 **Gpyro guide adaptations.** V-GT-07a/b, V-GT-08a/b and V-RX-05a–c cite
@@ -17943,7 +18072,11 @@ Both FDS and Gpyro cover V-HC-01/02/04/05, V-RX-01, V-RX-02a–c, V-RX-04,
 V-RX-05a–b, V-CPL-03 P1/P2/P3 and the subcritical V-CPL-04 steady profile.
 Gpyro additionally covers V-HC-03, the apparent-heat-capacity route
 of V-CPL-01, V-GT-07/08 and V-RX-05c. The FDS flux-input restriction is
-discussed in §12.11.3.
+discussed in §12.11.3. No page shows another code for the planar cases. FDS
+6.11.1's three-dimensional solid conduction (`HT3D`) runs the problem of V-HC-06a
+on two meshes, the finer at two time steps (`test/verification/reference/fds/README.md`),
+and its comparison with the exact solution and with Pyrolysis.jl is recorded
+outside the published pages.
 A series marked `crosscode = true` is drawn as a muted
 context layer in a separate `_vs_codes` variant of each affected figure, so the base
 figure keeps the solver's own error on its own scale; for exact-solution cases the
@@ -17986,7 +18119,8 @@ which the colored Jacobian differentiates with the rest of the residual, so the
 Jacobian stays exact with the sources active (§13.5.4). The cases are V-MMS-01
 (the coupled system on a fixed mesh), V-MMS-02 (free-stream preservation under
 prescribed motion), V-MMS-03 (order under prescribed motion) and V-MMS-04 (order
-under reaction-driven motion).
+under reaction-driven motion); V-MMS-05 adds radiative transfer (§18.2.3), and
+V-MMS-06 a rotated conductivity tensor on a planar mesh, below.
 
 Mesh motion enters in two ways. Under **prescribed motion**, `solve_mms` passes the
 mesh velocity to `solve` as `correction = PrescribedCorrection(w)`: the mesh moves over a
@@ -18004,6 +18138,29 @@ with $w^*$ the integral of the manufactured strain rate $\theta^*$; the temperat
 source is assembled in the same frame. Because the boundary values a condition fixes
 enter through a one-sided difference over the half-cell (§13.12), the driver imposes
 fluxes rather than face temperatures, so the boundary does not cap the observed order.
+
+**On a planar mesh (V-MMS-06).** The manufactured temperature
+$T=300+100\sin(\pi x_1)\sin(\pi x_2)$ K on the unit square is held at 300 K on the
+four sides, under the conductivity $k\mathbf K$ with
+$\mathbf K=\mathbf R\operatorname{diag}(4,1)\mathbf R^{\mathsf T}$, $\mathbf R$ the
+rotation by $30^\circ$, and $\rho=c=k=1000$ in SI units; the temperature-rate source
+$-\nabla\cdot(k\mathbf K\nabla T)/\rho c$, evaluated at the cell centroids and passed
+to `solve` as `VolumetricSources` with the tensor (`test/verification/exact/planar_mms.jl`),
+makes it steady. The mesh is the $n\times n$ box mesh of the square moved by a smooth
+distortion that keeps its outline, so no face is axis-aligned or orthogonal to the
+line joining its centroids and the tensor's cross terms enter every face flux
+(§7.1.3). The solve starts from the manufactured field and runs to 1000 s, past the
+slowest mode's decay time of at most 51 s, and is compared with the discrete steady
+state $T_{ss}$ of two Newton steps on the energy rows (`discrete_steady_temperatures`):
+the steadiness $s=\lVert T(1000\,\mathrm s)-T_{ss}\rVert/\lVert T_{ss}-T^*\rVert$
+(volume-weighted $L^2$ at the centroids) must stay below $10^{-3}$, so the transient
+does not enter the measured order. It is at most $3.1\times10^{-12}$ on 8 to 64 cells
+a side in both energy forms. The $L^2$ error falls at orders 1.929, 1.966 and 1.988,
+each within 0.1 of two as the case requires (assert mode checks the pair from 16 to 32
+cells a side), and the $L^\infty$ error at 1.70, 1.87 and 1.965, reaching order two once
+the mesh resolves the distortion; the case requires 1.9 of its finest pair. The sides
+hold the field's own boundary value of 300 K, through the half-cell difference of
+§13.12.
 
 > **What MMS cannot see: wrong-equation defects.** MMS verifies that the
 > discretization solves the code's *own* target equations at the designed order —
@@ -18074,6 +18231,43 @@ using `line_mesh`; the prescribed and represented geometries then
 coincide. Both c and d report the two error measures separately and use the
 same physical native-solver comparisons. V-HC-05 measures the discretization error of a $k(T)$ slab against
 the Kirchhoff-transform solution, with a convergence check.
+
+**On a planar mesh** the conduction carries each cell's tensor $\mathbf K_i=k_i\mathbf A_i$
+(§7.1.3). V-HC-06 cools a rectangle $L_x\times L_z=0.04\times0.02$ m ($k=0.2$
+W m⁻¹ K⁻¹, $\rho c=10^6$ J m⁻³ K⁻¹), uniformly at 473.15 K, by convection to 293.15 K
+with $h=20$ W m⁻² K⁻¹ on its right and top sides, the left and bottom adiabatic, with
+$\mathbf A$ the identity (V-HC-06a) or $\operatorname{diag}(4,1)$ (V-HC-06b). The
+problem separates,
+
+$$
+\frac{T-T_\infty}{T_i-T_\infty}=\theta\Big(\frac{x}{L_x},\mathrm{Fo}_x\Big)\,
+\theta\Big(\frac{z}{L_z},\mathrm{Fo}_z\Big),\qquad
+\mathrm{Fo}_\bullet=\frac{\alpha_\mathrm{th}a_\bullet t}{L_\bullet^2},
+$$
+
+each factor the convective slab series of V-HC-02 with its own Biot number
+$hL_\bullet/ka_\bullet$ (4 and 2 in member a, 1 and 2 in member b), and a side's mean
+temperature is the factor at the side times the other factor's mean over its slab
+(`slab_convective_theta_mean`), against which the side's area-weighted series
+`sol.boundary_T` is checked. On the uniform $2n\times n$ mesh no face has a tangential
+part, so the case verifies the tensor's scaling of the normal conduction along each axis
+and the convective sides; V-MMS-06 (§18.2) verifies the cross terms. The volume-weighted
+$L^2$ error of the cell temperatures at 600 s falls at orders 2.0015, 2.0004 and 2.0001
+(a) and 2.0023, 2.0006 and 2.0001 (b) from 10 to 80 cells along $z$, each within 0.1 of
+two (assert mode checks V-HC-06a from 10 to 20).
+
+V-HC-07 is an identity with no closed form. A 10 mm conductor whose $c$ and $k$ rise
+linearly with the temperature, heated on its top by 30 kW m⁻² while it reradiates and
+convects, its bottom adiabatic, is solved on a line of $n$ cells graded by 1.05 toward
+the top and on a box of four 1 m columns over the same node heights, its sides
+adiabatic, where no heat crosses a side face and each column is the line. With a first
+step of 0.1 s the two solves take the same accepted and rejected steps, every box cell
+holds its line cell's temperature within $10^{-8}$ K (measured $2.0\times10^{-12}$ K in
+the temperature form and $4.5\times10^{-12}$ K in the inventory form at $n=20$), the
+columns agree within $10^{-10}$ K and the box's energy per column is the line's within
+$10^{-12}$ relative. From the default first step of $10^{-4}$ s round-off enters the
+first error estimate and the two solves part by up to $3.6\times10^{-8}$ K. The test
+suite holds the same identity row by row (`test/multid/test_reduction.jl`, §18.9.2).
 
 > **Implementation note.** `ConductionKernel` (`src/Kernels/conduction.jl`) writes
 > the flux on the interior faces between two live cells and skips every other face;
@@ -18546,7 +18740,11 @@ exact solutions where it can: expected order 2 (each observed order above 1.5 an
 mean above 1.8) for V-HC-01, 02c, 03 and 05, V-GT-01, V-CPL-04 and V-MMS-01 and 03,
 above 1.7 with a mean above 1.9 for V-MMS-04, and above 1.8 for the radiative transfer
 of V-RAD-07 and V-MMS-05, with means above 1.8 and 1.85; V-HC-01 observes 1.991 and
-1.998. V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
+1.998. On a planar mesh the cases bound the order from both sides (`max_order`):
+V-HC-06a and V-MMS-06 assert each $L^2$ order within $[1.9, 2.1]$, and their report
+ladders observe 2.0015, 2.0004 and 2.0001 (V-HC-06a, 10 to 80 cells along $z$), 2.0023,
+2.0006 and 2.0001 (V-HC-06b) and 1.929, 1.966 and 1.988 (V-MMS-06, 8 to 64 cells a
+side; §18.2). V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
 first-order upwind Darcy advection (§13.7.3, §18.7.3). The boundary faces are first-order
 (§13.12); the manufactured-solution cases impose fluxes there so that they do not cap
 the observed order.
@@ -19080,9 +19278,15 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   (`test/type_analysis/`, run in a fresh process by `Pkg.test()`) applies JET's
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a
-  moving mesh under the equidistribution correction; both energy forms). A type
+  moving mesh under the equidistribution correction; a planar mesh of quadrilaterals,
+  fixed and moving between slip walls; both energy forms). A type
   instability or a dynamic dispatch in the hot paths would slow the solve and threaten the
   dual-number evaluation the colored Jacobian relies on.
+- **The VTK extension** — `julia --project=test/vtk test/vtk/runtests.jl` tests
+  `PyrolysisVTKExt` in an environment of its own with WriteVTK: the files it writes for
+  fixed and moving meshes of two dimensions and a fixed mesh of three, read back; the
+  fallback's message without WriteVTK; and JET's `@test_call` on the extension's
+  methods, which the whole-package analysis does not reach.
 - **The code scan** — `test/code_scan/` asserts that no file of the source, test,
   example, script, extension, benchmark and workflow trees names an identifier from its
   list of names the package does not define (`removed_names.txt`), so a stale name in a
@@ -19109,7 +19313,19 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   `test/assembly/test_residual_jacobian.jl` (the antisymmetric scatter), and
   `test/boundary_conditions/test_boundary_temperature.jl` (no gas enthalpy in the surface
   balance for a prescribed-heat condition), plus `test/kernels/test_gas_exchange.jl`
-  for donor enthalpy and thermal-film conversion.
+  for donor enthalpy and thermal-film conversion. On planar meshes,
+  `test_energy_ledger.jl` holds each cell's rows against its faces and sources and their
+  sum against the ledger's rates (fixed, distorted with a rotated tensor, moving under
+  either closure, and under a prescribed mesh velocity, at physical and trial states),
+  and `test_conservation.jl` runs the recorder on planar decks and across the thickness
+  stop.
+- The planar path against the line: `test/multid/test_reduction.jl` lifts a line to a
+  box of one, two and four columns with adiabatic sides and compares every row kind at
+  physical and trial states (fixed, between slip walls under the potential closure, and
+  as a single column), then the integrated solutions: from a first step of 0.1 s the
+  same step counts and cell temperatures within $10^{-8}$ K, from the default first step
+  counts within a few steps and temperatures within a stated multiple of the tolerance,
+  and on a moving mesh a difference that falls with the tolerance.
 - The verification suite: `test/verification/runcases.jl` runs every case of
   `test/verification/cases/` in assert mode (§18.1.3).
 - Radiation: `test/kernels/test_radiative_transfer.jl` (the rows against the exact
@@ -19149,7 +19365,11 @@ The V&V coverage above has gaps that a user should weigh:
    on a fixed mesh (conduction with temperature-dependent properties, two-step kinetics
    with reaction heat, lumped wall gas transport), the moving mesh under prescribed and
    reaction-driven motion, and radiative transfer with a smooth, uniform absorption
-   coefficient and no beam (V-MMS-05). Gas transport, the variable cross section and
+   coefficient and no beam (V-MMS-05). On a planar mesh one manufactured case covers
+   steady conduction with a rotated tensor on a fixed, distorted mesh (V-MMS-06); the
+   moving planar mesh, the reactions on a planar mesh and the hexahedra have no
+   manufactured order study (the reduction identities of `test/multid/test_reduction.jl`
+   compare a box of columns with its line on fixed and moving meshes). Gas transport, the variable cross section and
    deactivation are verified by exact solutions and ledgers (V-GT-02, V-CPL-03, V-BO-04)
    rather than by a manufactured order study, and the boundary faces enter the
    manufactured cases as imposed fluxes only.

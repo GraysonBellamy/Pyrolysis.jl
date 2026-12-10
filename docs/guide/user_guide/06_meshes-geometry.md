@@ -4,7 +4,8 @@ The mesh is the spatial backbone of every Pyrolysis.jl simulation: it discretize
 through-thickness coordinate `z` into the finite-volume cells whose component masses and
 energy the solver integrates. A full solve runs on a **line**: a one-dimensional mesh of
 cells stacked along `z`, together with a coordinate system and a cross-section measure
-that turn node positions into face areas and cell volumes. The mesh holds geometry and
+that turn node positions into face areas and cell volumes; a planar mesh of two
+dimensions runs a thermal subset (§6.8). The mesh holds geometry and
 nothing else. It carries no component count and no initial state: the problem's
 `T_initial` and `ξ_initial` are evaluated at the cell centres when `setup` builds the
 problem the integrator runs (Chapter 7). This chapter shows how to create meshes (uniform,
@@ -558,13 +559,14 @@ sol = solve(problem; use_ale = true)         # the mesh follows the solid
 
 The solve ends with return code `:Terminated` and outcome `:min_thickness` when the
 thickness, from the back node to the outermost live node, falls below `min_thickness`
-(default `1e-6` m). Use a moving mesh when surface regression or volume change is an output
+(default `1e-6` m); on a mesh of two or three dimensions the stop reads the smallest
+extent of a live cell instead (§6.8). Use a moving mesh when surface regression or volume change is an output
 you want resolved geometrically, and whenever a material recedes; a variable cross section
 requires it (§6.4.3).
 
 ### 6.7.3 Node positions in the solution
 
-A moving-mesh solution records the geometry at every saved time:
+A moving-mesh solution on a line records the geometry at every saved time:
 
 | Field or accessor | Contents |
 |---|---|
@@ -574,7 +576,12 @@ A moving-mesh solution records the geometry at every saved time:
 | `sol.cell_centers[:, k]` | The cell centres at saved time `k` (default the last); `at = 1` gives the initial centres. |
 | `sol.correction_velocity` | The node corrections `c = w − v_s`, `n_nodes × n_times` [m/s]; zero without a correction, `0 × 0` on a fixed mesh. |
 | `sol.extras.thickness_history` | The distance from the first node to the outermost live one [m]. |
-| `sol.extras.min_cell_thickness` | The thickness of the thinnest live cell [m]. |
+| `sol.extras.min_cell_thickness` | The smallest extent of a live cell, on a line the thickness of the thinnest live cell [m]. |
+
+On a mesh of two or three dimensions these arrays are empty and `thickness_history` is
+`NaN`: the node positions and cell centres of snapshot `k` are `snapshot(sol, k).x` and
+`snapshot(sol, k).cell_centers`, and `sol.boundary_position[tag]` follows each boundary
+tag (§9.2, §9.4).
 
 ```julia
 sol = solve(problem; use_ale = true)
@@ -614,15 +621,64 @@ slab = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4))
 boundary_tags(slab.topology)        # [:bottom, :left, :right, :top]
 ```
 
-These meshes are building blocks at the level of the residual, not a supported path for
-full solves. `setup` accepts them for conduction (with an anisotropic conductivity tensor),
-reactions and per-tag thermal conditions (a tag the `BoundaryConditionSet` does not name is
-adiabatic), on a fixed mesh or a moving one closed by one multiplier per cell (or, for a
-single column of cells, by the balance rows); cells leave such a mesh by element death
-(`Pyrolysis.Deactivation.element_death!`) applied to the set-up layout. `setup` refuses what
-is a line's alone: gas transport, in-depth radiation, the variable cross section, the
-equidistribution correction and threshold deactivation. A full simulation runs on a line mesh
-from §6.2. Technical Reference §13 describes the multi-dimensional geometry and the closure.
+`solve` runs a **thermal subset** on a planar mesh of quadrilaterals: conduction,
+isotropic or with each cell's dimensionless conductivity tensor (`tensor`, the
+conductivity `k` times it), the material's reactions, and per-tag thermal conditions (a tag
+the `BoundaryConditionSet` does not name is adiabatic). The mesh is fixed, or it moves with
+`use_ale = true` in one of three configurations:
+
+- **a slab between slip walls with one free surface**, under the potential closure
+  (`closure = :potential`, the default): one multiplier per cell, the node velocities of
+  minimum lumped-volume norm that satisfy every cell's volume balance, the pinned faces at
+  rest and the walls named by `slip`, `tag => k` pairs that hold velocity component `k` at
+  zero on a tag's nodes;
+- **a single column of cells**, under the line's balance rows (`closure = :balance`);
+- **a prescribed mesh velocity**, `correction = PrescribedCorrection(w)` with `w(x, t)`
+  returning each node's velocity vector, for verification (the material must not react).
+
+```julia
+sol = solve(problem; use_ale = true, slip = (:left => 1, :right => 1))   # a slab between slip walls
+```
+
+The potential closure without slip walls runs as well, but it is not a model of a body
+shrinking freely on several sides: it moves the free nodes by the velocity of least norm,
+which no mechanics of the body decides.
+
+*Thermal* means that no gas moves. `setup` refuses gas transport on these meshes, so a
+gas-bearing material runs only where its gas cannot move (every mass condition
+impermeable, no transfer coefficient or permeability), and the gas a reaction produces
+stays in its cell, at the cell's temperature. On a fixed mesh and on a mesh that moves with
+the solid no mass crosses a boundary: `sol.boundary_outflow` is zero on every tag, and
+`sol.mass_loss_rate` is zero where the mesh has a surface tag and `NaN` where it has none.
+Under a prescribed mesh velocity the mesh moves over the solid, every component crosses a
+moving boundary face with it, and the outflow is not zero.
+
+`setup` refuses on these meshes what is a line's alone: gas transport, in-depth radiation,
+the variable cross section, the equidistribution correction, threshold deactivation, an
+interface with a finite contact conductance or a seal, and a property given per material
+axis (`PerAxis`; §15.2.3). The areas, volumes, masses, energies and flows of a planar mesh
+of two dimensions are per metre of depth: its cross-section measure is one.
+
+A moving mesh is checked cell by cell. A proposed state with a live cell whose map has a
+non-positive Jacobian determinant at one of its corners is rejected, and a solve that fails
+on such rejections ends with outcome `:invalid_cell`, the cell and corner named (§8.3); on a
+quadrilateral the four corners decide the sign over the whole cell, so the test is exact.
+`box_mesh` and `cell_mesh` refuse a cell that fails it. The thickness stop reads the
+smallest extent of a live cell (§8.7). Meshes of hexahedra run on the same code, without
+verification cases: their corner test is necessary but not sufficient, since a trilinear
+cell can fold inside with every corner positive. A material's phase changes (§4.14) and
+regions that hold different components (§7.1.4) are not refused on a planar mesh either:
+they run on the same code, without a test or a verification case on such a mesh.
+
+The verification suite checks the planar subset (Technical Reference §18.2): a rectangle cooled on two sides with an isotropic and a diagonal tensor
+(V-HC-06a/b), a box of columns against its line (V-HC-07) and a rotated tensor on a
+distorted mesh at its steady state (V-MMS-06).
+
+The solution of such a solve keeps its fields as snapshots and its series per boundary tag
+(§8.12, §9.2); `probe`, `line_profile`, `boundary_distribution` and `contour` read the
+fields at points, along segments, on boundary faces and at level sets (§9.4), and
+`write_vtk` writes the snapshots for ParaView (§11.6). Technical Reference §1.2.2,
+§11.3.5 and §13 give the model.
 
 ---
 
@@ -649,8 +705,9 @@ from §6.2. Technical Reference §13 describes the multi-dimensional geometry an
   velocity. Read it through the layout's index functions (Chapter 11).
 - `use_ale = false` (default) keeps every node pinned; `use_ale = true` moves the nodes with
   `w = v_s + c`, the correction installed by `setup` for burnout (§7.3.3, Chapter 10).
-- Meshes of quadrilaterals and hexahedra (`box_mesh`, `cell_mesh`) exist at the residual
-  level only.
+- Meshes of quadrilaterals and hexahedra (`box_mesh`, `cell_mesh`) run a thermal subset
+  through `solve`: conduction (with `tensor`) and reactions, fixed or moving between slip
+  walls, as a single column or under a prescribed velocity, per metre of depth in 2D (§6.8).
 
 For the finite-volume discretization built on the mesh, see Technical Reference §13; for the
 moving mesh and the geometric conservation law, Technical Reference §11; for how the mesh

@@ -310,10 +310,12 @@ check of §13.4.1.
 
 ## 10.3 The thickness stop
 
-On a moving mesh `solve` ends the solve cleanly once the live thickness, the
-distance from the first node to the outermost live node, falls below
+On a moving mesh `solve` ends the solve cleanly once the live thickness, on a
+line the distance from the first node to the outermost live node, falls below
 `min_thickness` (default `1e-6` m), with return code `:Terminated` and
-outcome `:min_thickness`:
+outcome `:min_thickness`; on a mesh of two or three dimensions the live
+thickness is the smallest extent of a live cell, and the warning names the
+cell (§8.7):
 
 ```julia
 sol = solve(problem; use_ale = true, deactivation = true,

@@ -233,7 +233,7 @@ volume approaches $10^{-8}$ of its initial value, and `smooth_floor` is the
 identity above twice the floor (§13.10.3), so on every admissible state the
 floored value is the geometric one.
 
-### 13.2.5 Meshes of more than one dimension (residual level)
+### 13.2.5 Meshes of more than one dimension
 
 `MeshGeometry` also stores the face normals and centres, the **sweep vectors**
 `face_sweep[q, f]` $=\int_f N_q\,\mathbf n\,dA$ (the volume face $f$ sweeps per unit
@@ -250,12 +250,15 @@ volumes from the divergence identity
 $V_i=\tfrac1D\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}$, and the
 centroids and corner volumes by Gauss quadrature of the multilinear map;
 `cell_volume_quadrature` is an independent path the tests compare against
-(`test/multid/test_meshes.jl`). These meshes are assembled and differentiated at
-the residual level (the reactions, conduction with conductivity tensors, the
-thermal boundary, element death §14.5, the potential closure §11.3.5); they are
-not a supported path for full solves. In-depth radiation, gas transport, the
+(`test/multid/test_meshes.jl`). The cross-section measure of such a mesh is one, so
+on a planar mesh of two dimensions every area, volume, mass, energy and flow, and
+every extensive output, is per metre of depth. `solve` runs the thermal subset of
+§1.2.2 on these meshes: the reactions, conduction with conductivity tensors
+(§13.6.4, §13.7.1), the thermal boundary, and on a moving mesh the closures of
+§11.3.5 or a prescribed mesh velocity. In-depth radiation, gas transport, the
 variable cross section, deactivation and the equidistribution correction are a
-line's: `setup` refuses them on a mesh of more dimensions.
+line's: `setup` refuses them on a mesh of more dimensions, and element death (§14.5)
+is a building block `solve` does not call.
 
 ---
 
@@ -678,6 +681,9 @@ rotated-tensor jump on sheared and on distorted quadrilaterals and on sheared
 hexahedra, and $\mathbf I$ against $\operatorname{diag}(1,100)$ aligned with an
 orthogonal grid), whose temperature errors fall at $L^2$ orders between 1.99 and
 2.18 from 8 to 64 cells a side (4 to 32 on hexahedra) in every one of the seven.
+The rotated-tensor field is shared with the verification suite
+(`test/verification/exact/planar_mms.jl`), whose V-MMS-06 integrates it to its steady
+state through `solve` (§18.2).
 
 ---
 
@@ -931,7 +937,7 @@ The widths fall by the factor 1.2 toward the surface, the finest equals
 $L(s-1)/(s^n-1)=1.3438$ mm, the bottom face's normal points out through the back,
 and the two distances of face 2 are the half-widths of cells 1 and 2.
 
-### 13.9.6 Quadrilaterals and hexahedra (residual level)
+### 13.9.6 Quadrilaterals and hexahedra
 
 `box_mesh(xs, ys[, zs]; transform = identity, pinned = nothing, fixed = false,
 lagrangian = Int[])` builds a structured planar mesh of quadrilaterals or hexahedra
@@ -943,7 +949,10 @@ matching faces by their node sets and tagging each boundary face `tag(i, k, s)` 
 side $s$ of axis $k$ of cell $i$. `pinned` lists the tags whose faces' nodes are
 pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no
 node otherwise, and whether a moving mesh without a pinned node is determined is its
-closure's to decide (§11.3.5). These meshes serve the residual-level machinery of §13.2.5.
+closure's to decide (§11.3.5). Every cell must be valid, the Jacobian determinant of
+its multilinear map positive at each corner (§11.8): the constructors refuse a cell
+that is not, naming the corner node. These meshes carry the thermal subset of §1.2.2
+(§13.2.5).
 
 ---
 
@@ -1076,7 +1085,8 @@ from the origin it exceeds the cell's own thickness by orders of magnitude
 (at $x=13$ mm, $r=10^{-6}$, a 2.6 µm cell may change by 1 % of its volume within
 one step's error). The internal error norm therefore weights each position's
 scaled error by $(a_k+r\,|x_k|)/a_k$, measuring it against
-$a_k=r\,\varepsilon_m h_n$ alone, and the domain test's pore-volume margin
+$a_k=r\,\varepsilon_m h_{n,k}$ alone ($h_{n,k}$ the smallest initial extent along
+axis $k$ of the cells around node $n$, §15.5.6), and the domain test's pore-volume margin
 uses the same position uncertainty (`_origin_free_rms`, `_pore_margin`).
 
 The internal error norm also reconstructs each unscaled local error at the
@@ -1290,11 +1300,11 @@ describes resolution studies; time-integration differences follow in §15.14.
    off planar coordinates and on meshes of more dimensions, where the two-stream rows
    do not generalize; beams enter through one end of the line (§8.4, §8.10).
 
-5. **More dimensions at the residual level.** Meshes of quadrilaterals and
-   hexahedra are assembled and differentiated (§13.2.5, §13.6.4) but are not a
-   supported path for full solves: gas transport, in-depth radiation, the variable
-   cross section, deactivation and the equidistribution correction are a line's, and
-   the relative fluxes are first-order there (§11.6.5).
+5. **More dimensions: a thermal subset.** Meshes of quadrilaterals run conduction
+   and reactions through `solve` (§13.2.5, §13.6.4); gas transport, in-depth
+   radiation, the variable cross section, deactivation and the equidistribution
+   correction are a line's, and the relative fluxes are first-order there (§11.6.5).
+   Hexahedral meshes run on the same code without verification cases (§1.2.2).
 
 6. **Interfaces and masks on a line, without deactivation.** A finite contact
    conductance and a gas seal between regions are supported on a line only, where

@@ -20,7 +20,9 @@ justifies the mathematics.
 
 Pyrolysis.jl solves the coupled heat-transfer, reaction-kinetics, and
 gas-transport equations governing a one-dimensional (through-thickness) slab of
-decomposing material. You describe the composition by the per-component mass
+decomposing material; on planar meshes of two dimensions the same `solve` runs a
+thermal subset, conduction and reactions without gas transport (§6.8). You
+describe the composition by the per-component mass
 concentrations `ξ_j` (kg/m³) and the temperature `T` (K); the integrator carries,
 per cell, the component masses and an energy state (the temperature by default,
 or the cell's enthalpy inventory), and integrates them forward in time with stiff
@@ -79,9 +81,11 @@ run, then compare the same physical observable.
 
 To set expectations up front, the model does **not** support:
 
-- Multi-dimensional (2D/3D) solves — a problem is one-dimensional through the
-  thickness. (The mesh and residual layers also build quadrilateral and
-  hexahedral meshes, but these are building blocks, not a supported solve path.)
+- Gas transport, in-depth radiation, burnout and lateral shrinkage in two or
+  three dimensions — a mesh of more than one dimension runs a thermal subset
+  only: conduction and reactions, on a fixed mesh or in three moving
+  configurations, planar 2D verified and 3D running on the same code without
+  verification cases (§6.8).
 - A full two-temperature gas phase (the pore gas shares the matrix temperature
   and stores sensible heat at it — see Technical Reference §3).
 - Multi-reactant reactions — each reaction has one reactant by construction;
@@ -115,6 +119,8 @@ To set expectations up front, the model does **not** support:
 | Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
 | Planar, cylindrical, or spherical geometry | `coordinates` keyword of the mesh constructors | UG 6 |
+| Planar 2D conduction and reactions, on a fixed or moving mesh, with a conductivity tensor per cell | `box_mesh`, `cell_mesh`; `solve(...; tensor, closure, slip)` | UG 6.8, TR §1.2.2 |
+| Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
 | Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
 | Boundary parameters of position and time | `AtFace((x, t) -> …)` in place of a number | UG 5.9, TR §12.7.5 |
@@ -347,25 +353,28 @@ Commit both files to version control for any study you want to be reproducible.
 
 ## 1.6 Optional extensions (load-on-demand)
 
-Pyrolysis.jl keeps its core lightweight by declaring its plotting recipes as a
-**package extension**. The extension is wired to a *weak dependency* and
-activates automatically the moment you `using` its trigger package alongside
-`Pyrolysis` — you never call the extension explicitly. The relevant entries from
-the package's `Project.toml` are:
+Pyrolysis.jl keeps its core lightweight by declaring its plotting recipes and its
+VTK writer as **package extensions**. Each extension is wired to a *weak
+dependency* and activates automatically the moment you `using` its trigger package
+alongside `Pyrolysis` — you never call the extension explicitly. The relevant
+entries from the package's `Project.toml` are:
 
 ```toml
 [weakdeps]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [extensions]
 PyrolysisPlotsExt = "RecipesBase"
+PyrolysisVTKExt = "WriteVTK"
 ```
 
 | Extension | Trigger package(s) | What it provides |
 |---|---|---|
 | `PyrolysisPlotsExt` | `Plots` (or `RecipesBase`) | Plot recipes for `PyrolysisSolution` (`plot(sol; kind = …)`) |
+| `PyrolysisVTKExt` | `WriteVTK` | The method of `write_vtk(sol, path)`: VTK files of the snapshots of a solve on a mesh of two or three dimensions, for ParaView |
 
-It is not required for a basic solve. Install the trigger package into the same
+Neither is required for a basic solve. Install the trigger package into the same
 environment, then load it:
 
 ```julia
@@ -377,7 +386,8 @@ using Plots                      # activates PyrolysisPlotsExt → plot(sol; kin
 ```
 
 Without `Plots` loaded there is no `plot` function to call; the recipes are
-covered in UG 9.
+covered in UG 9. Without `WriteVTK` loaded, `write_vtk` raises an error naming
+the package to load (UG 11.6).
 
 The alternative linear solver needs no extension: the default `StructuredKLU()`
 is exported, and LinearSolve's `UMFPACKFactorization()` is passed as a policy's
@@ -508,15 +518,19 @@ stable, user-facing API. The top-level exports cover:
   between them, `PyrolysisSolution`,
   `SolverStatistics`, `validate_problem`, `solve`, `setup`, `integrate`,
   `PreparedProblem` (the set-up problem `setup` returns and `integrate` runs, for
-  custom loops, UG 11), and `parameter_sweep`.
+  custom loops, UG 11), and `parameter_sweep`; the snapshots a solve on a mesh of
+  two or three dimensions keeps, `SnapshotStore`, `snapshot`, `snapshot_times` and
+  `open_snapshots` (UG 8.12, UG 9.4).
 - **The mesh correction and the integrator:** `NoCorrection`,
   `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` (UG 8,
   UG 10); the integrator policies `default_policy`, `rodas5p_policy`,
   `fbdf_policy`, `kencarp4_policy`, and the linear solver `StructuredKLU` (UG 11).
 - **The solution's accessors and the conservation audit:** `succeeded`,
-  `completed`, `get_profile`, `interior_events`, `GasDiagnostics`,
-  `get_gas_composition`, `get_boundary_exchange`, `ConservationRecorder`,
-  `conservation_audit`, `gas_species_audit` (UG 9).
+  `completed`, `get_profile`, `interior_events`, `displaced_residue`,
+  `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange`,
+  `ConservationRecorder`, `conservation_audit`, `gas_species_audit`; on a mesh of
+  two or three dimensions `probe`, `line_profile`, `boundary_distribution`,
+  `contour`, and `write_vtk`, whose method the VTK extension supplies (UG 9).
 
 Anything not exported at the top level remains reachable in one of two ways:
 
@@ -543,11 +557,12 @@ reach it through its submodule.
 A couple of practical notes you will encounter later in the guide:
 
 - The simulation modes — a fixed or moving mesh, the radiation rows, lumped or
-  lumped gas transport, the energy state, the variable cross-section — are
+  dusty-gas transport, the energy state, the variable cross-section — are
   not types you pick. `setup` decides them from the material (a permeable
   component selects gas transport, a `lateral_shrinkage_law` the
   cross-section rows) and from the `solve` keywords (`use_ale`,
-  `radiation_model`, `energy_state`, `deactivation`) (UG 7).
+  `radiation_model`, `energy_state`, `deactivation`, and on a mesh of two or
+  three dimensions `closure`, `slip` and `tensor`) (UG 7).
 - Symbols reached through `Internal` or a submodule are **not** part of the stable
   public API and may change between minor releases. Prefer the top-level exports
   in production code; treat `Internal` as an escape hatch.

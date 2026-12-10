@@ -21,7 +21,7 @@ or the solid angle of a sphere (defaults 1, 1 and 4π).
 The back node `x[1]` is pinned. With `fixed = true` every node is pinned and
 the geometry never changes. `lagrangian` lists the nodes that always move with
 the solid. `material_axis` (1, 2 or 3) is the material axis the line runs
-along: a component property given per axis ([`PerAxis`](@ref)) takes its
+along: a component property given per axis (`PerAxis`) takes its
 entry along it. A line that declares none takes no per-axis property.
 """
 function line_mesh(

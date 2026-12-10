@@ -87,7 +87,9 @@ boundary of the condensed phase; on a fixed mesh it is fixed between events.
 (A prescribed mesh velocity, the verification hook `PrescribedCorrection`, moves the
 mesh over a solid at rest instead; the faces' relative fluxes then carry
 inventory across $\partial\Omega$, and the ledger counts them with the other
-boundary fluxes.)
+boundary fluxes.) On a mesh of more dimensions $\Omega(t)$ is the union of its
+live cells, bounded by the live faces of every boundary tag, and on a planar mesh
+of two dimensions every inventory and rate of the ledger is per metre of depth.
 
 ### 16.2.1 Mass
 
@@ -606,7 +608,11 @@ conducted flux under a prescribed temperature),
 `surface_heat_flux_absorbed`, `surface_heat_flux_reradiation` and
 `surface_heat_flux_convection` (its members), `surface_heat_flux_conduction`
 ($k(T_s-T_\mathrm{cell})/d$), and `back_heat_flux` for the back condition (the tag
-`sol.back`, `:bottom` by default).
+`sol.back`, `:bottom` by default). Every boundary tag has the same decomposition,
+`sol.boundary_heat_flux[tag]`, with its live area `sol.boundary_area[tag]`, so that
+$A_t$ times a component is that component's flow through the tag [W], and its outward
+mass flow `sol.boundary_outflow[tag]` (§12.9.1); on a planar mesh of two dimensions
+these are per metre of depth.
 Under `RADIATIVE_TRANSFER` radiation is not part of the net surface flux: it
 crosses the exposed face and the back through the radiation rows, reported per unit
 face area as `radiation_absorbed` (inward through the exposed face),
@@ -896,8 +902,9 @@ The following are the known gaps of the ledger. They are caveats on
 4. **One aggregate per quantity.** The ledger closes the live region's total
    mass and total sensible enthalpy; it does not decompose the boundary term
    into radiation, convection and conduction, or the mass into components. The
-   solution's `extras` give the exposed and back faces' flux components at the
-   saved times (§16.6).
+   solution gives every boundary tag's flux components, area and outward mass
+   flow at the saved times (`boundary_heat_flux`, `boundary_area`,
+   `boundary_outflow`; §12.9.1, §16.6).
 5. **Bookkeeping, not physics.** The ledger is built from the terms the
    residual assembles and cannot detect a mechanism counted twice
    (§16.5.5).

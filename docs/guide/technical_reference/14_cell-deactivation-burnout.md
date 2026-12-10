@@ -799,11 +799,11 @@ neighbouring column, so it leaves by **element death** instead
   leave the system;
 - the state length and the Jacobian's pattern never change.
 
-Element death is a residual-level building block. `setup` refuses
+Element death is a building block of the residual. `setup` refuses
 `deactivation = true` on a mesh of more than one dimension (deactivation, like
 gas transport, in-depth radiation, the variable cross section and the
-equidistribution correction, is a line's), so `solve` never calls it, and full
-solves on such meshes are not a supported path. The test applies it to a
+equidistribution correction, is a line's), so `solve`, which runs the thermal
+subset of §1.2.2 on such meshes, never calls it. The test applies it to a
 3 × 3 mesh, a corner cell and then an edge cell sharing its nodes, in both
 energy forms: the live rows equal those of the mesh without the dead cells to
 $10^{-12}$, with the faces it exposes under the exposed condition, and the unchanged
@@ -855,15 +855,24 @@ A solve ends in one of these ways:
 | the time span reached | `:Success` | `:none` | `true` |
 | the last live cell went (§14.3.4, step 3) | `:Terminated` | `:burned_out` | `true` |
 | the live thickness fell below `min_thickness` (moving mesh) | `:Terminated` | `:min_thickness` | `true` |
+| on a moving mesh of more dimensions, the domain test was rejecting a cell that is not valid when the integrator stopped (§11.8) | the integrator's, as a rule `:DtLessThanMin` | `:invalid_cell` | `false` |
 | a cell below the threshold beneath live cells it cannot leave through, a cavity (§14.3.4) | `:Terminated` | `:interior` | `false` |
 | a cell reached the end of its transport domain (§9.3.3) | `:Terminated` | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
-`completed(sol)` is the strict test, `:Success` only. The thickness stop is a
-continuous callback on the distance from the first node to the outermost live
+`completed(sol)` is the strict test, `:Success` only. On a line the thickness stop
+is a continuous callback on the distance from the first node to the outermost live
 one, $z_{\rm top\,live}-z_1-h_{\min}$ with $h_{\min}=$ `min_thickness` (default
-$10^{-6}$ m), so it ends the solve at the located crossing.
+$10^{-6}$ m), so it ends the solve at the located crossing. On a mesh of more
+dimensions its margin is the smallest extent of a live cell less $h_{\min}$,
+$\min_i\min_k e_{i,k}-h_{\min}$ with $e_{i,k}$ the cell's mean chord along axis $k$
+at the current positions (§15.5.6). It is read at the steps' ends only, the event
+fires at its first root from above, a warning names the cell (`thinnest_cell`, the
+lowest index among the cells within an ulp of the least extent), and `integrate`
+refuses a start whose margin is not positive, so the stop is always a crossing from
+above. A margin that dips below zero inside a step and recovers by its end is not a
+stop on such a mesh. The conservation recorders read the same margin (§16.5.3).
 
 **Example.** A 1 mm slab of a solid that gasifies completely ($\rho=1190$
 kg m⁻³, $c_p=1420$ J kg⁻¹ K⁻¹, $k=0.21$ W m⁻¹ K⁻¹, one first-order reaction

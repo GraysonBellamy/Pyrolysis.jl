@@ -478,12 +478,12 @@ concentrated by a shrinking cell and diluted by an expanding one without a term 
 could drift from the volume change, and the mass of each component is conserved to
 round-off whatever the mesh does.
 
-### 11.3.5 Meshes of more than one dimension (residual level)
+### 11.3.5 Meshes of more than one dimension
 
-The mesh closure is defined on meshes of quadrilaterals and hexahedra as well; these
-are building blocks at the residual level, not a supported path for full solves
-(`setup` refuses gas transport, in-depth radiation, the variable cross section, the
-equidistribution correction and deactivation on them). Two closures exist there:
+The mesh closure is defined on meshes of quadrilaterals and hexahedra as well, and
+`solve` reaches it through `use_ale`, `closure` and `slip` in the thermal subset of
+§1.2.2 (`setup` refuses gas transport, in-depth radiation, the variable cross section,
+the equidistribution correction and deactivation on them). Two closures exist there:
 
 - **`PotentialClosure`**, one multiplier $\phi_i$ per cell: the node velocities of
   minimum discrete norm $\sum_n W_n|\mathbf w_n|^2$, with $W_n$ the node's lumped
@@ -499,9 +499,17 @@ equidistribution correction and deactivation on them). Two closures exist there:
 - **`BalanceRowClosure` in column mode**: a single column of cells along the last
   axis, the lateral components and the pinned nodes at rest, cell $k$'s balance on
   the axial velocity of one node of the face it adds and that face's other nodes tied
-  to it, so the column's levels stay level and the rows are the line's.
+  to it, so the column's levels stay level and the rows are the line's
+  (`closure = :balance`; a mesh of more than one column is refused).
 
-On such meshes the cells can also carry the deformation gradient
+The potential closure (`closure = :potential`, the default) models a slab between slip
+walls with one free surface: with the back pinned and the sides' normal components held
+by `slip`, a laterally uniform slab moves as its line does. Without walls it runs, but the
+velocities of least norm spread each cell's volume change over every free direction, which
+no mechanics of the body decides, so it is not a model of a body shrinking freely on
+several sides. A prescribed mesh velocity (§11.7.7) replaces either closure's rows.
+
+On such meshes `setup`'s `deformation` lets the cells also carry the deformation gradient
 $\mathbf F$, with rows $d\mathbf F_i/dt = (\nabla\mathbf v_s)_i\,\mathbf F_i$ and the
 cell-mean solid velocity gradient from the faces' sweep vectors, and the relative
 fluxes are first-order upwind (§11.6.5).
@@ -771,8 +779,8 @@ where $\mathbf c \ne 0$.
 
 ### 11.6.5 More dimensions
 
-On a mesh of quadrilaterals or hexahedra (residual level, §11.3.5) the relative fluxes
-are first-order upwind: through each face every inventory moves at the solid's
+On a mesh of quadrilaterals or hexahedra (§11.3.5), where the only correction is a
+prescribed mesh velocity (§11.7.7), the relative fluxes are first-order upwind: through each face every inventory moves at the solid's
 velocity relative to the face, $v_{\text{rel},f}A_f = -\sum_q\mathbf s_{q,f}\cdot\mathbf
 c_q$ over the face's nodes, carrying the upwind cell's positive-part concentrations,
 their enthalpy at its temperature and its per-solid-mass history values; a boundary
@@ -1024,13 +1032,16 @@ accepted steps.
 
 For verification by manufactured solutions `correction = PrescribedCorrection(w)`, a
 function `w(x, t)`, prescribes the velocity of every node: every velocity row is
-$0 = w_i - w(z_i, t)$ and the correction is the node velocity itself,
+$0 = w_i - w(z_i, t)$, on a mesh of more dimensions every component of
+$\mathbf w_n - \mathbf w(\mathbf x_n, t)$ (`w(x::SVector, t)` returning an `SVector`,
+whatever `closure` names), and the correction is the node velocity itself,
 $\mathbf c = \mathbf w$, so the mesh moves over a solid at rest, $\mathbf v_s = 0$.
 Every inventory then crosses every face, the boundary faces included, at $-\mathbf w$
 through the relative fluxes. The material must not react (a reacting solid would
 move), cells are not deactivated, and the correction needs `use_ale = true`. It is
 refused with an interface of finite contact conductance or a seal and with regions
-that hold different components (§12.8.4), whose faces it would move over the solid.
+that hold different components (§12.8.4), whose faces it would move over the solid,
+and with `probes` (§12.9.1), whose cells would not follow the material.
 V-MMS-02 and V-MMS-03 use it (§11.5.2).
 
 ---
@@ -1046,19 +1057,30 @@ mechanisms keep a solve inside the physical domain:
   finite derivative at any real state: the volume used for $m/V$ is smoothly floored at
   $10^{-8}$ of the initial volume, every centre-to-face distance at $10^{-8}$ of its
   reference value, and the activation's thickness likewise (Chapter 13).
-- **The domain test.** A proposal is inadmissible when a live cell's nodes have
-  crossed (a non-positive volume), when the cross-section area is non-positive, when a
-  live component mass is more negative than its tolerance, or when a live cell is at or
-  below absolute zero, all read from the raw state without a guard; the integrator's
-  domain test rejects such a step (`DomainCheck`, Chapter 15).
+- **The domain test.** A proposal is inadmissible when a live cell is not valid, when
+  the cross-section area is non-positive, when a live component mass is more negative
+  than its tolerance, or when a live cell is at or below absolute zero, all read from the
+  raw state without a guard; the integrator's domain test rejects such a step
+  (`DomainCheck`, Chapter 15). A cell is valid when the Jacobian determinant of its
+  multilinear map is positive at each of its $2^D$ corners (`corner_jacobians`,
+  `invalid_corner`): on a line the single value $x_1-x_0$, so the test is the nodes'
+  order; on a quadrilateral the determinant is affine in each reference coordinate, so the
+  four corners decide its sign over the whole cell and the test is exact; on a hexahedron
+  it is necessary, not sufficient, since a trilinear cell can fold inside with every
+  corner positive. `box_mesh` and `cell_mesh` refuse a cell that fails it. On a mesh of
+  more dimensions the domain monitor records the first live cell that fails and its
+  corner node, and a solve that stops on such rejections ends with outcome
+  `:invalid_cell` (§14.6).
 - **Deactivation.** A cell whose condensed mass falls below $\varepsilon_m$ of its
   initial condensed mass is deactivated before it collapses, its inventories and its
   volume going to the live cell beneath (Chapter 14); the correction of §11.7 keeps the
   cells of a vanishing layer from thinning one at a time.
 - **The thickness stop.** The `min_thickness` keyword of `solve` (default
   $10^{-6}$ m) ends the solve with return code `:Terminated` and outcome
-  `:min_thickness` through a continuous callback when the distance from the first node
-  to the outermost live one falls below it.
+  `:min_thickness` through a continuous callback: on a line when the distance from the
+  first node to the outermost live one falls below it; on a mesh of more dimensions when
+  the smallest extent of a live cell, $\min_i\min_k e_{i,k}$ (§15.5.6), reaches it,
+  with a warning naming the cell (§14.6).
 
 ---
 
@@ -1127,11 +1149,13 @@ using their current coordinates rather than initial node positions.
 
 The principal limitations and open issues are:
 
-1. **Dimensionality.** Full solves run on a line. The mesh, the state layout, the
-   closures (`PotentialClosure`, the column mode of `BalanceRowClosure`), the
-   first-order relative fluxes and the deformation-gradient rows exist on meshes of
-   quadrilaterals and hexahedra at the residual level (§11.3.5), but gas transport,
-   in-depth radiation, the variable cross section, the equidistribution correction and
+1. **Dimensionality.** On meshes of quadrilaterals and hexahedra the mesh moves in
+   three configurations only: a slab between slip walls under `PotentialClosure`, a
+   single column under the column mode of `BalanceRowClosure`, and a prescribed mesh
+   velocity, with first-order relative fluxes (§11.3.5, §11.6.5). The potential
+   closure without walls is not a model of free shrinkage on several sides, and a moving
+   hexahedral mesh is checked at its corners only (§11.8). Gas transport, in-depth
+   radiation, the variable cross section, the equidistribution correction and
    deactivation are a line's, and `setup` refuses them elsewhere.
 
 2. **Separation of axial and lateral motion.** A variable cross section is a

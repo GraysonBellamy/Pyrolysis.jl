@@ -27,7 +27,7 @@ The constructor takes keywords only:
 
 ```julia
 PyrolysisProblem(;
-    mesh,                       # a Mesh{1} from uniform_mesh and its siblings
+    mesh,                       # a Mesh{1} from uniform_mesh and its siblings, or a Mesh{2} (§6.8)
     material,                   # Material with components and reactions
     bc_set::BoundaryConditionSet,
     T_initial = z -> 300.0,     # initial temperature, z -> T [K]
@@ -89,7 +89,8 @@ the illustrative porous solid (§7.5).
 
 ### 7.1.2 Initial conditions
 
-`T_initial` and `ξ_initial` are functions of the position. `setup` evaluates them at the
+`T_initial` and `ξ_initial` are functions of the position (a number on a line, an
+`SVector` on a mesh of more dimensions). `setup` evaluates them at the
 centre `x_i` of every cell of the mesh, at its reference positions: `T0[i] = T_initial(x_i)`
 and `ξ0[j, i] = ξ_initial[j](x_i)` (`initial_fields(problem)` returns
 both). The initial state then holds the masses `m_{i,j} = ξ0[j, i]·V_i` and the energy state
@@ -154,7 +155,9 @@ problem = PyrolysisProblem(
 ```
 
 `solve` saves at these times by default (they are its `saveat`), and always saves the state
-it ends on; the `saveat` keyword of `solve` overrides them (Chapter 8).
+it ends on; the `saveat` keyword of `solve` overrides them (Chapter 8). On a mesh of two or
+three dimensions they are the times of the solution's series and, by default, of its
+snapshots (§8.12).
 
 ### 7.1.4 Regions and interfaces
 
@@ -298,8 +301,11 @@ nothing is dispatched on during the integration. The choices:
 | Deactivation | `deactivation` keyword | off, on | off |
 | Mesh correction | `correction` keyword, or installed | none, equidistribution | from the problem |
 | Material axis | the line's `material_axis` | the material along that axis, where a property is given per axis (`PerAxis`, §3.3.4) | none declared |
+| Mesh closure (two or three dimensions) | `closure` and `slip` keywords | `:potential`, one multiplier per cell, with slip walls; `:balance`, a single column of cells | `:potential` |
+| Conductivity tensor (two or three dimensions) | `tensor` keyword | a dimensionless tensor per cell, the conductivity `k` times it | the identity |
 
-Three choices are made at solve time (mesh motion, radiation, energy state), three follow from
+Three choices are made at solve time (mesh motion, radiation, energy state), with the closure
+and the tensor of a mesh of two or three dimensions (§6.8), three follow from
 the problem (gas transport, cross section, material axis), and deactivation and the correction combine
 both: you turn deactivation on, and `setup` installs the correction where the mesh moves and a
 layer can burn out (§7.3.3). The coordinate system and the cross-section measure are the
@@ -321,7 +327,9 @@ state and the residual, and how to inspect what `setup` built.
 - **Moving** (`use_ale = true`): the node positions and velocities are part of the state. The
   back node is pinned; every other node moves with `w = v_s + c`, the solid velocity that the
   cells' reaction strain rates `θ` give through one volume-balance row per cell, plus the
-  correction `c` (zero unless one is installed, §7.3.3). This lets the domain shrink as the
+  correction `c` (zero unless one is installed, §7.3.3); on a mesh of two or three
+  dimensions the pinned faces stay at rest and the closure of §8.7 gives the velocities.
+  This lets the domain shrink as the
   solid is consumed (charring, ablation) or expand (swelling, intumescence) without a
   moving-boundary equation. Every component, pore gas included, rides the mesh; the gas
   moves relative to it through its transport flux. Each solid's and liquid's bulk density
@@ -696,12 +704,14 @@ runs. The rows of the state:
 | energy state (`T_i` or `H_i`), per cell | always | differential |
 | node position `x_k`, per node | moving mesh | differential |
 | node velocity `w_k`, per node | moving mesh | algebraic (the volume-balance rows) |
+| multiplier `φ_i`, per cell, in place of the node velocities | moving mesh of two or three dimensions under the potential closure | algebraic (the cells' volume balances) |
 | radiative fluxes `I⁻_f`, `I⁺_f`, per face, and one beam per heater direction | `RADIATIVE_TRANSFER` | algebraic (the transfer rows) |
 | conversion history `G_i`, `M_i`, per cell | lateral shrinkage law | differential |
 | cross section `A` and lateral rate `θ_A`, one each | lateral shrinkage law | algebraic |
 
 With `n` cells and `NC` components the state has `n(NC + 1)` rows, plus `2(n + 1)` on a
-moving mesh, `(n + 1)(2 + B)` under `RADIATIVE_TRANSFER` with `B` beam directions (zero for a
+moving line (on a moving mesh of `D` dimensions `D` positions per node, and `D` velocities
+per node or one multiplier per cell), `(n + 1)(2 + B)` under `RADIATIVE_TRANSFER` with `B` beam directions (zero for a
 diffuse heater) and `2n + 2` under a lateral shrinkage law. Regions that hold different
 components (§7.1.4) change no count: the mass row of a component a cell does not hold stays
 in the state as an identity row whose mass is zero. The
@@ -727,8 +737,8 @@ length(cp.u0)                               # 502 for the problem of §7.1.1
 
 `setup` takes the keywords of `solve` that shape the problem (`energy_state`, `reltol`,
 `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `deactivation`,
-`band`, `correction`, `lagrangian`, `sources`); `integrate(cp; ...)` then runs it with the
-integrator's keywords. Chapter 11 covers this custom-loop path, and Technical Reference §13
+`band`, `correction`, `lagrangian`, `closure`, `slip`, `tensor`, `sources`);
+`integrate(cp; ...)` then runs it with the integrator's keywords. Chapter 11 covers this custom-loop path, and Technical Reference §13
 and §15 the assembly and the integration.
 
 ---

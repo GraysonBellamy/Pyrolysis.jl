@@ -24,7 +24,10 @@ and conservative lumped or dusty-gas transport.
 - Colored sparse automatic-differentiation Jacobian on a pattern built from
   the mesh connectivity, a stiff Rosenbrock integrator by default, and a
   conservation recorder and audit
-- A Plots recipe extension
+- Planar two-dimensional conduction and reactions, without gas transport, on a
+  fixed mesh or a moving one (a slab between slip walls, a single column, a
+  prescribed mesh velocity), with snapshots, probes, profiles and contours
+- Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Quick start
 
@@ -96,6 +99,7 @@ advanced users. Highlights:
 | Problem & solve | `PyrolysisProblem`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` |
 | Solver configuration | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `EquidistributionCorrection`, `ActivationTime`, `NoCorrection`, `PrescribedCorrection` |
 | Solution | `PyrolysisSolution`, `get_gas_composition`, `get_boundary_exchange`, `get_profile`, `succeeded`, `completed`, `interior_events`, `ConservationRecorder`, `conservation_audit` |
+| Fields in two or three dimensions | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` |
 
 ## Package extensions
 
@@ -105,6 +109,7 @@ present in the user's environment:
 | Extension | Trigger | Provides |
 |-----------|---------|----------|
 | `PyrolysisPlotsExt` | `using RecipesBase` (or `Plots`) | Plot recipes for `PyrolysisSolution` |
+| `PyrolysisVTKExt` | `using WriteVTK` | `write_vtk`: VTK files of a solution on a mesh of two or three dimensions, for ParaView |
 
 ## Parameter sweeps
 

@@ -631,8 +631,9 @@ mesh-motion BC types, and `BoundaryConditionSet` carries only `thermal` and
 `mass` slots. With `solve(problem; use_ale = true)` the mesh's pinned node (on a
 line the back node, `z = 0`) stays at rest and every other node moves with the
 solid velocity plus a correction, `w = v_s + c`. The solid velocity follows from
-the cells' volumetric strain rates through one algebraic balance row per cell,
-so the top surface follows the material as it shrinks or swells. The correction
+the cells' volumetric strain rates through one algebraic balance row per cell
+(on a mesh of two or three dimensions through the closure of §8.7), so the top
+surface follows the material as it shrinks or swells. The correction
 `c` is zero unless an equidistribution correction is installed, which `setup`
 does where the mesh moves, cells are deactivated and a layer can vanish; it
 moves the nodes inside a vanishing layer so that its cells thin together, and

@@ -304,7 +304,7 @@ solver:
 | `reltol` | `1e-6` | Relative tolerance, every row. |
 | `threshold` | `1e-2`; with `deactivation` at an order other than one `conversion_threshold/10` | The deactivation threshold, which also scales the mass tolerances. |
 | `maxiters` | `1_000_000` | Maximum integration steps. |
-| `dt` | `problem.dt_initial` | The first step [s]; the fixed step with `adaptive = false`. Also scales the velocity tolerances. |
+| `dt` | `problem.dt_initial` | The first step [s]; the fixed step with `adaptive = false`. Also scales the velocity and multiplier tolerances. |
 | `adaptive` | `true` | Adaptive stepping. |
 | `dtmin` | `1e-12` | Minimum step [s]. |
 | `dtmax` | `Inf` | Maximum step [s]. |
@@ -316,15 +316,19 @@ condensed mass, a reference heat capacity and `abstol`, so a cell at the
 threshold resolves its temperature as the temperature form does; a
 radiation row `reltol` times the largest radiation arriving from outside or
 `σT⁴` of the hottest initial cell, whichever is larger; a node
-position `reltol · threshold` times the smallest initial size of the cells
-around it, and its velocity that over `dt`. `setup` builds the vector
-(`cp.abstol`); Chapter 8 discusses the choice.
+position coordinate `reltol · threshold` times the smallest initial extent
+along its axis of the cells around it, and its velocity that over `dt`; the
+multiplier of a cell under the potential closure `reltol · threshold` times the
+square of the cell's smallest initial extent, over `dt`. `setup` builds the
+vector (`cp.abstol`); Chapter 8 discusses the choice (§8.3).
 
 **The domain test.** `DomainCheck` is the integrator's `isoutofdomain`
 test. It reads only the proposals the error test accepts, and rejects one,
 cutting the step by the controller's smallest factor, when it is
 inadmissible (a live component mass more negative than its tolerance, a live
-cell at or below absolute zero, crossed nodes, a non-positive cross section),
+cell at or below absolute zero, on a moving mesh a cell whose map has a
+non-positive Jacobian determinant at a corner, crossed nodes on a line, a
+non-positive cross section),
 when under gas transport a cell's porosity leaves `[0, 1]` by more
 than its mass tolerances allow, or when an algebraic row's residual exceeds
 `reltol` times its own equation's scale plus its unknown's absolute
@@ -346,11 +350,12 @@ form and to round-off in the enthalpy form (Technical Reference §16).
 ## 11.6 Loading and using extensions
 
 Optional functionality is delivered through Julia's package-extension system.
-One extension ships:
+Two extensions ship:
 
 | Extension | Trigger (`using ...`) | Attaches | Optional dependency |
 |---|---|---|---|
 | `PyrolysisPlotsExt` | `Plots` (or `RecipesBase`) | `plot(sol; kind = ...)` recipes | `RecipesBase` |
+| `PyrolysisVTKExt` | `WriteVTK` | the method of `write_vtk(sol, path; fields = (:T, :ξ, :m))` | `WriteVTK` |
 
 ```julia
 using Pyrolysis, Plots
@@ -363,6 +368,28 @@ plot(sol; kind = :heatmap)     # T over time and cell index
 
 Any other `kind` raises an `ArgumentError` naming the three. Chapter 9 shows
 the plots and how to draw depth profiles by hand.
+
+`write_vtk` writes the snapshots of a solve on a mesh of two or three
+dimensions (§8.12) for ParaView: one unstructured-grid file `<path>_<k>.vtu`
+per snapshot `k`, its cells (quadrilaterals or hexahedra) on the snapshot's node
+positions with cell data, and a time index `<path>.pvd` that lists them; it
+returns the paths written. The arrays are named in ASCII, one per component
+(by its index where the component's name is not ASCII): `T` [K], `xi_<component>`
+[kg/m³] and `m_<component>` [kg; per metre of depth in two dimensions], with an
+array `active` (1 for a live cell, 0 for a dead one); `fields` chooses among `:T`,
+`:ξ` and `:m`.
+
+```julia
+using Pyrolysis, WriteVTK
+
+sol = solve(problem)                # a problem on a mesh of two or three dimensions
+write_vtk(sol, "out/slab")          # out/slab.pvd and out/slab_<k>.vtu; open the .pvd in ParaView
+write_vtk(sol, "out/slab_T"; fields = (:T,))
+```
+
+Without WriteVTK loaded, `write_vtk` raises an error that names the package to
+load (`using WriteVTK`). A line is refused: its fields are `sol.T` and
+`get_profile`.
 
 Linear solvers need no extension: `LinearSolve` is a dependency, so any of
 its factorizations is passed to a policy's constructor
@@ -421,7 +448,7 @@ up once and integrate it several times, or drive the integration yourself.
 
 | `setup` (what the problem is) | `integrate` (how it is run) |
 |---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12), `probes` (§9.1) |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `sources`, `time_scale` (the first step, `solve`'s `dt`), `closure`, `slip` and `tensor` (a mesh of two or three dimensions, §8.7), `history` and `deformation` (`setup`'s alone, §16.7.2) | `u0`, `maxiters`, `dt`, `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`, `integrator_policy`, `progress`, `started` (the time the reported solve time counts from), `surface`, `back` and `outflow` (the tags of the solution's surface and back series and of its mass loss, §9.2), `snapshots` and `snapshot_file` (the kept states of a mesh of two or three dimensions, §8.12), `probes` (§9.1) |
 
 `setup` returns a `PreparedProblem`: the problem, the definition the residual
 reads (`cp.def`), its buffers (`cp.ws`), the consistent initial state
@@ -514,10 +541,11 @@ using Pyrolysis.Internal   # everything the submodules export, in one place
 Symbols reached through `Internal` are not part of the stable public API and
 may move or change between minor releases; prefer the top-level exports in
 production code. The meshes of two and three dimensions (`box_mesh`,
-`cell_mesh`) and their closure (`PotentialClosure`) are residual-level
-building blocks: `setup` accepts them, but a full solve on them is not a
-supported user path, and gas transport, radiative transfer, the variable
-cross section, the correction and deactivation are refused there.
+`cell_mesh`) and their closure (`PotentialClosure`) run a thermal subset
+through `solve` (§6.8); gas transport, radiative transfer, the variable cross
+section, the equidistribution correction and deactivation are refused there,
+and element death (`Pyrolysis.Deactivation.element_death!`) is a building block
+`solve` does not call.
 
 ### 11.9.2 Reading a set-up problem
 

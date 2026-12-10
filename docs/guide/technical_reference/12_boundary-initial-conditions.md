@@ -942,7 +942,8 @@ that is not a boundary tag of the mesh is refused. The surface series are
 `surface_T`, `mass_loss_rate`, `extras.surface_mass_flux`, the heat-flux
 decomposition above, the surface blowing diagnostics, `surface_emissivity` and
 `surface_conductivity`, and the area that normalises the per-area series:
-`mass_loss_rate` divides the outflow through every live boundary face by the
+`mass_loss_rate` divides the outflow through the live faces of the tags `outflow`
+names (`solve(problem; outflow)`, every boundary tag by default) by the
 current area of the live surface faces, `MLR_gauge`, `total_mass`,
 `gas_generation_rate`, `evaporation_rate` and `condensation_rate` by their initial
 area $A_{s,0}$. The back series are `back_temperature` and `back_heat_flux`. Without
@@ -955,6 +956,49 @@ corrections `correction_velocity` and `extras.thickness_history` are masked
 (`NaN`) beyond the outermost live node of the line's last face, the face at its
 last node, in node order whatever its tag; on a mesh of more dimensions
 `thickness_history` is `NaN`.
+
+**Every tag.** Each boundary tag has, at every saved time, the current area of its
+live faces, $A_t=\sum_{f\in t}A_f$ (`sol.boundary_area[tag]`); the per-tag means
+(`boundary_T`, `boundary_mass_flux`, `boundary_blowing_ratio`, the exchange series
+`sol.gas.boundary[tag]`) are means over it, weighted by $A_f$ (plain means where
+$A_t=0$), so a mean's integral over the tag is its product with $A_t$. The heat-flux
+decomposition above is taken on every tag, `sol.boundary_heat_flux[tag]` with its `net`,
+`absorbed`, `reradiation`, `convection` and `conduction`, and the surface's and back's
+series are its entries for their tags; the five per-face surface diagnostics
+(the pooling factor, face fraction, buoyancy, emissivity and conductivity) are area
+means by the same rule, a one-face tag reading its face's value. The tag's outward mass flow
+is $\dot m_t=\sum_{f\in t}\sum_jF_{j,f}A_f$ [kg s⁻¹] (`sol.boundary_outflow[tag]`),
+whose sum over the tags `outflow` names is the numerator of `mass_loss_rate` and
+`MLR_gauge`; `extras.mass_outflow` sums every tag (§16.3.2). The tag's position is
+`sol.boundary_position[tag]`, the area-weighted mean, least and greatest over its live
+faces of $\mathbf x_f\cdot\bar{\mathbf n}_t$, with $\mathbf x_f$ the face centre and
+$\bar{\mathbf n}_t$ the tag's area-weighted mean outward unit normal at the reference
+positions; it is signed (a line's back at the origin reads $-0$) and `NaN` for a tag that
+closes on itself ($|\sum_fA_f\mathbf n_f|<10^{-12}\sum_fA_f$). The smallest extent of a
+live cell (§15.5.6) is `extras.min_cell_thickness`.
+
+**On a mesh of more dimensions** the series are not reconstructed afterwards. The
+integrator keeps the state it ends on, and an observer of each accepted step, run after
+the step's callbacks, takes the state at each output time the step reached (the time
+grid of `saveat` read as on a line; `Float64[]` the start and every accepted step; the
+end always) as the line's saving would take it: the method's interpolant on an intact
+step, the integrator's on one an event ended, the step's end state at its end. It
+evaluates the residual there once, in a definition whose thermal boundary kernel holds
+boundary states of its own and in a workspace of its own, so nothing it writes is read
+by the integrator and the steps are those of a solve without outputs, and appends one
+entry to every series; a residual that raises a transport failure leaves that entry
+`NaN`, with a warning naming the time. The states at the times of `snapshots` are kept,
+in memory or written to a file as they are taken (`SnapshotStore`), and the fields are
+derived from them on demand (`snapshot`). On a planar mesh of two dimensions the areas,
+the flows and the extensive series are per metre of depth (§13.2.5).
+
+**Without gas transport.** Gas transport is refused on a mesh of more dimensions
+(§1.2.2), so a gas a reaction produces stays in its cell and stores its heat there. On a
+fixed mesh and on a mesh that moves with the solid no mass crosses a boundary face:
+`boundary_outflow` is zero on every tag and `mass_loss_rate` zero where the mesh has a
+surface tag (`NaN` where it has none). Under a prescribed mesh velocity the relative
+fluxes carry every component through a boundary face the mesh crosses, at $-\mathbf w$
+(§11.6.5, §11.7.7), and the outflow series are not zero.
 
 ### 12.9.2 Energy-balance check
 

@@ -189,10 +189,10 @@ overwrites another's, and a face beyond the live cells carries nothing. The inte
 conduction and the boundary conditions are thus separated by face, and the colored Jacobian
 (§15) differentiates both with the rest of the residual.
 
-On a mesh of more than one dimension (residual level only, not a supported path for full
-solves; §13) each cell carries the complete conductivity tensor
+On a mesh of more than one dimension (the thermal subset of §1.2.2; §13) each cell carries
+the complete conductivity tensor
 $\mathbf K_i=k_i\mathbf A_i$: $\mathbf A_i$ is the cell's dimensionless symmetric
-positive-definite tensor (the `tensor` of `setup`) and $k_i$ its effective conductivity,
+positive-definite tensor (the `tensor` keyword of `solve` and `setup`) and $k_i$ its effective conductivity,
 unfloored. Only the product is physical, so the operator reads nothing else: the residual is
 the same for $(k_i,\mathbf A_i)$ and $(s\,k_i,\mathbf A_i/s)$, whatever the size of $k_i$.
 
