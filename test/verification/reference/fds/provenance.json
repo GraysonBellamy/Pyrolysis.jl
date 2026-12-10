@@ -36,6 +36,33 @@
       }
     },
     {
+      "case": "ht3d_rectangle",
+      "input": "custom/ht3d_rectangle.fds",
+      "input_sha256": "f8fabb00f4124ed7d21e34f9d3c15c0b9604194934637502eb273160b3851486",
+      "success": true,
+      "committed_outputs": {
+        "custom/ht3d_rectangle_devc.csv": "8174c76b480d2d7113799226baeac3c1f218398aec79255b7847c3a244a7c02b"
+      }
+    },
+    {
+      "case": "ht3d_rectangle_fine",
+      "input": "custom/ht3d_rectangle_fine.fds",
+      "input_sha256": "59a71e203a9ba8143a272d5c0b8eebb459660c02e1224e16763dc99c0456e2de",
+      "success": true,
+      "committed_outputs": {
+        "custom/ht3d_rectangle_fine_devc.csv": "975d49436f1445abfd175f0b5063820fc34d54363ce6c876da8cf3e72f3a0f8d"
+      }
+    },
+    {
+      "case": "ht3d_rectangle_fine_dt",
+      "input": "custom/ht3d_rectangle_fine_dt.fds",
+      "input_sha256": "5accd095504c2f068dc382504d1a48c322c14c87fe8a82b94b71627608958284",
+      "success": true,
+      "committed_outputs": {
+        "custom/ht3d_rectangle_fine_dt_devc.csv": "04a6fd6f3d7cb1054a8b5374c9335053773ddcd8686d17a0b5d010645f8d715a"
+      }
+    },
+    {
       "case": "heat_conduction_a",
       "input": "Examples/Heat_Transfer/heat_conduction_a.fds",
       "input_sha256": "6d77f1f8cdf962a1cee42de1e9dedb4c44b8861cc70eee351ab8acc64b7eaed4",
