@@ -2531,3 +2531,65 @@ end
 )
     _annulus_containment(energy)
 end
+
+# The full meridian section of the half-domain comparison, moving, from the
+# axis: the charring solid under the potential closure with its ends slip
+# walls in z (the axis nodes' radial component held by setup), or a solid of
+# conductivity k(T) under a prescribed node velocity, where the relative-flux
+# kernel floors its face areas; the tensor turned off the axis column, the
+# ends under the flux. One residual and one colored Jacobian allocate nothing.
+function _moving_meridian_allocations(closure, energy)
+    mesh = box_mesh(
+        _RADII,
+        _FULL_Z;
+        transform = _meridian_mirrored,
+        coordinates = Cylindrical(),
+        pinned = (),
+    )
+    thermal = (bottom = _meridian_flux(), top = _meridian_flux(), right = _mirror_side())
+    T = x -> 600.0 + 3e6 * x[2]^2 + 2e4 * x[1]
+    if closure === :potential
+        problem = PyrolysisProblem(
+            mesh = mesh,
+            material = _charring(),
+            bc_set = BoundaryConditionSet(; thermal),
+            T_initial = T,
+            ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+            tspan = (0.0, 1.0),
+        )
+        cp = setup(
+            problem;
+            energy_state = energy,
+            tensor = _RZ_FULL_K,
+            use_ale = true,
+            slip = (:bottom => 2, :top => 2),
+        )
+        @test cp.def.closure isa Pyrolysis.Closures.PotentialClosure
+    else
+        w = (x, t) -> SVector(-0.2 * x[1] * (1 + sin(3t)), -0.3 * x[2] * cos(2t))
+        cp = _interface_setup(
+            mesh,
+            _RZ_FULL_K;
+            k = _kT,
+            T,
+            thermal,
+            energy,
+            use_ale = true,
+            correction = PrescribedCorrection(w),
+        )
+        @test find_kernel(RelativeFluxKernel, cp.def.kernels).area_floor isa Vector{Float64}
+    end
+    @test _allocations(cp) == (0, 0)
+end
+
+@testset "no allocations on a moving meridian section from the axis under $(name): $(energy) form" for (
+        name,
+        closure,
+    ) in (
+        ("the potential closure", :potential),
+        ("a prescribed velocity", :prescribed),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _moving_meridian_allocations(closure, energy)
+end

@@ -185,3 +185,88 @@ end
     Ḟ = [du[deformation_index(layout, 1, a, b)] for a = 1:D, b = 1:D]
     @test Ḟ ≈ L * F atol = 1e-14
 end
+
+# The end of the meridian runs, a whole number of each of their steps.
+const _T_END = 9.6
+
+# One inert solid at rest on the meridian section of a cylinder, `n × n`
+# cells from the axis, its interior smoothly distorted (the axis kept at
+# r = 0), every side but the axis adiabatic.
+function _uniform_meridian(n)
+    s = SolidComponent(:s, ρ = 800.0, c = 1000.0, k = 0.3)
+    inside(x) = SVector(
+        x[1] + 0.0006sin(π * x[1] / _L) * sin(2π * x[2] / _L),
+        x[2] + 0.0006sin(π * x[2] / _L) * sin(2π * x[1] / _L),
+    )
+    mesh = box_mesh(
+        range(0.0, _L; length = n + 1),
+        range(0.0, _L; length = n + 1);
+        transform = inside,
+        coordinates = Cylindrical(),
+        pinned = (),
+    )
+    adiabatic = AdiabaticBC()
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = Material(name = :uniform, components = (s,), reactions = ()),
+        bc_set = BoundaryConditionSet(
+            thermal = (right = adiabatic, bottom = adiabatic, top = adiabatic),
+        ),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 600.0],
+        tspan = (0.0, _T_END),
+    )
+end
+
+# A node velocity that varies in time and is not affine, read at the node's
+# current position: its radial component is r times a factor, so zero on the
+# axis.
+_pulse(t) = 0.02 * (1 + 0.8sin(0.4t))
+const _swell =
+    (x, t) ->
+        _pulse(t) * SVector(
+            x[1] * (1 + 0.5sin(π * x[2] / _L)),
+            0.5 * (0.3_L * sin(π * x[1] / _L) + x[2]^2 / _L),
+        )
+
+# Under the prescribed velocity the meridian section grows over the solid at
+# rest. The uniform state's largest departure at the end, over every cell's
+# temperature and mass per volume, falls at the integrator's order at the
+# three steps, each above round-off; the axis nodes, whose radial velocity
+# setup holds at zero, end exactly on the axis.
+function _meridian_free_stream(energy)
+    errors = Float64[]
+    for dt in (0.8, 0.4, 0.2)
+        cp = setup(
+            _uniform_meridian(6);
+            use_ale = true,
+            correction = PrescribedCorrection(_swell),
+            energy_state = energy,
+            abstol = 1e-12,
+            reltol = 1e-12,
+        )
+        layout = cp.def.layout
+        topo = cp.def.setup.topology
+        axis = unique(nd for f in axis_faces(topo) for nd in topo.faces[f].nodes)
+        @test length(axis) == 7
+        V0 = copy(_derived(cp, cp.u0).geometry.cell_volume)
+        sol = _integrate(cp, dt; tspan = (0.0, _T_END))
+        u = sol.u[end]
+        @test all(nd -> u[position_index(layout, nd, 1)] == 0.0, axis)
+        ds = _derived(cp, u)
+        @test minimum(ds.geometry.cell_volume ./ V0) > 1.5
+        push!(errors, max(maximum(abs, ds.ξ ./ 600 .- 1), maximum(abs, ds.T ./ 500 .- 1)))
+    end
+    orders = log2.(errors[1:2] ./ errors[2:3])
+    @info "free-stream error on a moving meridian section, $(energy) form" errors orders
+    @test all(>(1e-11), errors)
+    @test all(>=(4.5), orders)
+end
+
+@testset "free stream on a moving meridian section with axis cells: the integrator's order, $(energy) form" for energy in
+                                                                                                                (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_free_stream(energy)
+end

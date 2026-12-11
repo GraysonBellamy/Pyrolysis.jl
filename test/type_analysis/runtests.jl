@@ -12,8 +12,9 @@ equidistribution correction, a moving mesh with a phase change,
 boundary parameters of position on a moving mesh (a gas boundary with a
 resistance) and under radiative transfer on a fixed one, and a planar mesh of
 quadrilaterals, fixed and moving between slip walls, and fixed beside a
-symmetry plane, a fixed meridian section from the axis, and a fixed annulus
-of planar quadrilaterals, in both energy forms.
+symmetry plane, a meridian section from the axis, fixed and moving between
+slip walls at its ends, and a fixed annulus of planar quadrilaterals, in both
+energy forms.
 Reports are limited to the package's own modules.
 """
 
@@ -157,12 +158,13 @@ _half_slab() = PyrolysisProblem(
 )
 
 # A solid cylinder 1 cm in radius and 1 cm high, its meridian section of 4 × 4
-# quadrilaterals from the axis, heated on top.
-_cylinder() = PyrolysisProblem(
+# quadrilaterals from the axis, heated on top; `pinned` as `box_mesh`'s.
+_cylinder(; pinned = nothing) = PyrolysisProblem(
     mesh = box_mesh(
         range(0.0, 0.01; length = 5),
         range(0.0, 0.01; length = 5);
         coordinates = Cylindrical(),
+        pinned,
     ),
     material = _char(),
     bc_set = BoundaryConditionSet(
@@ -300,6 +302,10 @@ const _configurations = (
     ),
     planar_symmetry = (problem = _half_slab, options = (;)),
     axisymmetric_fixed = (problem = _cylinder, options = (;)),
+    axisymmetric_moving = (
+        problem = () -> _cylinder(pinned = ()),
+        options = (use_ale = true, slip = (:bottom => 2, :top => 2)),
+    ),
     annulus_fixed = (problem = _annulus, options = (;)),
 )
 

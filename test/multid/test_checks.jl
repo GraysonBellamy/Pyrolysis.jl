@@ -439,12 +439,17 @@ _heated() =
     RadiativeBC(T_inf = 300.0) +
     ConvectiveBC(h = 10.0, T_inf = 300.0)
 
+# The problem of the trial states on `mesh`: heated on top, `sides` on the
+# right, adiabatic elsewhere; the axis of a meridian section takes no
+# condition.
 function _trial_problem(mesh, material; sides = AdiabaticBC())
     D = length(first(mesh.positions))
+    topo = mesh.topology
+    axis = isempty(axis_faces(topo)) ? () : (:axis,)
     thermal = (;
         (
             t => (t === :top ? _heated() : t === :right ? sides : AdiabaticBC()) for
-            t in boundary_tags(mesh.topology)
+            t in boundary_tags(topo) if !(t in axis)
         )...
     )
     return PyrolysisProblem(
@@ -461,6 +466,8 @@ _squeeze(x, t) = SVector(-0.2 * x[1] * (1 + sin(3t)), -0.3 * x[2] * cos(2t))
 _squeeze3(x, t) =
     SVector(-0.2 * x[1] * (1 + sin(3t)), 0.1 * x[2] * x[1] / 0.015, -0.3 * x[3] * cos(2t))
 
+# On a meridian section the box's first side is the axis, where the radial
+# part of `_squeeze` vanishes.
 const _TRIAL_DECKS = (
     (
         "2D, fixed",
@@ -487,6 +494,41 @@ const _TRIAL_DECKS = (
         e -> setup(
             _trial_problem(
                 box_mesh(_XS, _ZS),
+                _inert();
+                sides = ConvectiveBC(h = 20.0, T_inf = 300.0),
+            );
+            energy_state = e,
+            use_ale = true,
+            correction = PrescribedCorrection(_squeeze),
+        ),
+    ),
+    (
+        "meridian section, fixed",
+        :meridian,
+        e -> setup(
+            _trial_problem(
+                box_mesh(_XS, _ZS; coordinates = Cylindrical(), fixed = true),
+                _wood(),
+            );
+            energy_state = e,
+        ),
+    ),
+    (
+        "meridian section, potential closure with a slip side",
+        :meridian,
+        e -> setup(
+            _trial_problem(box_mesh(_XS, _ZS; coordinates = Cylindrical()), _wood());
+            energy_state = e,
+            use_ale = true,
+            slip = (:right => 1,),
+        ),
+    ),
+    (
+        "meridian section, prescribed velocity",
+        :meridian,
+        e -> setup(
+            _trial_problem(
+                box_mesh(_XS, _ZS; coordinates = Cylindrical()),
                 _inert();
                 sides = ConvectiveBC(h = 20.0, T_inf = 300.0),
             );
@@ -630,8 +672,30 @@ function _trial_states(cp, kind)
                     _moved(cp, base, [_node(3, 5) => P(3, 3), _node(4, 5) => P(4, 3)]),
             ],
         )
+        # On a meridian section: the outer edge of the cell on the axis in the
+        # third row moved onto the axis, so that the cell's section is a
+        # segment of the axis, its outer face of zero area and its top and
+        # bottom faces of zero length; and an interior node moved past the
+        # axis to a negative radius.
+        kind === :meridian && append!(
+            s,
+            [
+                "a cell on the axis whose outer edge lies on the axis" =>
+                    _moved(cp, base, [_node(2, 3) => P(1, 3), _node(2, 4) => P(1, 4)]),
+                "a node at a negative radius" => _moved(
+                    cp,
+                    base,
+                    [_node(3, 3) => SVector(-0.2 * P(3, 3)[1], P(3, 3)[2])],
+                ),
+            ],
+        )
     end
-    push!(s, "a cell emptied" => _emptied(cp, base, 5))
+    # Cell 5 begins the second row: on a meridian section it lies on the axis.
+    push!(
+        s,
+        (kind === :meridian ? "a cell on the axis emptied" : "a cell emptied") =>
+            _emptied(cp, base, 5),
+    )
     return s
 end
 
@@ -658,32 +722,24 @@ end
     end
 end
 
-@testset "a cell folded onto its neighbour, their centres a rounding apart: $name, $(energy) form" for (
-        name,
-        kw,
-    ) in (
-        ("potential closure between slip walls", (; slip = (:left => 1, :right => 1))),
-        ("prescribed velocity", (; correction = PrescribedCorrection(_squeeze))),
-    ),
-    energy in (:temperature, :enthalpy)
-
-    # On dyadic coordinates the cell A = (2, 2) of a 3 × 3 box spans [−a, a]²;
-    # its upper neighbour B is folded onto it (B's top nodes on A's bottom
-    # nodes) and given A's unknowns, so B is A mirrored across their face.
+# On dyadic coordinates the cell A = (2, 2) of a 3 × 3 box spans [−a, a]²;
+# its upper neighbour B is folded onto it (B's top nodes on A's bottom nodes)
+# and given A's unknowns, so B is A mirrored across their face. On a meridian
+# section the box is shifted by 3a in r, its first side on the axis, and the
+# two centroids are equal in every bit: the image of B in A's fit lies on A's
+# centre, its weight `1/dot(d′, d′)` is infinite and the normal matrices of
+# both cells are not finite, which the fit's branch on a determinant that is
+# not positive turns into the zero gradient. On the planar box they differ in
+# a last bit and the weight is finite.
+function _folded_pair(coordinates, kw, energy)
+    rz = coordinates isa Cylindrical
     a = 2.0^-7
     xs = [-3a, -a, a, 3a]
     nd(i, j) = i + (j - 1) * 4
     problem = PyrolysisProblem(
-        mesh = box_mesh(xs, xs),
+        mesh = box_mesh(rz ? xs .+ 3a : xs, xs; coordinates),
         material = _inert(),
-        bc_set = BoundaryConditionSet(
-            thermal = (
-                top = HeatFluxBC(2e4),
-                bottom = AdiabaticBC(),
-                left = AdiabaticBC(),
-                right = AdiabaticBC(),
-            ),
-        ),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
         T_initial = x -> 600.0,
         ξ_initial = [x -> 800.0],
         tspan = (0.0, 1.0),
@@ -703,7 +759,8 @@ end
     u[energy_index(L, cB)] = u[energy_index(L, cA)]
     du = zeros(length(u))
     residual!(du, u, def, 0.5, ws)
-    # The image of B in A's gradient fit across their face, as the fit forms it.
+    # The image of B in A's gradient fit across their face, as the fit forms it
+    # from the geometry of this evaluation, and the two cells' gradients.
     K = Pyrolysis.Kernels
     kernel = K.find_kernel(K.ConductionKernel, def.kernels)
     g, ds = ws.derived.geometry, ws.derived
@@ -712,14 +769,49 @@ end
     K._flux_direction(kernel.tensor, ds, cB, n)
     s = dot(n, g.cell_center[cB] - g.face_center[f])
     d = g.cell_center[cB] - g.cell_center[cA] + s * (Kn_A - Kn_B) / dot(n, Kn_B)
-    @info "the folded pair's image: dot(d′, d′) = $(dot(d, d))"
-    @test 0 < dot(d, d) < 1e-30
+    ∇A, ∇B = (K.cell_gradient(ws.contributions, Val(2), i) for i in (cA, cB))
+    @info "the folded pair's image on $(rz ? "a meridian section" : "a planar box"): " *
+          "dot(d′, d′) = $(dot(d, d))"
+    if rz
+        @test dot(d, d) == 0.0
+    else
+        @test 0 < dot(d, d) < 1e-30
+    end
     @test all(isfinite, du)
     Jd = dense_jacobian(def, ws, u, 0.5)
     J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
     @test all(isfinite, Jd)
     @test all(isfinite, J)
     @test compare_entries(J, Jd; rtol = 1e-12).passed
+    if rz
+        @test iszero(J - Jd)
+        @test iszero(∇A)
+        @test iszero(∇B)
+    end
+end
+
+@testset "a cell folded onto its neighbour, their centres a rounding apart: $name, $(energy) form" for (
+        name,
+        kw,
+    ) in (
+        ("potential closure between slip walls", (; slip = (:left => 1, :right => 1))),
+        ("prescribed velocity", (; correction = PrescribedCorrection(_squeeze))),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _folded_pair(Planar(), kw, energy)
+end
+
+@testset "a cell folded onto its neighbour on a meridian section, their centres equal: $name, $(energy) form" for (
+        name,
+        kw,
+    ) in (
+        ("potential closure with a slip side", (; slip = (:right => 1,))),
+        ("prescribed velocity", (; correction = PrescribedCorrection(_squeeze))),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _folded_pair(Cylindrical(), kw, energy)
 end
 
 @testset "the metric of a collapsed face and cell" begin
@@ -944,4 +1036,209 @@ end
 
 @testset "off a meridian section :axis is an ordinary tag" begin
     _axis_as_a_tag()
+end
+
+# ============================================================================
+# Solves driven out of the domain on a meridian section
+# ============================================================================
+
+# A prescribed velocity: a uniform part and a bump on the section
+# [2, 12] mm × [0, 10] mm, zero on its outline and one at its centre.
+struct _Drive
+    uniform::SVector{2,Float64}
+    bump::SVector{2,Float64}
+end
+function (w::_Drive)(x, t)
+    s, z = (x[1] - 0.002) / 0.01, x[2] / 0.01
+    return w.uniform + 16 * s * (1 - s) * z * (1 - z) * w.bump
+end
+
+# An inert hollow body of revolution, its section that of `_Drive`'s bump in
+# 2 × 2 cells, heated on top, under the prescribed velocity `w`.
+_driven(w, energy) = setup(
+    PyrolysisProblem(
+        mesh = box_mesh(
+            [0.002, 0.007, 0.012],
+            [0.0, 0.005, 0.01];
+            coordinates = Cylindrical(),
+        ),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
+        T_initial = x -> 600.0 + 1e4 * x[2],
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    );
+    energy_state = energy,
+    use_ale = true,
+    correction = PrescribedCorrection(w),
+)
+
+const _POLICIES = (("Rodas5P", rodas5p_policy()), ("KenCarp4", kencarp4_policy()))
+
+# The body carried toward the axis at 4 mm/s: its cells keep their shapes,
+# and its inner side reaches r = 0 at 0.5 s. The domain test admits a radius
+# below zero within the nodes' radial tolerance and rejects every proposal
+# beyond it, naming the node and its radius; the steps fall below `dtmin` and
+# the solve ends with :invalid_cell at the tolerance. Under KenCarp4 the
+# Newton iterations of a step that crosses it run through iterates past it.
+function _through_the_axis(energy, policy)
+    speed = 0.004
+    cp = _driven(_Drive(SVector(-speed, 0.0), zero(SVector{2,Float64})), energy)
+    L = cp.def.layout
+    inner =
+        [k for k in (position_index(L, nd, 1) for nd = 1:n_nodes(L)) if cp.u0[k] == 0.002]
+    @test length(inner) == 3
+    sol = @test_logs (
+        :warn,
+        r"invalid_cell: node [147] lies at the negative radius -[0-9.e-]+, beyond its position tolerance",
+    ) match_mode = :any integrate(cp; integrator_policy = policy)
+    @test sol.retcode !== :Success
+    @test sol.outcome === :invalid_cell
+    # The last accepted state: the inner side below the axis, within its
+    # tolerance, at the time it crosses.
+    u = sol.raw_solution.u[end]
+    @test all(k -> -cp.abstol[k] <= u[k] < 0, inner)
+    @test sol.t[end] ≈ 0.002 / speed rtol = 1e-6
+end
+
+@testset "a hollow body carried through the axis ends with :invalid_cell under $name: $(energy) form" for (
+        name,
+        policy,
+    ) in _POLICIES,
+    energy in (:temperature, :enthalpy)
+
+    _through_the_axis(energy, policy)
+end
+
+# The body's centre node carried by the bump along the diagonal of the
+# section across the diagonal of its outer upper cell, which folds at
+# (9.5, 7.5) mm: the planar fold above, on a meridian section. The domain test
+# rejects every proposal with the folded cell, naming it and its corner; the
+# solve ends with :invalid_cell, the node on that diagonal. Under KenCarp4 the
+# Newton iterations of a step that folds it run through folded iterates.
+function _folded_in_a_solve(energy, policy)
+    cp = _driven(_Drive(zero(SVector{2,Float64}), SVector(0.01, 0.01)), energy)
+    L = cp.def.layout
+    sol = @test_logs (
+        :warn,
+        r"invalid_cell: cell 4 is not valid: the Jacobian of its map is not positive at its corner node 5",
+    ) match_mode = :any integrate(cp; integrator_policy = policy)
+    @test sol.retcode !== :Success
+    @test sol.outcome === :invalid_cell
+    @test sol.t[end] < 1.0
+    u = sol.raw_solution.u[end]
+    @test SVector(u[position_index(L, 5, 1)], u[position_index(L, 5, 2)]) ≈
+          SVector(0.0095, 0.0075) rtol = 1e-9
+end
+
+@testset "a hollow body folded on its meridian section ends with :invalid_cell under $name: $(energy) form" for (
+        name,
+        policy,
+    ) in _POLICIES,
+    energy in (:temperature, :enthalpy)
+
+    _folded_in_a_solve(energy, policy)
+end
+
+# ============================================================================
+# The axis radius through a moving solve
+# ============================================================================
+
+using OrdinaryDiffEq: DiscreteCallback
+using SparseArrays: nzrange, nonzeros, rowvals
+
+# The Newton matrix the integrator factored last, in its own linear cache or
+# its nonlinear solver's.
+function _newton_matrix(cache)
+    hasproperty(cache, :nlsolver) && (cache = cache.nlsolver.cache)
+    return cache.linsolve.A
+end
+
+# The largest ratio, over the columns `rows` of the Newton matrix `W`, of a
+# column's largest entry off the diagonal to its diagonal.
+function _pivot_ratio(W, rows)
+    ratio = 0.0
+    for j in rows
+        off = 0.0
+        for p in nzrange(W, j)
+            rowvals(W)[p] == j || (off = max(off, abs(nonzeros(W)[p])))
+        end
+        ratio = max(ratio, off / abs(W[j, j]))
+    end
+    return ratio
+end
+
+# A reacting body of revolution 1 cm in radius and height, its section of
+# 8 × 4 cells from the axis between slip walls at its ends, heated on its
+# side: under the potential closure it shrinks radially, the radial component
+# of its axis nodes held. An axis node's radial row of the Newton matrix is
+# its diagonal alone, the mass matrix's 1 over γh, with a zero right-hand
+# side; its column holds the entries of the rows of the cells around the
+# node. A factorisation that pivots on that diagonal returns an increment of
+# exactly zero, so the radius stays +0.0 in every bit. The default linear
+# solver does so whatever the column holds (KLU's block triangular form makes
+# the row, its diagonal alone, a block of its own); pivoting by a threshold
+# alone keeps the diagonal while the column's largest entry is below the
+# threshold's inverse times it (1e3 for KLU's). That ratio, read at every
+# accepted step in the matrix factored last, is printed; the radius is
+# asserted +0.0 at every accepted step, at every saved time and in the final
+# state, under the default linear solver.
+function _axis_bits(energy, name, policy)
+    problem = PyrolysisProblem(
+        mesh = box_mesh(
+            first.(stretched_mesh(0.01, 8, 1.1).positions),
+            collect(range(0.0, 0.01; length = 5));
+            coordinates = Cylindrical(),
+            pinned = (),
+        ),
+        material = _wood(),
+        bc_set = BoundaryConditionSet(thermal = (right = _heated(),)),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 60.0),
+        output_times = collect(0.0:10.0:60.0),
+    )
+    cp = setup(
+        problem;
+        energy_state = energy,
+        use_ale = true,
+        slip = (:bottom => 2, :top => 2),
+    )
+    L = cp.def.layout
+    axis = _axis_nodes(cp.def.setup.topology)
+    rows = [position_index(L, nd, 1) for nd in axis]
+    @test length(axis) == 5
+    @test all(j -> cp.u0[j] === 0.0, rows)
+    ratio = Ref(0.0)
+    held = Ref(true)
+    observer = DiscreteCallback(
+        (u, t, integrator) -> true,
+        integrator -> begin
+            held[] &= all(j -> integrator.u[j] === 0.0, rows)
+            ratio[] =
+                max(ratio[], _pivot_ratio(_newton_matrix(integrator.cache), rows))
+        end;
+        save_positions = (false, false),
+    )
+    sol = integrate(cp; integrator_policy = policy, callback = observer)
+    @test sol.retcode === :Success
+    @info "the axis radius under $name, $energy form: the largest ratio of an axis " *
+          "column's largest entry to its diagonal in the Newton matrix, $(ratio[])"
+    @test held[]
+    saved = [snapshot(sol, k).x[nd][1] for nd in axis, k in eachindex(sol.t)]
+    @test all(r -> r === 0.0, saved)
+    u = sol.raw_solution.u[end]
+    @test all(j -> u[j] === 0.0, rows)
+    # The body shrinks radially.
+    outer = position_index(L, n_nodes(L), 1)
+    @test u[outer] < cp.u0[outer] - 1e-4
+end
+
+@testset "the axis radius stays +0.0 through a moving solve under $name: $(energy) form" for (
+        name,
+        policy,
+    ) in _POLICIES,
+    energy in (:temperature, :enthalpy)
+
+    _axis_bits(energy, name, policy)
 end

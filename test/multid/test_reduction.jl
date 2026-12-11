@@ -311,20 +311,31 @@ function _empty_cells(name, d1, d2, L1, L2, copies, top)
     end
 end
 
-# The vertical position rows of every node against the line's node of its
-# level; returns the kind's scale.
-function _vertical(d1, d2, L1, L2, M)
-    N = n_cells(L1)
+# The position rows along the line of every node against its line node's row;
+# returns the kind's scale.
+function _along(d1, d2, L1, L2, p::Copies)
     pairs = [
-        (d1[position_index(L1, b)], d2[position_index(L2, nodeid(a, b, M), 2)]) for
-        b = 1:(N+1) for a = 1:(M+1)
+        (d1[position_index(L1, b)], d2[position_index(L2, _node(p, b, a), p.along)]) for
+        b = 1:(p.N+1) for a = 1:(n_copies(p)+1)
     ]
-    @test _agrees("vertical position", pairs)
-    return maximum(p -> abs(p[1]), pairs)
+    @test _agrees("position along the line", pairs)
+    return maximum(q -> abs(q[1]), pairs)
 end
 
-_lateral(d2, L2, N, M, columns) =
-    [d2[position_index(L2, nodeid(a, b, M), 1)] for b = 1:(N+1) for a in columns]
+# The position rows across the line of the nodes on the copy lines `lines`.
+_across(d2, L2, p::Copies, lines) =
+    [d2[position_index(L2, _node(p, b, a), 3 - p.along)] for b = 1:(p.N+1) for a in lines]
+
+# Component `k` of the derived velocity of box node `nd`.
+_w(w, nd, k) = w[2(nd-1)+k]
+
+# The nodes of a meridian section on the axis, whose radial component is held;
+# none on a planar box.
+function _axis_nodes(@nospecialize(cp))
+    mesh = cp.problem.mesh
+    mesh.topology.coordinates isa Cylindrical || return Int[]
+    return findall(x -> iszero(x[1]), mesh.positions)
+end
 
 # The lifted start against the box's own start, per kind, to 1e-13 of the
 # kind's scale; the multipliers after the box's consistent rule.
@@ -414,85 +425,101 @@ function _fixed_member(
     end
 end
 
-# Component `k` of the derived velocity of box node `(a, b)`.
-_w(w, a, b, k, M) = w[2(nodeid(a, b, M)-1)+k]
-
-# The lateral position rows of the walls are exactly zero, their component
-# not being free; inside they are the round-off of the pairs of a vertical
-# face.
-function _lateral_rows(d2, L2, N, M, s_z)
-    @test all(iszero, _lateral(d2, L2, N, M, (1, M + 1)))
-    @test _small("lateral position inside", _lateral(d2, L2, N, M, 2:M), s_z)
+# The position rows across the line are exactly zero on the outer copy lines
+# (slip walls, the axis), their component not being free, and the round-off of
+# the pairs of a face along the line inside; the radial rows of the nodes on
+# the axis are exactly zero.
+function _across_rows(d2, L2, p::Copies, s, axis)
+    M = n_copies(p)
+    @test all(iszero, _across(d2, L2, p, (1, M + 1)))
+    @test _small("position across inside", _across(d2, L2, p, 2:M), s)
+    @test all(nd -> iszero(d2[position_index(L2, nd, 1)]), axis)
     return nothing
 end
 
-# The consistent state of each side: the box's derived node velocities are
-# the line's velocities, laterally zero on the walls and to round-off inside.
-function _consistent_state(@nospecialize(cp1), @nospecialize(cp2), M, name, u1c, u2c, top)
+# The consistent state of each side: the box's derived node velocities along
+# the line are the line's velocities at every copy line; across it they are
+# exactly zero on the outer copy lines and the round-off inside; radially
+# exactly zero on the axis.
+function _consistent_state(
+    @nospecialize(cp1),
+    @nospecialize(cp2),
+    copies,
+    name,
+    u1c,
+    u2c,
+    top,
+)
     L1, L2 = cp1.def.layout, cp2.def.layout
-    N = n_cells(L1)
+    p = _copies(copies, n_cells(L1))
+    M = n_copies(p)
     A = cp1.def.setup.reference.cross_section
+    axis = _axis_nodes(cp2)
     d1 = _residual(cp1, u1c)
     θV = _θV(cp1)
     d2 = _residual(cp2, u2c)
     w2 = copy(cp2.ws.derived.w)
     @test all(isfinite, d1) && all(isfinite, d2)
-    _cells_agree(d1, d2, L1, L2, M)
-    _empty_cells(name, d1, d2, L1, L2, M, top)
-    _lateral_rows(d2, L2, N, M, _vertical(d1, d2, L1, L2, M))
-    vertical =
-        [(u1c[velocity_index(L1, b)], _w(w2, a, b, 2, M)) for b = 1:(N+1) for a = 1:(M+1)]
-    @test _agrees("node velocity", vertical; floor = θV / A)
-    s_w = max(maximum(p -> abs(p[1]), vertical), θV / A)
-    walls = [_w(w2, a, b, 1, M) for b = 1:(N+1) for a in (1, M + 1)]
-    inside = [_w(w2, a, b, 1, M) for b = 1:(N+1) for a = 2:M]
-    @test all(iszero, walls)
-    @test _small("lateral node velocity inside", inside, s_w)
+    _cells_agree(d1, d2, L1, L2, p)
+    _empty_cells(name, d1, d2, L1, L2, p, top)
+    _across_rows(d2, L2, p, _along(d1, d2, L1, L2, p), axis)
+    along = [
+        (u1c[velocity_index(L1, b)], _w(w2, _node(p, b, a), p.along)) for b = 1:(p.N+1)
+        for a = 1:(M+1)
+    ]
+    @test _agrees("node velocity", along; floor = θV / A)
+    s_w = max(maximum(q -> abs(q[1]), along), θV / A)
+    across(lines) = [_w(w2, _node(p, b, a), 3 - p.along) for b = 1:(p.N+1) for a in lines]
+    @test all(iszero, across((1, M + 1)))
+    @test _small("node velocity across inside", across(2:M), s_w)
+    @test all(nd -> iszero(_w(w2, nd, 1)), axis)
     return nothing
 end
 
-# Multipliers written level by level, the same bits in every column of a
-# level and off the consistent ones, and the line moving with the box's
-# derived velocities of column 1: the multiplier rows are the line's balance
-# rows, the same expression of the same velocities, strain rates and
-# volumes, and every column of a level moves with column 1 to round-off.
-function _level_state(@nospecialize(cp1), @nospecialize(cp2), M, name, u1, u2c, top)
+# Multipliers written level by level, the same bits in every cell of a level
+# (the copies of one line cell) and off the consistent ones, and the line
+# moving with the box's derived velocities on copy line 1: the multiplier rows
+# are the line's balance rows, the same expression of the same velocities,
+# strain rates and volumes, carrying the copy's factor `a` as the volumes do,
+# and every node of a level moves with copy line 1 to round-off.
+function _level_state(@nospecialize(cp1), @nospecialize(cp2), copies, name, u1, u2c, top)
     L1, L2 = cp1.def.layout, cp2.def.layout
-    N = n_cells(L1)
+    p = _copies(copies, n_cells(L1))
+    N, M = p.N, n_copies(p)
     A = cp1.def.setup.reference.cross_section
     row_node = cp1.def.closure.row_node
     u2 = copy(u2c)
     for l = 1:N
-        φ = u2c[multiplier_index(L2, cellid(1, l, M))] * (1 + 0.2sin(l))
+        φ = u2c[multiplier_index(L2, _cell(p, l, 1))] * (1 + 0.2sin(l))
         for c = 1:M
-            u2[multiplier_index(L2, cellid(c, l, M))] = φ
+            u2[multiplier_index(L2, _cell(p, l, c))] = φ
         end
     end
     d2 = _residual(cp2, u2)
     w2 = copy(cp2.ws.derived.w)
     v1 = copy(u1)
     for b = 1:(N+1)
-        v1[velocity_index(L1, b)] = _w(w2, 1, b, 2, M)
+        v1[velocity_index(L1, b)] = _w(w2, _node(p, b, 1), p.along)
     end
     d1 = _residual(cp1, v1)
     θV = _θV(cp1)
     @test all(isfinite, d1) && all(isfinite, d2)
-    _cells_agree(d1, d2, L1, L2, M)
-    _empty_cells(name, d1, d2, L1, L2, M, top)
-    _lateral_rows(d2, L2, N, M, _vertical(d1, d2, L1, L2, M))
-    rows = [
-        (d1[velocity_index(L1, row_node[l])], d2[multiplier_index(L2, cellid(c, l, M))]) for l = 1:N for c = 1:M
-    ]
+    _cells_agree(d1, d2, L1, L2, p)
+    _empty_cells(name, d1, d2, L1, L2, p, top)
+    _across_rows(d2, L2, p, _along(d1, d2, L1, L2, p), _axis_nodes(cp2))
+    multiplier(l, c) = d2[multiplier_index(L2, _cell(p, l, c))] / p.a[c]
+    rows = [(d1[velocity_index(L1, row_node[l])], multiplier(l, c)) for l = 1:N for c = 1:M]
     @test _agrees("multiplier against balance", rows; floor = θV)
     s_w = max(maximum(b -> abs(v1[velocity_index(L1, b)]), 1:(N+1)), θV / A)
-    spread = [_w(w2, a, b, 2, M) - _w(w2, 1, b, 2, M) for b = 1:(N+1) for a = 1:(M+1)]
+    along(b, a) = _w(w2, _node(p, b, a), p.along)
+    spread = [along(b, a) - along(b, 1) for b = 1:(N+1) for a = 1:(M+1)]
     @test _small("node velocity across a level", spread, s_w)
     return nothing
 end
 
-function _potential_start(@nospecialize(cp1), @nospecialize(cp2), M)
+function _potential_start(@nospecialize(cp1), @nospecialize(cp2), copies)
     @test cp2.def.closure isa PotentialClosure
-    _lifted_start(cp1, cp2, M)
+    _lifted_start(cp1, cp2, copies)
     return nothing
 end
 
@@ -501,64 +528,81 @@ end
 # and its node velocities are derived, so the rows are compared at two
 # algebraic states: the consistent state of each side, and level-lifted
 # multipliers.
-function _potential_member(@nospecialize(cp1), @nospecialize(cp2), M, states, top, energy)
-    @testset "potential, M = $M, lifted start, $energy form" begin
-        _potential_start(cp1, cp2, M)
+function _potential_member(
+    @nospecialize(cp1),
+    @nospecialize(cp2),
+    copies,
+    states,
+    top,
+    energy;
+    member = "potential",
+)
+    M = n_copies(_copies(copies, n_cells(cp1.def.layout)))
+    @testset "$member, M = $M, lifted start, $energy form" begin
+        _potential_start(cp1, cp2, copies)
     end
     for (name, u1) in pairs(states)
         u1c = copy(u1)
         consistent_state!(u1c, cp1.def, cp1.ws, _T_EVAL)
-        u2c = _lift(u1c, cp1, cp2, M)
+        u2c = _lift(u1c, cp1, cp2, copies)
         consistent_state!(u2c, cp2.def, cp2.ws, _T_EVAL)
-        @testset "potential (consistent), M = $M, $name, $energy form" begin
-            _consistent_state(cp1, cp2, M, name, u1c, u2c, top)
+        @testset "$member (consistent), M = $M, $name, $energy form" begin
+            _consistent_state(cp1, cp2, copies, name, u1c, u2c, top)
         end
-        @testset "potential (level-lifted), M = $M, $name, $energy form" begin
-            _level_state(cp1, cp2, M, name, u1, u2c, top)
+        @testset "$member (level-lifted), M = $M, $name, $energy form" begin
+            _level_state(cp1, cp2, copies, name, u1, u2c, top)
         end
     end
 end
 
-function _balance_start(@nospecialize(cp1), @nospecialize(cp2))
+function _balance_start(@nospecialize(cp1), @nospecialize(cp2), copies)
     @test cp2.def.closure isa BalanceRowClosure
     @test length(cp2.def.closure.ties) == n_cells(cp1.def.layout)
-    _lifted_start(cp1, cp2, 1)
+    _lifted_start(cp1, cp2, copies)
     return nothing
 end
 
-# The single column under its balance rows: its velocity rows are the line's,
-# the lateral rows and the ties vanish on a lifted state.
-function _balance_state(@nospecialize(cp1), @nospecialize(cp2), name, u1, top)
+# The single column under its balance rows, on copy lines 1 and 2: the rows
+# of its leading nodes (copy line 1) are the line's balance rows, carrying
+# the copy's factor `a` as the volumes do; the rows of its pinned nodes are
+# the line's pinned row, the node's velocity, exactly; the ties (copy line 2)
+# and the rows across the line vanish on a lifted state.
+function _balance_state(@nospecialize(cp1), @nospecialize(cp2), copies, name, u1, top)
     L1, L2 = cp1.def.layout, cp2.def.layout
-    N = n_cells(L1)
+    p = _copies(copies, n_cells(L1))
+    N = p.N
     d1 = _residual(cp1, u1)
     θV = _θV(cp1)
-    d2 = _residual(cp2, _lift(u1, cp1, cp2, 1))
+    d2 = _residual(cp2, _lift(u1, cp1, cp2, p))
     @test all(isfinite, d1) && all(isfinite, d2)
-    _cells_agree(d1, d2, L1, L2, 1)
-    _empty_cells(name, d1, d2, L1, L2, 1, top)
-    _vertical(d1, d2, L1, L2, 1)
-    @test all(iszero, _lateral(d2, L2, N, 1, 1:2))
-    velocity = [
-        (d1[velocity_index(L1, b)], d2[velocity_index(L2, nodeid(1, b, 1), 2)]) for
-        b = 1:(N+1)
-    ]
-    # The pinned right node's row against the line's pinned row.
-    push!(velocity, (d1[velocity_index(L1, 1)], d2[velocity_index(L2, nodeid(2, 1, 1), 2)]))
-    @test _agrees("velocity", velocity; floor = θV)
-    ties = [d2[velocity_index(L2, nodeid(2, b, 1), 2)] for b = 2:(N+1)]
-    @test all(iszero, ties)
-    @test all(iszero, [d2[velocity_index(L2, nd, 1)] for nd = 1:n_nodes(L2)])
+    _cells_agree(d1, d2, L1, L2, p)
+    _empty_cells(name, d1, d2, L1, L2, p, top)
+    _along(d1, d2, L1, L2, p)
+    @test all(iszero, _across(d2, L2, p, 1:2))
+    @test all(nd -> iszero(d2[position_index(L2, nd, 1)]), _axis_nodes(cp2))
+    row(b, a) = d2[velocity_index(L2, _node(p, b, a), p.along)]
+    balance = [(d1[velocity_index(L1, b)], row(b, 1) / p.a[1]) for b = 2:(N+1)]
+    @test _agrees("velocity", balance; floor = θV)
+    @test row(1, 1) == row(1, 2) == d1[velocity_index(L1, 1)]
+    @test all(b -> iszero(row(b, 2)), 2:(N+1))
+    @test all(nd -> iszero(d2[velocity_index(L2, nd, 3 - p.along)]), 1:n_nodes(L2))
     return nothing
 end
 
-function _balance_member(@nospecialize(cp1), @nospecialize(cp2), states, top, energy)
+function _balance_member(
+    @nospecialize(cp1),
+    @nospecialize(cp2),
+    copies,
+    states,
+    top,
+    energy,
+)
     @testset "balance, M = 1, lifted start, $energy form" begin
-        _balance_start(cp1, cp2)
+        _balance_start(cp1, cp2, copies)
     end
     for (name, u1) in pairs(states)
         @testset "balance, M = 1, $name, $energy form" begin
-            _balance_state(cp1, cp2, name, u1, top)
+            _balance_state(cp1, cp2, copies, name, u1, top)
         end
     end
 end
@@ -611,7 +655,7 @@ end
         _potential_member(cp1m, cp2, M, moving_states, top, energy)
         if M == 1
             cp2 = _moving(box; energy_state = energy, closure = :balance)
-            _balance_member(cp1m, cp2, moving_states, top, energy)
+            _balance_member(cp1m, cp2, 1, moving_states, top, energy)
         end
     end
 end
@@ -631,23 +675,43 @@ _rows(N, M) = Copies(N, collect(0.0:1.0:M), ones(M), 1)
 # The residual-level deck's nodes as radii from the axis, or shifted off it.
 _radii(shift) = [x[1] + shift for x in stretched_mesh(0.01, 8, 1.1).positions]
 
+# On a moving mesh the line's first node is pinned and every other moves
+# radially. The box pins no node on a solid section (`setup` holds the axis
+# nodes' radius) and its inner face on a hollow one, and under the potential
+# closure it slides along its ends in `z`.
+_section_mesh(r, p) =
+    box_mesh(r, p.x; coordinates = Cylindrical(), pinned = r[1] == 0 ? () : (:left,))
+
+const _ENDS_SLIP = (:bottom => 2, :top => 2)
+
 function _axially_uniform(energy, Ms; shift = 0.0, inner = AdiabaticBC())
     r = _radii(shift)
     line = _deck_line(line_mesh(r; coordinates = Cylindrical()); bottom = inner)
     cp1 = setup(line; energy_state = energy)
+    cp1m = _moving(line; energy_state = energy)
     top = _top_cell(cp1)
-    states = _states(cp1, top)
+    states, moving_states = _states(cp1, top), _states(cp1m, top)
     section = r[1] == 0 ? "solid" : "hollow"
     ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
     thermal = r[1] == 0 ? ends : merge(ends, (left = inner,))
     for M in Ms
         p = _rows(length(r) - 1, M)
-        mesh = box_mesh(r, p.x; coordinates = Cylindrical(), pinned = ())
-        cp2 = setup(_deck_box(mesh, 1, thermal); energy_state = energy)
+        box = _deck_box(_section_mesh(r, p), 1, thermal)
+        cp2 = setup(box; energy_state = energy)
         @testset "cell and node maps, $section, M = $M, $energy form" begin
             _maps(cp1, cp2, p)
         end
         _fixed_member(cp1, cp2, p, states, top, energy; member = "fixed, $section")
+        cp2 = _moving(box; energy_state = energy, slip = _ENDS_SLIP)
+        _potential_member(
+            cp1m,
+            cp2,
+            p,
+            moving_states,
+            top,
+            energy;
+            member = "potential, $section",
+        )
     end
 end
 
@@ -677,20 +741,31 @@ _rings(N, ρ) = Copies(N, ρ, [π * (ρ[c+1]^2 - ρ[c]^2) for c = 1:(length(ρ)-
 const _RING_RADII =
     (0.5 .* [0.0, 1.0], 0.5 .* [0.0, 0.6, 1.0], 0.5 .* [0.0, 0.3, 0.6, 0.8, 1.0])
 
+# On a moving mesh the box's `:bottom` is pinned, as the line's first node is;
+# under the potential closure it slides along its side, and `setup` holds the
+# axis nodes' radius.
 function _radially_uniform(energy)
-    cp1 = setup(_deck_line(); energy_state = energy)
+    line = _deck_line()
+    cp1 = setup(line; energy_state = energy)
+    cp1m = _moving(line; energy_state = energy)
     z = cp1.def.setup.reference.positions
     top = _top_cell(cp1)
-    states = _states(cp1, top)
+    states, moving_states = _states(cp1, top), _states(cp1m, top)
     thermal = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
     for ρ in _RING_RADII
         p = _rings(length(z) - 1, ρ)
-        mesh = box_mesh(ρ, z; coordinates = Cylindrical())
-        cp2 = setup(_deck_box(mesh, 2, thermal); energy_state = energy)
+        box = _deck_box(box_mesh(ρ, z; coordinates = Cylindrical()), 2, thermal)
+        cp2 = setup(box; energy_state = energy)
         @testset "cell and node maps, M = $(n_copies(p)), $energy form" begin
             _maps(cp1, cp2, p)
         end
         _fixed_member(cp1, cp2, p, states, top, energy)
+        cp2 = _moving(box; energy_state = energy, slip = (:right => 1,))
+        _potential_member(cp1m, cp2, p, moving_states, top, energy)
+        if n_copies(p) == 1
+            cp2 = _moving(box; energy_state = energy, closure = :balance)
+            _balance_member(cp1m, cp2, p, moving_states, top, energy)
+        end
     end
 end
 
@@ -713,8 +788,8 @@ _fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
 const _N = 20
 const _SAVEAT = collect(0.0:10.0:60.0)
 
-_integrated_line() = PyrolysisProblem(
-    mesh = uniform_mesh(0.01, _N),
+_integrated_line(mesh = uniform_mesh(0.01, _N)) = PyrolysisProblem(
+    mesh = mesh,
     material = _wood(),
     bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = AdiabaticBC())),
     T_initial = z -> 300.0,
@@ -722,20 +797,19 @@ _integrated_line() = PyrolysisProblem(
     tspan = (0.0, 60.0),
 )
 
-_integrated_box(M) = PyrolysisProblem(
-    mesh = box_mesh(collect(0.0:1.0:M), collect(range(0.0, 0.01; length = _N + 1))),
+# The line's material and start on a box, under the conditions `thermal`.
+_integrated_box(mesh, thermal) = PyrolysisProblem(
+    mesh = mesh,
     material = _wood(),
-    bc_set = BoundaryConditionSet(
-        thermal = (
-            top = _top(),
-            bottom = AdiabaticBC(),
-            left = AdiabaticBC(),
-            right = AdiabaticBC(),
-        ),
-    ),
+    bc_set = BoundaryConditionSet(thermal = thermal),
     T_initial = x -> 300.0,
     ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
     tspan = (0.0, 60.0),
+)
+
+_integrated_box(M::Integer) = _integrated_box(
+    box_mesh(collect(0.0:1.0:M), collect(range(0.0, 0.01; length = _N + 1))),
+    (top = _top(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC()),
 )
 
 _solved(problem; kwargs...) = solve(problem; saveat = _SAVEAT, kwargs...)
@@ -743,29 +817,32 @@ _solved(problem; kwargs...) = solve(problem; saveat = _SAVEAT, kwargs...)
 _counts(@nospecialize(s)) = (s.statistics.accepted, s.statistics.rejected)
 
 # The largest differences of the box from the line over the output times:
-# every cell temperature, the spread of a level across the columns, the
-# surface and bottom temperatures, the inventories over `M` relative to the
-# line's, and on a moving mesh the top of every column line.
-function _differences(@nospecialize(line), @nospecialize(box), M)
+# every cell temperature, the spread of a level across the copies, each
+# solution's surface and back temperatures, the inventories over the copies'
+# total factor relative to the line's, and on a moving mesh the line's last
+# node on every copy line.
+function _differences(@nospecialize(line), @nospecialize(box), copies)
+    p = _copies(copies, _N)
+    M = n_copies(p)
     T, spread, top = 0.0, 0.0, 0.0
     for k in eachindex(box.t)
         snap = snapshot(box, k)
         for l = 1:_N, c = 1:M
-            T = max(T, abs(snap.T[cellid(c, l, M)] - line.T[l, k]))
-            spread = max(spread, abs(snap.T[cellid(c, l, M)] - snap.T[cellid(1, l, M)]))
+            T = max(T, abs(snap.T[_cell(p, l, c)] - line.T[l, k]))
+            spread = max(spread, abs(snap.T[_cell(p, l, c)] - snap.T[_cell(p, l, 1)]))
         end
         isempty(line.z) && continue
         for a = 1:(M+1)
-            top = max(top, abs(snap.x[nodeid(a, _N + 1, M)][2] - line.z[end, k]))
+            top = max(top, abs(snap.x[_node(p, _N + 1, a)][p.along] - line.z[end, k]))
         end
     end
-    relative(a, b) = maximum(abs.(a ./ M .- b) ./ abs.(b))
+    relative(a, b) = maximum(abs.(a ./ sum(p.a) .- b) ./ abs.(b))
     return (;
         T,
         spread,
         top,
         surface = maximum(abs, box.surface_T .- line.surface_T),
-        bottom = maximum(abs, box.boundary_T[:bottom] .- line.boundary_T[:bottom]),
+        back = maximum(abs, box.boundary_T[box.back] .- line.boundary_T[line.back]),
         mass = relative(box.extras.live_mass, line.extras.live_mass),
         energy = relative(box.extras.live_energy, line.extras.live_energy),
     )
@@ -779,7 +856,7 @@ function _strict(@nospecialize(line), @nospecialize(box), M)
     d = _differences(line, box, M)
     @test d.T <= 1e-8
     @test d.spread <= 1e-10
-    @test d.surface <= 1e-8 && d.bottom <= 1e-8
+    @test d.surface <= 1e-8 && d.back <= 1e-8
     @test d.mass <= 1e-12 && d.energy <= 1e-12
     return nothing
 end
@@ -830,11 +907,14 @@ end
 # A moving box against the line under its balance rows: the box's error
 # norms average over rows the line does not have, so the steps differ and the
 # difference is the integrators' error, falling with the tolerance.
-function _falls(@nospecialize(lines), @nospecialize(boxes), M, member)
+function _falls(@nospecialize(lines), @nospecialize(boxes), copies, member)
+    M = n_copies(_copies(copies, _N))
     @info "steps of the line and the box ($member, M = $M), reltol 1e-6 and 1e-8" line =
         _counts.(lines) box = _counts.(boxes)
     @test all(s -> s.retcode === :Success, (lines..., boxes...))
-    coarse, fine = _differences(lines[1], boxes[1], M), _differences(lines[2], boxes[2], M)
+    @test all(k -> snapshot_times(boxes[k]) == boxes[k].t == lines[k].t, 1:2)
+    coarse = _differences(lines[1], boxes[1], copies)
+    fine = _differences(lines[2], boxes[2], copies)
     @test coarse.T <= 3e-5 && fine.T <= 1e-6
     @test fine.T <= coarse.T / 10
     @test coarse.top <= 1e-10 && fine.top <= coarse.top / 10
@@ -843,27 +923,61 @@ function _falls(@nospecialize(lines), @nospecialize(boxes), M, member)
     return nothing
 end
 
+# Both sides moving from a first step of 0.1 s, at relative tolerances of 1e-6
+# and 1e-8.
+function _moving_solves(problem, energy; kwargs...)
+    solved(reltol) =
+        _solved(problem; energy_state = energy, reltol, dt = 0.1, use_ale = true, kwargs...)
+    return [solved(reltol) for reltol in (1e-6, 1e-8)]
+end
+
 function _moving_members(energy)
-    solved(problem; kwargs...) = [
-        _solved(
-            problem;
-            energy_state = energy,
-            reltol,
-            dt = 0.1,
-            use_ale = true,
-            kwargs...,
-        ) for reltol in (1e-6, 1e-8)
-    ]
-    lines = solved(_integrated_line())
+    lines = _moving_solves(_integrated_line(), energy)
     for M in (1, 2, 4)
-        boxes = solved(_integrated_box(M); slip = _SLIP)
+        boxes = _moving_solves(_integrated_box(M), energy; slip = _SLIP)
         @testset "potential, M = $M, after integration, $energy form" begin
             _falls(lines, boxes, M, "potential")
         end
     end
-    boxes = solved(_integrated_box(1); closure = :balance)
+    boxes = _moving_solves(_integrated_box(1), energy; closure = :balance)
     @testset "balance, M = 1, after integration, $energy form" begin
         _falls(lines, boxes, 1, "balance")
+    end
+end
+
+# A solid cylinder of radius 1 cm in twenty equal rings, heated on its outer
+# face, under its balance rows, against the box of `M` rows each 1 m high
+# under the potential closure: its surface is its side and its back the axis.
+function _axially_uniform_moving(energy)
+    mesh = uniform_mesh(0.01, _N; coordinates = Cylindrical())
+    r = [x[1] for x in mesh.positions]
+    lines = _moving_solves(_integrated_line(mesh), energy)
+    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    for M in (1, 2)
+        p = _rows(_N, M)
+        box = _integrated_box(_section_mesh(r, p), ends)
+        boxes =
+            _moving_solves(box, energy; slip = _ENDS_SLIP, surface = :right, back = :axis)
+        @testset "potential, solid, M = $M, after integration, $energy form" begin
+            _falls(lines, boxes, p, "potential, solid")
+        end
+    end
+end
+
+# The planar column against the box of `M` unequal rings about the axis on
+# its node heights, under the potential closure: the box slides along its
+# side, its `:bottom` pinned as the line's first node is.
+function _radially_uniform_moving(energy)
+    lines = _moving_solves(_integrated_line(), energy)
+    z = [x[1] for x in uniform_mesh(0.01, _N).positions]
+    sides = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
+    for ρ in _RING_RADII[1:2]
+        p = _rings(_N, ρ)
+        box = _integrated_box(box_mesh(ρ, z; coordinates = Cylindrical()), sides)
+        boxes = _moving_solves(box, energy; slip = (:right => 1,))
+        @testset "potential, M = $(n_copies(p)), after integration, $energy form" begin
+            _falls(lines, boxes, p, "potential")
+        end
     end
 end
 
@@ -878,6 +992,14 @@ if !_fast()
             _default_first_step(energy, reltol)
         end
         _moving_members(energy)
+    end
+    @testset "a meridian section reproduces the moving line after integration: $(energy) form" for energy in
+                                                                                                   (
+        :temperature,
+        :enthalpy,
+    )
+        _axially_uniform_moving(energy)
+        _radially_uniform_moving(energy)
     end
 end
 
