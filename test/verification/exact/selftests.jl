@@ -1452,3 +1452,155 @@ end
         @test 1 / (c.t * args.P) ≈ D_m rtol = 1e-14
     end
 end
+
+# The package's cylindrical line of `n` cells against the cylinder series:
+# the error of the cell centred at r = 0.49 R, at 40, 80 and 160 s.
+function _cylinder_series_line_errors(n::Int, λs::Vector{Float64})
+    R, k, ρ, c, h = 0.02, 0.5, 1000.0, 1000.0, 50.0
+    α = k / (ρ * c)
+    problem = PyrolysisProblem(
+        mesh = line_mesh(
+            collect(range(0.0, R; length = n + 1));
+            coordinates = Cylindrical(),
+        ),
+        material = Material(
+            name = :cylinder_series,
+            components = (SolidComponent(:solid, ρ = ρ, c = c, k = k),),
+            reactions = (),
+        ),
+        bc_set = BoundaryConditionSet(
+            thermal = (top = ConvectiveBC(h = h, T_inf = 300.0),),
+        ),
+        T_initial = r -> 400.0,
+        ξ_initial = [r -> ρ],
+        tspan = (0.0, 160.0),
+        output_times = [0.0, 40.0, 80.0, 160.0],
+    )
+    sol = solve(problem; reltol = 1e-10, abstol = 1e-10)
+    i = round(Int, 0.49n + 0.5)
+    r = (i - 0.5) * R / n
+    return [
+        sol.T[i, j] -
+        (300.0 + 100.0 * cylinder_convective_theta(r / R, α * sol.t[j] / R^2, λs)) for
+        j = 2:4
+    ]
+end
+
+# The series is the limit of the package's cylindrical line: refined by three,
+# the cell centred at 0.49 R keeps its centre and its error falls by nine.
+function _cylinder_series_against_line()
+    @testset "cylinder series against the package's cylindrical line" begin
+        λs = cylinder_biot_eigenvalues(2.0, 80)
+        coarse = _cylinder_series_line_errors(50, λs)
+        fine = _cylinder_series_line_errors(150, λs)
+        orders = log.(abs.(coarse ./ fine)) ./ log(3)
+        @test all(1.9 .< orders .< 2.1)
+        @test maximum(abs, fine) < 1e-3
+    end
+end
+
+@testset "Cylinder convective eigenseries (C&J ch. VII)" begin
+    @testset "zeros of J₀ and J₁, and the eigenvalues" begin
+        # 1. The zeros of J₀ and J₁: the first against their values (DLMF
+        #    10.21), from the tenth on against McMahon's expansion to its
+        #    (8a)⁻⁷ term (DLMF 10.21.19), whose remainder is 1e-12 at the tenth
+        #    zero and falls as a⁻⁹.
+        mcmahon(ν, m) = begin
+            μ, a = 4ν^2, (m + ν / 2 - 1 / 4) * π
+            a - (μ - 1) / (8a) - 4(μ - 1) * (7μ - 31) / (3 * (8a)^3) -
+            32(μ - 1) * (83μ^2 - 982μ + 3779) / (15 * (8a)^5) -
+            64(μ - 1) * (6949μ^3 - 153855μ^2 + 1585743μ - 6277237) / (105 * (8a)^7)
+        end
+        j0 = bessel_j0_zeros(80)
+        j1 = bessel_j1_zeros(80)
+        @test j0[1] ≈ 2.404825557695773 atol = 1e-14
+        @test j1[1] ≈ 3.831705970207512 atol = 1e-14
+        @test all(abs(j0[m] - mcmahon(0, m)) < 1e-11 for m = 10:80)
+        @test all(abs(j1[m] - mcmahon(1, m)) < 1e-11 for m = 10:80)
+
+        # 2. The eigencondition λ J₁(λ) = Bi J₀(λ) at every root, each root
+        #    between the zeros of J₁ and J₀ that bracket it.
+        below = vcat(0.0, j1)
+        for Bi in (0.1, 2.0, 4.0, 100.0)
+            λs = cylinder_biot_eigenvalues(Bi, 80)
+            @test all(
+                abs(λ * besselj1(λ) - Bi * besselj0(λ)) < 1e-13 * max(λ, Bi) for λ in λs
+            )
+            @test all(below[m] < λs[m] < j0[m] for m in eachindex(λs))
+        end
+
+        # 3. Bi → ∞: the roots tend to the zeros of J₀, as j₀,ₘ (1 − 1/Bi).
+        Bi = 1e9
+        λs = cylinder_biot_eigenvalues(Bi, 20)
+        @test all(abs(λs[m] - j0[m] * (1 - 1 / Bi)) < 1e-12 * j0[m] for m in eachindex(λs))
+
+        # 4. Bi → 0: λ₁ → √(2 Bi), the lumped cylinder's decay rate 2 Bi.
+        @test cylinder_biot_eigenvalues(1e-4, 1)[1] ≈ sqrt(2e-4) rtol = 1e-4
+    end
+
+    @testset "start, heat balance and conduction equation" begin
+        # 5. The start: at Fo = 1e-4 the cooling has reached about 0.01 R into
+        #    the cylinder, so up to r̃ = 0.75 the exact Θ is 1 to far below
+        #    round-off, and the series, summed to its truncation, gives 1.
+        λs = cylinder_biot_eigenvalues(2.0, 240)
+        for r̃ in (0.0, 0.25, 0.5, 0.75)
+            @test cylinder_convective_theta(r̃, 1e-4, λs) ≈ 1.0 atol = 1e-13
+        end
+
+        # 6. The disc's heat balance, d⟨Θ⟩/dFo = 2 ∂Θ/∂r̃(1) = −2 Bi Θ(1): the
+        #    mean 2∫₀¹ Θ r̃ dr̃ by Gauss–Legendre quadrature of the profile,
+        #    against the closed-form mean, and its rate against the surface
+        #    condition; the surface gradient against the same condition.
+        x, w = _gauss_legendre(64)
+        for Bi in (0.5, 2.0, 10.0)
+            λs = cylinder_biot_eigenvalues(Bi, 80)
+            quadrature(Fo) = sum(
+                w[i] * (x[i] + 1) / 2 * cylinder_convective_theta((x[i] + 1) / 2, Fo, λs) for i in eachindex(x)
+            )
+            for Fo in (0.02, 0.1, 0.5)
+                Θ_s = cylinder_convective_theta(1.0, Fo, λs)
+                @test cylinder_convective_theta_mean(Fo, λs) ≈ quadrature(Fo) atol = 1e-14
+                δ = 1e-4 * Fo
+                rate = (quadrature(Fo + δ) - quadrature(Fo - δ)) / (2δ)
+                @test rate ≈ -2 * Bi * Θ_s rtol = 1e-7
+                @test cylinder_convective_dtheta(1.0, Fo, λs) ≈ -Bi * Θ_s rtol = 1e-14
+            end
+        end
+
+        # 7. The series solves ∂Θ/∂Fo = ∂²Θ/∂r̃² + (1/r̃) ∂Θ/∂r̃, and its
+        #    radial derivative is the difference quotient's limit (central
+        #    differences).
+        λs = cylinder_biot_eigenvalues(2.0, 80)
+        Θ(r̃, Fo) = cylinder_convective_theta(r̃, Fo, λs)
+        δr, δF = 1e-4, 1e-6
+        for (r̃, Fo) in ((0.2, 0.05), (0.5, 0.1), (0.9, 0.2))
+            ∂F = (Θ(r̃, Fo + δF) - Θ(r̃, Fo - δF)) / (2δF)
+            ∂r = (Θ(r̃ + δr, Fo) - Θ(r̃ - δr, Fo)) / (2δr)
+            ∂rr = (Θ(r̃ + δr, Fo) - 2 * Θ(r̃, Fo) + Θ(r̃ - δr, Fo)) / δr^2
+            @test ∂F ≈ ∂rr + ∂r / r̃ rtol = 1e-6
+            @test cylinder_convective_dtheta(r̃, Fo, λs) ≈ ∂r rtol = 1e-6
+        end
+
+        # 8. The product of the slab series in z and the cylinder series in r
+        #    solves the finite cylinder's conduction,
+        #    ∂T/∂t = α (∂²T/∂r² + (1/r) ∂T/∂r + ∂²T/∂z²), with its end convective
+        #    (Bi_z = 4) or held (the eigenvalues (2n − 1)π/2): V-HC-08's field.
+        α, R, H = 5e-7, 0.02, 0.02
+        for ζs in (biot_eigenvalues(4.0, 80), [(2n - 1) * π / 2 for n = 1:80])
+            T(r, z, t) =
+                slab_convective_theta(z / H, α * t / H^2, ζs) *
+                cylinder_convective_theta(r / R, α * t / R^2, λs)
+            δ, δt = 1e-5, 0.05
+            for (r, z, t) in
+                ((0.004, 0.006, 40.0), (0.01, 0.01, 80.0), (0.017, 0.015, 160.0))
+                ∂t = (T(r, z, t + δt) - T(r, z, t - δt)) / (2δt)
+                ∂r = (T(r + δ, z, t) - T(r - δ, z, t)) / (2δ)
+                ∂rr = (T(r + δ, z, t) - 2 * T(r, z, t) + T(r - δ, z, t)) / δ^2
+                ∂zz = (T(r, z + δ, t) - 2 * T(r, z, t) + T(r, z - δ, t)) / δ^2
+                @test ∂t ≈ α * (∂rr + ∂r / r + ∂zz) rtol = 1e-5
+            end
+        end
+    end
+
+    _cylinder_series_against_line()
+end
