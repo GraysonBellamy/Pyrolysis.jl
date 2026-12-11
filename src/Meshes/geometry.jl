@@ -170,6 +170,42 @@ end
     return s
 end
 
+# The fraction of a mesh's reference length that sizes the floors of a
+# collapsed face or cell of a mesh of quadrilaterals or hexahedra: a face's
+# area vector is floored at the length (LENGTH_FLOOR_FRACTION h)^(D − 1), and
+# a cell's centre is guarded within 2 LENGTH_FLOOR_FRACTION h^D of a zero
+# volume, `h` the reference length.
+const LENGTH_FLOOR_FRACTION = 1e-8
+
+# The area, the normal and the centre of a face whose area vector `S` (the sum
+# of its sweep vectors `s`, its nodes at `p`) is shorter than the floor:
+# `√(smooth_floor(S · S, floor2))` for the area, so the normal `S / a` shrinks
+# smoothly to the zero vector, and the centre moved toward the mean of the
+# nodes by the weight `1 − S · S / a²`, all three continuously differentiable
+# through the join. Kept out of line, so that the metric of a face above the
+# floor compiles as it would without the floor.
+@noinline function _collapsed_face(s, p, S, floor2)
+    a2 = dot(S, S)
+    a = sqrt(smooth_floor(a2, floor2))
+    nf = S / a
+    c = zero(nf)
+    for q in eachindex(s)
+        c += dot(nf, s[q]) * p[q]
+    end
+    return a, nf, c / a + (1 - a2 / (a * a)) * (sum(p) / length(p))
+end
+
+# The centre of a cell with moment `m`, volume `V` and corners `p` within `2φ`
+# of a zero volume: the corners' mean plus the offset `m − V x̄` times the odd
+# cubic that equals `1/V` in value and slope at `|V| = 2φ`, so the centre is
+# the corners' mean at `V = 0` and continuously differentiable through the
+# join. Kept out of line, as the face's.
+@noinline function _collapsed_centre(m, V, p, φ)
+    x̄ = sum(p) / length(p)
+    r = V / (2 * φ^2) - V^3 / (16 * φ^4)
+    return x̄ + (m - V * x̄) * r
+end
+
 """
 	geometry!(g::MeshGeometry{D}, x, A, topology::MeshTopology{D}) -> g    (D = 2, 3)
 
@@ -183,6 +219,16 @@ a planar face. Cell volumes follow from the divergence identity over the
 sweep vectors, `Vᵢ = (1/D) Σ_f σ_f Σ_q x_q · s_{q,f}`; cell centroids and
 lumped corner volumes from Gauss quadrature of the multilinear map, exact for
 these integrands. `A` is not read: 2D faces and cells are per unit depth.
+
+A trial state can collapse a face or a cell. With `ℓ` the mesh's reference
+length times `LENGTH_FLOOR_FRACTION`, a face whose area `a` has
+`a² < 2 ℓ^(2(D−1))` takes the area `√(smooth_floor(S · S, ℓ^(2(D−1))))`, at
+least `ℓ^(D−1)`, so its normal `S / a` shrinks smoothly to the zero vector and
+its center moves to the mean of its nodes by the weight `1 − S · S / a²`. A
+cell whose volume lies within `2 LENGTH_FLOOR_FRACTION h^D` of zero (`h` the
+reference length) takes the guarded centroid that equals the corners' mean at
+zero volume. Every metric is then finite and continuously differentiable in
+the node positions; above the floors each is the expression stated first.
 """
 function geometry!(
     g::MeshGeometry{D,T},
@@ -190,6 +236,9 @@ function geometry!(
     A,
     topo::MeshTopology{D},
 ) where {D,T}
+    h = topo.reference_length
+    floor2 = (LENGTH_FLOOR_FRACTION * h)^(2 * (D - 1))
+    φ = LENGTH_FLOOR_FRACTION * h^D
     @inbounds for n = 1:n_nodes(topo)
         g.node_position[n] = SVector{D,T}(ntuple(k -> x[D*(n-1)+k], Val(D)))
     end
@@ -207,6 +256,10 @@ function geometry!(
             c += dot(nf, s[q]) * p[q]
         end
         g.face_center[f] = c / a
+        if !(primal(a) * primal(a) >= 2 * floor2)
+            g.face_area[f], g.face_normal[f], g.face_center[f] =
+                _collapsed_face(s, p, S, floor2)
+        end
     end
     @inbounds for i = 1:n_cells(topo)
         cell = topo.cells[i]
@@ -235,6 +288,7 @@ function geometry!(
             end
         end
         g.cell_center[i] = m / V
+        abs(primal(V)) >= 2φ || (g.cell_center[i] = _collapsed_centre(m, V, p, φ))
     end
     return g
 end

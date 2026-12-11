@@ -418,3 +418,359 @@ end
         @test dT <= 1e-4
     end
 end
+
+# ============================================================================
+# Trial states with collapsed faces and cells
+# ============================================================================
+
+using LinearAlgebra: dot, norm
+using Pyrolysis.Assembly: residual!
+using Pyrolysis.ColoredJacobian: dense_jacobian, jacobian!, jac_prototype, compare_entries
+
+const _XS = collect(range(0.0, 0.02; length = 5))
+const _ZS = collect(range(0.0, 0.01; length = 5))
+const _X3 = collect(range(0.0, 0.015; length = 4))
+const _ROT30 = let θ = π / 6, R = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
+    R * (@SMatrix [4.0 0.0; 0.0 1.0]) * R'
+end
+
+_heated() =
+    RadiativeFluxBC(5e4) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+
+function _trial_problem(mesh, material; sides = AdiabaticBC())
+    D = length(first(mesh.positions))
+    thermal = (;
+        (
+            t => (t === :top ? _heated() : t === :right ? sides : AdiabaticBC()) for
+            t in boundary_tags(mesh.topology)
+        )...
+    )
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = material,
+        bc_set = BoundaryConditionSet(thermal = thermal),
+        T_initial = x -> 600.0 + 2e4 * x[D] + 3e3 * x[1],
+        ξ_initial = material.name === :wood ? [x -> 450.0, x -> 15.0, x -> 0.5] :
+                    [x -> 800.0],
+        tspan = (0.0, 2.0),
+    )
+end
+_squeeze(x, t) = SVector(-0.2 * x[1] * (1 + sin(3t)), -0.3 * x[2] * cos(2t))
+_squeeze3(x, t) =
+    SVector(-0.2 * x[1] * (1 + sin(3t)), 0.1 * x[2] * x[1] / 0.015, -0.3 * x[3] * cos(2t))
+
+const _TRIAL_DECKS = (
+    (
+        "2D, fixed",
+        :quad,
+        e -> setup(
+            _trial_problem(box_mesh(_XS, _ZS; fixed = true), _wood());
+            energy_state = e,
+        ),
+    ),
+    (
+        "2D, potential closure between slip walls, a tensor",
+        :quad,
+        e -> setup(
+            _trial_problem(box_mesh(_XS, _ZS), _wood());
+            energy_state = e,
+            use_ale = true,
+            slip = (:left => 1, :right => 1),
+            tensor = _ROT30,
+        ),
+    ),
+    (
+        "2D, prescribed velocity",
+        :quad,
+        e -> setup(
+            _trial_problem(
+                box_mesh(_XS, _ZS),
+                _inert();
+                sides = ConvectiveBC(h = 20.0, T_inf = 300.0),
+            );
+            energy_state = e,
+            use_ale = true,
+            correction = PrescribedCorrection(_squeeze),
+        ),
+    ),
+    (
+        "3D, potential closure between slip walls",
+        :hex,
+        e -> setup(
+            _trial_problem(box_mesh(_X3, _X3, _X3), _wood());
+            energy_state = e,
+            use_ale = true,
+            slip = (:left => 1, :right => 1),
+        ),
+    ),
+    (
+        "3D, prescribed velocity",
+        :hex,
+        e -> setup(
+            _trial_problem(
+                box_mesh(_X3, _X3, _X3),
+                _inert();
+                sides = ConvectiveBC(h = 20.0, T_inf = 300.0),
+            );
+            energy_state = e,
+            use_ale = true,
+            correction = PrescribedCorrection(_squeeze3),
+        ),
+    ),
+)
+
+# Node (a, b) of the 5 × 5 lattice and (a, b, c) of the 4 × 4 × 4 one, the
+# first axis fastest.
+_node(a, b) = a + (b - 1) * 5
+_node3(a, b, c) = a + (b - 1) * 4 + (c - 1) * 16
+_at(cp, nd) =
+    (L = cp.def.layout; SVector(ntuple(k -> cp.u0[position_index(L, nd, k)], dimension(L))))
+function _moved(cp, base, moves)
+    L = cp.def.layout
+    u = copy(base)
+    for (nd, x) in moves, k = 1:dimension(L)
+        u[position_index(L, nd, k)] = x[k]
+    end
+    return u
+end
+# Under the potential closure the multipliers set the node velocities: a
+# smooth nonzero field of them makes the relative fluxes carry something.
+function _stirred(cp)
+    L = cp.def.layout
+    u = copy(cp.u0)
+    if is_moving(L) && closure_unknowns(L) === :multipliers
+        for i = 1:n_cells(L)
+            u[multiplier_index(L, i)] = 1e-7 * sin(1.3i)
+        end
+    end
+    return u
+end
+function _emptied(cp, base, i)
+    L = cp.def.layout
+    u = copy(base)
+    for j = 1:n_components(L)
+        u[mass_index(L, i, j)] = -1e-3 * cp.u0[mass_index(L, i, j)]
+    end
+    return u
+end
+
+function _trial_states(cp, kind)
+    base = _stirred(cp)
+    s = ["start" => base]
+    if kind === :hex
+        P = nd -> _at(cp, nd)
+        want = Set([_node3(2, 2, 2), _node3(3, 2, 2), _node3(2, 3, 2), _node3(3, 3, 2)])
+        q = cp.def.setup.topology.faces[findfirst(
+            fc -> Set(fc.nodes) == want,
+            cp.def.setup.topology.faces,
+        )].nodes
+        p1, p2, p3 = P(q[1]), P(q[2]), P(q[3])
+        p3t = p3 + SVector(0.0, 0.0, 0.4norm(p2 - p1))   # out of the face's plane
+        p4t = p1 - 0.5 * (p3t - p2)                      # the diagonals parallel
+        append!(
+            s,
+            [
+                "a twisted face of zero net area" =>
+                    _moved(cp, base, [q[3] => p3t, q[4] => p4t]),
+                "a collapsed edge" =>
+                    _moved(cp, base, [_node3(2, 2, 2) => P(_node3(3, 2, 2))]),
+                "a flattened cell" => _moved(
+                    cp,
+                    base,
+                    [_node3(a, b, 3) => P(_node3(a, b, 2)) for a = 2:3 for b = 2:3],
+                ),
+                "a cell collapsed to a point" => _moved(
+                    cp,
+                    base,
+                    [
+                        _node3(a, b, c) => P(_node3(3, 3, 3)) for a = 2:3 for b = 2:3
+                        for c = 2:3
+                    ],
+                ),
+                "a cell emptied" => _emptied(cp, base, 14),
+            ],
+        )
+        return s
+    end
+    if is_moving(cp.def.layout)
+        P = (a, b) -> _at(cp, _node(a, b))
+        append!(
+            s,
+            [
+                "a collapsed face" => _moved(cp, base, [_node(3, 3) => P(3, 4)]),
+                "a face 1e-13 of its length" => _moved(
+                    cp,
+                    base,
+                    [_node(3, 3) => P(3, 4) - 1e-13 * (P(3, 4) - P(3, 3))],
+                ),
+                "a flattened cell" =>
+                    _moved(cp, base, [_node(3, 4) => P(3, 3), _node(4, 4) => P(4, 3)]),
+                "an inverted cell" => _moved(
+                    cp,
+                    base,
+                    [
+                        _node(3, 4) => P(3, 3) - 0.6 * (P(3, 4) - P(3, 3)),
+                        _node(4, 4) => P(4, 3) - 0.6 * (P(4, 4) - P(4, 3)),
+                    ],
+                ),
+                "a cell collapsed to a point" => _moved(
+                    cp,
+                    base,
+                    [
+                        _node(3, 3) => P(4, 4),
+                        _node(4, 3) => P(4, 4),
+                        _node(3, 4) => P(4, 4),
+                    ],
+                ),
+                "a bow tie" =>
+                    _moved(cp, base, [_node(3, 3) => P(4, 3), _node(4, 3) => P(3, 3)]),
+                "a cell folded onto its neighbour" =>
+                    _moved(cp, base, [_node(3, 5) => P(3, 3), _node(4, 5) => P(4, 3)]),
+            ],
+        )
+    end
+    push!(s, "a cell emptied" => _emptied(cp, base, 5))
+    return s
+end
+
+@testset "finite residual and Jacobian at collapsed faces and cells: $name, $(energy) form" for (
+        name,
+        kind,
+        build,
+    ) in _TRIAL_DECKS,
+    energy in (:temperature, :enthalpy)
+
+    cp = build(energy)
+    def, ws = cp.def, cp.ws
+    for (state, u) in _trial_states(cp, kind)
+        @testset "$state" begin
+            du = zeros(length(u))
+            residual!(du, u, def, 0.5, ws)
+            @test all(isfinite, du)
+            Jd = dense_jacobian(def, ws, u, 0.5)
+            J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
+            @test all(isfinite, Jd)
+            @test all(isfinite, J)
+            @test compare_entries(J, Jd; rtol = 1e-12).passed
+        end
+    end
+end
+
+@testset "a cell folded onto its neighbour, their centres a rounding apart: $name, $(energy) form" for (
+        name,
+        kw,
+    ) in (
+        ("potential closure between slip walls", (; slip = (:left => 1, :right => 1))),
+        ("prescribed velocity", (; correction = PrescribedCorrection(_squeeze))),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    # On dyadic coordinates the cell A = (2, 2) of a 3 × 3 box spans [−a, a]²;
+    # its upper neighbour B is folded onto it (B's top nodes on A's bottom
+    # nodes) and given A's unknowns, so B is A mirrored across their face.
+    a = 2.0^-7
+    xs = [-3a, -a, a, 3a]
+    nd(i, j) = i + (j - 1) * 4
+    problem = PyrolysisProblem(
+        mesh = box_mesh(xs, xs),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = HeatFluxBC(2e4),
+                bottom = AdiabaticBC(),
+                left = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+        ),
+        T_initial = x -> 600.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(problem; energy_state = energy, use_ale = true, kw...)
+    def, ws = cp.def, cp.ws
+    L = def.layout
+    topo = def.setup.topology
+    cell(ns) = findfirst(c -> Set(c.nodes) == Set(ns), topo.cells)
+    cA = cell([nd(2, 2), nd(3, 2), nd(2, 3), nd(3, 3)])
+    cB = cell([nd(2, 3), nd(3, 3), nd(2, 4), nd(3, 4)])
+    f = findfirst(fc -> Set(fc.nodes) == Set([nd(2, 3), nd(3, 3)]), topo.faces)
+    u = _moved(cp, cp.u0, [nd(2, 4) => _at(cp, nd(2, 2)), nd(3, 4) => _at(cp, nd(3, 2))])
+    for j = 1:n_components(L)
+        u[mass_index(L, cB, j)] = u[mass_index(L, cA, j)]
+    end
+    u[energy_index(L, cB)] = u[energy_index(L, cA)]
+    du = zeros(length(u))
+    residual!(du, u, def, 0.5, ws)
+    # The image of B in A's gradient fit across their face, as the fit forms it.
+    K = Pyrolysis.Kernels
+    kernel = K.find_kernel(K.ConductionKernel, def.kernels)
+    g, ds = ws.derived.geometry, ws.derived
+    n = g.face_normal[f]
+    Kn_A, Kn_B = K._flux_direction(kernel.tensor, ds, cA, n),
+    K._flux_direction(kernel.tensor, ds, cB, n)
+    s = dot(n, g.cell_center[cB] - g.face_center[f])
+    d = g.cell_center[cB] - g.cell_center[cA] + s * (Kn_A - Kn_B) / dot(n, Kn_B)
+    @info "the folded pair's image: dot(d′, d′) = $(dot(d, d))"
+    @test 0 < dot(d, d) < 1e-30
+    @test all(isfinite, du)
+    Jd = dense_jacobian(def, ws, u, 0.5)
+    J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
+    @test all(isfinite, Jd)
+    @test all(isfinite, J)
+    @test compare_entries(J, Jd; rtol = 1e-12).passed
+end
+
+@testset "the metric of a collapsed face and cell" begin
+    M = Pyrolysis.Meshes
+    function metric(mesh, moves)
+        topo = mesh.topology
+        D = length(first(mesh.positions))
+        p = copy(mesh.positions)
+        for (nd, to) in moves
+            p[nd] = mesh.positions[to]
+        end
+        g = MeshGeometry{Float64}(topo)
+        geometry!(g, reduce(vcat, p), topo.cross_section, topo)
+        return g, p
+    end
+    face(topo, ns) = findfirst(fc -> Set(fc.nodes) == Set(ns), topo.faces)
+    cell(topo, ns) = findfirst(c -> Set(c.nodes) == Set(ns), topo.cells)
+    # 3 × 3 nodes, 0.01 apart; node 5 is the centre.
+    mesh = box_mesh([0.0, 0.01, 0.02], [0.0, 0.01, 0.02])
+    topo = mesh.topology
+    ℓ = M.LENGTH_FLOOR_FRACTION * topo.reference_length
+    # A face collapsed (node 5 on node 6): the floor's area, no normal, its
+    # nodes' position for a centre.
+    g, p = metric(mesh, [5 => 6])
+    f = face(topo, [5, 6])
+    @test g.face_area[f] ≈ ℓ rtol = 1e-15
+    @test all(iszero, g.face_normal[f])
+    @test g.face_center[f] == p[6]
+    @test all(v -> all(isfinite, v), g.cell_center)
+    # A cell flattened (its top nodes 4, 5 on its bottom nodes 1, 2): its
+    # corners' mean.
+    g, p = metric(mesh, [4 => 1, 5 => 2])
+    i = cell(topo, [1, 2, 4, 5])
+    @test g.cell_volume[i] == 0
+    @test g.cell_center[i] ≈ (p[1] + p[2] + p[4] + p[5]) / 4 rtol = 1e-15
+    # A cell collapsed to a point (nodes 2, 4, 5 on node 1): that point.
+    g, p = metric(mesh, [2 => 1, 4 => 1, 5 => 1])
+    @test g.cell_center[cell(topo, [1, 2, 4, 5])] == p[1]
+    # A bow tie (nodes 1 and 2 swapped): zero volume, a nonzero moment, the
+    # corners' mean.
+    g, p = metric(mesh, [1 => 2, 2 => 1])
+    i = cell(topo, [1, 2, 4, 5])
+    @test abs(g.cell_volume[i]) <= 1e-20
+    @test g.cell_center[i] ≈ (p[1] + p[2] + p[4] + p[5]) / 4 rtol = 1e-15
+    # Hexahedra: a cell collapsed to a point.
+    hex = box_mesh([0.0, 0.01, 0.02], [0.0, 0.01, 0.02], [0.0, 0.01, 0.02])
+    i = 1
+    corners = hex.topology.cells[i].nodes
+    g, p = metric(hex, [c => corners[1] for c in corners[2:end]])
+    @test g.cell_center[i] == p[corners[1]]
+    @test all(isfinite, g.face_area)
+    @test all(n -> all(isfinite, n), g.face_normal)
+    @test all(c -> all(isfinite, c), g.face_center)
+end

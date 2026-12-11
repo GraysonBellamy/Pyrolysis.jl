@@ -312,6 +312,7 @@ function _motion(
         use_ale ? topo.pinned : collect(1:nn),
         lag,
         topo.cross_section,
+        topo.reference_length,
         topo.material_axis,
     )
 end

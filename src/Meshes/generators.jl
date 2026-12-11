@@ -78,10 +78,14 @@ function line_mesh(
         pinned,
         lag,
         Float64(cross_section),
+        _shortest_step(x),
         material_axis === nothing ? nothing : Int(material_axis),
     )
     return Mesh(topology, [SVector{1,Float64}(xi) for xi in x])
 end
+
+# The smallest distance between successive nodes of a line: its reference length.
+_shortest_step(x) = minimum(n -> Float64(x[n]) - Float64(x[n-1]), 2:length(x))
 
 # ============================================================================
 # The user constructors of a line
@@ -295,10 +299,24 @@ function cell_mesh(
         pin,
         lag,
         1.0,
+        _shortest_face(positions, faces),
         nothing,
     )
     return Mesh(topology, [SVector{D,Float64}(p) for p in positions])
 end
+
+# The reference length of a mesh of quadrilaterals or hexahedra at the node
+# positions it is built with: its shortest side, or the square root of its
+# smallest face area.
+function _shortest_face(positions::AbstractVector{<:SVector{D}}, faces) where {D}
+    h = Inf
+    for face in faces
+        h = min(h, _face_size(map(n -> SVector{D,Float64}(positions[n]), face.nodes)))
+    end
+    return h
+end
+_face_size(p::NTuple{2,SVector{2,Float64}}) = norm(p[2] - p[1])
+_face_size(p::NTuple{4,SVector{3,Float64}}) = sqrt(norm(sum(_face_sweeps(p))))
 
 # The boundary tags of a box mesh, per axis and side: x, then y, then z, the
 # last axis running from `:bottom` to `:top`.

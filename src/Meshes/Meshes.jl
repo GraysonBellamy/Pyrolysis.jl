@@ -21,6 +21,8 @@ module Meshes
 
 using StaticArrays
 using LinearAlgebra: det, norm, dot, cross
+using ..Materials: smooth_floor
+using ..Properties: primal
 
 include("topology.jl")
 include("generators.jl")

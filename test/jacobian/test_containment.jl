@@ -162,6 +162,31 @@ function _contained(cp, u; t = 1.0)
     return Jd
 end
 
+@testset "the oracle fails on an entry that is not finite" begin
+    J = [1.0 2.0 0.0; 3.0 4.0 5.0; 0.0 6.0 7.0]
+    @test compare_entries(J, J).passed
+    for bad in (NaN, Inf, -Inf), (row, col) in ((2, 1), (3, 3), (1, 3))
+        for (A, B) in ((copy(J), J), (J, copy(J)), (copy(J), copy(J)))
+            A === J || (A[row, col] = bad)
+            B === J || (B[row, col] = bad)
+            r = compare_entries(A, B)
+            @test !r.passed
+            @test r.worst_index == (row, col)
+            @test r.worst_ratio == Inf
+        end
+    end
+    # The first entry, row by row, that is not finite is the one named.
+    A = copy(J)
+    A[3, 1] = NaN
+    A[2, 3] = Inf
+    @test compare_entries(A, J).worst_index == (2, 3)
+    # A finite deviation beyond the bound fails as before, at its entry.
+    A = copy(J)
+    A[2, 2] += 1e-6
+    r = compare_entries(A, J; rtol = 1e-12)
+    @test !r.passed && r.worst_index == (2, 2) && isfinite(r.worst_ratio)
+end
+
 # ============================================================================
 # The perf configurations
 # ============================================================================

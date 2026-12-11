@@ -56,6 +56,9 @@ Per-entry comparison with a row-magnitude floor: every entry must satisfy
 Rows of a pyrolysis Jacobian span many orders of magnitude, so a single global
 normalization would let a wholly missing small-magnitude block pass; with the
 row floor a missing entry cannot hide in its own row.
+
+An entry of either matrix that is not finite fails the comparison: the
+`worst_ratio` is then `Inf` and `worst_index` the first such entry, row by row.
 """
 function compare_entries(
     J::AbstractMatrix,
@@ -67,9 +70,13 @@ function compare_entries(
     max_dev = 0.0
     worst_ratio = 0.0
     worst = (1, 1)
+    nonfinite = nothing
     for i in axes(J_ref, 1)
         row_max = maximum(abs, view(J_ref, i, :); init = 0.0)
         for j in axes(J_ref, 2)
+            nonfinite === nothing &&
+                !(isfinite(J[i, j]) && isfinite(J_ref[i, j])) &&
+                (nonfinite = (i, j))
             dev = abs(J[i, j] - J_ref[i, j])
             max_dev = max(max_dev, dev)
             bound = atol + rtol * max(abs(J_ref[i, j]), row_max)
@@ -79,6 +86,10 @@ function compare_entries(
                 worst = (i, j)
             end
         end
+    end
+    if nonfinite !== nothing
+        worst_ratio = Inf
+        worst = nonfinite
     end
     return (
         passed = worst_ratio <= 1,

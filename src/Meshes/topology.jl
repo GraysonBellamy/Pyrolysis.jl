@@ -103,14 +103,18 @@ end
 	MeshTopology{D,C,FT,CT}
 
 Immutable connectivity of a mesh: faces, cells, the node count, the boundary
-tags (tag → face ids), the coordinate system and the cross-section measure
-`A₀`.
+tags (tag → face ids), the coordinate system, the cross-section measure
+`A₀` and the reference length.
 
 `pinned` lists the nodes whose velocity is zero; a mesh with every node pinned
 is fixed. `lagrangian` lists the nodes that always move with the solid (layer
 interfaces); with the mesh velocity equal to the solid velocity every node does.
-`material_axis` is the material axis a line runs along (1, 2 or 3; see
-`PerAxis`), or `nothing`.
+`reference_length` [m] is the shortest edge of the mesh at the positions it was
+built with: the smallest distance between successive nodes of a line, the
+shortest side of a mesh of quadrilaterals, the square root of the smallest face
+area of a mesh of hexahedra. It sizes the floors that keep the metric of a
+collapsed face or cell finite (`LENGTH_FLOOR_FRACTION`). `material_axis` is the
+material axis a line runs along (1, 2 or 3; see `PerAxis`), or `nothing`.
 """
 struct MeshTopology{D,C<:CoordinateSystem,FT<:Face{D},CT<:Cell{D}}
     coordinates::C
@@ -121,6 +125,7 @@ struct MeshTopology{D,C<:CoordinateSystem,FT<:Face{D},CT<:Cell{D}}
     pinned::Vector{Int}
     lagrangian::Vector{Int}
     cross_section::Float64
+    reference_length::Float64
     material_axis::Union{Nothing,Int}
 end
 
@@ -232,6 +237,7 @@ function retag_interior(mesh::Mesh, tags::AbstractVector)
         t.pinned,
         t.lagrangian,
         t.cross_section,
+        t.reference_length,
         t.material_axis,
     )
     return Mesh(topology, mesh.positions)
