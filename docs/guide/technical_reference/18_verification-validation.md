@@ -73,7 +73,8 @@ validation:
 1. **Kernel-level and exact-solution checks** (§18.2): the kernels tested in
    isolation (`test/kernels/`, `test/physics/`), and the cases of the verification
    suite compared against closed-form or manufactured solutions — conduction,
-   on a line and on a planar mesh with a conductivity tensor, kinetics, radiative
+   on a line, on a planar mesh with a conductivity tensor, on the meridian section
+   of a body of revolution and on a polar mesh, kinetics, radiative
    transfer, gas transport, coupled fronts, the geometric conservation law,
    burnout through a deactivation event.
 2. **Jacobian verification** (§18.3): the colored Jacobian compared per entry with
@@ -162,10 +163,13 @@ defines a `VerificationCase` with
 - identity and provenance: `id`, `title`, physics `tags`, `references`;
 - `build(n) -> PyrolysisProblem`, `n` the resolution: the cell count of a line, or
   on a mesh of more dimensions the cell count along one axis (the rectangle of
-  V-HC-06 has $2n\times n$ cells, the square of V-MMS-06 $n\times n$); optional
+  V-HC-06 has $2n\times n$ cells, the square of V-MMS-06 and the meridian section of
+  V-HC-08 $n\times n$, the annulus of V-HC-09 $n$ rings of $6n$ cells, the sections
+  of V-HC-10 $n$ rings by two rows or two rings by $n$ rows); optional
   `solve_kwargs`; a `solve_fn` when the case solves through its own path (the
   manufactured-solution cases on a line use `solve_mms`, V-MMS-06 passes its tensor
-  and its source to `suite_solve`, V-HC-07 solves the box and then its line, the
+  and its source to `suite_solve`, V-HC-07 and V-HC-10 solve the box and then its
+  line, V-HC-09f the annulus and then the cylindrical line, the
   burnout cases a solve with their step recorder); and `expected_retcode`
   (`:Success` by default, `:Terminated` when the stop is the answer);
 - `qois(sol) -> Vector{QoIResult}`: each QoI's value, exact value, error and
@@ -191,14 +195,15 @@ solutions are computed in the run at high precision (series summed to machine
 tolerance, transcendental roots by bisection), never hard-coded; they live in the
 shared library `test/verification/exact/` (series, roots, the manufactured-solution
 driver), which carries its own self-tests. `casedefs.jl` also holds the two
-helpers of the planar cases: `field_error(sol, k, exact)`, the error of snapshot
-`k`'s cell temperatures at the reference centroids, its $L^2$ norm weighted by the
-cell volumes and its $L^\infty$ norm; and `discrete_steady_temperatures(cp)`, the
+helpers of the cases on meshes of more dimensions: `field_error(sol, k, exact)`,
+the error of snapshot `k`'s cell temperatures at the reference centroids, its $L^2$
+norm weighted by the cell volumes (on a meridian section the volumes of revolution)
+and its $L^\infty$ norm; and `discrete_steady_temperatures(cp)`, the
 steady state of a set-up problem's discretization by two Newton steps on its
 energy rows, with the residual left relative to the largest source term.
 
 **Case catalogue.** Each case family has one file in `test/verification/cases/`;
-lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
+lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-HC-08a/b, V-HC-09a–f, V-HC-10a/b, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
 V-RX-06a–c, V-GT-03b–d, V-GT-07a/b, V-GT-08a/b, V-CPL-01b, V-CPL-02b) share the family's
 file and its report chapter. Most families compare
 against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
@@ -206,7 +211,7 @@ against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
 
 | Family | Cases | Reference solution | What it verifies |
 |---|---|---|---|
-| Heat conduction | V-HC-01 – V-HC-07 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides with an isotropic and a diagonal tensor (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07) |
+| Heat conduction | V-HC-01 – V-HC-10 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07, V-HC-10), the product of a slab and a cylinder series (V-HC-08), the harmonic fields of an annulus (V-HC-09a–e), the package's cylindrical line (V-HC-09f) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides with an isotropic and a diagonal tensor (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07), a finite cylinder cooled on its side and its convective or held ends on a meridian section with its axis and a symmetry mid-plane (V-HC-08a/b), steady fields on an annulus of chords, the error an insulated pith hole leaves at two radii and two modes, and the annulus against the cylindrical line under joint refinement (V-HC-09a–f), meridian sections uniform along one axis against the cylindrical and the planar line (V-HC-10a/b) |
 | Kinetics and surface radiation | V-RX-01 – V-RX-08 | Bateman chain, Khawam–Flanagan isothermal integrals, parallel-reaction splits, implicit radiative-cooling law, insulated-reaction logarithmic temperature history, conversion-basis burnout on fixed and moving meshes (V-RX-06), a series scheme on conversions with an order other than one on the intermediate (V-RX-07), a graded conversion in the closed form cell by cell (V-RX-08) | multi-step coupling, reaction order and the depletion limiter (V-RX-02d keeps it on as a guard), two-product yields and heat superposition, `RadiativeBC` through the surface Newton, reaction heat and sensible-enthalpy formation with unequal species heat capacities |
 | Radiative transfer | V-RAD-01 – V-RAD-07 | closed forms of the two-stream rows, exact gray transfer, an independent method-of-lines solution of the same rows | equilibrium in an enclosure at the slab's temperature (V-RAD-01), a diffuse, collimated or cone heater through a slab (V-RAD-02), an isothermal slab's emission (V-RAD-03), a linear emissive power (V-RAD-04), the two-stream closure against exact transfer on burning profiles (V-RAD-05), the radiative energy ledger through burnout (V-RAD-06), in-depth heating with emission and a sub-surface temperature peak (V-RAD-07) |
 | Gas transport | V-GT-01 – V-GT-09 | Gaussian plane source, integrated wall/Darcy resistance, binary dusty-gas exchange, coupled thermal-film solution, Robin diffusion, prescribed-inflow Darcy $P^2$ profile, linear trace friction equation | wall transport and conservation, pressure closure and upwinding, interfaces and flow reversal, binary exchange, nonisothermal transport, transient mass-film uptake, imposed gas inflow and pressure outflow, multicomponent exchange with trace and absent species |
@@ -310,11 +315,20 @@ Both FDS and Gpyro cover V-HC-01/02/04/05, V-RX-01, V-RX-02a–c, V-RX-04,
 V-RX-05a–b, V-CPL-03 P1/P2/P3 and the subcritical V-CPL-04 steady profile.
 Gpyro additionally covers V-HC-03, the apparent-heat-capacity route
 of V-CPL-01, V-GT-07/08 and V-RX-05c. The FDS flux-input restriction is
-discussed in §12.11.3. No page shows another code for the planar cases. FDS
-6.11.1's three-dimensional solid conduction (`HT3D`) runs the problem of V-HC-06a
-on two meshes, the finer at two time steps (`test/verification/reference/fds/README.md`),
-and its comparison with the exact solution and with Pyrolysis.jl is recorded
-outside the published pages.
+discussed in §12.11.3. No page shows another code for the cases on meshes of more
+dimensions. FDS 6.11.1's three-dimensional solid conduction (`HT3D`) runs the problem
+of V-HC-06a on two meshes, the finer at two time steps
+(`test/verification/reference/fds/README.md`), and its comparison with the exact
+solution and with Pyrolysis.jl is recorded outside the published pages. Beside it,
+OpenFOAM-dev's solid module of `foamRun` runs the finite cylinder of V-HC-08a on a 5°
+wedge one cell thick at $20\times20$ and $40\times40$ cells
+(`test/verification/reference/openfoam/README.md`). Each code is compared with the
+exact series at its own cell centres, and both at four interior points; the exact
+series is the arbiter, OpenFOAM's wedge having no counterpart of the axis faces (its
+cells on the axis are prisms). Over the four points and the three output times
+Pyrolysis.jl's largest error is 0.46 and 0.80 of
+OpenFOAM's at $20\times20$ and $40\times40$, and falls by a factor of 3.7 between
+the two resolutions. This comparison too is recorded and read by no verification page.
 A series marked `crosscode = true` is drawn as a muted
 context layer in a separate `_vs_codes` variant of each affected figure, so the base
 figure keeps the solver's own error on its own scale; for exact-solution cases the
@@ -507,6 +521,93 @@ $10^{-12}$ relative. From the default first step of $10^{-4}$ s round-off enters
 first error estimate and the two solves part by up to $3.6\times10^{-8}$ K. The test
 suite holds the same identity row by row (`test/multid/test_reduction.jl`, §18.9.2).
 
+**On a meridian section** the operator of §7.1.3 runs on the metric of revolution of
+§13.2.6, its fluxes weighted by the faces' areas of revolution, so the scheme carries
+the cylindrical Laplacian $(1/r)\,\partial_r(r\,k\,\partial_rT)+\partial_z(k\,\partial_zT)$.
+V-HC-08 cools a solid cylinder of radius $R=0.02$ m and height $2H=0.04$ m
+($k=0.5$ W m⁻¹ K⁻¹, $\rho c=10^6$ J m⁻³ K⁻¹), uniformly at 400 K, to 300 K by
+convection through its side ($h=50$ W m⁻² K⁻¹, a Biot number of 2) and through its
+ends, convective in member a ($h=100$ W m⁻² K⁻¹, Biot number 4) and held at 300 K in
+member b. The solve takes the upper half, the meridian section $[0,R]\times[0,H]$ on
+$n\times n$ rectangles over the full turn, the mid-plane a symmetry tag (§12.7.6) and
+the axis with no condition. The operator and the conditions separate, so the exact
+field is the product of the slab series in $z$ (for the held end with the eigenvalues
+$(2m-1)\pi/2$) and the cylinder series in $r$,
+
+$$
+\frac{T-T_\infty}{T_i-T_\infty}=\theta\Big(\frac zH,\frac{\alpha_\mathrm{th}t}{H^2}\Big)\,
+\theta_{\text{cyl}}\Big(\frac rR,\frac{\alpha_\mathrm{th}t}{R^2}\Big),
+$$
+
+each summed over 80 roots. The cell temperatures are compared at 40, 80 and 160 s with
+the field at the cells' centroids in the section, the $L^2$ norm weighted by the cells'
+volumes of revolution. Both norms fall at order two at every time in both members, the
+report ladder observing rates between 1.96 and 2.04 from 8 to 64 cells a side (assert
+mode checks the $L^2$ pair from 8 to 16 at 160 s within $[1.9, 2.1]$). The held end
+meets the uniform start with a jump, and member b's largest error at 40 s lies on the
+axis inside the end's thermal layer; it falls at order two with the rest. Two scalars
+are held to tolerances: the mean temperature of the cells on the axis, the solution's
+`boundary_T[:axis]`, against the exact field's mean at their centroids, at
+$r=\Delta r/2$; and the heat flowing in through the side, its mean net flux times its
+area of revolution, against $2\pi k(T_i-T_\infty)H\,\partial_{\tilde r}\theta_{\text{cyl}}(1)\,\langle\theta\rangle$,
+$\langle\theta\rangle$ the slab factor's mean over $[0,H]$, within $5\times10^{-5}$
+relative at 64 cells a side in member a.
+
+V-HC-10 is the identity of V-HC-07 on meridian sections. The conductor of V-HC-07,
+heated on one face while it reradiates and convects, every other face adiabatic, is
+solved on a meridian section on which the solution does not vary along one axis, and on
+the line of the other axis made by the same code from the same node coordinates to the
+last bit. In member a a solid cylinder of radius 10 mm heated on its side, $n$ rings by
+two rows 1 m high, is compared with the cylindrical line on the same radii, of unit
+axial length; the box's back is its axis (`back = :axis`), the plain mean of the axis
+cells' temperatures, against the line's face at $r=0$. In member b a slab 10 mm thick
+heated on top, two unequal rings about the axis (radii 0, 0.3 and 0.5 m) by $n$ cells
+along $z$, is compared with the planar line on the same heights, every radial weight
+cancelling in a temperature row. From a first step of 0.1 s the two solves take the same
+accepted and rejected steps, every box cell holds its line cell's temperature within
+$10^{-8}$ K (measured $3.3\times10^{-12}$ and $4.2\times10^{-12}$ K in member a,
+$1.8\times10^{-12}$ and $2.3\times10^{-12}$ K in member b, in the temperature and the
+inventory form at $n=20$), the spread across the uniform direction stays within
+$10^{-10}$ K, and the box's energy is the line's times 2 in member a (two rows, each of
+the line's unit axial length) and times $\pi\,(0.5\ \text{m})^2$ in member b (the rings'
+area over the line's unit area), within $10^{-12}$ relative. The
+reradiation and the temperature-dependent properties make the rows nonlinear, so the
+identity is not one of a linear system. The test suite holds the same identities row by
+row, on fixed and moving sections (`test/multid/test_reduction.jl`).
+
+**On a polar mesh** (V-HC-09) the annulus $r_{\text{in}}\le r\le r_{\text{out}}=0.05$ m
+of the conductor of V-HC-08, in planar coordinates 1 m deep, is meshed by
+`annulus_mesh` with $n$ rings of $6n$ cells, the radial nodes of every member by one
+rule (where the hole is small, the first $n/4$ rings uniform in $\ln r$ up to
+$0.2r_{\text{out}}$). V-HC-09a holds both circles, $r_{\text{in}}=0.2r_{\text{out}}$, at
+the harmonic field
+$T=300+50\ln(r/r_{\text{in}})/\ln(r_{\text{out}}/r_{\text{in}})+50\,(r/r_{\text{out}})^2\cos2\theta$
+K, given at the face centres, the chords' midpoints; from 325 K it is integrated to
+$5(r_{\text{out}}-r_{\text{in}})^2/\alpha_\mathrm{th}$, steady there within $10^{-6}$ K,
+and the mesh's area matches the chords' closed form of §13.9.7 within $10^{-12}$.
+V-HC-09b to e hold the solid disc's field $300+50\,(r/r_{\text{out}})^p\cos p\theta$ K on
+the outer circle with the inner circle insulated, for $p=1,2$ at
+$r_{\text{in}}/r_{\text{out}}=0.05$ and $0.2$, and compare the solution with the
+annulus's own harmonic field. The errors fall at order two: from 16 to 64 rings the
+report ladder observes $L^2$ rates between 1.96 and 2.00 and maximum-norm rates between
+1.92 and 1.99, except the maximum norm of V-HC-09b ($p=1$, the small hole), whose largest
+error sits in the ring beside the hole and falls at 1.64, 1.84 and 1.93 from 8 to 64
+rings; assert mode checks the $L^2$ pair from 16 to 32 rings within $[1.9, 2.1]$. The
+hole's error, the largest difference from the disc's field over the first ring and over
+the ring nearest $r_{\text{out}}/2$, matches the closed form of §13.9.7 at the ring's
+centre radius within the scheme's error. For $p=1$ it is 2.4 K in the first ring and
+0.19 K near $r_{\text{out}}/2$ at $r_{\text{in}}=0.05r_{\text{out}}$, and 8.9 K and
+2.9 K at $r_{\text{in}}=0.2r_{\text{out}}$, of a 50 K amplitude; for $p=2$ it is 0.11 K
+and 1.9 K in the first ring at the two radii. V-HC-09f takes $r_{\text{in}}=0.2r_{\text{out}}$ with the
+inner circle adiabatic and the outer convective ($h=50$ W m⁻² K⁻¹, 300 K), from 400 K
+to a Fourier number of 0.2, against the package's cylindrical line on the same $n+1$
+radial nodes. A polar cell's centre is not the line's (§13.9.7), so the two are
+different second-order schemes for one problem: under joint refinement, $n$ rings of
+$6n$ cells against $n$ line cells, the largest difference of a ring's mean temperature
+from its line cell falls at orders 1.98, 1.99 and 2.00 from 8 to 64 rings, while the
+full ring keeps the solution axisymmetric (the spread within a ring below
+$10^{-10}$ K) and the two solves take the same steps.
+
 > **Implementation note.** `ConductionKernel` (`src/Kernels/conduction.jl`) writes
 > the flux on the interior faces between two live cells and skips every other face;
 > the boundary faces belong to the thermal boundary kernel. `assemble_rows!`
@@ -647,7 +748,11 @@ check on the prescribed-motion path ($4\times10^{-7}$ relative at `reltol = 1e-8
 The module tests repeat the free-stream check in both energy forms at fixed steps
 (`test/kernels/test_relative_flux.jl`): exact to round-off on a planar line, and
 convergent at the integrator's order on cylindrical and spherical lines, whose
-volumes are not linear in the radii (§11.5.2). V-MMS-03 then measures the observed
+volumes are not linear in the radii (§11.5.2). On meshes of more dimensions
+`test/multid/test_motion.jl` holds the uniform state under a prescribed motion to the
+integrator's order, on a planar mesh under a uniform stretch and on a distorted
+meridian section with axis cells under a time-varying velocity, whose axis nodes stay
+exactly on the axis (§11.5.2). V-MMS-03 then measures the observed
 order of a smooth manufactured solution under prescribed mesh motion, and V-MMS-04
 under reaction-driven motion, which closes the kinetics → strain rate → balance rows
 → geometry chain. A drift in V-MMS-02 is a moving-mesh transport defect that the
@@ -738,7 +843,8 @@ wholly missing block in a small-magnitude row (a velocity row lies many orders o
 magnitude below a mass row) is measured against its own row's scale and fails
 regardless of the problem's size. A global normalization by $\max|J^{\rm ref}|$
 would make pass and fail scale-dependent: a small-magnitude row could lose an entire
-block behind the Arrhenius rows. `test/jacobian/test_pattern.jl` checks the
+block behind the Arrhenius rows. An entry of either matrix that is not finite fails
+the comparison, whatever the bound, and is named as the worst. `test/jacobian/test_pattern.jl` checks the
 criterion's behaviour on a stiff row above a small one.
 
 There is one Jacobian and one regime: the colored Jacobian must contain every nonzero
@@ -982,7 +1088,11 @@ of V-RAD-07 and V-MMS-05, with means above 1.8 and 1.85; V-HC-01 observes 1.991 
 V-HC-06a and V-MMS-06 assert each $L^2$ order within $[1.9, 2.1]$, and their report
 ladders observe 2.0015, 2.0004 and 2.0001 (V-HC-06a, 10 to 80 cells along $z$), 2.0023,
 2.0006 and 2.0001 (V-HC-06b) and 1.929, 1.966 and 1.988 (V-MMS-06, 8 to 64 cells a
-side; §18.2). V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
+side; §18.2). On a meridian section and on a polar mesh V-HC-08 and V-HC-09 do the same
+(V-HC-09f on the difference of the annulus from the line), their report ladders
+observing rates between 1.96 and 2.04 (V-HC-08, both norms, three times) and, from 16
+to 64 rings, between 1.92 and 2.00 (V-HC-09), the maximum norm beside the small hole of
+V-HC-09b excepted (§18.2.1); V-HC-10 is an identity, not an order. V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
 first-order upwind Darcy advection (§13.7.3, §18.7.3). The boundary faces are first-order
 (§13.12); the manufactured-solution cases impose fluxes there so that they do not cap
 the observed order.
@@ -1268,8 +1378,9 @@ can arise from either, from input transcription, or from output definitions.
 
 - **ThermaKin2Ds:** match reaction extent, heat sign, component properties,
   gas-transport and radiation algorithms (§§6.10, 8.9, 9.2). Its bimolecular
-  kinetics and general 2D configurations are not represented by our
-  single-reactant 1D solves. Replacing a bimolecular reaction by a sequence
+  kinetics are not represented by our single-reactant solves, nor are its 2D
+  configurations with gas transport or a sample shrinking freely: planar and
+  axisymmetric 2D conduction with reactions is (§1.2.2). Replacing a bimolecular reaction by a sequence
   is a new model, not an exact conversion. The ThermaKin2Ds 7 overlays
   cover matched conduction, reaction, volume-change, thermal-feedback and
   gas-diffusion cases (§18.1.3). Its boundary conditions act at element
@@ -1517,18 +1628,26 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a
   moving mesh under the equidistribution correction; a planar mesh of quadrilaterals,
-  fixed and moving between slip walls; both energy forms). A type
+  fixed and moving between slip walls, and fixed beside a symmetry plane; a meridian
+  section from the axis, fixed and moving between slip walls at its ends; a fixed
+  annulus; both energy forms). A type
   instability or a dynamic dispatch in the hot paths would slow the solve and threaten the
   dual-number evaluation the colored Jacobian relies on.
 - **The VTK extension** — `julia --project=test/vtk test/vtk/runtests.jl` tests
   `PyrolysisVTKExt` in an environment of its own with WriteVTK: the files it writes for
-  fixed and moving meshes of two dimensions and a fixed mesh of three, read back; the
+  fixed and moving meshes of two dimensions, a meridian section among them (its field
+  data naming the coordinate system and the measure), and a fixed mesh of three, read
+  back; the
   fallback's message without WriteVTK; and JET's `@test_call` on the extension's
   methods, which the whole-package analysis does not reach.
 - **The code scan** — `test/code_scan/` asserts that no file of the source, test,
   example, script, extension, benchmark and workflow trees names an identifier from its
   list of names the package does not define (`removed_names.txt`), so a stale name in a
-  comment, a docstring or an unexercised script cannot go unnoticed.
+  comment, a docstring or an unexercised script cannot go unnoticed; and
+  `test_coordinate_names.jl` asserts that no source file under `src/Kernels`,
+  `src/Closures`, `src/Assembly` or `src/BoundaryConditions` names a coordinate type,
+  `geometric_dimension` or a topology's `.coordinates`, so every coordinate system runs
+  one residual and the coordinate system is read only in `Meshes` and in `setup`.
 
 ### 18.9.2 Test layout
 
@@ -1556,14 +1675,30 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   sum against the ledger's rates (fixed, distorted with a rotated tensor, moving under
   either closure, and under a prescribed mesh velocity, at physical and trial states),
   and `test_conservation.jl` runs the recorder on planar decks and across the thickness
-  stop.
+  stop. On meridian sections `test_energy_ledger.jl` holds each cell's rows against its
+  faces and the ledger as on planar meshes, and `test_conservation.jl` runs the recorder
+  on a reacting fixed section heated through its top and its side, and on inert sections
+  moved by a prescribed velocity, the inventory form's energy closing within $10^{-6}$ and
+  the temperature form's defect falling tenfold with the tolerance.
 - The planar path against the line: `test/multid/test_reduction.jl` lifts a line to a
   box of one, two and four columns with adiabatic sides and compares every row kind at
   physical and trial states (fixed, between slip walls under the potential closure, and
   as a single column), then the integrated solutions: from a first step of 0.1 s the
   same step counts and cell temperatures within $10^{-8}$ K, from the default first step
   counts within a few steps and temperatures within a stated multiple of the tolerance,
-  and on a moving mesh a difference that falls with the tolerance.
+  and on a moving mesh a difference that falls with the tolerance. It holds meridian
+  sections uniform along $z$ and of unequal rings uniform in $r$ to the cylindrical and
+  the planar line the same way, fixed and moving.
+- Meridian sections, polar meshes and symmetry: `test/multid/test_meshes.jl` (the metric
+  against closed forms and Gauss quadrature, the axis faces, the measure, the generators
+  and their refusals), `test_conduction.jl` (the mirror datum, half domains against full
+  ones, the axis cells' tensors, the manufactured fields of §13.6.4), `test_checks.jl`
+  (the guards of §13.2.4 at collapsed states, the radius in the domain test, a solve
+  carried to `:invalid_cell`, the axis radius through a moving solve), `test_closure.jl`
+  (the held components of the axis and of symmetry tags), `test/states/test_extents.jl`
+  (the extents and tolerances of §15.5.6), and the output tests of
+  `test/outputs/` (the series of the axis and of surfaces of revolution, probes, contours
+  and distributions in $(r,z)$, the snapshot file).
 - The verification suite: `test/verification/runcases.jl` runs every case of
   `test/verification/cases/` in assert mode (§18.1.3).
 - Radiation: `test/kernels/test_radiative_transfer.jl` (the rows against the exact
@@ -1607,7 +1742,12 @@ The V&V coverage above has gaps that a user should weigh:
    steady conduction with a rotated tensor on a fixed, distorted mesh (V-MMS-06); the
    moving planar mesh, the reactions on a planar mesh and the hexahedra have no
    manufactured order study (the reduction identities of `test/multid/test_reduction.jl`
-   compare a box of columns with its line on fixed and moving meshes). Gas transport, the variable cross section and
+   compare a box of columns with its line on fixed and moving meshes). Meridian sections
+   and polar meshes have no manufactured case in the suite: their conduction is verified
+   by exact series (V-HC-08, V-HC-09) and identities with the line (V-HC-09f, V-HC-10),
+   steady manufactured fields being order-tested in the module tests only (§13.6.4); a
+   moving meridian section is verified by its free stream and the reduction identities,
+   and its reactions, phase changes and regions by no case. Gas transport, the variable cross section and
    deactivation are verified by exact solutions and ledgers (V-GT-02, V-CPL-03, V-BO-04)
    rather than by a manufactured order study, and the boundary faces enter the
    manufactured cases as imposed fluxes only.

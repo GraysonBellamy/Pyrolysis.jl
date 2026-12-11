@@ -24,9 +24,11 @@ and conservative lumped or dusty-gas transport.
 - Colored sparse automatic-differentiation Jacobian on a pattern built from
   the mesh connectivity, a stiff Rosenbrock integrator by default, and a
   conservation recorder and audit
-- Planar two-dimensional conduction and reactions, without gas transport, on a
-  fixed mesh or a moving one (a slab between slip walls, a single column, a
-  prescribed mesh velocity), with snapshots, probes, profiles and contours
+- Planar and axisymmetric (r–z) two-dimensional conduction and reactions,
+  without gas transport, on a fixed mesh or a moving one (a slab between slip
+  walls, a single column, a prescribed mesh velocity), with symmetry planes,
+  polar cross-sections (annuli and sectors), and snapshots, probes, profiles
+  and contours
 - Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Quick start
@@ -95,7 +97,7 @@ advanced users. Highlights:
 | Phase changes | `PhaseChange`, `CASTIsotherm`, `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid`, `ActivityFunction`, `WATER_SATURATION`, `equilibrium_vapour_pressure`, `equilibrium_vapour_concentration` |
 | Gas model | `LumpedTransfer`, `DustyGas`, `LumpedEndpoint`, `DustyEndpoint` |
 | Radiation | `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`, `Diffuse`, `Collimated`, `Cone` |
-| Mesh | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `Planar`, `Cylindrical`, `Spherical` |
+| Mesh | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical` |
 | Problem & solve | `PyrolysisProblem`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` |
 | Solver configuration | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `EquidistributionCorrection`, `ActivationTime`, `NoCorrection`, `PrescribedCorrection` |
 | Solution | `PyrolysisSolution`, `get_gas_composition`, `get_boundary_exchange`, `get_profile`, `succeeded`, `completed`, `interior_events`, `ConservationRecorder`, `conservation_audit` |

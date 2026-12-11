@@ -98,7 +98,8 @@ series of §9.2, `extras`) are at the output times; its line-shaped fields `T`, 
 `z`, `correction_velocity` and `cell_centers` are empty, and the states are kept in
 `solution.snapshots`, read through `snapshot(solution, k)` at
 `snapshot_times(solution)` (§8.12, §9.4). `probes = (name = point, …)` names points of
-the reference mesh, each `D` coordinates [m]: each is located once in the cell that
+the reference mesh, each `D` coordinates [m] (`(r, z)` of the section on a meridian
+section): each is located once in the cell that
 holds it (a point in no cell is refused), and `solution.probes[name]` records that
 cell's temperature and concentrations at every output time, with the `point`, the
 `cell` and the point's local `coordinates` in it. On a fixed mesh and under the closures,
@@ -135,7 +136,7 @@ sol = solve(problem; probes = (heated = (0.0055, 0.0095), unheated = (0.0155, 0.
 
 sol.probes[:heated].T              # the temperature of the probe's cell at each output time [K]
 sol.boundary_T[:top]               # the top's area-weighted surface temperature [K]
-sol.boundary_area[:top]            # the top's area per metre of depth [m²/m]
+sol.boundary_area[:top]            # the top's area for the mesh's depth, 1 m by default [m²]
 sol.boundary_heat_flux[:top].net   # its area-weighted applied flux [W/m²]
 
 k = length(snapshot_times(sol))    # the last snapshot, at 60 s
@@ -172,15 +173,15 @@ cells and nodes are empty and the fields are those of `solution.snapshots` (§9.
 | `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node positions [m]; on a line, `NaN` beyond the outermost live node |
 | `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | `(n_cells, n_t)`; empty on more dimensions | Cell-centre positions [m]; `NaN` in a deactivated cell |
-| `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted surface temperature of each boundary tag's faces [K]; after cells beyond a tag's faces are deactivated, of the face bounding the live cells on that side |
+| `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted surface temperature of each boundary tag's faces [K]; after cells beyond a tag's faces are deactivated, of the face bounding the live cells on that side; on the axis of a meridian section, whose faces have no area, the plain mean of the temperatures of the cells on the axis |
 | `surface_T` | `Vector{Float64}` | `(n_t,)` | Surface temperature of the surface faces, `T_s` [K]; `NaN` without a surface |
-| `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through the boundary tags `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
+| `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through the boundary tags `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹], the cross-section measure cancelling; `NaN` without a surface |
 | `boundary_mass_flux` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Outward mass flux of every component summed, area-weighted over the tag's faces [kg·m⁻²·s⁻¹] |
 | `boundary_blowing_ratio` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted ratio `h/h₀` the tag's convective condition applied (1 without outflow or without a blowing model) |
-| `boundary_area` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Current area of the tag's live faces [m²; per metre of depth on a mesh of two dimensions], zero once no live cell borders it; the per-tag means are means over it |
+| `boundary_area` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Current area of the tag's live faces [m²; for the mesh's cross-section measure on a mesh of two dimensions: chord or edge length times the depth on a planar mesh, the surface of revolution within the wedge on a meridian section, zero on `:axis`], zero once no live cell borders it; the per-tag means are means over it |
 | `boundary_heat_flux` | `Dict{Symbol,NamedTuple}` | per tag, `(; net, absorbed, reradiation, convection, conduction)`, each `(n_t,)` | The tag's heat-flux decomposition, area-weighted over its faces, as the surface's `extras` define it [W·m⁻²] |
-| `boundary_outflow` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Mass leaving through the tag's live faces [kg·s⁻¹; per metre of depth on a mesh of two dimensions], the integral of `boundary_mass_flux` |
-| `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)`, each `(n_t,)` | Area-weighted mean, least and greatest signed coordinate `x_f·n̄` of the tag's live face centres along `n̄`, its area-weighted mean outward normal at the reference positions [m]; `NaN` for a tag whose faces close on themselves |
+| `boundary_outflow` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Mass leaving through the tag's live faces [kg·s⁻¹; for the mesh's cross-section measure on a mesh of two dimensions, the wedge's on a meridian section], the integral of `boundary_mass_flux` |
+| `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)`, each `(n_t,)` | Area-weighted mean, least and greatest signed coordinate `x_f·n̄` of the tag's live face centres along `n̄`, its area-weighted mean outward normal at the reference positions [m]: on a meridian section the radius of a side, the height of an end and `-0.0` on `:axis`; `NaN` for a tag whose faces close on themselves, such as the circles of a full annulus |
 | `surface`, `back` | `Symbol` or `nothing` | — | The boundary tags whose faces the surface and the back series read; `nothing` for none |
 | `extras` | `SolutionExtras` | — | Secondary series (§9.3) |
 | `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers) and the assembled boundary exchange per tag (`get_boundary_exchange`); on more dimensions the cell and face arrays are empty and the per-tag exchange remains |
@@ -208,9 +209,10 @@ A few points worth internalizing:
   concentration of component `k` in cell `j` at saved time `i`, in the order you listed the
   components in the `Material` constructor. These are *mass concentrations*
   `ξ_j = Y_j ρ` in kg·m⁻³, not mass fractions (Technical Reference §3, §4). The masses
-  `m = ξ V` are the solver's states, per cell, for the mesh's cross section (1 m² by
-  default for a planar mesh, so then they are also per unit area; per metre of depth on a
-  mesh of two dimensions).
+  `m = ξ V` are the solver's states, per cell, for the mesh's cross-section measure
+  (§6.4.1): 1 m² by default for a planar line, so then they are also per unit area; the
+  depth, 1 m by default, of a planar mesh of two dimensions; the wedge angle, the full
+  turn by default, of a meridian section, whose cells' masses are those of their rings.
 
 - **`z` is empty on a fixed mesh.** Without `use_ale = true` no node moves and
   `solution.z` is a `0×0` matrix; `solution.cell_centers` gives the cell centres on
@@ -231,8 +233,12 @@ A few points worth internalizing:
   `evaporation_rate` and `condensation_rate`) read the faces of the tag `solution.surface`;
   the back series (`back_temperature`, `back_heat_flux`) those of `solution.back`. `solve`
   and `integrate` take them as the keywords `surface` and `back`, by default `:top` and
-  `:bottom` where the mesh has them and `nothing` where it does not; the surface series of
-  a solution without a surface read `NaN`. The keywords change nothing in the solve: on a
+  `:bottom` where the mesh has them and `nothing` where it does not (a polar mesh has
+  neither: name its surface, `surface = :outer`); the surface series of a solution without
+  a surface read `NaN`. On a meridian section `surface = :axis` is refused, the surface
+  series dividing by the surface's area, zero on the axis, and `back = :axis` is
+  accepted, its series the plain means of the axis faces. The keywords change nothing in
+  the solve: on a
   line heated at both ends, tagged `:front` and `:rear`,
 
   ```julia
@@ -257,9 +263,14 @@ A few points worth internalizing:
   `extras.mass_outflow` counts every tag. `boundary_position[tag]` follows the tag along
   its mean outward normal at the start, signed (a line's back at the origin reads
   `-0.0`): on a moving mesh `boundary_position[:top].mean[1] - boundary_position[:top].mean[end]`
-  is the top's recession. On a mesh of two dimensions areas and flows are per metre of
-  depth, and on a mesh of more than one dimension the gas stays in its cell, so the
-  outflow is zero except under a prescribed mesh velocity (§6.8).
+  is the top's recession. On a mesh of two dimensions areas and flows are those of the
+  mesh's cross-section measure (§6.4.2): on a planar mesh of its depth, on a meridian
+  section an area is that of the tag's surface of revolution within the wedge and a flow
+  the wedge's. The axis of a meridian section reports an area of zero, a `boundary_T` that
+  is the plain mean of the temperatures of the cells on the axis (each at its centre, half
+  a cell from the axis), and a position of `-0.0`. On a mesh of more than one dimension the
+  gas stays in its cell, so the outflow is zero except under a prescribed mesh velocity
+  (§6.8.4).
 
 - **On a line the outermost live node is that of its last face.** `z`,
   `correction_velocity` and `extras.thickness_history` read the nodes in order, from the
@@ -293,8 +304,10 @@ noted. Quantities of the surface faces (the tag `solution.surface`) or the back 
 (`solution.back`) are `NaN` without such a tag, or once no live cell borders it (after a
 complete burnout, for example). Per-area quantities divide by the current area of the faces
 they name unless noted; means over faces are area-weighted (plain means where the faces'
-area is zero), and on a mesh of two dimensions areas, masses and energies are per metre of
-depth.
+area is zero), and on a mesh of two dimensions areas, masses and energies are those of the
+mesh's cross-section measure (§6.4.2): on a meridian section the areas of surfaces of
+revolution and the totals of the wedge, the per-area quantities per m² of the faces they
+name, the wedge angle cancelling.
 
 | `extras` key | Units | Meaning |
 |---|---|---|
@@ -303,7 +316,7 @@ depth.
 | `back_temperature` | K | Temperature of the back faces (`== boundary_T[solution.back]`) |
 | `total_mass` | kg·m⁻² | The summed component masses, per unit initial area of the surface faces |
 | `thickness_history` | m | On a line, the distance from the first node to the outermost live node; `NaN` on a mesh of more dimensions |
-| `min_cell_thickness` | m | Smallest extent of a live cell (its mean chord along an axis, §8.3); on a line the thickness of the thinnest live cell |
+| `min_cell_thickness` | m | Smallest extent of a live cell (its mean chord along an axis, §8.3; on a meridian section a length of the section); on a line the thickness of the thinnest live cell |
 | `surface_mass_flux` | kg·m⁻²·s⁻¹ | Outward mass flux of the surface faces only (cf. `mass_loss_rate`) |
 | `surface_heat_flux_net` | W·m⁻² | Heat flux the surface condition applies at the face, positive into the domain (under a prescribed temperature, the conducted flux); under `RADIATIVE_TRANSFER` radiation crosses the face through the radiation rows and is not part of it |
 | `surface_heat_flux_absorbed` | W·m⁻² | Incident radiation absorbed at the face (zero under `RADIATIVE_TRANSFER`) |
@@ -318,14 +331,14 @@ depth.
 | `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to each surface face with which it conducts into its cell, area-weighted over the faces (on a mesh of more dimensions `n·K·n` of the cell's complete tensor) |
 | `back_heat_flux` | W·m⁻² | Heat flux the back condition applies, positive into the domain |
 | `MLR_gauge` | kg·m⁻²·s⁻¹ | Mass-loss rate per unit initial area of the surface faces (cone gauge convention) |
-| `cross_section_area_history` | m² | The cross-section measure, `A(t)` (varies only under a lateral-shrinkage law) |
+| `cross_section_area_history` | m², m, sr or rad | The mesh's cross-section measure `A(t)` (§6.4.1): a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad]. It varies only under a lateral-shrinkage law |
 | `live_cells` | – | Number of live cells |
 | `deactivation_times` | s | Time of every deactivation, one entry per deactivated cell, in order; not indexed by saved time |
 | `live_mass` | kg | Mass of the live cells |
 | `live_energy` | J | Energy of the live cells (§9.8) |
 | `mass_outflow` | kg·s⁻¹ | Mass outflow of the live region through its boundary faces, every tag included whatever `outflow` names |
 | `energy_rate` | W | Enthalpy rate of the live region (§9.8) |
-| `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line) |
+| `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line); the mirror datum of a symmetry or axis face (§5.1.1) counts in a fit, so a cell of a column one cell wide that such a face closes is not regularized |
 | `gradient_support` | – | Smallest normalized determinant of the live cells' gradient fits, 1 for neighbours spread evenly over every direction (meshes of more dimensions; NaN on a line) |
 
 For a top condition of incident radiation, re-radiation and convection, the surface
@@ -505,8 +518,9 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
 
 - **`snapshot(sol, k)`** maps the kept state `k` through the state mapping to the
   NamedTuple `(; t, T, ξ, m, x, cell_centers, active)`: the time, the cell temperatures
-  [K], the concentrations [kg/m³] and the component masses [kg, per metre of depth in two
-  dimensions] (`NC × n_cells`), the node positions and the cell centres as `SVector`s [m],
+  [K], the concentrations [kg/m³] and the component masses [kg, for the mesh's
+  cross-section measure in two dimensions: those of the cells' rings within the wedge on a
+  meridian section] (`NC × n_cells`), the node positions and the cell centres as `SVector`s [m],
   and which cells are live (`T` and `ξ` are `NaN` in a cell that is not).
   `snapshot_times(sol)` gives the times. On a line `snapshot(sol, k)` collects saved time
   `k`'s columns in the same tuple, and `snapshot_times(sol)` is `sol.t`.
@@ -518,8 +532,11 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
   live face neighbours' centres times the offset from the cell's centre to the point's
   position in the snapshot (its local coordinates mapped through the snapshot's nodes),
   exact for a linear field; where those centres do not span every direction (a column one
-  cell wide) the value stays the cell's. On a moving mesh the point is a material point:
-  its cell is located on the reference mesh.
+  cell wide) the value stays the cell's. The fit reads the neighbours' centres only, with
+  no mirror datum (§5.1.1), so at a cell on the axis of a meridian section its radial
+  gradient is one-sided. On a meridian section the point is `(r, z)`, a point of the
+  section. On a moving mesh the point is a material point: its cell is located on the
+  reference mesh.
 - **`line_profile(sol, field, a, b; n = 50, snapshot, interpolate = false)`** probes `n`
   points evenly spaced from `a` to `b`, ends included, and returns `(; distance, points,
   values)`: the distance of each from `a` [m], the points, and the values (a vector, or
@@ -527,10 +544,12 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
 - **`boundary_distribution(sol, tag; snapshot)`** evaluates the residual once at the
   snapshot's state and returns, per live face of `tag`, `(; t, faces, center, area, T,
   heat_flux, mass_flux)`: the snapshot's time, the faces, their centres [m] and areas [m²,
-  per metre of depth in two dimensions], the surface temperature [K], the flux the
+  for the mesh's cross-section measure in two dimensions: on a meridian section the
+  surfaces of revolution within the wedge, zero on the axis], the surface temperature [K], the flux the
   condition applies, positive into the domain [W/m²], and the outward mass flux of every
   component summed [kg/(m²·s)]. Their area-weighted means are the tag's series at that time
-  (`boundary_T`, `boundary_heat_flux`, `boundary_mass_flux`).
+  (`boundary_T`, `boundary_heat_flux`, `boundary_mass_flux`), and where the tag's faces have
+  no area, as on the axis, their plain means.
 - **`contour(sol, field, level; snapshot)`** is the level set `field = level` of a scalar
   cell field (`:T`, `:ξj` or `:mj`) on a mesh of two dimensions, a vector of polylines of
   the snapshot's positions [m]. The field is carried to each node as the mean, over the
@@ -538,7 +557,8 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
   offset to the node, so a linear field's node values are exact wherever those cells' fits
   span every direction; each quadrilateral is cut by marching squares, a saddle resolved by
   the cell's own value. A polyline is closed when its first and last points are the same.
-  A mesh of three dimensions is refused. Plots.jl exports a `contour` of its own: with
+  On a meridian section the polylines lie in the section, in `(r, z)`. A mesh of three
+  dimensions is refused. Plots.jl exports a `contour` of its own: with
   both packages loaded, call this one `Pyrolysis.contour`.
 
 `probe`, `line_profile`, `boundary_distribution` and `contour` refuse a line, whose fields
@@ -560,7 +580,9 @@ cross section changes (a lateral-shrinkage law) or for cone-gauge comparison.
    when its mass condition passes gas (zero for the default impermeable holder); the
    strictly surface-face flux is `solution.extras.surface_mass_flux`. With a constant cross
    section this is the MLR. On a line heated at both ends, both ends' outflow counts, per
-   unit area of the one end the `surface` keyword names.
+   unit area of the one end the `surface` keyword names. On a mesh of two dimensions the
+   cross-section measure cancels from it: on a meridian section the rate is per m² of the
+   surface of revolution of the surface faces, whatever the wedge angle.
 
 2. **`solution.extras.MLR_gauge`**: the same mass per unit *initial* area `A₀`, the
    cone-calorimeter "gauge" convention: `MLR_gauge = mass_loss_rate · A(t)/A₀`. Under a
@@ -904,7 +926,7 @@ solution.cell_centers[:, i]     # cell centres [m] (a line's)
 solution.surface_T[i]           # exposed-face surface temperature [K]
 solution.boundary_T[:bottom][i] # back-face temperature [K]
 solution.mass_loss_rate[i]      # MLR per current area (the outflow tags, every one by default) [kg/(m²·s)]
-solution.boundary_area[:top][i]             # the tag's live area [m²; per metre of depth in 2D]
+solution.boundary_area[:top][i]             # the tag's live area [m²; for the mesh's measure in 2D]
 solution.boundary_heat_flux[:top].net[i]    # the tag's flux decomposition [W/m²]
 solution.boundary_outflow[:top][i]          # the tag's outward mass flow [kg/s]
 solution.boundary_position[:top].mean[i]    # the tag's position along its outward normal [m]

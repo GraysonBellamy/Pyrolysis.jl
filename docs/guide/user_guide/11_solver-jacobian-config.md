@@ -375,9 +375,12 @@ per snapshot `k`, its cells (quadrilaterals or hexahedra) on the snapshot's node
 positions with cell data, and a time index `<path>.pvd` that lists them; it
 returns the paths written. The arrays are named in ASCII, one per component
 (by its index where the component's name is not ASCII): `T` [K], `xi_<component>`
-[kg/m³] and `m_<component>` [kg; per metre of depth in two dimensions], with an
-array `active` (1 for a live cell, 0 for a dead one); `fields` chooses among `:T`,
-`:ξ` and `:m`.
+[kg/m³] and `m_<component>` [kg; for the mesh's cross-section measure in two
+dimensions], with an array `active` (1 for a live cell, 0 for a dead one); `fields`
+chooses among `:T`, `:ξ` and `:m`. Each file's field data name the mesh:
+`coordinates`, the coordinate system's name (`Planar`, or `Cylindrical` for a
+meridian section), and `cross_section`, its measure (the depth [m] of a planar mesh
+of quadrilaterals, the wedge angle [rad] of a meridian section, 1 for hexahedra).
 
 ```julia
 using Pyrolysis, WriteVTK
@@ -387,7 +390,21 @@ write_vtk(sol, "out/slab")          # out/slab.pvd and out/slab_<k>.vtu; open th
 write_vtk(sol, "out/slab_T"; fields = (:T,))
 ```
 
-Without WriteVTK loaded, `write_vtk` raises an error that names the package to
+A meridian section is written as it is solved, a flat mesh with its positions
+`(r, z)` written as `(r, z, 0)`: the file's x axis is the radius and its y axis the
+axis of revolution. To see the body in ParaView, apply **Extract Surface** to the
+reader (the extrusion takes a surface, not the reader's unstructured grid) and then
+**Rotational Extrusion** with its **Rotation Axis** set to `(0, 1, 0)`, the file's y
+axis (the filter's default is z). The extrusion sweeps the section's outline and
+carries the cell data to the surface it makes. Its **Angle** (360° by default) below
+the full turn, 270° say, leaves the body open, with the section drawn on its two cut
+faces, and **Resolution** sets the number of angular steps.
+
+Other keywords of `write_vtk` go to WriteVTK's `vtk_grid`: by default the data are
+compressed and appended in binary; `append = false, ascii = true` writes them as
+text, where WriteVTK writes the name `coordinates` holds as plain text, which
+ParaView's reader does not take as field data: it then reads none of the file's field
+data. Without WriteVTK loaded, `write_vtk` raises an error that names the package to
 load (`using WriteVTK`). A line is refused: its fields are `sol.T` and
 `get_profile`.
 
@@ -541,8 +558,10 @@ using Pyrolysis.Internal   # everything the submodules export, in one place
 Symbols reached through `Internal` are not part of the stable public API and
 may move or change between minor releases; prefer the top-level exports in
 production code. The meshes of two and three dimensions (`box_mesh`,
-`cell_mesh`) and their closure (`PotentialClosure`) run a thermal subset
-through `solve` (§6.8); gas transport, radiative transfer, the variable cross
+`cell_mesh`, and the polar `annulus_mesh` and `sector_mesh`) and their closure
+(`PotentialClosure`) run a thermal subset through `solve` (§6.8);
+`Pyrolysis.Meshes.axis_faces(topology)` lists the axis faces of a meridian
+section; gas transport, radiative transfer, the variable cross
 section, the equidistribution correction and deactivation are refused there,
 and element death (`Pyrolysis.Deactivation.element_death!`) is a building block
 `solve` does not call.

@@ -20,8 +20,10 @@ justifies the mathematics.
 
 Pyrolysis.jl solves the coupled heat-transfer, reaction-kinetics, and
 gas-transport equations governing a one-dimensional (through-thickness) slab of
-decomposing material; on planar meshes of two dimensions the same `solve` runs a
-thermal subset, conduction and reactions without gas transport (§6.8). You
+decomposing material; on meshes of two dimensions (a planar section, the
+meridian section of an axisymmetric body, or a polar cross-section) the same
+`solve` runs a thermal subset, conduction and reactions without gas transport
+(§6.8). You
 describe the composition by the per-component mass
 concentrations `ξ_j` (kg/m³) and the temperature `T` (K); the integrator carries,
 per cell, the component masses and an energy state (the temperature by default,
@@ -84,8 +86,10 @@ To set expectations up front, the model does **not** support:
 - Gas transport, in-depth radiation, burnout and lateral shrinkage in two or
   three dimensions — a mesh of more than one dimension runs a thermal subset
   only: conduction and reactions, on a fixed mesh or in three moving
-  configurations, planar 2D verified and 3D running on the same code without
-  verification cases (§6.8).
+  configurations, planar and axisymmetric (r–z) 2D verified and 3D running on
+  the same code without verification cases (§6.8). An axisymmetric solve
+  holds a body, a material and loads that are symmetric about the axis:
+  nothing that varies around it.
 - A full two-temperature gas phase (the pore gas shares the matrix temperature
   and stores sensible heat at it — see Technical Reference §3).
 - Multi-reactant reactions — each reaction has one reactant by construction;
@@ -118,8 +122,8 @@ To set expectations up front, the model does **not** support:
 | Volume change, swelling, intumescence | Bulk density `ρ` of the condensed components (a light product swells) | TR §10 |
 | Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
-| Planar, cylindrical, or spherical geometry | `coordinates` keyword of the mesh constructors | UG 6 |
-| Planar 2D conduction and reactions, on a fixed or moving mesh, with a conductivity tensor per cell | `box_mesh`, `cell_mesh`; `solve(...; tensor, closure, slip)` | UG 6.8, TR §1.2.2 |
+| Planar, cylindrical, or spherical geometry on a line; planar or axisymmetric (r–z) on a mesh of two dimensions | `coordinates` and `cross_section` keywords of the mesh constructors | UG 6.4, UG 6.8 |
+| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, with a conductivity tensor per cell; polar cross-sections; symmetry planes | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `solve(...; tensor, closure, slip)` | UG 6.8, UG 5.1.1, TR §1.2.2 |
 | Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
 | Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
@@ -162,6 +166,9 @@ nomenclature).
 - Heat enters from the **top**; charring materials shrink **downward**.
 - Cell 1 is at `z ≈ 0` (bottom); cell `n` is at `z ≈ L` (top).
 - Positive flux means transport in the **+z** direction (bottom → top).
+- On a mesh of two dimensions a node's position is `(x, y)` in planar
+  coordinates and `(r, z)` on the meridian section of an axisymmetric mesh,
+  with `r ≥ 0` and the faces on `r = 0` tagged `:axis` (§6.8).
 
 Key state and input units:
 
@@ -179,7 +186,7 @@ Key state and input units:
 | Activation energy | `E_i` | J·mol⁻¹ |
 | Heat of reaction | `h` | J·kg⁻¹ of reactant |
 | Permeability | `κ` | m² |
-| Cross-sectional area | `A` | m² |
+| Cross-section measure | `A` | m² on a planar line; m on a cylindrical line, sr on a spherical one; on a mesh of two dimensions m (the depth) or rad (the wedge angle) (§6.4.1) |
 
 > **Sign convention for the heat of reaction.** Internally Pyrolysis.jl uses
 > **`h > 0` = endothermic** (the reaction absorbs heat and cools the material) and
@@ -512,8 +519,9 @@ stable, user-facing API. The top-level exports cover:
 - **Radiation models:** `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`; the
   heater distributions `AngularDistribution`, `Diffuse`, `Collimated`, `Cone`.
 - **The mesh:** `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`,
-  `cell_mesh`, the coordinate systems `Planar`, `Cylindrical`, `Spherical`, and
-  the mesh's parts `MeshTopology`, `MeshGeometry`.
+  `cell_mesh`, `annulus_mesh`, `sector_mesh`, the coordinate systems `Planar`,
+  `Cylindrical`, `Spherical`, and the mesh's parts `MeshTopology`,
+  `MeshGeometry`.
 - **Problem and solve:** `PyrolysisProblem`, its `Region`s and the `Contact`s
   between them, `PyrolysisSolution`,
   `SolverStatistics`, `validate_problem`, `solve`, `setup`, `integrate`,

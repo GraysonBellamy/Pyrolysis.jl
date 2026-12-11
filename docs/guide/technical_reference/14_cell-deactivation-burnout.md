@@ -792,7 +792,7 @@ neighbouring column, so it leaves by **element death** instead
 - a face between a live cell and a dead one becomes a boundary face of the live
   cell, its normal turned out of it, carrying the condition of the exposed tag
   (the thermal boundary kernel's `exposed` condition, that of `:top` where the mesh
-  has the tag; without it such a face is insulated);
+  has the tag; without it, as on a polar mesh, such a face is insulated);
 - the mesh closure balances the live cells alone; the potential closure's rank
   check takes the live cells (`rank_check(…; active)`);
 - no node moves and no inventory is transferred: the dead cells' inventories
@@ -855,7 +855,7 @@ A solve ends in one of these ways:
 | the time span reached | `:Success` | `:none` | `true` |
 | the last live cell went (§14.3.4, step 3) | `:Terminated` | `:burned_out` | `true` |
 | the live thickness fell below `min_thickness` (moving mesh) | `:Terminated` | `:min_thickness` | `true` |
-| on a moving mesh of more dimensions, the domain test was rejecting a cell that is not valid when the integrator stopped (§11.8) | the integrator's, as a rule `:DtLessThanMin` | `:invalid_cell` | `false` |
+| on a moving mesh of more dimensions, the domain test was rejecting a cell that is not valid, or on a meridian section a node at negative radius beyond its tolerance, when the integrator stopped (§11.8) | the integrator's, as a rule `:DtLessThanMin` | `:invalid_cell` | `false` |
 | a cell below the threshold beneath live cells it cannot leave through, a cavity (§14.3.4) | `:Terminated` | `:interior` | `false` |
 | a cell reached the end of its transport domain (§9.3.3) | `:Terminated` | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
@@ -867,7 +867,8 @@ one, $z_{\rm top\,live}-z_1-h_{\min}$ with $h_{\min}=$ `min_thickness` (default
 $10^{-6}$ m), so it ends the solve at the located crossing. On a mesh of more
 dimensions its margin is the smallest extent of a live cell less $h_{\min}$,
 $\min_i\min_k e_{i,k}-h_{\min}$ with $e_{i,k}$ the cell's mean chord along axis $k$
-at the current positions (§15.5.6). It is read at the steps' ends only, the event
+at the current positions (§15.5.6), on a meridian section the chord of its section,
+not weighted by the radius. It is read at the steps' ends only, the event
 fires at its first root from above, a warning names the cell (`thinnest_cell`, the
 lowest index among the cells within an ulp of the least extent), and `integrate`
 refuses a start whose margin is not positive, so the stop is always a crossing from

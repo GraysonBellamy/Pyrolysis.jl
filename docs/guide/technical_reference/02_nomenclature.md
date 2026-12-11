@@ -14,6 +14,14 @@ Conventions:
   boundary tag `:top` by default). Heat enters from the top; the material shrinks downward. The
   transverse/lateral plane carries the cross-sectional area $A$. Boundary
   conditions are keyed by tag; there are no numeric boundary ids.
+- On a mesh of two dimensions the coordinates are $(x,y)$ on a planar section
+  and $(r,z)$, $r\ge0$, on the meridian section of a body of revolution about
+  $r=0$ (`Cylindrical`). The cross-section measure $A$ completes the metric
+  in every case: a line's face area, axial length or solid angle (planar,
+  cylindrical, spherical), the depth of a planar mesh of quadrilaterals, the
+  wedge angle $\Theta$ of a meridian section (the table of §13.2.1). The areas,
+  volumes, inventories and integrated outputs of a mesh are those of its
+  measure.
 - Sign convention for fluxes: a face flux $F_f$ is the transport **per unit face
   area along the face normal**, and the normal points from the face's owner cell
   to its neighbour, out of the domain on a boundary face. On a line every
@@ -58,9 +66,9 @@ Conventions:
 
 | Symbol | Meaning | SI units |
 |---|---|---|
-| $A$ | Cross-sectional area of the 1D column (the mesh's cross-section measure; an algebraic unknown under a lateral-shrinkage law) | m² |
+| $A$ | Cross-sectional area of the 1D column (the mesh's cross-section measure; an algebraic unknown under a lateral-shrinkage law); on a mesh of two dimensions the measure is the depth of a planar section or the wedge angle $\Theta$ of a meridian section (§13.2.1) | m², m, sr or rad (§13.2.1) |
 | $A_0$ | Initial / calibration-reference cross-sectional area (fixed at setup) | m² |
-| $A_f$, $A_n$ | Area of face $f$ ($A$ in planar coordinates; $2\pi r A$, $A r^{2}$ on cylindrical and spherical meshes). On a line face $n$ sits at node $n$, so the balance rows' $A_i$, $A_{i+1}$ are the areas of the two faces of cell *i* (overload A3) | m² |
+| $A_f$, $A_n$ | Area of face $f$ ($A$ in planar coordinates; $2\pi r A$, $A r^{2}$ on cylindrical and spherical lines; on a planar mesh of quadrilaterals the edge's length times the depth $A$, on a meridian section $\Theta L_f(r_1+r_2)/2$, the surface of revolution of an edge of length $L_f$ between radii $r_1$ and $r_2$ within the wedge, zero on the axis; §13.2.5, §13.2.6). On a line face $n$ sits at node $n$, so the balance rows' $A_i$, $A_{i+1}$ are the areas of the two faces of cell *i* (overload A3) | m² |
 | $A_{\alpha\beta}$, $A_i$ | Arrhenius pre-exponential factor for reaction *i* (or *αβ*) | s⁻¹ |
 | $a_j$ | Surface absorptivity of component *j* for incident radiation (`surface_absorptivity`; $\varepsilon_j(T)$ when unset, Kirchhoff) | – |
 | $a_{\text{eff}}$ | Effective (composition-weighted) surface absorptivity, $\sum_j v_j a_j$ | – |
@@ -85,14 +93,14 @@ Conventions:
 | $\mathcal{D}$ | Set of dead cells that merge into the receiver *k* in one deactivation event, outermost first (§14.3.3, §16.7) | – |
 | $d$, $d_L$, $d_R$, $d_o$, $d_n$, $d_{LR}$ | Distance from cell center to face (left/right, owner/neighbour) / between adjacent cell centers (overload D1) | m |
 | $d_m$, $d_H$, $d_m^{\text{rel}}$, $d_H^{\text{rel}}$ | Mass and energy defects of the conservation audit, and each over the largest term of its balance (§16.3.3, §16.5.4; overload D1) | kg; J; – |
-| $\mathbf{d}_k$ | Transmission image of neighbour *k* in a cell's least-squares gradient: the vector between the cell centres, moved across a material interface for the jump of the normal slope (more dimensions, §13.6.4; overload D1) | m |
+| $\mathbf{d}_k$ | Transmission image of neighbour *k* in a cell's least-squares gradient: the vector between the cell centres, moved across a material interface for the jump of the normal slope; across a symmetry or axis face the mirror image $2d\,\hat{\mathbf n}$, $d$ the centre-to-face distance (more dimensions, §13.6.4; overload D1) | m |
 | $E$, $E_{\alpha\beta}$, $E_i$ | Activation energy for reaction *i* | J·mol⁻¹ |
 | $E_i$ (assembly) | Energy right-hand side of cell *i*, $S_{E,i} - \sum_f s_{if} A_f F^E_f$: its sources plus its face energy fluxes (§1.4.4, §7.3.3, §13.3.4) | W |
 | $e$ | Euler's number / base of natural log (literal) | – |
 | $\mathcal{E}_i(T; m)$ | Extended caloric relation of cell *i*: its sensible-enthalpy inventory as a function of the temperature at the masses $m$, $\sum_j (m_j)^{+} h_j(T) + C_{\text{reg},i}(m)(T - T_{\text{ref}})$ (§13.10.4, §14.3.3) | J |
 | $F$ | Radiative view factor (overload F1) | – |
 | $F_b(x)$ | Film factor $x/(e^x - 1)$ of the blowing models (§12.3.3; overload F1) | – |
-| $F_i$ | Deformation gradient of cell *i* (meshes of more dimensions, `setup`'s `deformation`; §15.3.2; overload F1) | – |
+| $F_i$ | Deformation gradient of cell *i* (planar meshes of more dimensions, `setup`'s `deformation`; refused on a meridian section; §15.3.2; overload F1) | – |
 | $F_f$, $F_{j,f}$ | Face flux per unit area along the face normal (of component *j*: the mass flux the kernels write) | (flux units)·m⁻² |
 | $F^E_f$, $F^E_{\text{rel},f}$ | Face energy flux per unit area along the normal, $q_f + \sum_j F_{j,f} h_j(T_f)$: conduction (at an interior face with the gas transport's added conduction $D_f (T_o - T_n)/(d_o + d_n)$) plus the sensible enthalpy the mass fluxes carry; $F^E_{\text{rel},f}$ its relative-flux part (§1.4.4, §7.3.3, §11.6.4, §16.5.1) | W·m⁻² |
 | $\mathcal{F}_{\text{live}}$ | Set of live boundary faces: for each boundary face of the mesh, the face that bounds the live cells on its side (§16.3.2) | – |
@@ -129,6 +137,7 @@ Conventions:
 | $k_{\text{eff}}$, $k_f$ | Effective (mixture) / face-averaged thermal conductivity | W·m⁻¹·K⁻¹ |
 | $k_B$ | Boltzmann constant (reduced temperature $T^* = k_B T/\varepsilon$) | J·K⁻¹ |
 | $L$ | Domain thickness (total material length); also characteristic length in convection correlations | m |
+| $L_{\text{ref}}$ | Reference length of a mesh (`reference_length`): its shortest edge at the positions it is built with (on a line the smallest node distance, on hexahedra the square root of the smallest face area); it sizes the floors of a collapsed face or cell (§13.2.4) | m |
 | $L_{\text{layer}}$, $\dot L_{\text{layer}}$ | Thickness of a layer of the equidistribution correction, from its inner bounding node to its outermost live node, and its rate of change (§11.7.5) | m; m·s⁻¹ |
 | $M$, $M_j$ | Molar mass (of component *j*) (overload M1) | kg·mol⁻¹ |
 | $M_{\text{face}}$, $M_{\infty}$ | Molar mass of the gas at the face (lumped volatiles counted at their own molar mass) / of the free stream or reservoir (§9.4.2, §12.3.3) | kg·mol⁻¹ |
@@ -153,7 +162,7 @@ Conventions:
 | $N_{\text{state}}$ | Length of the state vector (§3.1.2, §15.1.1) | – |
 | $N_{\text{node}}$, $N_{\text{cell}}$, $N_{\text{blk}}$ | Rows of a node block / of a cell block of the interleaved state on a line, and their sum, the stride (§15.1.1) | – |
 | $N_{\text{rad}}$, $N_{\text{beam}}$ | Radiation rows per face under radiative transfer, $2 + N_{\text{beam}}$ / beam directions of the heaters at the column's entry (§8.1.2, §8.7.1) | – |
-| $\mathsf{N}_i$ | Normal matrix of the least-squares gradient of cell *i*, $\sum_k w_k \mathbf{d}_k \mathbf{d}_k^{T}$ (§13.6.4) | – |
+| $\mathsf{N}_i$ | Normal matrix of the least-squares gradient of cell *i*, $\sum_k w_k \mathbf{d}_k \mathbf{d}_k^{T}$, a mirror image contributing $\hat{\mathbf n}\hat{\mathbf n}^{T}$ (§13.6.4) | – |
 | $n$ | Number of finite-volume cells | – |
 | $n_c$ | Number of colors of the colored Jacobian (§15.6) | – |
 | $n_{\text{layer}}$ | Number of cells across a layer of the equidistribution correction; its gain is $n_{\text{layer}}^{2}/\tau_{\text{eq}}$ (§11.7.2; overload N1) | – |
@@ -178,6 +187,7 @@ Conventions:
 | $\mathrm{RH}$ | Relative humidity of a reservoir, $x_{v,\infty}P/p_{\text{sat}}(T_\infty)$ (§6.7.6, §12.4) | – |
 | $r$, $r_i$ | Reaction rate (per unit volume) of reaction *i* | kg·m⁻³·s⁻¹ |
 | $r_{\text{pc}}$ | Rate of a phase change, liquid to vapour per unit volume, positive on evaporation or desorption, (6.15) (the code's `ω_v`) | kg·m⁻³·s⁻¹ |
+| $r$ (geometry), $r_1$, $r_2$ | Radius: the node position of a cylindrical or spherical line, the first coordinate of a meridian section $(r,z)$; $r_1$, $r_2$ the radii of a face's two nodes, $r_{\text{in}}$, $r_{\text{out}}$ the inner and outer radii of a polar mesh (§13.2, §13.9.7; overload R1) | m |
 | $r_{\text{hi}}$, $r_{\text{lo}}$ | Activation bounds of the equidistribution correction, fractions of a cell's initial thickness (defaults 0.3, 0.1) | – |
 | $S$ | Sutherland constant (= 110.4 K, air) in the viscosity law | K |
 | $S_j$, $S_{j,i}$ | Species source term for component *j* (in cell *i*), $\sum_r \nu_{r,j} r_r \pm r_{\text{pc}}$ (= $\omega_{j,i}$); the rows carry the cell's reaction source $\omega_{j,i} \tilde V_i$ [kg·s⁻¹] | kg·m⁻³·s⁻¹ |
@@ -219,7 +229,7 @@ Conventions:
 | $w_h$ | Share of a collimated or cone heater's flux carried by beam *h*, $\sum_h w_h = 1$ (§8.4.2; overload W1) | – |
 | $X$, $X_0$ | Moisture content of a phase change's liquid over its weighted sorbing solids, (6.10) / the activity laws' vanishing scale (`X0`, default $10^{-4}$) | kg·kg⁻¹ |
 | $X_{\alpha}$ | Volume fraction (FDS/Gpyro V2 comparison notation, Greek subscript; internally $v_j$) | – |
-| $x$, $y$ | Transverse/lateral coordinates (multi-dimensional meshes and comparison text) | m |
+| $x$, $y$ | Transverse/lateral coordinates (the coordinates of a planar mesh of quadrilaterals, the polar meshes included, and comparison text) | m |
 | $x_a$ | Conversion of reactant $a$ against its reference, $\xi_a/\xi_{\text{ref}}$ (§6.4) | – |
 | $x_J$ | Join of the depletion limiter's onset, in units of its threshold (`join`, default 1; §6.3.2) | – |
 | $x_j$, $x_{j,s}$, $x_{j,\infty}$ | Mole fraction of gas component *j* in the pooling film, at the face and in the reservoir (§9.4.2, §12.3.3); $x_{v,\infty}$ that of the vapour of a phase change in the reservoir (§6.7.6) | – |
@@ -228,7 +238,7 @@ Conventions:
 | $Z$ | Pre-exponential factor (Gpyro V2 notation; FDS uses $A_{\alpha\beta}$; internally $A$) | varies |
 | $z$ | Axial / through-thickness coordinate (primary spatial variable) | m |
 | $z_n$ | Position of mesh node *n* (a differential unknown on a moving mesh) | m |
-| $z_i^c$ | Cell-center position of cell *i* | m |
+| $z_i^c$ | Cell-center position of cell *i* (on a mesh of more dimensions the guarded centroid of the cell, of its section on a meridian section, an `SVector`; §13.2.5, §13.2.6) | m |
 | $\Delta z$, $\Delta z_i$, $\Delta z_i(0)$ | Cell thickness (of cell *i*; initial) | m |
 
 ---
@@ -270,6 +280,7 @@ Conventions:
 | $\theta_L$ | **Axial** volumetric strain rate ($\theta - \theta_A$) | s⁻¹ |
 | $\theta_i^j$ | Stoichiometric coefficient (ThermaKin comparison notation; internally $\nu_{i,j}$) | – |
 | $\theta_1$, $\theta_2$ | Polar angles from the face normal bounding a cone heater, `Cone(θ₁, θ₂)` (§8.4.2; overload A2) | rad |
+| $\Theta$ | Wedge angle of a meridian section: the cross-section measure $A$ of a cylindrical mesh of quadrilaterals, in $(0,2\pi]$, $2\pi$ by default (§13.2.6) | rad |
 | $\kappa$ ($\kappa_j$, $\kappa_{\text{eff}}$) | Permeability (Darcy) of component *j* / of the cell's mixture | m² |
 | $\kappa_s$ | Solid absorption coefficient (FDS; compare effective $\alpha_{\text{eff}}$, not mass-specific $\alpha_j$) | m⁻¹ |
 | $\Lambda$ | Face buoyancy of the pooling film relative to the hot free stream, $[1 - (M_{\text{face}}/T_s)(T_{\infty}/M_{\infty})]/(1 - T_{\infty}/T_s)$ (§12.3.3; overload B1) | – |
@@ -436,6 +447,12 @@ Conventions:
 | Conditioning of the gradient fit at and below which the regularization is full | — | 10⁻⁶ | – | `GRADIENT_SPAN` |
 | Conditioning of the gradient fit at and above which the regularization vanishes | — | 10⁻⁴ | – | `GRADIENT_SUPPORT` |
 | Relative normal conductivity of an insulating neighbour in the gradient fit | — | 10⁻¹² | – | `INSULATING_NEIGHBOUR` |
+| Tolerance of the principal-direction test of a mirror face, relative to $\lvert\mathbf K_i\hat{\mathbf n}\rvert$ | — | 10⁻⁸ | – | `MIRROR_PRINCIPAL_TOLERANCE` |
+| Floor of a centre-to-face distance, fraction of its reference value | — | 10⁻⁸ | – | `DISTANCE_FLOOR_FRACTION` |
+| Floor of a cell volume, fraction of its initial value | — | 10⁻⁸ | – | `VOLUME_FLOOR_FRACTION` |
+| Length floor of a collapsed face or cell, fraction of the reference length $L_{\text{ref}}$ | — | 10⁻⁸ | – | `LENGTH_FLOOR_FRACTION` |
+| Floor of a face area in the relative velocity of a meridian section, fraction of its reference area | — | 10⁻⁸ | – | `AREA_FLOOR_FRACTION` |
+| Smooth floor of the cell conductivity read by the gas transport and the gas-bearing boundary | — | 10⁻⁶ | W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` |
 | Half-width of the clamp band of $\bar{\chi}_c$ | — | 10⁻³ | – | `LATERAL_CLAMP_WIDTH` |
 | Deactivation threshold | $\varepsilon_m$ | 10⁻² | – | `solve(...; threshold)` |
 | Near-threshold band under a moving correction | $\varepsilon_{\text{band}}$ | 0.1 | – | `CORRECTION_BAND` |
@@ -639,6 +656,13 @@ below is authoritative; writers must use the disambiguating subscript/context.
   $w_k$ (neighbour or quadrature-node subscript) is a weight of the
   least-squares gradient (§13.6.4) or of a quadrature rule (§16.5.3); $w_h$ (beam
   subscript, Chapter 8 only) is the share of a heater's flux carried by beam $h$.
+
+- **r — R1 [reaction rate vs. radius].** $r$, $r_i$, $r_r$ with a reaction
+  subscript is the reaction rate (kinetics, energy); in the subscript list $r$
+  names a reaction or, in §15, a state row. In the geometry of cylindrical and
+  spherical lines and of meridian sections (§13.2, §11.5, §18) a bare $r$ or
+  one with a face-node subscript ($r_1$, $r_2$) or a polar mesh's
+  $r_{\text{in}}$, $r_{\text{out}}$ is the radius.
 
 - **μ — M2 [viscosity vs. direction cosine].** $\mu$, $\mu_i$ is the gas viscosity;
   $\bar\mu$ (with the bar) and $\mu_h$ (beam subscript) are direction cosines of the

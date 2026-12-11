@@ -22,9 +22,11 @@ solid, and lumped or dusty-gas transport through a shared pore state.
 - Colored sparse automatic-differentiation Jacobian on a pattern built from
   the mesh connectivity, and a stiff Rosenbrock integrator by default
 - A conservation recorder and an audit that closes mass and energy
-- Planar two-dimensional conduction and reactions, without gas transport, on a
-  fixed mesh or a moving one (a slab between slip walls, a single column, a
-  prescribed mesh velocity), with snapshots, probes, profiles and contours
+- Planar and axisymmetric (r–z) two-dimensional conduction and reactions,
+  without gas transport, on a fixed mesh or a moving one (a slab between slip
+  walls, a single column, a prescribed mesh velocity), with symmetry planes,
+  polar cross-sections (annuli and sectors), and snapshots, probes, profiles
+  and contours
 - Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Installation

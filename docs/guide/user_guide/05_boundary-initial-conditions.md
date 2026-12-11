@@ -21,9 +21,11 @@ chapter is about *how to specify them correctly*.
 ## 5.1 The `BoundaryConditionSet`
 
 All boundary conditions are bundled in a single tag-keyed container,
-`BoundaryConditionSet`. It holds exactly two kinds of BC — **thermal** and
-**mass** — each as a `NamedTuple` keyed by the mesh's boundary tags (`:top`
-and `:bottom` on a line built with the default tags):
+`BoundaryConditionSet`. It holds two kinds of BC — **thermal** and **mass** —
+each as a `NamedTuple` keyed by the mesh's boundary tags (`:top` and `:bottom`
+on a line built with the default tags), and the **symmetry** tags, the
+boundary tags of planes the solution is even across, which take no condition
+(§5.1.1):
 
 ```julia
 using Pyrolysis
@@ -64,10 +66,12 @@ Key facts about the constructor:
 - **It is type-stable.** Each tag's condition is a concrete type, so the
   residual specializes on it statically.
 - **The tags are the mesh's.** A line has the tags its constructor gives its
-  two end faces, `:bottom` and `:top` unless you name others (§6.2); no tag
-  is required. `validate_problem` and `setup` refuse a set that names a tag
-  the mesh does not have, with an `ArgumentError` naming it and the mesh's
-  tags.
+  two end faces, `:bottom` and `:top` unless you name others (§6.2), and a
+  mesh of two or three dimensions those of its generator (§6.8); no tag is
+  required. `validate_problem` and `setup` refuse a set that names a tag
+  the mesh does not have, under `thermal`, `mass` or `symmetry`, with an
+  `ArgumentError` naming it and the mesh's tags. The `:axis` of a meridian
+  section takes no condition, and a symmetry tag takes none either (§5.1.1).
 
 The set is then handed to `PyrolysisProblem` via the `bc_set` keyword:
 
@@ -82,12 +86,64 @@ problem = PyrolysisProblem(
 )
 ```
 
-> **Note on mesh motion and radiation.** The `BoundaryConditionSet` has *only*
-> `thermal` and `mass` fields. Mesh motion needs no BC at all — it follows from
-> the physics (§5.7) — and there is no radiation BC type: external incident
+> **Note on mesh motion and radiation.** The `BoundaryConditionSet` has the
+> `thermal` and `mass` conditions and the `symmetry` tags, and nothing else.
+> Mesh motion needs no BC at all — it follows from the physics (§5.7), a
+> symmetry tag of a moving mesh holding its nodes' normal velocity at zero
+> (§5.1.1) — and there is no radiation BC type: external incident
 > radiation (cone heater, panel) is specified as a **thermal** BC
 > (`RadiativeFluxBC`, §5.2.6), and the radiation model chooses where it is
 > absorbed (§5.6).
+
+### 5.1.1 Symmetry planes and the axis
+
+A plane the solution is even across, the mid-plane of a half domain for one, is declared
+by its boundary tag in the set's `symmetry` keyword, a tag or a tuple of tags:
+
+```julia
+bc_set = BoundaryConditionSet(
+    thermal  = (top = HeatFluxBC(30e3), right = ConvectiveBC(h = 10.0, T_inf = 300.0)),
+    symmetry = (:left,),
+)
+```
+
+A symmetry tag is adiabatic and impermeable and takes no condition of either kind: a set
+that also names it under `thermal` or `mass` is refused (`the symmetry tag :left takes no
+condition: a symmetry plane is adiabatic and impermeable`), and the tag must be one of
+the mesh's, as every tag of the set. It differs from a face the set leaves adiabatic in
+the conduction gradient. On a mesh of two or three dimensions the conduction fits each
+cell a least-squares temperature gradient to its neighbours' centres, which the face
+fluxes read (Technical Reference §13.6.4); across a symmetry face the fit also takes the
+datum of the cell's mirror image, which lies twice the centre-to-face distance away along
+the normal at the cell's own temperature, so a half domain's cells have the full domain's
+rows. An `AdiabaticBC` face adds nothing to the fit. The mirror image has the cell's conductivity tensor only where
+the face's normal is a principal direction of it, and `setup` refuses a symmetry face
+whose normal is not a principal direction of its cell's `tensor` (`the face … of :left
+takes the mirror datum, but its normal is not a principal direction of cell …'s
+conductivity tensor`); the identity, the default, passes everywhere.
+
+On a moving mesh the velocity component of the tag's nodes along its normal is held at
+zero under every closure, a prescribed mesh velocity included, so the plane stays in
+place. Every face of the tag must then be normal to the same coordinate axis (`the
+symmetry tag :… is not normal to a coordinate axis: a symmetry face of a moving mesh must
+be`), and under `closure = :balance` the tag must lie on a lateral side of the column or
+have its nodes pinned. On a line a symmetry tag is an adiabatic, impermeable tag, as one
+the set does not name.
+
+The axis of a meridian section (§6.8) is a symmetry line the mesh carries itself. Its
+faces, which the mesh constructor tags `:axis`, have zero area: the axis carries no flux
+and takes no condition and no declaration. `setup` refuses a set that names it under
+`thermal` or `mass` (`the axis :axis takes no boundary condition: its faces have no
+area`) or under `symmetry` (`the axis :axis is a symmetry line of the mesh: it is not
+declared one`). The cells on the axis take the mirror datum in their gradient fits, as a
+symmetry face's cells do, which there states `∂T/∂r = 0` at `r = 0`; their tensors must
+have the radial direction as a principal one; and on a moving mesh the radial velocity
+component of every node on the axis is held at zero, so those nodes stay at `r = 0`. The
+solution still reports the axis as a tag (§9.2): `boundary_area[:axis]` is zero,
+`boundary_T[:axis]` is the plain mean of the temperatures of the cells on the axis, each
+at its centre (half a cell from the axis, not at `r = 0`), and
+`boundary_position[:axis]` reads `-0.0`. `surface = :axis` is refused, the surface
+series dividing by the surface's area; `back = :axis` is accepted.
 
 ---
 
@@ -116,9 +172,12 @@ All exported by `using Pyrolysis`.
 bc = AdiabaticBC()
 ```
 
-Zero heat flux. This is the default for both faces and the usual choice for the
-substrate (back face) in a cone-calorimeter idealization where the sample is
-mounted on insulation.
+Zero heat flux. This is the default for every tag the set does not name (both
+faces of a line) and the usual choice for the substrate (back face) in a
+cone-calorimeter idealization where the sample is mounted on insulation. On a
+mesh of two or three dimensions an adiabatic face adds nothing to its cell's
+gradient fit; a symmetry tag, adiabatic as well, adds its cells' mirror datum
+(§5.1.1).
 
 ### 5.2.2 `HeatFluxBC` — prescribed flux
 
@@ -627,13 +686,17 @@ two-flux sweep agrees with a diffuse heater at the attenuation of Technical Refe
 ## 5.7 Mesh motion in ALE simulations (no boundary conditions needed)
 
 Mesh motion is **not configured through boundary conditions** — there are no
-mesh-motion BC types, and `BoundaryConditionSet` carries only `thermal` and
-`mass` slots. With `solve(problem; use_ale = true)` the mesh's pinned node (on a
-line the back node, `z = 0`) stays at rest and every other node moves with the
-solid velocity plus a correction, `w = v_s + c`. The solid velocity follows from
-the cells' volumetric strain rates through one algebraic balance row per cell
-(on a mesh of two or three dimensions through the closure of §8.7), so the top
-surface follows the material as it shrinks or swells. The correction
+mesh-motion BC types, and the `thermal` and `mass` slots of a
+`BoundaryConditionSet` say nothing about it. With `solve(problem; use_ale = true)`
+the mesh's pinned node (on a line the back node, `z = 0`) stays at rest and
+every other node moves with the solid velocity plus a correction, `w = v_s + c`.
+The solid velocity follows from the cells' volumetric strain rates through one
+algebraic balance row per cell (on a mesh of two or three dimensions through the
+closure of §8.7), so the top surface follows the material as it shrinks or
+swells. On a moving mesh of two dimensions velocity components are also held
+without a condition: a symmetry tag of the set holds its nodes' component along
+its normal, and the axis of a meridian section the radial component of its
+nodes, whose radius stays zero (§5.1.1). The correction
 `c` is zero unless an equidistribution correction is installed, which `setup`
 does where the mesh moves, cells are deactivated and a layer can vanish; it
 moves the nodes inside a vanishing layer so that its cells thin together, and
@@ -688,7 +751,9 @@ MassFluxBC(fluxes = (MMA = t -> t < 50 ? 0.0 : 1e-3,), inflow_temperature = (MMA
 A parameter that depends on **where** the face is as well as on the time is
 written `AtFace(f)`, with `f(x, t)`: `x` the centre of the face the condition
 applies on, at the current node positions (a number on a line, an `SVector` on
-a mesh of more dimensions), and `t` the time [s]. `AtFace` is accepted wherever a
+a mesh of more dimensions: on a meridian section `(r, z)`, the midpoint of the
+face's edge in the section; on a polar mesh the midpoint of the face's chord,
+inside the circle), and `t` the time [s]. `AtFace` is accepted wherever a
 parameter may be a number or a function of time: `HeatFluxBC`'s `flux`,
 `ConvectiveBC`'s `h` and `T_inf`, `RadiativeBC`'s `ε`, `T_inf` and `F`,
 `DirichletThermalBC`'s `T`, `RadiativeFluxBC`'s `flux` and `absorptivity`,

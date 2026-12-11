@@ -65,7 +65,7 @@ The full keyword set, with defaults, is:
 | `correction` | `nothing` → by rule | Mesh correction (`NoCorrection()`, `EquidistributionCorrection(...)`, `PrescribedCorrection(w)`); §8.7, Chapter 10 |
 | `lagrangian` | `nothing` → the layer interfaces (and the interface and mask nodes of §7.1.4 under a correction) | Node ids that always move with the solid; §8.7 |
 | `closure` | `nothing` → `:balance` on a line, `:potential` on more dimensions | The closure of a moving mesh of two or three dimensions; §8.7 |
-| `slip` | `()` | `tag => k` pairs holding velocity component `k` at zero on a tag's nodes (two or three dimensions); §8.7 |
+| `slip` | `()` | `tag => k` pairs holding velocity component `k` at zero on a tag's nodes (two or three dimensions; the axis of a meridian section and the symmetry tags hold theirs without an entry); §8.7 |
 | `tensor` | `nothing` → the identity | Each cell's dimensionless conductivity tensor (two or three dimensions); §6.8 |
 | `radiation_model` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER`; §8.8 |
 | `deactivation` | `false` | Deactivate burned-out cells during the solve; §8.9 |
@@ -200,8 +200,13 @@ alone; the absolute tolerances are set **per row** by `setup` from `abstol`, `re
 A cell that starts with no condensed mass takes its total initial mass for
 `m_s,i(0)`, or 1 kg/m³ times its volume when it starts empty. The extent of a
 cell along axis `k` is its mean chord `|Ω|/P_k`, its measure over half the sum of
-its faces' areas projected normal to that axis: `Δx` and `Δy` on a rectangle, the
-node distance on a line, so a thin direction of a cell gets a tight tolerance.
+its faces' areas projected normal to that axis, both taken in the cell's section
+whatever the coordinate system and the measure: `Δx` and `Δy` on a rectangle, `Δr`
+and `Δz` on a rectangle of a meridian section (the cell on the axis included), the
+node distance on a line, so a thin direction of a cell gets a tight tolerance. The
+masses of a meridian section's cells carry the radius, so a cell on the axis, which
+sweeps a disc of radius `Δr`, holds about `Δr/(2r)` of the inventory of a cell of the
+same section at radius `r` and takes the tightest mass tolerances of the mesh.
 Four consequences follow:
 
 - **`abstol` is a temperature tolerance in kelvin.** It is never compared with
@@ -265,7 +270,9 @@ rejected, and the step cut by the controller's smallest factor, when
 - it is inadmissible: a live component mass more negative than its absolute
   tolerance, a live cell at or below absolute zero, or on a moving mesh a live
   cell that is not valid (the Jacobian determinant of its map not positive at a
-  corner; on a line, crossed nodes) or a non-positive cross-section area;
+  corner; on a line, crossed nodes), on a moving meridian section a node whose
+  radius lies below minus its position tolerance, or a non-positive
+  cross-section area;
 - under gas transport a live cell's porosity leaves `[0, 1]` by more
   than the skeletal volume of its mass tolerances (outcome `:pore_closure`), a
   pore gas is more negative than its pressure tolerance
@@ -303,6 +310,16 @@ recorded the same way, outcome `:invalid_cell`:
 ```
 solve(): stopped at t = …: the domain test rejected the proposals after the last accepted state, invalid_cell: cell 7 is not valid: the Jacobian of its map is not positive at its corner node 12
 ```
+
+and on a moving meridian section whose last proposals took a node beyond its
+radial tolerance while every live cell stayed valid, with the node and its radius:
+
+```
+solve(): stopped at t = …: the domain test rejected the proposals after the last accepted state, invalid_cell: node 4 lies at the negative radius …, beyond its position tolerance
+```
+
+A node on the axis is held at `r = 0` by its row; the tolerance admits the
+rounding a factorization can leave there.
 
 The integrator's own `dt <= dtmin` warning, printed with it, does not know the
 domain test and points at the model or its stability.
@@ -484,7 +501,11 @@ surface; without walls it runs, but it is not a model of a body shrinking freely
 on several sides. `closure = :balance` takes the line's balance rows on a single
 column of cells along the last axis, and refuses a mesh of more columns. A
 `PrescribedCorrection` prescribes every node's velocity whatever `closure`
-names.
+names. On a meridian section the radial component of every node on the axis is
+held at zero under each of them, without a `slip` entry, so the axis nodes stay
+at `r = 0`, and the column of `:balance` runs along `z` from the axis to the
+side; a symmetry tag of the set holds its nodes' component along its normal in
+the same way (§5.1.1).
 
 ```julia
 solve(problem; use_ale = true, slip = (:left => 1, :right => 1))   # a slab between slip walls
@@ -505,7 +526,9 @@ Two keywords shape the motion:
   `PrescribedCorrection(w)`, with `w(x, t)` [m/s] a function of the node position
   and time (on a mesh of two or three dimensions `x` and the velocity are
   `SVector`s), prescribes every node's velocity, moving the mesh over a solid
-  at rest. It is a verification hook: the material must not react, cells are not
+  at rest; the components the axis of a meridian section and the symmetry tags
+  hold are zero whatever `w` returns there, at every time. It is a verification
+  hook: the material must not react, cells are not
   deactivated under it, and it is refused with regions that hold different
   components or an interface of finite contact conductance or a seal (§7.1.4),
   over which it would move the mesh.
@@ -874,10 +897,13 @@ exists is refused, and `parameter_sweep` refuses the keyword, since one path
 cannot serve its points. The file is a header, the format name `PYROSNAP`, its
 version, a byte-order mark, the state length, the energy form, the dimension,
 the counts of cells, nodes and components and a 64-bit fingerprint of the state
-layout and the reference node positions, followed by one record per snapshot,
+layout, the reference node positions, the mesh's coordinate system and its
+cross-section measure, followed by one record per snapshot,
 its time and its state, every number little-endian. `open_snapshots(path, cp)`
 reads it back for the problem `cp = setup(problem; …)` set up as the solve set it
-up, refusing a file of another problem, format or version; a truncated last
+up, refusing a file of another problem, format or version (a planar file under a
+meridian section of the same layout and positions, or a file of another depth or
+wedge angle, is another problem's); a truncated last
 record, from a run that died while writing it, is dropped with a warning naming
 the records read. `snapshot(store, cp, k)` then gives the fields of snapshot `k`
 without a solution (§9.4).
@@ -953,7 +979,7 @@ Common return codes:
 | `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
-| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell, §8.3) | Read the warning that names the cell; check the problem before lowering `dtmin` |
+| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3) | Read the warning that names the cell or the node; check the problem before lowering `dtmin` |
 
 `succeeded(solution)` is `true` for `:Success` and for `:Terminated` with the
 outcome `:burned_out` or `:min_thickness`; it is `false` for `:interior`, for

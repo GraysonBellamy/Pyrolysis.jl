@@ -30,7 +30,8 @@ Two fields say how a solve ended: `retcode`, the integrator's return code as a
 `Symbol`, and `outcome`, which an event sets when it ends the solve (the
 deactivation, the thickness stop, the end of the transport domain), and the
 domain test when the integrator stopped while it was rejecting a gas-bearing
-cell or, on a moving mesh of two or three dimensions, a cell that is not valid.
+cell or, on a moving mesh of two or three dimensions, a cell that is not valid
+(on a meridian section also a node at negative radius).
 
 ```julia
 sol = solve(problem; use_ale = true, deactivation = true)
@@ -46,7 +47,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `:Success` | reached `tspan[2]` | — | — |
 | `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a fixed mesh, a cell below the deactivation threshold inward of a live one (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7 |
 | `:Failure` | the solve's own checks ended it | more than 50 consecutive proposals rejected on a constraint residual; an inadmissible state, or no consistent node velocities, after a deactivation event; an inadmissible state accepted by a fixed-step solve | §15.3, §15.4.4 |
-| `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions (`:invalid_cell`) | §15.3.2, §15.8.1 |
+| `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`) | §15.3.2, §15.8.1 |
 | `:MaxIters` | the step count reached `maxiters` (default `1_000_000`) | a step size that collapsed long before the end | §15.3 |
 | `:Unstable`, `:DtNaN` | a non-finite state or step | a property law, rate or boundary function of yours returning `NaN` or `Inf` | §15.6.3 |
 
@@ -58,7 +59,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `:interior` | a cell below its threshold lies beneath live cells it cannot leave through, a cavity | `false` |
 | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | a cell reached the end of its transport domain (§7.5.2, §10.7) | `false` |
 | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the integrator stopped while the domain test was rejecting a gas-bearing cell (§8.3) | `false` |
-| `:invalid_cell` | on a moving mesh of two or three dimensions, the integrator stopped while the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner (§8.3, §15.8.1) | `false` |
+| `:invalid_cell` | on a moving mesh of two or three dimensions, the integrator stopped while the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance (§8.3, §15.8.1) | `false` |
 
 `succeeded(sol)` is the test to use for a burnout run, which normally ends with
 `:Terminated`; `completed(sol)` is the strict test that the solve reached the
@@ -179,7 +180,7 @@ a combination it does not implement:
 | `reaction :r has an order other than one, whose cells must keep their material, … give no correction` | a `correction` with a reaction of order other than one | give no correction (§4.16) |
 | `a prescribed mesh velocity needs use_ale = true`, and its siblings | `PrescribedCorrection` on a fixed mesh, on a reacting material or one with phase changes, or with `deactivation` | `PrescribedCorrection` is a verification hook (§16.7) |
 | `the cells beside node(s) … start with different condensed components: give the layer interfaces as lagrangian nodes …` | an explicit `lagrangian` list that omits a layer interface under the equidistribution correction | leave `lagrangian` at its default, which lists the interfaces, or add them |
-| `the boundary conditions name :x, which the mesh does not have as boundary tags (mesh tags: …)` | a thermal or mass condition keyed by a tag the mesh lacks | key the conditions by the mesh's tags |
+| `the boundary conditions name :x, which the mesh does not have as boundary tags (mesh tags: …)` | a thermal or mass condition, or a symmetry tag, keyed by a tag the mesh lacks | key the conditions by the mesh's tags |
 | `the mesh tags interior faces :x, which is no interface of the problem: a problem rebuilt from the fields of another passes regions = problem.regions and interfaces = problem.interfaces` | a problem built on another's tagged mesh without its interfaces | pass `regions` and `interfaces` (§7.1.4) |
 | `the interface :x has a finite contact conductance or a seal, which deactivation does not support`; `the regions hold different components, which deactivation does not support` | an interface of finite contact conductance or a seal, or regions holding different components, with `deactivation = true` | turn deactivation off, or give the regions `:all` components and perfect, open contact |
 | `… which a prescribed mesh velocity would move over the solid` | the same interfaces or regions under a `PrescribedCorrection` | another correction |
@@ -189,6 +190,12 @@ a combination it does not implement:
 | `` `slip` applies to meshes of two or three dimensions`` (and `tensor`); `a line's mesh moves by its balance rows: give no closure` | `slip`, `tensor`, or a `closure` other than `:balance`, on a line | drop them: a line takes the conductivity of its cells and moves by its balance rows |
 | `closure must be :potential or :balance, got :…` | another `closure` on a mesh of two or three dimensions | `:potential` or `:balance` (§8.7) |
 | `the balance rows on more than one dimension need a single column of cells` | `closure = :balance` on a mesh of more than one column | the potential closure, with `slip` walls (§8.7) |
+| `the axis :axis takes no boundary condition: its faces have no area` | a thermal or mass condition on the `:axis` of a meridian section | drop it: the axis is adiabatic and impermeable, and its cells take the mirror datum (§5.1.1) |
+| `the axis :axis is a symmetry line of the mesh: it is not declared one` | `:axis` among the set's `symmetry` tags on a meridian section | drop it from `symmetry` |
+| `the face … of :x takes the mirror datum, but its normal is not a principal direction of cell …'s conductivity tensor` | a `tensor` whose principal directions are not a symmetry face's normal or, at a cell on the axis of a meridian section, the radial direction | a tensor aligned with the symmetry plane and with the axis; or no symmetry tag there (§5.1.1) |
+| `the symmetry tag :x is not normal to a coordinate axis: a symmetry face of a moving mesh must be` | a symmetry tag of a moving mesh whose faces are not all normal to one coordinate axis | a fixed mesh, or a symmetry plane normal to a coordinate axis |
+| `the balance rows hold the symmetry tag :x only on a lateral side of the column or where its nodes are pinned` | `closure = :balance` with a symmetry tag on an end of the column whose nodes move | pin the tag's faces (`pinned`), or the potential closure |
+| `the deformation gradient's rows take a planar velocity gradient: the mesh is axisymmetric` | `setup(...; deformation = true)` on a meridian section | a planar mesh, or no deformation gradient |
 | `the regions hold different components, and external mass sources would add mass to components a cell does not hold` | a `VolumetricSources` mass source with masks | no mass source |
 | `component :x of material m has a property per material axis, and the line declares no material axis`; `… a mesh of more than one dimension takes none` | a `PerAxis` property on a line built without `material_axis`, or on a mesh of more dimensions | `line_mesh(x; material_axis = 1, 2 or 3)` (or the same keyword of `uniform_mesh`, `stretched_mesh`) |
 | `gas :x is produced from the solids (reactions …) and is the vapour of phase change :y, so whether it is dry pyrolysis gas is ambiguous` | a lateral-shrinkage law on a material whose pyrolysis water and moisture vapour are one species | split it into one species per origin (§4.14.1) |
@@ -198,7 +205,10 @@ live component mass below its tolerance, a live cell at or below absolute zero,
 or crossed nodes"): a `T_initial` at or below 0 K, or a negative `ξ_initial`. It
 also refuses an initial state `u0` of your own that "holds mass of a component in
 a cell whose region does not hold it" (§7.1.4), and `solve` and `integrate` refuse
-a `surface` or `back` keyword that is not a boundary tag of the mesh. On a moving mesh
+a `surface` or `back` keyword that is not a boundary tag of the mesh, and on a meridian
+section `surface = :axis` (`surface = :axis is the axis of the meridian section, whose
+faces have no area: the surface's per-area series divide by it`); `back = :axis` is
+accepted. On a moving mesh
 of two or three dimensions `integrate` refuses a start whose thinnest live cell is not
 thicker than `min_thickness` (`cell … is … m across at the start, not more than
 min_thickness = … m`). `solve` and `integrate` refuse `snapshots`, `snapshot_file` and
@@ -225,7 +235,27 @@ The constructors reject a deck before a problem exists:
   `line_mesh` and its siblings refuse a `material_axis` other than `1`, `2` or `3`.
 - **Meshes of more dimensions.** `box_mesh` and `cell_mesh` refuse a cell that is
   not valid (`cell 4 is not valid: the Jacobian of its map is not positive at its
-  corner node 9`), as the domain test does on a moving mesh (§15.8.1).
+  corner node 9`), as the domain test does on a moving mesh (§15.8.1). They refuse
+  spherical coordinates (`spherical coordinates are a line's`), cylindrical
+  coordinates on hexahedra (`a mesh of hexahedra is planar: …`), a `cross_section`
+  that is not finite and positive, or on hexahedra not 1, and on a meridian section a
+  wedge angle above `2π` (`the cross_section of a meridian section is its wedge angle,
+  in (0, 2π]`), a node at negative radius (`node 3 lies at the negative radius …: a
+  meridian section lies in r ≥ 0`) and a `tag` that returns `:axis` for a face off the
+  axis (`the tag :axis is the axis's on a meridian section: face 12, off r = 0, takes
+  another tag`). `annulus_mesh` and `sector_mesh` refuse fewer than two radii, radii
+  that do not increase strictly, an inner radius that is not positive (`a polar mesh
+  needs a positive inner radius: a solid disc is not a mesh of quadrilaterals about its
+  centre`); `annulus_mesh` fewer than three cells around (`an annulus needs at least
+  three cells around`); `sector_mesh` fewer than two node angles, angles that do not
+  increase strictly, a span of a full turn or more (`a sector spans less than a full
+  turn: a full ring is an annulus_mesh`) and, through the validity test, a cell
+  spanning π or more.
+- **Boundary-condition set.** `BoundaryConditionSet` refuses a condition of the
+  wrong kind in a slot (`thermal[top] must be an AbstractThermalBC, …`), a symmetry
+  tag that is not a `Symbol`, and a symmetry tag also named under `thermal` or `mass`
+  (`the symmetry tag :left takes no condition: a symmetry plane is adiabatic and
+  impermeable`).
 - **Material.** `gas_viscosity` must be positive and finite at 200, 300, 500,
   800, 1200 and 1800 K.
 - **Reaction.** The order `n ≥ 0`, `gate_width > 0`, one yield per product, yields
@@ -265,7 +295,8 @@ smallest factor, when
   tolerance (`reltol · threshold · mˢᵢ(0)`, with `mˢᵢ(0)` the cell's initial
   condensed mass), a live cell at or below absolute zero, and on a moving mesh a
   cell that is not valid (on a line, crossed nodes; on more dimensions, a map
-  whose Jacobian determinant is not positive at a corner, §15.8.1) or a
+  whose Jacobian determinant is not positive at a corner, §15.8.1), a node of a
+  meridian section whose radius lies below minus its position tolerance, or a
   non-positive cross-section area;
 - under **lumped gas transport** transport, a live cell's porosity
   `1 − Σⱼ mⱼ/(ρⱼ(T) V)` lies outside `[0, 1]` by more than the skeletal volume of
@@ -558,7 +589,8 @@ to fire slightly early or late is that switch, not a defect.
 With `use_ale = true` the back node stays at rest and every other node moves
 with the solid velocity plus the correction, `w = v_s + c` (Technical Reference
 §11); on a mesh of two or three dimensions the pinned faces stay at rest and the
-closure of §8.7 moves the rest.
+closure of §8.7 moves the rest, and on a meridian section the nodes on the axis keep
+`r = 0`, their radial component held at zero under every closure.
 
 ### 15.8.1 Crossed nodes and vanishing cells
 
@@ -578,7 +610,12 @@ quadrilateral makes it positive throughout the cell; a proposal with a live cell
 that is not valid is rejected, the domain monitor names the cell and the corner
 node, and a solve that stops on such rejections ends with outcome
 `:invalid_cell` and the warning of §8.3. On a hexahedron positive corners do not
-prove the cell unfolded. The positions of snapshot `k` are `snapshot(sol, k).x`.
+prove the cell unfolded. On a meridian section the corner test does not see a
+node that crosses the axis without folding a cell (the inner surface of a hollow
+body, for one), so a proposal with a node whose radius lies below minus its
+position tolerance is rejected as well, and the monitor names the node and its
+radius where no cell is invalid. The positions of snapshot `k` are
+`snapshot(sol, k).x`.
 
 A cell that gasifies completely thins toward zero width; burnout belongs to
 `deactivation` (§15.4). A lateral shrinkage law that drives a cell's volume

@@ -107,6 +107,16 @@ kernel and the gas-transport kernel hold one patch per boundary tag of the mesh
 it does not name (§12.7), and `setup` refuses a boundary-condition set that names
 a tag the mesh does not have.
 
+On a mesh of two or three dimensions the generator names the sides: `box_mesh` tags
+`:left` and `:right` along the first axis and `:bottom` and `:top` along the last (and
+`:front` and `:back` along the second of three), the polar meshes their circles
+`:inner` and `:outer` and a sector's rays `:start` and `:stop` (§13.9.6, §13.9.7), and
+`cell_mesh` whatever its `tag` callback returns. On a meridian section `cell_mesh` tags
+the boundary faces on $r=0$ `:axis` itself: their area is zero, the thermal boundary
+kernel holds them adiabatic, and no condition may be named on them (§12.7.6). A tag the
+condition set declares a symmetry tag is adiabatic and impermeable, its cells taking the
+mirror datum in their gradient fits (§12.7.6).
+
 An interior face carries the tag `:interior`, or the name of the interface it lies
 on: a problem with interfaces between regions (§12.8.4) tags the interior faces
 between two regions with the interface's name (`retag_interior`). `interior_tags`
@@ -170,13 +180,29 @@ sphere), the coordinate system fixes the face areas and the cell volumes:
 | `Cylindrical()` | $2\pi rA$ | $\pi\,(r_{i+1}^2-r_i^2)\,A$ | 2 | 1 |
 | `Spherical()` | $Ar^2$ | $A\,(r_{i+1}^3-r_i^3)/3$ | 3 | $4\pi$ |
 
+The cross-section measure $A$ completes the metric of every mesh, by its coordinate
+system and its dimension:
+
+| Mesh | `Planar()` | `Cylindrical()` | `Spherical()` |
+|---|---|---|---|
+| Line | face area [m²], default 1 | axial length [m], default 1 | solid angle [sr], default $4\pi$ |
+| Quadrilaterals | depth [m], default 1 | wedge angle $\Theta$ [rad] in $(0,2\pi]$, default $2\pi$ (§13.2.6) | refused |
+| Hexahedra | 1 (the cells hold their own areas and volumes) | refused | refused |
+
+The measure must be finite and positive; on hexahedra any other than 1 is refused.
+Every area, volume, inventory and flow of a mesh, and so every extensive output, is
+that of its measure: per unit area, length or solid angle on a line, of the depth on a
+planar mesh of quadrilaterals, of the wedge on a meridian section. `cross_section_area_history`
+records the measure in its own unit.
+
 In every coordinate system $\partial V_i/\partial r_{i+1}=A_{i+1}$ and
 $\partial V_i/\partial r_i=-A_i$: the volume changes by the volume its faces sweep,
 which is the discrete Geometric Conservation Law (§11.5.2; `test/meshes/test_meshes.jl`,
 "volume derivative by AD equals the face sweep operator"), and every cell satisfies
 $V_i=\tfrac1d\sum_f A_f\,(x_f\cdot n_f)$. A cylindrical or spherical line that
 starts at the axis or the centre has a zero face area there, so that face carries
-no flux whatever its condition. On a line from the axis to $r=1$ cm in four
+no flux whatever its condition, as the `:axis` faces of a meridian section carry none
+(§13.2.6). On a line from the axis to $r=1$ cm in four
 cylindrical cells the face areas are $0$, $0.0157$, $0.0314$, $0.0471$ and
 $0.0628$ m² per metre of axial length and the volumes sum to $\pi r^2$ exactly
 (`geometry!` on `uniform_mesh(0.01, 4; coordinates = Cylindrical())`).
@@ -199,6 +225,14 @@ d_o+d_n=(x_n^c-x_o^c)\cdot n_f ,
 $$
 
 `center_to_face_distance(g, topology, f, i)` and `cell_distance(g, topology, f)`.
+On a mesh of more dimensions the centre of a cell is the centroid of its
+quadrilateral or hexahedron and the centre of a face the centroid of its edge or
+bilinear surface; on a meridian section a cell's centre is the centroid of its
+section, not weighted by the radius, and a face's the midpoint of its edge (§13.2.6).
+Neither a radial line nor a meridian section takes the volume centroid of the
+revolved cell: on a rectangle of the section the centroid lies at the midpoint of the
+radii, where the radial line's cell has its centre. On a collapsing face or cell the
+centres are guarded (§13.2.4).
 On an interior face of a line, $d_o=z_f-z_o^c$ and $d_n=z_n^c-z_f$ are the
 half-widths of the two cells and $d_o+d_n$ is the centre-to-centre distance, the
 denominator of every two-point gradient. On a uniform mesh $d_o=d_n=\Delta z/2$.
@@ -233,6 +267,44 @@ volume approaches $10^{-8}$ of its initial value, and `smooth_floor` is the
 identity above twice the floor (§13.10.3), so on every admissible state the
 floored value is the geometric one.
 
+**Collapsed faces and cells.** On a mesh of more dimensions a trial state can collapse
+a face, its area vector $\mathbf S$ going to zero, or a cell, its volume $V$ going to
+zero, where the normal $\mathbf S/\lvert\mathbf S\rvert$ and the centroid $\mathbf m/V$
+($\mathbf m$ the cell's first moment) have no value. `geometry!` guards both on lengths
+of the mesh's own scale. Each mesh carries its reference length $L_{\text{ref}}$
+(`reference_length`): its shortest edge at the positions it is built with, the square
+root of its smallest face area on hexahedra, the smallest node distance on a line, where
+nothing reads it. With $\ell=10^{-8}L_{\text{ref}}$ (`LENGTH_FLOOR_FRACTION`), and the
+metrics taken per unit cross-section measure:
+
+- a face whose area vector has $\mathbf S\cdot\mathbf S<2\ell^{2(D-1)}$ takes the area
+  `sqrt(smooth_floor(S·S, ℓ^(2(D−1))))`, at least $\ell^{D-1}$, so its normal, the
+  area vector over that area, shrinks smoothly to the zero vector, and its centre moves
+  to the mean of its nodes by the weight $1-\mathbf S\cdot\mathbf S/a^2$, $a$ the floored
+  area; on a meridian section the floor is on the edge's length, $\ell$, the area being
+  $\Theta a(r_1+r_2)/2$ and the centre the edge's midpoint always;
+- a cell whose volume (on a meridian section, its section's area) lies within
+  $2\cdot10^{-8}L_{\text{ref}}^D$ of zero takes as its centre the mean of its corners
+  $\bar{\mathbf x}$ plus $(\mathbf m-V\bar{\mathbf x})$ times the odd cubic in $V$ that
+  equals $1/V$ in value and slope at the edge of that band, so the centre is the corners'
+  mean at $V=0$; an inverted cell beyond the band keeps $\mathbf m/V$, finite;
+- on a meridian section, where a face's area vanishes with its radius however long its
+  edge, the relative fluxes floor each face's area at $10^{-8}$ of its reference area
+  (`AREA_FLOOR_FRACTION`) and carry nothing through a face of no reference area, the
+  axis faces (§11.6.5); on a planar mesh the guarded area suffices.
+
+Above its floor each metric is the unguarded expression, operation for operation; at
+and below it each is finite and continuously differentiable in the node positions. No
+floor is put on a conductivity: a cell with no conducting mass still conducts nothing
+through any face (§7.1.2). The tests evaluate the residual and the dense and colored
+Jacobians at a collapsed face, a flattened, a collapsed, an inverted, a bow-tie and a
+folded cell, a twisted hexahedral face, and on a meridian section a cell on the axis
+whose outer edge lies on the axis and a node at negative radius, and find them finite
+and the colored equal to the dense (`test/multid/test_checks.jl`). Every such state fails
+the domain test (§11.8, §15.5.4): the guards make a proposal that will be rejected
+evaluable, not admissible. Their entries there are finite, not small, and a Rosenbrock
+method factors the Jacobian of an accepted state only.
+
 ### 13.2.5 Meshes of more than one dimension
 
 `MeshGeometry` also stores the face normals and centres, the **sweep vectors**
@@ -243,22 +315,100 @@ sweep vector of a face is its area vector and the corner volumes integrate the t
 linear shape functions over the shell by two-point Gauss–Legendre quadrature.
 
 On planar meshes of quadrilaterals and hexahedra (dimension $D=2$ or 3; `box_mesh`,
-`cell_mesh`, §13.9.6; 2D cells per unit depth) `geometry!` integrates the sweep vectors exactly over
-straight or bilinear faces, takes each face's area vector as their sum, its area
-as the vector's length and its normal as the vector over the area, computes the
-volumes from the divergence identity
-$V_i=\tfrac1D\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}$, and the
-centroids and corner volumes by Gauss quadrature of the multilinear map;
+`cell_mesh` and the polar meshes, §13.9.6, §13.9.7) `geometry!` integrates the sweep
+vectors exactly over straight or bilinear faces, takes each face's area vector as their
+sum, its area as the vector's length and its normal as the vector over the area,
+computes the volumes from the divergence identity
+$V_i=\tfrac1d\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}$, with $d$ the
+dimension of the body the mesh describes (`geometric_dimension(topology)`, the mesh's
+dimension plus its revolved directions: $D$ on a planar mesh, 3 on a meridian section),
+and the centroids and corner volumes by Gauss quadrature of the multilinear map;
 `cell_volume_quadrature` is an independent path the tests compare against
-(`test/multid/test_meshes.jl`). The cross-section measure of such a mesh is one, so
-on a planar mesh of two dimensions every area, volume, mass, energy and flow, and
-every extensive output, is per metre of depth. `solve` runs the thermal subset of
-§1.2.2 on these meshes: the reactions, conduction with conductivity tensors
-(§13.6.4, §13.7.1), the thermal boundary, and on a moving mesh the closures of
-§11.3.5 or a prescribed mesh velocity. In-depth radiation, gas transport, the
+(`test/multid/test_meshes.jl`). The metrics are computed per unit cross-section measure,
+and the extensive ones (areas, sweep vectors, volumes, corner volumes) are multiplied by
+the measure's plain value, a constant of the mesh: the depth of a mesh of quadrilaterals,
+1 m by default, and 1 for hexahedra (§13.2.1); normals and centres do not depend on it.
+On a planar mesh of two dimensions every area, volume, mass, energy and flow, and every
+extensive output, is therefore that of the mesh's depth. `solve` runs the thermal subset of
+§1.2.2 on these meshes and on meridian sections (§13.2.6): the reactions, conduction with
+conductivity tensors (§13.6.4, §13.7.1), the thermal boundary, and on a moving mesh the
+closures of §11.3.5 or a prescribed mesh velocity. In-depth radiation, gas transport, the
 variable cross section, deactivation and the equidistribution correction are a
 line's: `setup` refuses them on a mesh of more dimensions, and element death (§14.5)
 is a building block `solve` does not call.
+
+### 13.2.6 Meridian sections
+
+A mesh of quadrilaterals in cylindrical coordinates (`box_mesh(r, z; coordinates =
+Cylindrical())`, `cell_mesh(…; coordinates = Cylindrical())`) is the meridian section of
+a body of revolution: node positions $(r,z)$ with $r\ge0$, the section revolved about the
+axis $r=0$ over the wedge angle $\Theta$, its cross-section measure, in $(0,2\pi]$ and
+$2\pi$ by default. `geometry!` has a method of its own for it, which takes $\Theta$ at its
+plain value.
+
+**Faces.** A face is the surface its straight edge sweeps. With $\mathbf E$ the edge's area
+vector in the section (the edge from its first node to its second, crossed with the unit
+vector out of the section), $L_f$ its length and $r_1$, $r_2$ its nodes' radii, the face's
+normal is $\mathbf E/L_f$, its centre the edge's midpoint, and
+
+$$
+A_f=\Theta\,L_f\,\frac{r_1+r_2}{2},\qquad
+\mathbf s_{1,f}=\Theta\Bigl(\frac{r_1}{3}+\frac{r_2}{6}\Bigr)\mathbf E,\qquad
+\mathbf s_{2,f}=\Theta\Bigl(\frac{r_1}{6}+\frac{r_2}{3}\Bigr)\mathbf E ,
+$$
+
+the area by Pappus's theorem and the sweep vectors the integrals $\int_f N_q\hat{\mathbf n}\,dA$
+with $dA=\Theta\,r\,ds$, which sum to $A_f\hat{\mathbf n}_f$. A face on the axis,
+$r_1=r_2=0$, has area and sweep vectors exactly zero and the normal of its edge, $(-1,0)$;
+the derivative of its area in either node's radius is $\Theta L_f/2$, finite (§12.7.6).
+
+**Cells.** A cell's volume is the divergence identity in three dimensions,
+$V_i=\tfrac13\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}=\Theta\int_{\Omega_i}r\,dA$
+(the wedge's two planar sides have $\mathbf x\cdot\hat{\mathbf n}=0$ and do not enter), and its
+derivative in the node positions is the sweep operator $\sum_f s_{i,f}\mathbf s_{q,f}$
+exactly, so the geometric conservation law is an identity of the semi-discrete system on
+a meridian section (§11.5.2). Summed over a cell's faces,
+$\sum_f s_{i,f}A_f\hat{\mathbf n}_f=\Theta\,\lvert\Omega_i\rvert\,\mathbf e_r$, $\lvert\Omega_i\rvert$
+the area of its section: the radial part is what the wedge's two planar sides, which carry
+no flux, close. The corner volumes are $\Theta\int_{\Omega_i}N_a\,r\,dA$ by two-point Gauss
+quadrature in each direction, exact for the integrand, so a node's lumped volume $W_n$ is
+weighted by the radius. A cell's centre is the centroid of its section,
+$\int_{\Omega_i}\mathbf x\,dA/\lvert\Omega_i\rvert$, not weighted by the radius. The tests hold
+every one of these against closed forms and $12\times12$ Gauss quadrature on generic,
+skewed and axis cells, and $\partial V_i/\partial\mathbf x_q$ by automatic differentiation
+against the sweep operator, to $10^{-13}$ (`test/multid/test_meshes.jl`).
+
+**A cell's value is its value at the centre.** Initial conditions, sources, `AtFace`
+parameters and tensors given as functions of position are sampled at the cell and face
+centres, as on a radial line. For a field that varies with $r$ the value at the section's
+centroid differs from the cell's volume mean at second order, $O(\Delta r^2/r)$, and the
+initial inventories are those of the sampled values. The kernels' statements of exactness
+for constant and affine fields are statements about these point values: the fluxes read
+centres and normals, never a weight (§7.1.3). On a rectangle the section's centroid lies at
+the midpoint of the radii, the centre a radial line's cell takes, so a row of rectangles of
+one height is the cylindrical line on the same radii, cell for cell (V-HC-10a, §18.2.1).
+
+**The measure and the guards.** The face areas, sweep vectors, volumes and corner volumes
+are those of the wedge and scale with $\Theta$; every mass, energy and flow, and every
+extensive output, is that of the wedge, of the body at the full turn. Under the guards of
+§13.2.4 an edge shorter than $\sqrt2\,\ell$ takes the floored length, and a cell's centre is
+guarded on its section's area, within $2\cdot10^{-8}L_{\text{ref}}^2$ of zero, the wedge
+angle not entering either floor.
+
+**Validity and the axis.** A cell is valid when its corner Jacobians in the section are
+positive, as on a planar mesh (§11.8); a cell with an edge on the axis is an ordinary
+quadrilateral of the section, its off-axis corners at positive radius exactly when its
+corner Jacobians at the axis are positive. A node at negative radius is refused by the
+generators, by name, and on a moving mesh it makes a state inadmissible beyond its position
+tolerance (§11.8). The axis faces take no condition and the cells on them the mirror datum
+(§12.7.6).
+
+**What a meridian section holds.** A body of revolution: a material, a load or a
+conductivity tensor that varies with the angle about the axis is outside it, and on the
+axis the radial direction is a principal direction of every cell's tensor (§7.1.3). The
+thermal subset of §1.2.2 runs on it, fixed or moving (§11.3.5), the deformation gradient
+excepted; phase changes and regions that hold different components run on the same code
+without a verification case.
 
 ---
 
@@ -638,7 +788,12 @@ the field, continuous in temperature and normal flux, is affine as seen from cel
 $i$. A neighbour that conducts at most $10^{-12}$ of the cell's normal conductivity
 (`INSULATING_NEIGHBOUR`) contributes the limit of its image instead, the
 unit-weight row $(\mathbf K_i\hat{\mathbf n}/|\mathbf K_i\hat{\mathbf n}|)\cdot\nabla T_i=0$
-with a zero right-hand side.
+with a zero right-hand side. A boundary face of a symmetry tag, or on the axis of a
+meridian section, contributes its mirror neighbour's datum (§7.1.3): the image
+$\mathbf d=2d\,\hat{\mathbf n}$, so $w\,\mathbf d\mathbf d^{\mathsf T}=\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
+with a zero right-hand side; every other boundary face contributes nothing. The fit is
+taken in the plane of the mesh, with plain displacements between centres, on a meridian
+section as on a planar mesh: no weight carries the radius.
 
 The Tikhonov term has the strength
 
@@ -653,7 +808,9 @@ $x\ge10^{-4}$ (`GRADIENT_SUPPORT`), evaluated on $\mathsf N_i$ with its
 derivatives, so the gradient is continuous in the conductivities and the Jacobian
 carries the switch. The normalized determinant $x_i$ is 1 for neighbours spread
 evenly over every direction and 0 where they miss one: a column one cell wide, a
-cell beside dead ones, or neighbour tensors that turn the images collinear. An
+cell beside dead ones, or neighbour tensors that turn the images collinear. A column
+one cell wide beside a symmetry face, or on the axis, has the mirror datum along the
+face's normal and spans both directions. An
 interior unit square under $\mathbf I$, with its two neighbours along the first axis
 under $[1\ c;\ c\ 1+c^2]$ and its two along the second under $[1+c^2\ c;\ c\ 1]$,
 has collinear images at $c=2$, where an exact transmission field determines no
@@ -683,7 +840,16 @@ orthogonal grid), whose temperature errors fall at $L^2$ orders between 1.99 and
 2.18 from 8 to 64 cells a side (4 to 32 on hexahedra) in every one of the seven.
 The rotated-tensor field is shared with the verification suite
 (`test/verification/exact/planar_mms.jl`), whose V-MMS-06 integrates it to its steady
-state through `solve` (§18.2).
+state through `solve` (§18.2). With the mirror datum the same file asserts that the
+datum adds $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$ to the normal matrix of a cell on a
+symmetry face and $\mathbf e_r\mathbf e_r^{\mathsf T}$ to an axis cell's; that a half domain
+beside its symmetry plane has the full domain's rows to $10^{-12}$, on a distorted planar
+mesh under a tensor (fixed and under the potential closure), on a meridian section, and on a
+60° sector between symmetry rays against the full annulus, while the same half domain with
+its plane merely adiabatic does not; exact fluxes for linear fields on a waved meridian
+section with axis cells; and second order in $L^2$ and in the maximum norm for a steady
+manufactured field even in $r$ on a distorted meridian section with axis cells (8 to 64
+cells a side) and for one on an annulus.
 
 ---
 
@@ -939,20 +1105,83 @@ and the two distances of face 2 are the half-widths of cells 1 and 2.
 
 ### 13.9.6 Quadrilaterals and hexahedra
 
-`box_mesh(xs, ys[, zs]; transform = identity, pinned = nothing, fixed = false,
-lagrangian = Int[])` builds a structured planar mesh of quadrilaterals or hexahedra
-on the tensor product of the node coordinates, each node then moved by `transform`;
-its sides are tagged `:left` and `:right` along $x$, `:front` and `:back` along $y$
-(3D), and `:bottom` and `:top` along the last axis. `cell_mesh(positions, cells; tag,
-pinned = nothing, …)` builds one from node positions and per-cell node lists,
-matching faces by their node sets and tagging each boundary face `tag(i, k, s)` for
-side $s$ of axis $k$ of cell $i$. `pinned` lists the tags whose faces' nodes are
-pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no
-node otherwise, and whether a moving mesh without a pinned node is determined is its
-closure's to decide (§11.3.5). Every cell must be valid, the Jacobian determinant of
-its multilinear map positive at each corner (§11.8): the constructors refuse a cell
-that is not, naming the corner node. These meshes carry the thermal subset of §1.2.2
-(§13.2.5).
+`box_mesh(xs, ys[, zs]; transform = identity, coordinates = Planar(), cross_section,
+pinned = nothing, fixed = false, lagrangian = Int[])` builds a structured mesh of
+quadrilaterals or hexahedra on the tensor product of the strictly increasing node
+coordinates, each node then moved by `transform`, nodes and cells numbered with the
+first axis fastest; its sides are tagged `:left` and `:right` along the first axis,
+`:front` and `:back` along the second (3D), and `:bottom` and `:top` along the last.
+`cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section, pinned =
+nothing, fixed = false, lagrangian = Int[])` builds one from node positions and
+per-cell node lists (each cell's $2^D$ nodes in the tensor order of the reference cell,
+the first axis fastest), matching faces by their node sets and tagging each boundary
+face `tag(i, k, s)` for side $s$ of axis $k$ of cell $i$. `pinned` lists the tags whose
+faces' nodes are pinned; `nothing` pins the faces tagged `:bottom` where the mesh has
+that tag and no node otherwise, and whether a moving mesh without a pinned node is
+determined is its closure's to decide (§11.3.5); `fixed = true` pins every node. Every
+cell must be valid, the Jacobian determinant of its multilinear map positive at each
+corner (§11.8): the constructors refuse a cell that is not, naming the corner node.
+
+`coordinates` and `cross_section` give the metric (§13.2.1). `Planar()`, the default,
+makes a planar mesh, whose measure is its depth [m] on quadrilaterals, 1 by default, and
+1 on hexahedra, which refuse any other. `Cylindrical()` on quadrilaterals makes a
+meridian section (§13.2.6): the first coordinate is the radius, every node lies at
+$r\ge0$ (a node at negative radius is refused, the message naming it and its radius),
+and the measure is the wedge angle in $(0,2\pi]$, $2\pi$ by default. `cell_mesh` then
+tags `:axis` every boundary face whose nodes all lie at $r=0$, without calling `tag`
+for it, and refuses a `tag` that returns `:axis` for any other face; `box_mesh(r, z;
+coordinates = Cylindrical())` is a solid cylinder where `r[1] = 0`, its side on the axis
+tagged `:axis` in place of `:left`, and a hollow one where `r[1] > 0`. Its default
+pinning is that of a planar box, the nodes of `:bottom`, an end of the cylinder.
+Spherical coordinates are a line's, and a mesh of hexahedra in cylindrical coordinates
+is refused: a meridian section is a mesh of quadrilaterals. These meshes carry the
+thermal subset of §1.2.2 (§13.2.5, §13.2.6).
+
+### 13.9.7 Polar meshes
+
+`annulus_mesh(r, n_θ; cross_section, pinned = nothing, fixed = false, lagrangian =
+Int[])` builds a full annulus of quadrilaterals in planar coordinates: nodes at
+$(r_k\cos\theta_j,\ r_k\sin\theta_j)$ on the strictly increasing radii `r` [m] and the
+$n_\theta\ge3$ angles $\theta_j=2\pi(j-1)/n_\theta$, joined by straight edges. Nodes and
+cells are numbered with the radial index fastest, and a cell's reference axes are radial
+and counter-clockwise, so its corner Jacobians are positive. The last ring of cells
+closes on the first ring's nodes, so the mesh has no boundary along $\theta$: its
+boundary faces are the inner circle's, tagged `:inner`, and the outer circle's,
+`:outer`. `sector_mesh(r, θ; cross_section, pinned = nothing, fixed = false, lagrangian
+= Int[])` builds a sector on the strictly increasing node angles `θ` [rad], its boundary
+faces tagged `:inner` and `:outer` on the circles, `:start` on the ray at `θ[1]` and
+`:stop` on the ray at `θ[end]`; it spans less than a full turn (a full ring is an
+annulus), and a cell spanning $\pi$ or more is refused as not valid. Both refuse an
+inner radius that is not positive, and fewer than two radii; the measure is the depth
+[m], 1 by default; no node is pinned unless `pinned` names a tag, the polar meshes having
+no `:bottom`. They are planar meshes, with no `coordinates` keyword: every metric is that
+of §13.2.5.
+
+**The chords.** A cell's sides along $\theta$ are straight chords, so its centre is the
+planar centroid of its trapezoid and a face centre on a circle is its chord's midpoint,
+inside the circle, where an `AtFace` parameter is evaluated (§12.7.5). The mesh's area is
+$(n_\theta/2)\sin(2\pi/n_\theta)\,(r_{\text{out}}^2-r_{\text{in}}^2)$, short of the
+annulus's by a relative $O(n_\theta^{-2})$, which the tests assert against this closed
+form (`test/multid/test_meshes.jl`; V-HC-09a holds it to $10^{-12}$). A polar cell's
+centre, the planar centroid, lies at the volume centroid in $r$ times $\cos(\pi/n_\theta)$,
+where the cylindrical line takes its cell's midpoint, so an annulus is not the line's
+scheme at any $n_\theta$; both are second order for one problem, and under joint
+refinement of the rings and the cells around them their difference falls at order 2
+(V-HC-09f, §18.2.1).
+
+**The pith hole.** A solid disc is not a mesh of quadrilaterals about its centre: it is
+run as an annulus with a small insulated hole, the inner circle taking no condition.
+The hole changes the field near the centre. For the disc's field
+$50\,(r/r_{\text{out}})^p\cos p\theta$ [K] held on the outer circle, an insulated hole of
+radius $r_{\text{in}}$ leaves the difference
+$$
+T-T_{\text{disc}}=\frac{50\,(r_{\text{in}}/r_{\text{out}})^{2p}}{1+(r_{\text{in}}/r_{\text{out}})^{2p}}
+\Bigl[\Bigl(\frac{r_{\text{out}}}{r}\Bigr)^{p}-\Bigl(\frac{r}{r_{\text{out}}}\Bigr)^{p}\Bigr]\cos p\theta ,
+$$
+about $(r_{\text{in}}/r_{\text{out}})^p$ of the amplitude on the hole's circle; the mode
+$p=1$, a uniform gradient across the pith, is the one a hole represents worst.
+V-HC-09b to e measure it at $r_{\text{in}}/r_{\text{out}}=0.05$ and $0.2$ for $p=1$ and 2
+(§18.2.1).
 
 ---
 
@@ -995,8 +1224,9 @@ order:
    $A$ and $\theta_A$, and the
    geometry from the positions (`geometry!`, §13.2); a fixed mesh keeps the
    reference geometry computed when its buffers are built;
-3. the carried fields (the history pair; in more dimensions the deformation
-   gradient) and the radiative face fluxes (`ds.q`);
+3. the carried fields (the history pair; on a planar mesh of more dimensions the
+   deformation gradient, which a meridian section refuses) and the radiative face
+   fluxes (`ds.q`);
 4. per cell, the signed volume $V_i$ and $\tilde V_i=\mathrm{smooth\_floor}(V_i,10^{-8}V_i(0))$,
    the masses, the concentrations $\xi_{j,i}=m_{j,i}/\tilde V_i$ and the positive-part
    concentrations $\xi^+_{j,i}=(m_{j,i})^+/\tilde V_i$ at the cell's scale $\delta_i$;
@@ -1036,6 +1266,13 @@ pore volume, sharing the pressure-error budget among gas species. Its total
 pressure bias is below 0.26 times that budget (§9.10). Accepted physical states and post-event states are checked
 using raw quantities and a mass/thermal/geometry uncertainty margin. Local
 transport failures are diagnosed explicitly (Chapter 9).
+
+The geometry of a mesh of more dimensions has trial extensions of its own, built
+from the same `smooth_floor`: a face's area vector floored in length, so its normal
+and centre stay finite and continuously differentiable as it collapses, a cell's
+centre guarded as its volume vanishes, and on a meridian section the face areas
+floored in the relative velocity (§13.2.4). They too are the identity on every
+admissible state and leave admissibility to the raw positions (§11.8, §15.5.4).
 
 ---
 
@@ -1086,7 +1323,8 @@ from the origin it exceeds the cell's own thickness by orders of magnitude
 one step's error). The internal error norm therefore weights each position's
 scaled error by $(a_k+r\,|x_k|)/a_k$, measuring it against
 $a_k=r\,\varepsilon_m h_{n,k}$ alone ($h_{n,k}$ the smallest initial extent along
-axis $k$ of the cells around node $n$, §15.5.6), and the domain test's pore-volume margin
+axis $k$ of the cells around node $n$, §15.5.6, a length of the section on a meridian
+section), and the domain test's pore-volume margin
 uses the same position uncertainty (`_origin_free_rms`, `_pore_margin`).
 
 The internal error norm also reconstructs each unscaled local error at the
@@ -1300,10 +1538,15 @@ describes resolution studies; time-integration differences follow in §15.14.
    off planar coordinates and on meshes of more dimensions, where the two-stream rows
    do not generalize; beams enter through one end of the line (§8.4, §8.10).
 
-5. **More dimensions: a thermal subset.** Meshes of quadrilaterals run conduction
-   and reactions through `solve` (§13.2.5, §13.6.4); gas transport, in-depth
-   radiation, the variable cross section, deactivation and the equidistribution
-   correction are a line's, and the relative fluxes are first-order there (§11.6.5).
+5. **More dimensions: a thermal subset.** Meshes of quadrilaterals, planar sections
+   and meridian sections, run conduction and reactions through `solve` (§13.2.5,
+   §13.2.6, §13.6.4); gas transport, in-depth radiation, the variable cross section,
+   deactivation and the equidistribution correction are a line's, and the relative
+   fluxes are first-order there (§11.6.5). A meridian section holds a body of
+   revolution only and refuses the deformation gradient; its axis cells' values are
+   those at their centres, off the axis, and their inventories carry the radius, so
+   their mass tolerances are small (§15.5.6). A solid disc in planar coordinates
+   is an annulus with a small insulated hole, whose error V-HC-09 gives (§13.9.7).
    Hexahedral meshes run on the same code without verification cases (§1.2.2).
 
 6. **Interfaces and masks on a line, without deactivation.** A finite contact

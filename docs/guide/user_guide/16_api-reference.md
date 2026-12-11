@@ -66,7 +66,7 @@ The 140 top-level exports, by group:
 | Pressure conditions | `NeumannPressureBC`, `ConvectivePressureBC` | 16.4.3 |
 | Condition set, face parameters and pore air | `BoundaryConditionSet`, `thermal_condition`, `mass_condition`, `AtFace`, `background_gas_concentration` | 16.4.5, 16.4.1, 16.4.6 |
 | Blowing models and gas data | `AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`, `PoolingFilm`, `FunctionBlowing`, `GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`, `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`, `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`, `blowing_factor` | 16.4.7 |
-| Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
+| Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
 | Problem and solve | `PyrolysisProblem`, `Region`, `Contact`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
 | Correction | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` | 16.11 |
 | Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU` | 16.8 |
@@ -81,7 +81,7 @@ them by name, for example `using Pyrolysis.Problem: initial_fields`.
 | Names | Submodule |
 |---|---|
 | `initial_fields`, `step_profile`, `linear_profile`, `gaussian_profile`, `tanh_profile`, `held_components` | `Pyrolysis.Problem` |
-| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `is_fixed`, `geometry!` | `Pyrolysis.Meshes` |
+| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `is_fixed`, `geometry!` | `Pyrolysis.Meshes` |
 | `n_components`, `n_reactions`, `n_phase_changes`, `per_axis`, `activity`, `sorption_heat`, `R_GAS`, `STEFAN_BOLTZMANN`, `T_REF`, `P_REF`, `T_PROPERTY_MIN`, `T_PROPERTY_MAX`, `RHO_CP_FLOOR`, `Phase` (`SOLID`, `LIQUID`, `GAS`) | `Pyrolysis.Materials` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories`, `series_tags` | `Pyrolysis.Outputs` |
 | `DeactivationEvent`, `CellDeactivation`, `replay_events!`, `top_live_cell`, `threshold_margin` | `Pyrolysis.Deactivation` |
@@ -108,7 +108,7 @@ each using only those before it. Everything a submodule exports is reachable as
 | `Properties` | the mixture rules (volume fractions, density, skeletal volume) and the effective properties (conductivity, emissivity, absorptivity, absorption, gas transfer, permeability, gas diffusivity) |
 | `BoundaryConditions` | the thermal, mass and pressure condition types, `BoundaryConditionSet`, the face-local surface energy balance, the blowing-model evaluation (`BlowingFace`, `blowing_state`), the mass-condition fluxes |
 | `Physics` | reaction kinetics, the diffusive gas flux at a face, volume change, the ideal-gas pressure, `background_gas_concentration` |
-| `Meshes` | the face-based mesh (`Mesh`, `MeshTopology`, `MeshGeometry`, `geometry!`), the coordinate systems, the line constructors, and the meshes of two and three dimensions (`box_mesh`, `cell_mesh`) |
+| `Meshes` | the face-based mesh (`Mesh`, `MeshTopology`, `MeshGeometry`, `geometry!`), the coordinate systems, the line constructors, the meshes of two and three dimensions (`box_mesh`, `cell_mesh`) and the polar meshes (`annulus_mesh`, `sector_mesh`), and the axis of a meridian section (`axis_faces`) |
 | `States` | the state layout and its index functions, the energy states, the caloric laws, the per-cell reference data and tolerances, the state mapping (`derive!`) |
 | `Kernels` | the physics kernels: reactions, conduction, gas transport, radiative transfer, the thermal boundary, the relative fluxes of a correction |
 | `Closures` | the mesh motion: the balance rows of a line, the multiplier closure of other meshes, the corrections, the cross-section rows |
@@ -143,7 +143,9 @@ write_vtk(sol::PyrolysisSolution, path; fields = (:T, :ξ, :m)) -> Vector{String
 which writes the snapshots of a solution on a mesh of two or three dimensions as
 one `<path>_<k>.vtu` per snapshot `k` (quadrilaterals or hexahedra, cell data on
 the snapshot's node positions: `T`, `xi_<component>`, `m_<component>` and
-`active`) and a time index `<path>.pvd`, and returns the paths written. Without
+`active`; field data `coordinates` and `cross_section`, the mesh's coordinate
+system and measure; a meridian section written flat, `(r, z, 0)`) and a time index
+`<path>.pvd`, and returns the paths written. Without
 WriteVTK the call raises an error naming the package to load; a line is refused
 (§11.6). Linear solvers need no extension: `LinearSolve` is a dependency, and any of its
 sparse factorizations is passed to a policy
@@ -495,10 +497,17 @@ line_mesh(x::AbstractVector{<:Real}; coordinates = Planar(), cross_section = <de
           bottom = :bottom, top = :top, fixed = false, lagrangian = Int[],
           material_axis = nothing)
 
-box_mesh(coordinates...; transform = identity, pinned = nothing, fixed = false,
-         lagrangian = Int[])
+box_mesh(node_coordinates...; transform = identity, coordinates = Planar(),
+         cross_section = <default>, pinned = nothing, fixed = false, lagrangian = Int[])
 
-cell_mesh(positions, cells; tag, pinned = nothing, fixed = false, lagrangian = Int[])
+cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section = <default>,
+          pinned = nothing, fixed = false, lagrangian = Int[])
+
+annulus_mesh(r, n_θ; cross_section = <default>, pinned = nothing, fixed = false,
+             lagrangian = Int[])
+
+sector_mesh(r, θ; cross_section = <default>, pinned = nothing, fixed = false,
+            lagrangian = Int[])
 ```
 
 The `options` of `uniform_mesh` and `stretched_mesh` are `line_mesh`'s keywords.
@@ -510,13 +519,19 @@ The `options` of `uniform_mesh` and `stretched_mesh` are `line_mesh`'s keywords.
 | `stretch` | ratio of successive cell sizes away from the `stretch_from` boundary, `≥ 1` (1 is uniform; a smaller value is refused) | required |
 | `stretch_from` | `:top` (finest cell at the exposed surface) or `:bottom` (finest at the back) | `:top` |
 | `x` | node positions, finite and strictly increasing [m], non-negative radii in cylindrical and spherical coordinates | required |
-| `coordinates` | `Planar()`, `Cylindrical()` or `Spherical()`; positions are radii in the last two | `Planar()` |
-| `cross_section` | the cross-section measure `A₀`: the face area of a planar column [m²], the axial length of a cylinder [m], the solid angle of a sphere | `1.0`, `1.0`, `4π` |
+| `node_coordinates` (`box_mesh`) | two or three vectors of strictly increasing node coordinates [m]: `x`, `y` (and `z`); `r` and `z` on a meridian section, from `r = 0` for a solid cylinder | required |
+| `transform` (`box_mesh`) | a map `x::SVector -> SVector` applied to every node | `identity` |
+| `positions`, `cells`, `tag` (`cell_mesh`) | the node positions (`SVector{D}` each); per cell its `2^D` node ids in the tensor order of `[0, 1]^D`; `tag(i, k, s)`, the tag of side `s ∈ (0, 1)` of axis `k` of cell `i` | required |
+| `r` (`annulus_mesh`, `sector_mesh`) | strictly increasing radii, the first positive [m] | required |
+| `n_θ` (`annulus_mesh`) | the number of cells around, at least 3 | required |
+| `θ` (`sector_mesh`) | strictly increasing node angles [rad], spanning less than a full turn | required |
+| `coordinates` | on a line `Planar()`, `Cylindrical()` or `Spherical()`, positions radii in the last two; on a mesh of quadrilaterals `Planar()` or `Cylindrical()`, the meridian section of a body of revolution with positions `(r, z)`, `r ≥ 0`; on hexahedra `Planar()`; the polar meshes are planar and take no `coordinates` | `Planar()` |
+| `cross_section` | the cross-section measure `A₀` (§6.4.1): on a line the face area of a planar column [m²], the axial length of a cylinder [m], the solid angle of a sphere; the depth of a planar mesh of quadrilaterals [m]; the wedge angle of a meridian section [rad], in `(0, 2π]`; `1` for hexahedra | `1.0`, `1.0`, `4π` on a line; `1.0` planar 2D; `2π` meridian; `1.0` hexahedra |
 | `bottom`, `top` | the tags of the first and last faces, two different symbols other than `:interior` | `:bottom`, `:top` |
-| `pinned` (`box_mesh`, `cell_mesh`) | the tags whose faces' nodes are pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no node otherwise | `nothing` |
+| `pinned` (`box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`) | the tags whose faces' nodes are pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no node otherwise (a polar mesh has no `:bottom`) | `nothing` |
 | `fixed` | pin every node | `false` |
 | `lagrangian` | the nodes that always move with the solid | `Int[]` |
-| `material_axis` | the material axis the line runs along, `1`, `2` or `3`, read by per-axis properties (§16.2.2); `box_mesh` and `cell_mesh` declare none | `nothing` |
+| `material_axis` | the material axis the line runs along, `1`, `2` or `3`, read by per-axis properties (§16.2.2); the meshes of more dimensions declare none | `nothing` |
 
 Each line constructor returns a `Mesh{1}` (type `Pyrolysis.Meshes.Mesh`) with two
 fields: `topology`, a `MeshTopology`, and `positions`, the node positions (one
@@ -534,6 +549,11 @@ meshst  = stretched_mesh(0.02, 80, 1.03; stretch_from = :top)
 rod     = uniform_mesh(0.005, 40; coordinates = Cylindrical())  # radius 5 mm
 layered = line_mesh([0.0, 0.002, 0.004, 0.006, 0.007, 0.008])
 sample  = uniform_mesh(0.01, 50; cross_section = 0.01)        # a 100 cm² face
+slab    = box_mesh(range(0.0, 0.02; length = 21), range(0.0, 0.01; length = 11))  # 1 m deep
+cyl     = box_mesh(range(0.0, 0.02; length = 11), range(0.0, 0.04; length = 21);
+                   coordinates = Cylindrical())               # a solid cylinder, r–z
+ring    = annulus_mesh(range(0.005, 0.05; length = 9), 48)    # 8 rings of 48 cells
+fan     = sector_mesh(range(0.01, 0.05; length = 9), range(0.0, π / 2; length = 13))
 ```
 
 ### 16.3.2 Mesh types and accessors
@@ -541,7 +561,7 @@ sample  = uniform_mesh(0.01, 50; cross_section = 0.01)        # a 100 cm² face
 | Name | What it is |
 |---|---|
 | `Planar`, `Cylindrical`, `Spherical` | the coordinate systems, constructed without arguments |
-| `MeshTopology` | the immutable connectivity: fields `coordinates`, `faces`, `cells`, `n_nodes`, `boundary_tags` (tag → face ids), `pinned` (nodes at rest), `lagrangian` (nodes that always move with the solid), `cross_section` |
+| `MeshTopology` | the immutable connectivity: fields `coordinates`, `faces`, `cells`, `n_nodes`, `boundary_tags` (tag → face ids), `pinned` (nodes at rest), `lagrangian` (nodes that always move with the solid), `cross_section`, `reference_length` (the shortest edge at the positions the mesh was built with, on a line the smallest node distance, on hexahedra the square root of the smallest face area: it sizes the floors that keep the metric of a collapsed face or cell finite) and `material_axis` |
 | `MeshGeometry` | the metrics at one set of node positions: `node_position`, `face_area`, `face_normal`, `face_center`, `face_sweep`, `cell_volume`, `cell_center`, `cell_node_volume`; built empty by `MeshGeometry{T}(topology)` and filled by `Pyrolysis.Meshes.geometry!(g, x, cross_section, topology)`, its only writer |
 
 The accessors take the topology (`mesh.topology`) and live in
@@ -564,10 +584,14 @@ geometry!(g, first.(mesh.positions), topo.cross_section, topo)
 g.cell_volume                         # V_i [m³]
 ```
 
-`box_mesh` and `cell_mesh` build meshes of quadrilaterals and hexahedra, every
-cell valid (the Jacobian of its map positive at each corner), with a
-cross-section measure of one, so a planar mesh of two dimensions is per metre of
-depth. `solve` runs a thermal subset on them: conduction (with `tensor`) and
+`box_mesh` and `cell_mesh` build meshes of quadrilaterals and hexahedra, and
+`annulus_mesh` and `sector_mesh` polar meshes of quadrilaterals, every cell valid
+(the Jacobian of its map positive at each corner). Their cross-section measure is
+the depth of a planar mesh of quadrilaterals (1 m by default), the wedge angle of
+a meridian section (`coordinates = Cylindrical()`, the full turn by default, its
+faces on `r = 0` tagged `:axis` and listed by `Pyrolysis.Meshes.axis_faces`) and 1
+for hexahedra, and their extensive outputs are those of the measure (§6.4.2).
+`solve` runs a thermal subset on them: conduction (with `tensor`) and
 reactions, on a fixed mesh, between slip walls under the potential closure, as a
 single column (`closure = :balance`) or under a prescribed mesh velocity; gas
 transport, in-depth radiation, the variable cross section, the equidistribution
@@ -705,12 +729,16 @@ stays at rest and every other node moves with the solid velocity plus a
 correction, `w = v_s + c`, the velocities being algebraic rows of the state
 (§16.7; Chapter 8, §8.7; Technical Reference §11). On a mesh of two or three
 dimensions the mesh's `pinned` tags stay at rest, `slip` holds a velocity
-component at zero on a tag, and `closure` chooses the rows (§16.6).
+component at zero on a tag, and `closure` chooses the rows (§16.6). Without a
+`slip` entry, each symmetry tag of the condition set holds its nodes' velocity
+component along its normal, and on a meridian section the nodes on the axis hold
+their radial component, under every closure and a prescribed velocity alike
+(§5.1.1).
 
 ### 16.4.5 `BoundaryConditionSet`
 
 ```julia
-BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;))
+BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;), symmetry = ())
 thermal_condition(bc_set, tag) -> AbstractThermalBC
 mass_condition(bc_set, tag) -> AbstractMassBC
 ```
@@ -724,6 +752,15 @@ tag)` the mass condition, or `ImpermeableBC()`; a field read such as
 `bc_set.thermal.bottom` works for a named tag only. `validate_problem` and
 `setup` refuse a set that names a tag the mesh does not have; no tag is
 required.
+
+`symmetry` is a tag or a tuple of tags, the boundary tags of planes the solution
+is even across (§5.1.1): each is adiabatic and impermeable (`thermal_condition`
+and `mass_condition` return `AdiabaticBC()` and `ImpermeableBC()` for it), the
+constructor refuses one also named under `thermal` or `mass`, and on a mesh of two
+or three dimensions its cells' gradient fits take the mirror datum across it. On a
+line a symmetry tag is a tag the set does not name. The `:axis` of a meridian
+section takes no condition and no symmetry declaration: `setup` refuses a set that
+names it.
 
 ```julia
 bcs = BoundaryConditionSet(
@@ -833,7 +870,7 @@ PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
 
 | Keyword | Meaning | Default |
 |---|---|---|
-| `mesh` | a `Mesh{1}` from a line constructor of §16.3.1, or a `Mesh{2}` or `Mesh{3}` from `box_mesh` or `cell_mesh` (§6.8) | required |
+| `mesh` | a `Mesh{1}` from a line constructor of §16.3.1, or a `Mesh{2}` or `Mesh{3}` from `box_mesh`, `cell_mesh`, `annulus_mesh` or `sector_mesh` (§6.8) | required |
 | `material` | a `Material` | required |
 | `bc_set` | a `BoundaryConditionSet` | required |
 | `T_initial` | initial temperature `z -> T` [K] | `z -> 300.0` |
@@ -911,16 +948,16 @@ shaped by cells and nodes (`T`, `ξ`, `m`, `z`, `correction_velocity`,
 | `z` | `Matrix{Float64}` | node positions, `n_nodes × n_t` [m] on a moving mesh, `0 × 0` on a fixed one; on a line, `NaN` beyond the outermost live node (that of the line's last face) |
 | `correction_velocity` | `Matrix{Float64}` | node corrections `c = w − v_s` [m/s], `n_nodes × n_t` on a moving mesh (zero without a correction), `0 × 0` on a fixed one; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | cell-centre positions, `n_cells × n_t` [m]; `NaN` in a deactivated cell |
-| `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per boundary tag, the area-weighted face temperature [K]; after deactivation, of the face bounding the live cells on that side |
+| `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per boundary tag, the area-weighted face temperature [K]; after deactivation, of the face bounding the live cells on that side; on the axis of a meridian section, whose faces have no area, the plain mean of the axis cells' temperatures |
 | `surface_T` | `Vector{Float64}` | temperature of the surface faces [K]; `NaN` without a surface |
 | `mass_loss_rate` | `Vector{Float64}` | mass leaving through the boundary tags `solve`'s `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
 | `boundary_mass_flux` | `Dict{Symbol,Vector{Float64}}` | per tag, the outward mass flux of every component summed, area-weighted [kg·m⁻²·s⁻¹] |
 | `boundary_blowing_ratio` | `Dict{Symbol,Vector{Float64}}` | per tag, the area-weighted ratio `h/h₀` its convective condition applied (1 without outflow, without a blowing model, or on a face fixed in closed form) |
-| `boundary_area` | `Dict{Symbol,Vector{Float64}}` | per tag, the current area of its live faces [m²; per metre of depth on a mesh of two dimensions], zero once no live cell borders it; the per-tag means are means over it |
+| `boundary_area` | `Dict{Symbol,Vector{Float64}}` | per tag, the current area of its live faces [m²; for the mesh's cross-section measure on a mesh of two dimensions: on a meridian section the area of the tag's surface of revolution within the wedge, zero on `:axis`], zero once no live cell borders it; the per-tag means are means over it |
 | `boundary_heat_flux` | `Dict{Symbol,NamedTuple}` | per tag, `(; net, absorbed, reradiation, convection, conduction)`, its condition's heat fluxes area-weighted over its faces [W·m⁻²], as the surface's `extras` define them |
-| `boundary_outflow` | `Dict{Symbol,Vector{Float64}}` | per tag, the mass leaving through its live faces [kg·s⁻¹; per metre of depth on a mesh of two dimensions], the integral of `boundary_mass_flux` |
-| `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)` over its live faces of the face centre's signed coordinate `x_f·n̄` along `n̄`, the tag's area-weighted mean outward unit normal at the reference positions [m]; `NaN` for a tag whose faces close on themselves |
-| `surface`, `back` | `Union{Nothing,Symbol}` | the boundary tags whose faces the surface and back series read: `solve`'s `surface` and `back` keywords, by default `:top` and `:bottom` where the mesh has them, `nothing` where it does not |
+| `boundary_outflow` | `Dict{Symbol,Vector{Float64}}` | per tag, the mass leaving through its live faces [kg·s⁻¹; for the mesh's cross-section measure on a mesh of two dimensions, the wedge's on a meridian section], the integral of `boundary_mass_flux` |
+| `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)` over its live faces of the face centre's signed coordinate `x_f·n̄` along `n̄`, the tag's area-weighted mean outward unit normal at the reference positions [m]; on a meridian section the radius of a side, the height of an end, `-0.0` on `:axis`; `NaN` for a tag whose faces close on themselves (the circles of a full annulus) |
+| `surface`, `back` | `Union{Nothing,Symbol}` | the boundary tags whose faces the surface and back series read: `solve`'s `surface` and `back` keywords, by default `:top` and `:bottom` where the mesh has them, `nothing` where it does not; `surface = :axis` refused on a meridian section, `back = :axis` accepted |
 | `extras` | `SolutionExtras` | the secondary series (§16.5.4) |
 | `gas` | `GasDiagnostics` | the saved pore states and the assembled boundary exchange per tag (`get_gas_composition`, `get_boundary_exchange`); on more dimensions the cell and face arrays are empty |
 | `snapshots` | `SnapshotStore` or `nothing` | on a mesh of two or three dimensions the states kept at the `snapshots` schedule (§16.5.3); `nothing` on a line |
@@ -957,13 +994,13 @@ All top-level exports:
 |---|---|
 | `get_profile(sol, field, i)` | one field at saved time `sol.t[i]`: `:T`; `:ξ` (`NC × n_cells`) or `:ξj` / `:xij` for component `j`; `:m` (`NC × n_cells`) or `:mj`; `:z`, the node positions (on a fixed mesh the mesh's). Deactivated cells, and nodes beyond the outermost live one, are `NaN`; another symbol is an `ArgumentError` |
 | `sol(t)` | the NamedTuple `(; t, T, ξ, m, z, cell_centers)` at any `t` in the span, reconstructed from the integrator's interpolant through the state mapping, with the mask of the last event at or before `t` (`z` empty on a fixed mesh) |
-| `snapshot(sol, k)` | the fields of snapshot `k`, `(; t, T, ξ, m, x, cell_centers, active)`: temperatures [K], concentrations [kg·m⁻³] and masses [kg; per metre of depth in two dimensions] (`NC × n_cells`), node positions and cell centres as `SVector`s [m], the live cells; `T` and `ξ` `NaN` in a dead cell. On a line, saved time `k`'s columns |
+| `snapshot(sol, k)` | the fields of snapshot `k`, `(; t, T, ξ, m, x, cell_centers, active)`: temperatures [K], concentrations [kg·m⁻³] and masses [kg; for the mesh's cross-section measure in two dimensions] (`NC × n_cells`), node positions and cell centres as `SVector`s [m], the live cells; `T` and `ξ` `NaN` in a dead cell. On a line, saved time `k`'s columns |
 | `snapshot_times(sol)` | the snapshots' times [s]; `sol.t` on a line |
 | `open_snapshots(path, prepared)`, `snapshot(store, prepared, k)` | the `SnapshotStore` a snapshot file holds, for the problem `prepared = setup(problem; …)` set up as the solve set it up (a file of another problem, format or version refused; a truncated last record dropped with a warning), and the fields of its snapshot `k` without a solution |
-| `probe(sol, field, point; snapshot, interpolate = false)` | `field` (`:T`, `:ξ` or `:ξj`, `:m` or `:mj`) at `point`, `D` coordinates of the reference mesh, in snapshot `snapshot`: the value of the cell holding it, plus with `interpolate = true` the cell's least-squares gradient times the offset to the point's position in the snapshot; a point in no cell is refused |
+| `probe(sol, field, point; snapshot, interpolate = false)` | `field` (`:T`, `:ξ` or `:ξj`, `:m` or `:mj`) at `point`, `D` coordinates of the reference mesh (`(r, z)` on a meridian section), in snapshot `snapshot`: the value of the cell holding it, plus with `interpolate = true` the cell's least-squares gradient over its neighbours' centres (no mirror datum) times the offset to the point's position in the snapshot; a point in no cell is refused |
 | `line_profile(sol, field, a, b; n = 50, snapshot, interpolate = false)` | `(; distance, points, values)`: `n` probes evenly spaced from `a` to `b`, ends included, their distance from `a` [m], and the values (a vector, or a matrix with one column per point for `:ξ` and `:m`) |
-| `boundary_distribution(sol, tag; snapshot)` | `(; t, faces, center, area, T, heat_flux, mass_flux)` per live face of `tag` at snapshot `snapshot`, from one residual evaluation: the time [s], the faces, their centres [m], areas [m²; per metre of depth in two dimensions], surface temperatures [K], applied heat fluxes, positive into the domain [W·m⁻²], and outward mass fluxes [kg·m⁻²·s⁻¹]; their area-weighted means are the tag's series |
-| `contour(sol, field, level; snapshot)` | the level set `field = level` of a scalar cell field (`:T`, `:ξj`, `:mj`) at snapshot `snapshot` of a mesh of two dimensions, a `Vector` of polylines (`Vector{SVector{2,Float64}}`) of the snapshot's positions [m]; a polyline is closed when its ends coincide |
+| `boundary_distribution(sol, tag; snapshot)` | `(; t, faces, center, area, T, heat_flux, mass_flux)` per live face of `tag` at snapshot `snapshot`, from one residual evaluation: the time [s], the faces, their centres [m], areas [m²; for the mesh's cross-section measure in two dimensions, zero on the axis of a meridian section], surface temperatures [K], applied heat fluxes, positive into the domain [W·m⁻²], and outward mass fluxes [kg·m⁻²·s⁻¹]; their area-weighted means are the tag's series |
+| `contour(sol, field, level; snapshot)` | the level set `field = level` of a scalar cell field (`:T`, `:ξj`, `:mj`) at snapshot `snapshot` of a mesh of two dimensions, a `Vector` of polylines (`Vector{SVector{2,Float64}}`) of the snapshot's positions [m], in `(r, z)` on a meridian section; a polyline is closed when its ends coincide |
 | `write_vtk(sol, path; fields = (:T, :ξ, :m))` | with `WriteVTK` loaded, one `<path>_<k>.vtu` per snapshot and the time index `<path>.pvd`, the paths returned (§16.1.2) |
 | `interior_events(sol)` | the events of `sol` whose cell left from under live cells; a cavity is never among them, since it ends the solve |
 | `displaced_residue(sol)` | per invocation, the condensed mass the events moved into their receivers and that mass as a fraction of the column's initial condensed mass (§10.7) |
@@ -993,8 +1030,8 @@ surface and back faces are those of the tags `sol.surface` and `sol.back`
 (§16.5.2); their quantities are `NaN` without such a tag or once no live cell
 borders it; per-area quantities divide by the current area of the faces they
 name unless noted; means over faces are area-weighted (plain means where the faces'
-area is zero); on a mesh of two dimensions areas, masses and energies are per metre
-of depth.
+area is zero); on a mesh of two dimensions areas, masses and energies are those of the
+mesh's cross-section measure (§6.4.2), and per-area quantities do not depend on it.
 
 | Key | Units | Meaning |
 |---|---|---|
@@ -1003,7 +1040,7 @@ of depth.
 | `back_temperature` | K | temperature of the back faces |
 | `total_mass` | kg·m⁻² | summed component masses, per unit initial surface area |
 | `thickness_history` | m | on a line, distance from the first node to the outermost live node; `NaN` on more dimensions |
-| `min_cell_thickness` | m | smallest extent of a live cell (its mean chord along an axis); on a line the thickness of the thinnest live cell |
+| `min_cell_thickness` | m | smallest extent of a live cell (its mean chord along an axis, in the section on a meridian section); on a line the thickness of the thinnest live cell |
 | `surface_mass_flux` | kg·m⁻²·s⁻¹ | outward mass flux of the surface faces |
 | `surface_heat_flux_net` | W·m⁻² | heat flux the surface condition applies, positive into the domain (under a prescribed temperature, the conducted flux); holds no radiation under `RADIATIVE_TRANSFER` |
 | `surface_heat_flux_absorbed` | W·m⁻² | incident radiation absorbed at the face |
@@ -1014,12 +1051,12 @@ of depth.
 | `surface_emissivity`, `surface_conductivity` | –, W·m⁻¹·K⁻¹ | emissivity of the cell under each surface face and its conductivity normal to the face (on a mesh of more dimensions `n·K·n` of the complete tensor), area-weighted over the surface faces |
 | `back_heat_flux` | W·m⁻² | heat flux the back condition applies, positive into the domain |
 | `MLR_gauge` | kg·m⁻²·s⁻¹ | mass-loss rate per unit initial surface area, `mass_loss_rate · A(t)/A₀` |
-| `cross_section_area_history` | m² | the cross-section measure `A(t)` |
+| `cross_section_area_history` | m², m, sr or rad | the cross-section measure `A(t)`: a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad] |
 | `live_cells` | – | number of live cells |
 | `deactivation_times` | s | time of every deactivation, one entry per deactivated cell, in order (not indexed by saved time) |
 | `live_mass`, `live_energy` | kg, J | mass and energy of the live cells |
 | `mass_outflow`, `energy_rate` | kg·s⁻¹, W | mass outflow and enthalpy rate of the live region, through every boundary tag |
-| `regularized_gradients` | – | number of live cells whose conduction gradient is a regularized fit (meshes of more dimensions; 0 on a line) |
+| `regularized_gradients` | – | number of live cells whose conduction gradient is a regularized fit (meshes of more dimensions, the mirror datum of a symmetry or axis face counting in a fit; 0 on a line) |
 | `gradient_support` | – | smallest normalized determinant of the live cells' gradient fits (meshes of more dimensions; NaN on a line) |
 
 `sol.events` lists one `DeactivationEvent` (`Pyrolysis.Deactivation`) per
@@ -1065,7 +1102,7 @@ match.
 | Held components | the problem's `regions` | every cell holds every component; or, where the regions name their `components`, a mask whose rows of the components a cell does not hold are identity rows | every component |
 | Contact and seals | the problem's `interfaces` | perfect, open contact; a finite contact conductance in series with the half cells; a seal against gas | perfect, open |
 | Material axis | the line's `material_axis` | `along_axis(material, axis)` where a component has a `PerAxis` property; refused without a declared axis and on a mesh of more dimensions | none declared |
-| Mesh closure (two or three dimensions) | `closure`, `slip` | `:potential`, one multiplier per cell, the node velocities of least lumped-volume norm with the pinned nodes at rest and the `slip` components zero; `:balance`, the balance rows of a single column of cells; a `PrescribedCorrection` replaces either | `:potential` |
+| Mesh closure (two or three dimensions) | `closure`, `slip` | `:potential`, one multiplier per cell, the node velocities of least lumped-volume norm with the pinned nodes at rest and the `slip` components zero; `:balance`, the balance rows of a single column of cells; a `PrescribedCorrection` replaces either; under each the symmetry tags' normal components and, on a meridian section, the axis nodes' radial components held at zero | `:potential` |
 | Conductivity tensor (two or three dimensions) | `tensor` | a dimensionless `SMatrix{D,D}` per cell, or a function of the centroid returning one; the conductivity is `k` times it | the identity |
 
 The coordinate system and the cross-section measure are the mesh's.
@@ -1106,8 +1143,12 @@ faces name an interface the problem does not hold; with deactivation, a
 on a mesh of two or three dimensions gas transport (a gas that can move), in-depth
 radiation, the variable cross section, deactivation and the equidistribution
 correction, a `closure` other than `:potential` or `:balance`, and `:balance` on more
-than one column; on a line `slip`, `tensor` and a `closure` other than `:balance`
-(Chapter 15, §15.2).
+than one column, a symmetry face whose normal is not a principal direction of its
+cell's `tensor`, a symmetry tag of a moving mesh not normal to a coordinate axis, and
+under `:balance` one on an end of the column whose nodes move; on a meridian section
+a condition or a symmetry declaration on `:axis`, a cell on the axis whose `tensor`
+does not have the radial direction as a principal one, and `deformation`; on a line
+`slip`, `tensor` and a `closure` other than `:balance` (Chapter 15, §15.2).
 
 ---
 
@@ -1211,7 +1252,7 @@ How a solve ends:
 | `:MaxIters` | `:none` | `maxiters` steps before the end |
 | `:DtLessThanMin` | `:none` | the step fell below `dtmin` |
 | `:DtLessThanMin` | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the step fell below `dtmin` while the domain test rejected a cell under gas transport; `solve` warns naming the cell (§8.3, §10.7) |
-| `:DtLessThanMin` | `:invalid_cell` | on a moving mesh of two or three dimensions the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner; `solve` warns naming the cell and the corner node |
+| `:DtLessThanMin` | `:invalid_cell` | on a moving mesh of two or three dimensions the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance; `solve` warns naming the cell and the corner node, or the node and its radius |
 
 A solve that stops early ends on the last state it accepted, which is saved.
 `succeeded` and `completed` combine the two fields (§16.5.3). Chapter 15
@@ -1241,7 +1282,7 @@ setup(problem; kwargs...) -> PreparedProblem
 | `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `tensor`, `sources` | as in §16.7 | as in §16.7 |
 | `time_scale` | `problem.dt_initial` | time scale of the node-velocity tolerances [s]; `solve` passes its `dt` |
 | `history` | `false` | carry the conversion-history pair (two or three dimensions; on a line a lateral shrinkage law adds it) |
-| `deformation` | `false` | carry the deformation gradient (two or three dimensions) |
+| `deformation` | `false` | carry the deformation gradient (two or three dimensions; refused on a meridian section) |
 
 `history` and `deformation` apply to the meshes of two and three dimensions
 only and are `setup`'s alone, which `solve` does not take (§16.3.2); on a line
@@ -1674,7 +1715,7 @@ Technical Reference chapter.
 | `RadiativeFluxBC` `absorptivity` | `nothing` (the effective absorptivity, the effective emissivity unless a component sets `absorptivity`) |
 | `RadiativeFluxBC` `distribution` | `Diffuse()` |
 | `Cone` `directions` | `3` |
-| `BoundaryConditionSet` `thermal` / `mass` | `(;)` / `(;)`: a tag the set does not name is `AdiabaticBC()` and `ImpermeableBC()` |
+| `BoundaryConditionSet` `thermal` / `mass` / `symmetry` | `(;)` / `(;)` / `()`: a tag the set does not name is `AdiabaticBC()` and `ImpermeableBC()`, and no tag is a symmetry plane |
 | `background_gas_concentration` `P` | `101325.0` Pa |
 | `AmbientGasBC` `film` | `AnalogyFilm()` |
 | `LumpedTransfer` `endpoint`, `blend` | `nothing`, `(1e-4,1e-3)` |
@@ -1695,9 +1736,9 @@ Technical Reference chapter.
 | `PyrolysisProblem` `dt_initial` | `1e-4` s |
 | `PyrolysisProblem` `output_times` | `min(101, max(11, round((t_end − t_start)/dt_initial/100)))` evenly spaced times over `tspan` |
 | mesh `coordinates` | `Planar()` |
-| mesh `cross_section` | `1.0` (planar, m²), `1.0` (cylindrical, m), `4π` (spherical) |
+| mesh `cross_section` | on a line `1.0` (planar, m²), `1.0` (cylindrical, m), `4π` (spherical, sr); on a mesh of quadrilaterals `1.0` (planar depth, m) and `2π` (cylindrical, the wedge angle of a meridian section, rad); `1.0` on hexahedra |
 | mesh `bottom`, `top`, `fixed`, `lagrangian`, `material_axis` | `:bottom`, `:top`, `false`, `Int[]`, `nothing` |
-| `box_mesh`, `cell_mesh` `pinned` | `nothing`: the faces tagged `:bottom` where the mesh has that tag, else none |
+| `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh` `pinned` | `nothing`: the faces tagged `:bottom` where the mesh has that tag, else none (none on a polar mesh) |
 | `stretched_mesh` `stretch_from` | `:top` |
 
 ### 16.13.5 Correction, integrator and linear solver
@@ -1727,6 +1768,11 @@ Technical Reference chapter.
 | smooth floor on a cell's heat capacity `Σ_j m_ij c_p,j` | `RHO_CP_FLOOR · Vᵢ(0)`, `RHO_CP_FLOOR = 1e3` J·m⁻³·K⁻¹ | `RHO_CP_FLOOR` (`Materials`) | §5 |
 | cell-conductivity floor of the gas transport and the gas-bearing boundary (conduction reads the unfloored conductivity) | `1e-6` W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` (`States`) | §5 |
 | cell-volume floor | `1e-8 · Vᵢ(0)` | `VOLUME_FLOOR_FRACTION` (`States`) | §13 |
+| floors of a collapsed face or cell on a mesh of two or three dimensions, `ℓ = 1e-8 · h` with `h` the mesh's `reference_length` | an area vector per unit measure shorter than `√2 ℓ^(D−1)` (on a meridian section the edge, shorter than `√2 ℓ`) floored smoothly at `ℓ^(D−1)`; a cell's centre guarded within `2 · 1e-8 · h^D` of a zero volume per unit measure (the section's area on a meridian section) | `LENGTH_FLOOR_FRACTION` (`Meshes`) | §13 |
+| face-area floor of the relative fluxes on a meridian section | `1e-8` of each face's reference area; a face of zero reference area (on the axis) carries none | `AREA_FLOOR_FRACTION` (`Kernels`) | §11 |
+| principal-direction test of a face that takes the mirror datum | `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|` at the reference positions | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
+| a moving symmetry tag normal to coordinate axis `k` | `\|n_k\| ≥ 1 − 1e-12` on every face at the reference positions | — | §11 |
+| radius test of a moving meridian section | a node's radius below minus its radial position tolerance is rejected | — | §15 |
 | gas-viscosity floor | `1e-12` Pa·s | `MU_FLOOR` (`Properties`) | §5 |
 | temperature floor of the Chapman–Enskog diffusivity (the blowing models) | `100` K | `T_GAS_PROPERTY_FLOOR` (`Properties`) | §12 |
 | thermal-property mixing-weight blend window (matrix volume fraction) | `1e-4 … 1e-3` | `MIXING_BLEND_LO`, `MIXING_BLEND_HI` (`Properties`) | §5 |
@@ -1747,14 +1793,14 @@ Technical Reference chapter.
 | components, `Material`, `Reaction`, `DepletionLimiter`, property types, `PerAxis`, `along_axis`, mixing rules, `RadiationModel` | top level (`using Pyrolysis`) |
 | `PhaseChange`, the activity laws, `WATER_SATURATION`, `equilibrium_vapour_pressure`, `equilibrium_vapour_concentration` | top level |
 | condition types, `BoundaryConditionSet`, `thermal_condition`, `mass_condition`, `AtFace`, blowing models, `GasSpecies`, `background_gas_concentration` | top level |
-| `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `Planar`, `Cylindrical`, `Spherical` | top level |
+| `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical` | top level |
 | `PyrolysisProblem`, `Region`, `Contact`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | top level |
 | `PyrolysisSolution`, `SolverStatistics`, the accessors, `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | top level |
 | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` (its method with `using WriteVTK`) | top level |
 | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU` | top level |
 | `UMFPACKFactorization`, `KLUFactorization` | `LinearSolve` (`using LinearSolve: …`) |
 | `initial_fields`, the profile helpers, `held_components` | `Pyrolysis.Problem` |
-| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `geometry!` | `Pyrolysis.Meshes` |
+| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `geometry!` | `Pyrolysis.Meshes` |
 | `n_components`, `n_phase_changes`, `per_axis`, `activity`, `sorption_heat`, the physical constants, `T_PROPERTY_MIN`, `T_PROPERTY_MAX` | `Pyrolysis.Materials` |
 | `moisture_content`, `phase_change_rate`, `phase_change_heat` | `Pyrolysis.Physics` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories` | `Pyrolysis.Outputs` |

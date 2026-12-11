@@ -88,8 +88,11 @@ boundary of the condensed phase; on a fixed mesh it is fixed between events.
 mesh over a solid at rest instead; the faces' relative fluxes then carry
 inventory across $\partial\Omega$, and the ledger counts them with the other
 boundary fluxes.) On a mesh of more dimensions $\Omega(t)$ is the union of its
-live cells, bounded by the live faces of every boundary tag, and on a planar mesh
-of two dimensions every inventory and rate of the ledger is per metre of depth.
+live cells, bounded by the live faces of every boundary tag, and on a mesh of two
+dimensions every inventory and rate of the ledger is that of the mesh's
+cross-section measure: of its depth on a planar mesh, of its wedge on a meridian
+section, whose axis faces bound $\Omega$ with no area and carry nothing (§13.2.1,
+§13.2.6).
 
 ### 16.2.1 Mass
 
@@ -611,8 +614,10 @@ conducted flux under a prescribed temperature),
 `sol.back`, `:bottom` by default). Every boundary tag has the same decomposition,
 `sol.boundary_heat_flux[tag]`, with its live area `sol.boundary_area[tag]`, so that
 $A_t$ times a component is that component's flow through the tag [W], and its outward
-mass flow `sol.boundary_outflow[tag]` (§12.9.1); on a planar mesh of two dimensions
-these are per metre of depth.
+mass flow `sol.boundary_outflow[tag]` (§12.9.1); on a mesh of two dimensions these
+are those of the cross-section measure, of the depth on a planar mesh and of the
+wedge on a meridian section, whose areas are those of surfaces of revolution and
+whose axis has none (§12.7.6).
 Under `RADIATIVE_TRANSFER` radiation is not part of the net surface flux: it
 crosses the exposed face and the back through the radiation rows, reported per unit
 face area as `radiation_absorbed` (inward through the exposed face),

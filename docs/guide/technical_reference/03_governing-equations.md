@@ -55,7 +55,10 @@ exchanges heat and mass with its surroundings through two boundaries: the **top*
 physical picture is a slab in a cone calorimeter, a TGA/DSC/MCC sample idealized as a
 thin film, or a charring/intumescing solid. The transverse plane is not resolved; all
 lateral effects (lateral shrinkage, swelling of the cross-section) are folded into the
-scalar area $A(t)$ via the law of §3.6 and §10.
+scalar area $A(t)$ via the law of §3.6 and §10. A mesh of two dimensions resolves a
+second coordinate for the thermal subset of §1.2.2, a planar section or the meridian
+section $(r,z)$ of a body of revolution (§13.2.5, §13.2.6); its cross-section measure,
+the depth or the wedge angle, is a constant of the mesh.
 
 The condensed phase is a **multi-component, multi-reaction mixture**. Each component
 $j \in \{1,\dots,N_C\}$ is one of three phases — solid, liquid, or gas — encoded at
@@ -1001,9 +1004,12 @@ regimes. The most important, with the section that quantifies or discusses each:
   implicit unit mass stoichiometry (§6). There is also no temperature-dependent $A$ or pressure
   dependence, and no distributed-activation-energy tooling.
 - **Scalar lateral shrinkage.** Radial deformation is captured only through the single
-  scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4); there is no resolved transverse
-  coordinate, so genuinely 2D/axisymmetric effects (ThermaKin's cylindrical Laplacian
-  applied to a shrinking sample) are not represented. The functional form of
+  scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4), a law of the line. A meridian
+  section resolves the radial coordinate of conduction, the cylindrical Laplacian
+  $(1/r)\,\partial_r(r\,k\,\partial_rT)$ included, on a fixed mesh or one that moves in
+  the configurations of §11.3.5 (§13.2.6); a shrinking axisymmetric sample with gas
+  transport, deactivation or a variable cross section is not represented, those being
+  a line's (§1.2.2). The functional form of
   $\mathrm{law}(\chi)$ is user-supplied and largely empirical; a first-principles
   closure (e.g. percolation-based) is an open question (§10). Cross-section collapse is
   excluded only by requiring the law to be positive on $[-10^{-3}, 1+10^{-3}]$.

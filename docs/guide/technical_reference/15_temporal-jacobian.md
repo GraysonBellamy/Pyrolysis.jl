@@ -461,8 +461,9 @@ controller's smallest factor, when
   energy state at or below the value of zero kelvin at its masses,
   `below_absolute_zero`); on a moving mesh a live cell that is not valid, the
   Jacobian determinant of its map not positive at one of its corners
-  (`invalid_corner`; on a line, crossed nodes; §11.8); or a non-positive
-  cross-section area. The test reads
+  (`invalid_corner`; on a line, crossed nodes; §11.8); on a moving meridian
+  section a node whose radius lies below minus its radial position tolerance; or a
+  non-positive cross-section area. The test reads
   the raw state, never through a guard: the trial clamp keeps such a state
   evaluable, and this test keeps it from being accepted;
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
@@ -483,7 +484,7 @@ controller's smallest factor, when
   |---|---|---|
   | balance row of cell $k$ on a line | $(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f A_f\lvert w_f\rvert+\sum_f A_f\lvert c_f\rvert$ | the node's velocity tolerance times its face area |
   | balance row of cell $k$ of a single column of more dimensions | $S_k=(\lvert\theta_k\rvert+\lvert\theta_A\rvert)V_k+\sum_f\sum_q\lvert\mathbf s_{q,f}\cdot\mathbf w_q\rvert$ | the velocity tolerance of its node times the row's derivative along a change of the velocity of the nodes the cell adds to the column that keeps their ties: the area of its top face on a flat-topped column, the line's budget |
-  | pinned, tied, lateral or prescribed velocity (each component on more dimensions) | $\lvert w_n\rvert$ | the node's velocity tolerance |
+  | pinned, tied, lateral or prescribed velocity (each component on more dimensions), and a component a prescribed velocity holds at zero (an axis node's radial, a symmetry tag's normal) | $\lvert w_n\rvert$ | the node's velocity tolerance |
   | multiplier row of cell $i$ (potential closure) | $S_i$, as the column's balance row | the multiplier's tolerance $a_{\phi,i}$ times the row's derivative in its own multiplier, $\sum_{n\in i,\,W_n>0}W_n^{-1}\sum_{k\ \text{free at}\ n}\big(\sum_{f\in i}\sigma_{i,f}\,\mathbf s_{q(n),f}\big)_k^2$ over the cell's nodes of positive lumped volume and their free components; where that sum is not positive and finite, $a_{\phi,i}/h_i$ (the velocity tolerance of the cell's smallest extent $h_i$) times the sum of its face areas |
   | radiation row | $\lvert I\rvert$, the row's own flux | its tolerance |
   | area | $\lvert A\rvert$ | its tolerance |
@@ -505,8 +506,13 @@ rejected for a cell at or below absolute zero is recorded, and a solve that
 stops there warns naming the cell and the time. On a moving mesh of more
 dimensions a proposal rejected for a cell that is not valid records the first such
 live cell and its corner node, outcome `:invalid_cell`, which the next passing
-proposal clears; a solve that stops while those rejections last ends with that
-outcome and a warning naming them (§14.6). A line's crossed nodes record no
+proposal clears; on a meridian section a proposal rejected with no invalid cell
+records instead the first node beyond its radial tolerance, the message naming the
+node and its radius, with the same outcome. A solve that stops while those
+rejections last ends with that outcome and a warning naming them (§14.6). The
+radius is tested against a tolerance because the row of an axis node holds it at
+$r=0$ while the linear solve, depending on its pivoting, may return a radius a
+rounding below zero, which must not end a solve. A line's crossed nodes record no
 outcome.
 
 The end of the declared transport domain is not among the rejections. Those
@@ -552,7 +558,7 @@ the deactivation threshold $\varepsilon_m$ (`threshold`), `reltol` and `abstol`:
 | temperature | `abstol` [K] |
 | enthalpy inventory | $\varepsilon_m\,m^{\rm s}_i(0)\,c_{p,\rm ref}\,$`abstol`, $c_{p,\rm ref}$ the cell's mass-weighted heat capacity at its initial temperature, so a cell at the threshold resolves its temperature to `abstol` as the temperature form does |
 | radiation row | $\mathrm{rtol}\,q_{\rm scale}$, $q_{\rm scale}$ the largest radiation arriving from outside over the solve window or $\sigma T_{\rm rad}^4$, whichever is larger, and at least 1 W m⁻² (§8.7.3) |
-| node position, coordinate $k$ | $\mathrm{rtol}\,\varepsilon_m\,h_{n,k}$, $h_{n,k}$ the smallest initial extent $e_{i,k}=\lvert\Omega_i\rvert/P_{i,k}$ along axis $k$ of the cells around node $n$: $\lvert\Omega_i\rvert$ the cell's measure and $P_{i,k}=\tfrac12\sum_f\lvert\mathbf S_f\cdot\mathbf e_k\rvert$ its projected area normal to $\mathbf e_k$, both in the planar metric of unit cross-section measure, so $e_{i,k}$ is the cell's mean chord along $\mathbf e_k$ and on a line its node distance |
+| node position, coordinate $k$ | $\mathrm{rtol}\,\varepsilon_m\,h_{n,k}$, $h_{n,k}$ the smallest initial extent $e_{i,k}=\lvert\Omega_i\rvert/P_{i,k}$ along axis $k$ of the cells around node $n$: $\lvert\Omega_i\rvert$ the cell's measure and $P_{i,k}=\tfrac12\sum_f\lvert\mathbf S_f\cdot\mathbf e_k\rvert$ its projected area normal to $\mathbf e_k$, both in the planar metric of unit cross-section measure, so $e_{i,k}$ is the cell's mean chord along $\mathbf e_k$ and on a line its node distance; on a meridian section both are the section's, not weighted by the radius, so the extents are $(\Delta r,\Delta z)$ on a rectangle, an axis cell's included, and on a polar mesh the chords along $x$ and $y$ of a turned cell |
 | node velocity, coordinate $k$ | $\mathrm{rtol}\,\varepsilon_m\,h_{n,k}/\Delta t_0$, $\Delta t_0$ the first step `dt` |
 | multiplier (more dimensions) | $\mathrm{rtol}\,\varepsilon_m\,h_i^2/\Delta t_0$, $h_i=\min_k e_{i,k}$ the cell's smallest initial extent |
 | history pair | the cell's mass tolerance |
@@ -562,7 +568,14 @@ the deactivation threshold $\varepsilon_m$ (`threshold`), `reltol` and `abstol`:
 
 The defaults are `reltol` $=10^{-6}$ and `abstol` $=10^{-8}$ K. A position error
 within its tolerance moves a cell's concentrations by the relative amount its
-mass tolerance allows. Condensed caloric regularization uses its reference-mass scale. Gas transport
+mass tolerance allows. The cross-section measure enters no extent, and every
+inventory, so every mass and enthalpy tolerance, is that of the measure. On a
+meridian section the inventories carry the radius: a cell on the axis of a uniform
+mesh of rectangles holds a third of the mass of its outer neighbour (the rings
+$[0,h]$ and $[h,2h]$ have volumes in the ratio 1 : 3), and of a material of uniform
+composition its mass rows have the smallest tolerances of the mesh. A multiplier is
+a velocity times a length in every metric, so its tolerance holds on a meridian
+section as written. Condensed caloric regularization uses its reference-mass scale. Gas transport
 guards instead use current pore volume and temperature. The pressure norm
 propagates mass, thermal and geometric error through the proposed-state EOS;
 initial gas-row tolerances alone do not control evolving pressure (§13.10.5).
@@ -850,7 +863,10 @@ identity row (§15.3.2). The connectivity pattern is built first and these entri
 then removed from it, which also removes them from the coloring: an inert substrate
 that holds one component of a sample's several carries one coupled mass row per cell.
 Radial meshes (cylindrical and
-spherical coordinates) share the planar mesh's pattern, colors and bandwidth.
+spherical coordinates) share the planar mesh's pattern, colors and bandwidth, and
+a meridian section shares those of the planar mesh of quadrilaterals on the same
+topology: its metric reads the same nodes, and the mirror datum reads the normal
+of the cell's own face, which adds no entry.
 For two components on 12 cells the half-bandwidth is 5 on a fixed mesh, 7 under
 radiative transfer with a diffuse heater, 9 on a moving mesh, 13 on a moving mesh
 under radiative transfer and 14 with the equidistribution correction (measured with
@@ -897,7 +913,9 @@ differentiates the same `residual!` the integrator integrates.
   |J_{rc}-J^{\rm ref}_{rc}|\le \mathrm{atol}+\mathrm{rtol}\,\max\bigl(|J^{\rm ref}_{rc}|,\ \max_{c'}|J^{\rm ref}_{rc'}|\bigr),
   $$
 
-  and returns `(passed, max_abs_dev, worst_ratio, worst_index)`. The rows of a
+  and returns `(passed, max_abs_dev, worst_ratio, worst_index)`. An entry of
+  either matrix that is not finite fails the comparison: `worst_ratio` is then
+  `Inf` and `worst_index` the first such entry, row by row. The rows of a
   pyrolysis Jacobian span many orders of magnitude (an Arrhenius mass row above
   a velocity row), so a single global normalization would let a wholly missing
   small-magnitude row pass behind the matrix maximum; with the row floor a
@@ -1092,7 +1110,8 @@ checked against the dense forward-mode reference.
 
 - **A thermal subset on meshes of more dimensions.** The layout, the pattern,
   the coloring, the residual and the integration handle `Mesh{2}` and `Mesh{3}`
-  meshes, fixed or moving in the configurations of §1.2.2, but gas transport,
+  meshes, planar and, on quadrilaterals, meridian sections, fixed or moving in the
+  configurations of §1.2.2, but gas transport,
   in-depth radiation, the variable cross section, the equidistribution correction
   and deactivation are a line's, and hexahedral meshes run without verification
   cases. `setup` checks the potential closure's rank on the dense sweep

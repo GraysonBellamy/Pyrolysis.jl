@@ -509,9 +509,25 @@ velocities of least norm spread each cell's volume change over every free direct
 no mechanics of the body decides, so it is not a model of a body shrinking freely on
 several sides. A prescribed mesh velocity (§11.7.7) replaces either closure's rows.
 
-On such meshes `setup`'s `deformation` lets the cells also carry the deformation gradient
+On a meridian section (§13.2.6) the same three configurations run, the sweep vectors and
+the lumped volumes $W_n$ being those of the body of revolution, weighted by $r$. The radial
+position of a node on the axis does not change: `setup` adds the axis tag to the potential
+closure's `slip` list as a held radial component, the column's balance rows hold every
+lateral component at zero already, and a prescribed mesh velocity has the radial component
+of every axis node held at zero whatever it returns there (§11.7.7). The column of balance
+rows is then one column of cells along $z$ from the axis to the side: an axially shrinking
+cylinder with no lateral motion. A symmetry tag of the condition set (§12.7.6) keeps its
+plane on a moving mesh of more dimensions: every face of the tag must be normal to one
+coordinate axis $k$ at the reference positions, $\lvert\hat n_k\rvert\ge1-10^{-12}$ (`setup`
+refuses the tag otherwise), and component $k$ of its nodes' velocity is held at zero, as a
+`slip` entry of the potential closure or bound by node under a prescribed velocity; under
+the balance rows the tag is accepted on a lateral side of the column or where its nodes are
+pinned, and refused elsewhere.
+
+On a planar mesh `setup`'s `deformation` lets the cells also carry the deformation gradient
 $\mathbf F$, with rows $d\mathbf F_i/dt = (\nabla\mathbf v_s)_i\,\mathbf F_i$ and the
-cell-mean solid velocity gradient from the faces' sweep vectors, and the relative
+cell-mean solid velocity gradient from the faces' sweep vectors; on a meridian section it is
+refused, those rows taking a planar velocity gradient. The relative
 fluxes are first-order upwind (§11.6.5).
 
 ---
@@ -555,7 +571,13 @@ cylinder, the solid angle of a sphere), under a variable cross section the area
 unknown of (11.11). Face areas follow the same coordinate system (Chapter 13). The
 volume is signed: an inverted trial mesh gives a non-positive volume, which the state
 mapping floors smoothly for evaluation and the admissibility check reads unfloored
-(§11.8). The metrics carry the element type of the positions, so automatic
+(§11.8). On a mesh of more dimensions the volumes follow from the divergence identity over
+the faces' sweep vectors, $V_i=(1/d)\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}$,
+$d$ the dimension of the body the mesh describes (`geometric_dimension`: 2 for a planar mesh
+of quadrilaterals, 3 for hexahedra and for a meridian section), and the cross-section measure
+is the depth or the wedge angle, a constant of the mesh (§13.2.5, §13.2.6); the guards of a
+trial state extend there to a collapsing face's area vector and a collapsing cell's centre
+(§13.2.4). The metrics carry the element type of the positions, so automatic
 differentiation propagates through the geometry; the residual is a pure function of
 the state that never mutates the mesh, whose stored positions are only the reference
 positions at which the initial conditions are evaluated.
@@ -588,7 +610,15 @@ $$
 \frac{dV_i}{dt} = A_{i+1}\,w_{i+1} - A_i\,w_i
 \tag{11.14}
 $$
-at a constant cross-section measure. Why this matters: a GCL violation acts as a
+at a constant cross-section measure. On a mesh of more dimensions a face sweeps volume at
+$\sum_q\mathbf s_{q,f}\cdot\mathbf w_q$ over its nodes, $\mathbf s_{q,f}=\int_f N_q\hat{\mathbf n}\,dA$
+the sweep vector of node $q$ on face $f$ (§13.2.5), so
+$$
+\frac{dV_i}{dt} = \sum_{f\in\partial i} s_{i,f}\sum_q\mathbf s_{q,f}\cdot\mathbf w_q ,
+\tag{11.14a}
+$$
+which is (11.14) on a line, where a face has one node and its sweep vector is its area
+vector. Why this matters: a GCL violation acts as a
 *spurious source* in every concentration the properties are evaluated at. If the
 discrete volume does not change by exactly the swept volume, a uniform field is no
 longer uniform on the moving mesh, and the error accumulates over thousands of steps.
@@ -604,7 +634,16 @@ $$
 \frac{\partial V_i}{\partial z_i} = -A_i ,
 $$
 which the mesh tests assert against automatic differentiation for planar,
-cylindrical and spherical lines. Differentiating along the semi-discrete trajectory,
+cylindrical and spherical lines. On a mesh of more dimensions the divergence identity gives
+$\partial V_i/\partial\mathbf x_q=\sum_f s_{i,f}\mathbf s_{q,f}$, the operator of (11.14a),
+exactly: on a planar mesh the faces are straight edges or bilinear surfaces whose sweep
+vectors are exact integrals, and on a meridian section the rate of change of a volume of
+revolution is $\Theta\oint\mathbf w\cdot\hat{\mathbf n}\,r\,ds$ over the section's boundary,
+with $\mathbf w$ linear along each straight edge, which the sweep vectors
+$\Theta(r_1/3+r_2/6)\mathbf E$ and $\Theta(r_1/6+r_2/3)\mathbf E$ integrate exactly
+(§13.2.6). The mesh tests assert it against automatic differentiation on planar meshes and
+on generic, skewed and axis cells of meridian sections (`test/multid/test_meshes.jl`), so
+the semi-discrete GCL is an identity on every mesh. Differentiating along the semi-discrete trajectory,
 with $dz_i/dt = w_i$ and, under a variable cross section, $dA/dt = \theta_A A$ from
 (11.11) and $\partial V_i/\partial A = V_i/A$,
 $$
@@ -638,7 +677,13 @@ V-MMS-02 is the suite's case). In cylindrical and spherical coordinates the volu
 quadratic or cubic in the radii, and with a variable cross section $V = A\,\Delta z$
 is not jointly linear in the state; there the free-stream error is the integrator's
 truncation error, which the same tests assert to converge at better than order 3.5 in
-the step. Carrying $V_i$ as a state would make free stream exact there at the price of
+the step. So it is on a mesh of more dimensions, where a cell's volume is quadratic in its
+corners' positions (cubic on a meridian section, where it carries $r$): a uniform solid at
+rest under a prescribed node velocity keeps its uniform state to an error that falls at
+better than order 3.5 in the step under a uniform stretch of a planar mesh, and at order 4.5
+or better under a time-varying velocity on a distorted meridian section with axis cells,
+whose axis nodes end exactly on the axis (`test/multid/test_motion.jl`, `Rodas5P` at fixed
+steps). Carrying $V_i$ as a state would make free stream exact there at the price of
 a drift between $V_i$ and the positions, and is not done.
 
 **What verifies it.** The induced-motion manufactured solution V-MMS-04, whose mesh
@@ -784,7 +829,14 @@ prescribed mesh velocity (§11.7.7), the relative fluxes are first-order upwind:
 velocity relative to the face, $v_{\text{rel},f}A_f = -\sum_q\mathbf s_{q,f}\cdot\mathbf
 c_q$ over the face's nodes, carrying the upwind cell's positive-part concentrations,
 their enthalpy at its temperature and its per-solid-mass history values; a boundary
-face carries its own cell's whichever way the mesh crosses it.
+face carries its own cell's whichever way the mesh crosses it. On a planar mesh the face
+area $A_f$ is the guarded area of the geometry, never below its floor (§13.2.4). On a
+meridian section the area vanishes with the radius however long the edge, so the kernel
+built for a mesh with a revolved direction (`with_area_floors`) divides the sweep
+$-\sum_q\mathbf s_{q,f}\cdot\mathbf c_q$ by `smooth_floor(A_f, A_floor)`, the area floored at
+$10^{-8}$ of the face's reference area (`AREA_FLOOR_FRACTION`): the plain quotient above the
+floor, bounded below it, where the sweep vanishes with the face. A face of no reference area,
+on the axis, carries nothing.
 
 ---
 
@@ -1034,14 +1086,18 @@ For verification by manufactured solutions `correction = PrescribedCorrection(w)
 function `w(x, t)`, prescribes the velocity of every node: every velocity row is
 $0 = w_i - w(z_i, t)$, on a mesh of more dimensions every component of
 $\mathbf w_n - \mathbf w(\mathbf x_n, t)$ (`w(x::SVector, t)` returning an `SVector`,
-whatever `closure` names), and the correction is the node velocity itself,
+whatever `closure` names; $\mathbf x_n=(r,z)$ on a meridian section), and the correction is the node velocity itself,
 $\mathbf c = \mathbf w$, so the mesh moves over a solid at rest, $\mathbf v_s = 0$.
 Every inventory then crosses every face, the boundary faces included, at $-\mathbf w$
 through the relative fluxes. The material must not react (a reacting solid would
 move), cells are not deactivated, and the correction needs `use_ale = true`. It is
 refused with an interface of finite contact conductance or a seal and with regions
 that hold different components (§12.8.4), whose faces it would move over the solid,
-and with `probes` (§12.9.1), whose cells would not follow the material.
+and with `solve`'s `probes` (User Guide §9.1), whose cells would not follow the material.
+On a mesh of two or three dimensions the components a symmetry tag holds (the component
+along its normal, of each of its nodes) and, on a meridian section, the radial component of
+every node on the axis are zero whatever `w` returns there, at every time, in the rows and
+in the consistent initial velocities alike (the closure's held list, `hold_components`).
 V-MMS-02 and V-MMS-03 use it (§11.5.2).
 
 ---
@@ -1056,7 +1112,14 @@ mechanisms keep a solve inside the physical domain:
   any step can be rejected, so every quantity the residual evaluates is finite with a
   finite derivative at any real state: the volume used for $m/V$ is smoothly floored at
   $10^{-8}$ of the initial volume, every centre-to-face distance at $10^{-8}$ of its
-  reference value, and the activation's thickness likewise (Chapter 13).
+  reference value, and the activation's thickness likewise (Chapter 13). On a mesh of more
+  dimensions the geometry is guarded as well (§13.2.4): a face's area vector is floored in
+  length at $10^{-8}L_{\text{ref}}$ (to the power $D-1$; $L_{\text{ref}}$ the mesh's reference
+  length, its shortest edge at its built positions), so the face's normal shrinks smoothly
+  to zero and its centre moves to the mean of its nodes as it collapses; a cell whose
+  volume nears zero takes a centre that tends to its corners' mean; and on a meridian
+  section the relative fluxes floor each face's area at $10^{-8}$ of its reference area
+  (§11.6.5).
 - **The domain test.** A proposal is inadmissible when a live cell is not valid, when
   the cross-section area is non-positive, when a live component mass is more negative
   than its tolerance, or when a live cell is at or below absolute zero, all read from the
@@ -1067,10 +1130,16 @@ mechanisms keep a solve inside the physical domain:
   order; on a quadrilateral the determinant is affine in each reference coordinate, so the
   four corners decide its sign over the whole cell and the test is exact; on a hexahedron
   it is necessary, not sufficient, since a trilinear cell can fold inside with every
-  corner positive. `box_mesh` and `cell_mesh` refuse a cell that fails it. On a mesh of
+  corner positive. `box_mesh` and `cell_mesh` refuse a cell that fails it. On a moving
+  meridian section a node whose radius lies below minus its radial position tolerance
+  makes the state inadmissible as well: the generators refuse a node at negative radius,
+  and in a solve the row of an axis node holds it at $r=0$, where a linear solve may leave
+  it a rounding below, which the tolerance admits; a hollow body's inner surface can cross
+  the axis without folding a cell, which this test catches. On a mesh of
   more dimensions the domain monitor records the first live cell that fails and its
-  corner node, and a solve that stops on such rejections ends with outcome
-  `:invalid_cell` (§14.6).
+  corner node, or on a meridian section where no live cell fails the first node beyond its
+  radial tolerance and its radius, and a solve that stops on such rejections ends with
+  outcome `:invalid_cell` (§14.6).
 - **Deactivation.** A cell whose condensed mass falls below $\varepsilon_m$ of its
   initial condensed mass is deactivated before it collapses, its inventories and its
   volume going to the live cell beneath (Chapter 14); the correction of §11.7 keeps the
@@ -1079,8 +1148,8 @@ mechanisms keep a solve inside the physical domain:
   $10^{-6}$ m) ends the solve with return code `:Terminated` and outcome
   `:min_thickness` through a continuous callback: on a line when the distance from the
   first node to the outermost live one falls below it; on a mesh of more dimensions when
-  the smallest extent of a live cell, $\min_i\min_k e_{i,k}$ (§15.5.6), reaches it,
-  with a warning naming the cell (§14.6).
+  the smallest extent of a live cell, $\min_i\min_k e_{i,k}$ (§15.5.6; on a meridian
+  section a length of the section), reaches it, with a warning naming the cell (§14.6).
 
 ---
 
@@ -1149,10 +1218,12 @@ using their current coordinates rather than initial node positions.
 
 The principal limitations and open issues are:
 
-1. **Dimensionality.** On meshes of quadrilaterals and hexahedra the mesh moves in
-   three configurations only: a slab between slip walls under `PotentialClosure`, a
-   single column under the column mode of `BalanceRowClosure`, and a prescribed mesh
-   velocity, with first-order relative fluxes (§11.3.5, §11.6.5). The potential
+1. **Dimensionality.** On meshes of quadrilaterals and hexahedra, planar or meridian, the
+   mesh moves in three configurations only: a slab between slip walls under
+   `PotentialClosure`, a single column under the column mode of `BalanceRowClosure`, and
+   a prescribed mesh velocity, with first-order relative fluxes (§11.3.5, §11.6.5); on a
+   meridian section the axis nodes' radial component is held and the deformation gradient
+   is refused. The potential
    closure without walls is not a model of free shrinkage on several sides, and a moving
    hexahedral mesh is checked at its corners only (§11.8). Gas transport, in-depth
    radiation, the variable cross section, the equidistribution correction and
@@ -1171,8 +1242,8 @@ The principal limitations and open issues are:
 
 4. **Free stream beyond the planar line.** The uniform-field property holds to
    round-off only on a planar line with a constant cross section; in cylindrical and
-   spherical coordinates and under a variable cross section it holds to the
-   integrator's order (§11.5.2).
+   spherical coordinates, under a variable cross section and on every mesh of more
+   dimensions, planar or meridian, it holds to the integrator's order (§11.5.2).
 
 5. **The correction is a numerical device with a verified envelope.** The
    equidistribution time is set from two estimates per layer, the activation

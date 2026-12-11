@@ -165,7 +165,10 @@ boundary, and `setup` refuses it.
 
 The kernel evaluates (7.1) at the cell temperatures $T_i$ themselves, not at their trial
 clamp, and with the center-to-face distances of the current geometry, each smoothly floored
-at $10^{-8}$ of its reference value so that an inverted trial mesh keeps a finite flux.
+at $10^{-8}$ of its reference value so that an inverted trial mesh keeps a finite flux. On a
+mesh of more dimensions the distances are read from face and cell centres that are guarded in
+turn: a face whose area vector collapses has the mean of its nodes as its centre, and a cell
+whose volume vanishes the mean of its corners (§13.2.4).
 
 > **Implementation note.** The interior face fluxes are added by `ConductionKernel`
 > (`src/Kernels/conduction.jl`) to the face energy fluxes of the contributions (§7.7),
@@ -195,6 +198,15 @@ $\mathbf K_i=k_i\mathbf A_i$: $\mathbf A_i$ is the cell's dimensionless symmetri
 positive-definite tensor (the `tensor` keyword of `solve` and `setup`) and $k_i$ its effective conductivity,
 unfloored. Only the product is physical, so the operator reads nothing else: the residual is
 the same for $(k_i,\mathbf A_i)$ and $(s\,k_i,\mathbf A_i/s)$, whatever the size of $k_i$.
+On a meridian section (§13.2.6) the tensor's components are in $(r,z)$ and the body is one of
+revolution: a material, a tensor or a load that varies with the angle about the axis is outside
+what the section represents. The normal of every face that takes the mirror datum below, a
+face of a symmetry tag or on the axis, must be a principal direction of its cell's tensor at
+the reference positions,
+$\lvert\mathbf A_i\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf A_i\hat{\mathbf n})\hat{\mathbf n}\rvert\le10^{-8}\lvert\mathbf A_i\hat{\mathbf n}\rvert$
+(`MIRROR_PRINCIPAL_TOLERANCE`), or `setup` refuses the problem; on the axis this is
+$A_{rz}=0$ in the cells there, the statement that the axis is a line of symmetry of the
+tensor field.
 
 **Transmission flux.** Across a planar material interface at the face, in perfect contact and
 without a surface source, the temperature trace and the normal heat flux are common to both
@@ -255,6 +267,26 @@ complete tensors. A neighbour that conducts at most $10^{-12}$ of the cell's nor
 conductivity (`INSULATING_NEIGHBOUR`) enters as the limit of its image, the unit-weight row
 $(\mathbf K_i\hat{\mathbf n}/|\mathbf K_i\hat{\mathbf n}|)\cdot\nabla T_i=0$ of an insulated face.
 
+**The mirror datum.** A boundary face of a symmetry tag of the condition set (§12.7.6), or a
+face on the axis of a meridian section, adds to its cell's fit the datum of the cell's mirror
+image across the face. The image sits at $\mathbf x_i+2d\,\hat{\mathbf n}$, $d$ the
+centre-to-face distance, with the cell's temperature and, the normal being a principal
+direction of $\mathbf K_i$, the cell's own tensor, so its transmission image is
+$\mathbf d'=2d\,\hat{\mathbf n}$ and its weighted dyad $\mathbf d'\mathbf d'^{\mathsf T}/\lvert\mathbf d'\rvert^2$
+is $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$, with a zero right-hand side. That is the
+zero-flux row $(\mathbf K_i\hat{\mathbf n}/\lvert\mathbf K_i\hat{\mathbf n}\rvert)\cdot\nabla T_i=0$
+at unit weight, written from $\hat{\mathbf n}$ alone: it reads no state and has no branch at a
+cell without conducting mass. A cell of a half domain beside its symmetry plane thus has the
+fit of the full domain's cell, to round-off. On the axis the row states $\partial T/\partial r=0$
+at $r=0$: with the datum of an outer neighbour of equal width it gives the radial gradient
+$T''h/2$ at the centre of an axis cell of width $h$, exact for a field even in $r$ and quadratic,
+where the one-sided fit gives $T''h$; and a column one cell wide beside such a face has a fit of
+full rank. A face that is adiabatic and not declared contributes nothing, as every boundary face
+of the fit above: the datum is a declaration, and an adiabatic face's fit is unchanged by it.
+The faces that take it are the conduction kernel's `mirror` table (`with_mirror`), built by
+`setup` from the set's symmetry tags and `axis_faces`; a mesh with no such face carries no table
+and runs the fit as stated above.
+
 **Properties.** The operator is conservative, exact for constants, and exact for
 piecewise-affine fields across grid-fitted planar interfaces wherever no cell's fit is
 regularized, that is, wherever the neighbours' images of every cell spread over every
@@ -268,14 +300,23 @@ with $K_{12}>0$, an interior cell's coefficients are $+K_{12}/2$ on its two diag
 $(1,1)$ and $-K_{12}/2$ on the two along $(1,-1)$ (the signs swap with $K_{12}$), so a cell can
 heat above every neighbour (§7.9). Where the images miss a direction or barely span it, a
 smoothly switched Tikhonov term makes the unresolved component of the gradient small or zero,
-and the fit is no longer exact (§13.6.4).
+and the fit is then not exact (§13.6.4). On a meridian section the statements hold for the
+values at the cell centres, the centroids of the cells' sections: the fluxes read centres and
+normals and no weight, so a field affine in $(r,z)$ has the exact gradient and normal flux at
+every face, the face areas weighting the fluxes in the divergence (7.3). A centre's value
+differs from the cell's volume mean by $O(\Delta r^2/r)$ where the field varies with $r$
+(§13.2.6).
 
 The boundary kernel conducts $(\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n})(T_s-T_i)/d+\mathbf t\cdot\nabla T_i$,
 $\mathbf t=\mathbf K_i\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n})(\mathbf x_f-\mathbf x_i)/d$,
 into a boundary cell from its own complete tensor and gradient (§12); where
 $\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n}$ vanishes the face conducts nothing and its
 temperature is the cell's (a prescribed temperature stays prescribed). On a line $\mathbf d$
-is along the normal and the cross part vanishes identically. Element death on a mesh of more
+is along the normal and the cross part vanishes identically. The faces on the axis of a
+meridian section, of zero area, and the faces of a symmetry tag take no condition: they are
+adiabatic, the boundary kernel writing zero flux and the cell's temperature as the face's
+(§12.7.6), and they differ from an adiabatic face of a tag the set does not name only by the
+mirror datum in the fit. Element death on a mesh of more
 dimensions exposes the faces between live and dead cells, which take the condition of the
 exposed tag (§14.5).
 
@@ -295,8 +336,11 @@ $$
 $$
 
 with $A_f$ the area of face $f$ in the current geometry ($A$ on a planar line; $2\pi rA$ and
-$Ar^2$ on cylindrical and spherical meshes, §13) and $(1/V_i)\sum_f s_{if}A_fF_f$ the
-cell-averaged divergence. The rows are **extensive**: because the integrated states are the
+$Ar^2$ on cylindrical and spherical lines; on a planar mesh of quadrilaterals the edge's length
+times the depth, on a meridian section the area $\Theta L_f(r_1+r_2)/2$ its edge sweeps within
+the wedge, zero on the axis; §13.2) and $(1/V_i)\sum_f s_{if}A_fF_f$ the
+cell-averaged divergence, $V_i$ the cell's volume ($\Theta\int r\,dA$ over the section on a
+meridian section). The rows are **extensive**: because the integrated states are the
 cell masses and the temperature row divides by the extensive heat-capacity sum $C_i$ (§7.3.3),
 the assembly forms the face sums (7.3) themselves and never divides by a volume.
 

@@ -94,7 +94,10 @@ the illustrative porous solid (§7.5).
 centre `x_i` of every cell of the mesh, at its reference positions: `T0[i] = T_initial(x_i)`
 and `ξ0[j, i] = ξ_initial[j](x_i)` (`initial_fields(problem)` returns
 both). The initial state then holds the masses `m_{i,j} = ξ0[j, i]·V_i` and the energy state
-from `T0[i]`.
+from `T0[i]`. On a meridian section `x_i` is the centroid `(r, z)` of the cell's section
+(§6.8.2) and `V_i` the volume of its ring, so a field that varies with `r` starts with
+the inventory of its values at the centroids, which differs from its volume integral at
+second order in the cell size.
 
 - `T_initial :: z -> T` returns the initial temperature [K]. Default `z -> 300.0`.
 - `ξ_initial` holds one function per component, each returning the initial mass

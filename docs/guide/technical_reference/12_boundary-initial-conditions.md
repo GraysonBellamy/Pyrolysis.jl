@@ -582,14 +582,19 @@ $w_{i+1} = w_i + (\theta_i - \theta_A)\,\Delta z_i$ (Chapter 10). The exposed su
 node is an end node, where the correction vanishes (§11.7.4), so it is always
 material-following (Lagrangian) — it recedes or expands with the integrated strain.
 
-There are no user-facing mesh-motion BC types: `BoundaryConditionSet` carries only
-thermal and mass slots. What a user chooses is `use_ale` (without it every node is
-pinned and the geometry never changes), the mesh itself (`line_mesh` pins its first
-node; `fixed = true` pins every node), and the `lagrangian` nodes that always move
-with the solid (layer interfaces; §11.7.4); `PrescribedCorrection` prescribes every
-node's velocity for verification (§11.7.7). The balance rows need exactly one pinned node,
-at an end of the line. See Chapter 11 for the full mesh-velocity derivation and the
-geometric conservation law.
+Mesh motion has no condition types of its own. `BoundaryConditionSet` holds thermal and
+mass conditions and symmetry tags (§12.7.6); a symmetry tag is a declaration of the thermal
+problem that also keeps its plane in place on a moving mesh. What a user chooses is
+`use_ale` (without it every node is pinned and the geometry never changes), the mesh itself
+(`line_mesh` pins its first node; `cell_mesh` and `box_mesh` pin the nodes of the tags in
+`pinned`, by default those of `:bottom` where the mesh has it, and the polar meshes none;
+`fixed = true` pins every node), the `lagrangian` nodes that always move with the solid
+(layer interfaces; §11.7.4), and on a mesh of more dimensions `closure` and `slip`
+(§11.3.5); `PrescribedCorrection` prescribes every node's velocity for verification
+(§11.7.7). Under every closure the radial component of each node on the axis of a meridian
+section and the normal component of each node of a symmetry tag are held at zero
+(§11.3.5). On a line the balance rows need exactly one pinned node, at an end of the line.
+See Chapter 11 for the full mesh-velocity derivation and the geometric conservation law.
 
 ---
 
@@ -602,14 +607,15 @@ All boundaries are bundled into a single type-stable container
 
 ```julia
 struct BoundaryConditionSet{TT<:NamedTuple,MT<:NamedTuple}
-    thermal::TT   # NamedTuple{tags, Tuple{<:AbstractThermalBC,...}}
-    mass::MT      # NamedTuple{tags, Tuple{<:AbstractMassBC,...}}
+    thermal::TT                 # NamedTuple{tags, Tuple{<:AbstractThermalBC,...}}
+    mass::MT                    # NamedTuple{tags, Tuple{<:AbstractMassBC,...}}
+    symmetry::Vector{Symbol}    # the tags of planes the solution is even across
 end
 ```
 
 Each boundary tag the set names maps to exactly one thermal BC and one mass BC;
 the set holds exactly the tags it names. A boundary tag of the mesh that it does
-not name is adiabatic and impermeable:
+not name under `thermal` or `mass`, a symmetry tag among them, is adiabatic and impermeable:
 
 $$
 \texttt{thermal\_condition}(\mathcal B,\tau) =
@@ -619,10 +625,14 @@ $$
 \begin{cases} \mathcal B.\texttt{mass}[\tau] & \tau \text{ named},\\ \texttt{ImpermeableBC()} & \text{otherwise}.\end{cases}
 $$
 
-The kernels read a tag's conditions through these two functions, so no tag is
-privileged: a line tagged `:front` and `:rear`, a quadrilateral mesh tagged
-`:hot` and `:cold`, and a line with the default `:bottom` and `:top` are keyed
-the same way. Storing the BCs in a typed `NamedTuple` (rather than, say, a
+The kernels read a tag's conditions through these two functions, so a tag's name
+decides nothing of its conditions: a line tagged `:front` and `:rear`, a
+quadrilateral mesh tagged `:hot` and `:cold`, and a line with the default
+`:bottom` and `:top` are keyed the same way. Two kinds of tag are read apart from
+their conditions, both on meshes of two or three dimensions: a symmetry tag of the
+set, whose cells take the mirror datum in their gradient fits, and the axis of a
+meridian section, the faces `cell_mesh` tags `:axis`, which take no condition at
+all, their area being zero (§12.7.6). Storing the BCs in a typed `NamedTuple` (rather than, say, a
 `Dict`) means a symbol lookup compiles to a direct field read and every
 condition's type is known statically; the lookup of an unnamed tag returns a
 constant of a known type as well.
@@ -630,16 +640,22 @@ constant of a known type as well.
 ### 12.7.2 Constructor, defaults, and validation
 
 The keyword constructor (`boundary_conditions.jl`),
-`BoundaryConditionSet(; thermal = (;), mass = (;))`, stores the given
+`BoundaryConditionSet(; thermal = (;), mass = (;), symmetry = ())`, stores the given
 NamedTuples as they are. It **validates** that every thermal payload is an
 `AbstractThermalBC` and every mass payload is an `AbstractMassBC`, throwing an
-`ArgumentError` if a BC was placed in the wrong slot. The empty set is the inert
+`ArgumentError` if a BC was placed in the wrong slot. `symmetry` is a tag or a
+collection of tags, each a `Symbol`, kept once each; a symmetry tag that is also named
+under `thermal` or `mass` is refused, a symmetry plane being adiabatic and impermeable.
+The positional `BoundaryConditionSet(thermal, mass)` holds no symmetry tag. The empty set is the inert
 closure: every face adiabatic and impermeable, a column that neither gains
 energy nor loses mass. The set is checked against the mesh by
 `check_condition_tags` in `validate_problem` and in `setup` (the thermal boundary
-kernel's constructor): a tag either kind names that is not a boundary tag of the
-mesh is refused, the message naming it and the mesh's tags (`:interior`, the tag
-of the interior faces, is not a boundary tag). No tag is required of a mesh.
+kernel's constructor): a tag either kind or the symmetry list names that is not a
+boundary tag of the mesh is refused, the message naming it and the mesh's tags
+(`:interior`, the tag of the interior faces, is not a boundary tag). No tag is
+required of a mesh. On a meridian section `setup` refuses a set that names the axis
+tag under `thermal` or `mass` ("its faces have no area") or as a symmetry tag (the
+axis is a symmetry line of the mesh already).
 `validate_problem` also binds reservoir species names to the material's gas
 components and checks every gas boundary complete at the start of the time span,
 a condition with face parameters at each face of its tag (§12.7.5).
@@ -671,7 +687,9 @@ Function-valued parameters cannot be checked at construction and are skipped
 A boundary parameter may depend on the position of its face as well as on the
 time: `AtFace(g)` (`src/BoundaryConditions/face_parameters.jl`) holds a function
 $g(\mathbf x,t)$ of the face centre $\mathbf x$ at the current node positions (a
-number on a line, an `SVector` on a mesh of more dimensions) and the time $t$. It
+number on a line, an `SVector` on a mesh of more dimensions, $(r,z)$ on a meridian
+section; on a polar mesh the centre of a face on a circle is its chord's midpoint,
+inside the circle) and the time $t$. It
 is accepted wherever a parameter may be a number or a function of time:
 `HeatFluxBC`'s `flux`; `ConvectiveBC`'s `h` and `T_inf`; `RadiativeBC`'s `ε`,
 `T_inf` and `F`; `DirichletThermalBC`'s `T`; `RadiativeFluxBC`'s `flux` and
@@ -691,7 +709,8 @@ replaced by a `FaceValue` holding $g(\mathbf x_f,t)$, which `evaluate_param` and
 holds an `AtFace` is a constant of its type (`face_dependent`), so a condition
 without one is passed on unread and its residual is the plain one, bit for bit.
 On a fixed mesh $\mathbf x_f$ is the plain centre of the face at the reference
-positions. On a moving mesh it is the centre the state's node positions give,
+positions. On a moving mesh it is the centre the state's node positions give
+(guarded on a collapsing face, §13.2.4),
 so in the Jacobian passes it carries the derivatives of the node positions, and
 the derivative of the bound value,
 
@@ -724,6 +743,53 @@ change reads each face too.
 (`reads_time`), whether or not $g$ reads $t$: the time derivative of the
 right-hand side is then the finite difference of §15.5.1, not zero.
 
+### 12.7.6 Symmetry faces and the axis
+
+**Symmetry tags.** `BoundaryConditionSet(…; symmetry = (:left,))` declares the boundary
+tags of planes the solution is even across, a half domain's mid-plane for one. Such a tag
+takes no condition: `thermal_condition` and `mass_condition` return `AdiabaticBC()` and
+`ImpermeableBC()` for it, as for a tag the set does not name, so the thermal boundary
+kernel writes zero flux through its faces and the cell's temperature as each face's. What
+it adds is in the gradient fits: on a mesh of two or three dimensions every cell with a face
+of the tag takes its mirror neighbour's datum $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
+with no right-hand side (§7.1.3, §13.6.4). The mirror image of the cell across the plane has
+the cell's temperature and, where $\hat{\mathbf n}$ is a principal direction of the cell's
+tensor, the cell's tensor, so the datum is the one the full domain's neighbour across the
+plane would give, and the half domain's rows are the full domain's. `setup` therefore
+requires each face's normal to be a principal direction of its cell's tensor at the
+reference positions, within the relative tolerance $10^{-8}$ (§7.1.3), and refuses the
+problem otherwise. On a moving mesh the tag keeps its plane: its faces must be normal to
+one coordinate axis, and the velocity component along that axis is held at zero at each of
+its nodes under every closure, a prescribed mesh velocity included (§11.3.5, §11.7.7). On
+a line, where no gradient is fitted, a symmetry tag is an adiabatic, impermeable tag like
+one the set does not name, on the same code path.
+
+**The axis.** On a meridian section (§13.2.6) `cell_mesh` tags `:axis` every boundary face
+whose nodes all lie at $r=0$, without calling `tag` for it, and refuses a `tag` that returns
+`:axis` for another face; `box_mesh` with its first radius at zero tags its side there
+`:axis` in place of `:left`. `axis_faces(topology)` lists these faces, and is empty on
+every other mesh, where `:axis` is an ordinary tag name. An axis face has area and sweep
+vectors exactly zero and the normal of its edge, $(-1,0)$, all finite with finite
+derivatives (§13.2.6). It takes no condition: `setup` refuses a set that names the axis
+tag under `thermal` or `mass`, or as a symmetry tag, the axis being a symmetry line of the
+mesh already. The thermal boundary kernel keeps the axis faces under the adiabatic closed
+form, zero flux and the cell's temperature as the face's, so no surface balance is solved
+there and every flux times the zero area is exactly zero. The cells on the axis take the
+mirror datum in their fits, and their tensors must have the radial direction as a
+principal one ($A_{rz}=0$ there). The relative fluxes of a moving meridian section carry
+nothing through an axis face (§11.6.5), and the radial component of every axis node is
+held at zero (§11.3.5).
+
+**What the axis reports.** `sol.boundary_area[:axis]` is zero at every time, and the
+per-tag means over the axis take the plain mean of its faces (§12.9.1): `boundary_T[:axis]`
+is the mean temperature of the cells on the axis, each at its centre, at $r=\Delta r/2$ on a
+rectangle rather than on the axis, from which it differs by $T''\Delta r^2/8$ for a field
+even in $r$. `boundary_distribution(sol, :axis; snapshot)` gives those cells' temperatures
+face by face, each with zero `area`, and `boundary_position[:axis]` reads $-0$. The surface
+series divide by the surface's area, so `solve` and `series_tags` refuse `surface = :axis`;
+the back series are means, so `back = :axis` is accepted and reads the axis cells'
+temperatures.
+
 ---
 
 ## 12.8 Initial conditions
@@ -741,7 +807,10 @@ T_i(0) = T_{\text{initial}}(z_i^c), \qquad
 $$
 
 On a line $z_i^c$ is the scalar midpoint of the cell (on meshes of more dimensions
-the centroid, an `SVector`). The mesh holds no state: `setup` (which `solve` calls)
+the centroid, an `SVector`; on a meridian section the centroid of the cell's section,
+not weighted by the radius, so a field that varies with $r$ is sampled there and a
+cell's initial inventory is that sample times the cell's volume of revolution, which
+differs from the field's integral over the cell at second order, §13.2.6). The mesh holds no state: `setup` (which `solve` calls)
 evaluates the fields of the problem every time, forms the initial inventories
 $m_{j,i}(0) = \xi_{j,i}(0)\,V_i(0)$ from the reference cell volumes and the energy
 state from $T_i(0)$ (the temperature, or the inventory $H_i=\sum_j m_{j,i}h_j(T_i)$
@@ -937,8 +1006,10 @@ back condition.
 declared tags: `solve(problem; surface, back)` and `integrate(cp; surface, back)`
 name them, `series_tags(topology; surface, back)` resolves them, and the solution
 keeps them as `sol.surface` and `sol.back`. By default they are `:top` and
-`:bottom` where the mesh has them and `nothing` where it does not; a given tag
-that is not a boundary tag of the mesh is refused. The surface series are
+`:bottom` where the mesh has them and `nothing` where it does not, as on the polar
+meshes; a given tag that is not a boundary tag of the mesh is refused, and on a
+meridian section the axis is refused as the surface, whose per-area series divide by
+its area, zero there, and accepted as the back, whose series are means (§12.7.6). The surface series are
 `surface_T`, `mass_loss_rate`, `extras.surface_mass_flux`, the heat-flux
 decomposition above, the surface blowing diagnostics, `surface_emissivity` and
 `surface_conductivity`, and the area that normalises the per-area series:
@@ -946,7 +1017,9 @@ decomposition above, the surface blowing diagnostics, `surface_emissivity` and
 names (`solve(problem; outflow)`, every boundary tag by default) by the
 current area of the live surface faces, `MLR_gauge`, `total_mass`,
 `gas_generation_rate`, `evaporation_rate` and `condensation_rate` by their initial
-area $A_{s,0}$. The back series are `back_temperature` and `back_heat_flux`. Without
+area $A_{s,0}$; on a mesh of two dimensions the flows and the areas are of the same
+cross-section measure, so the measure (the depth, the wedge angle) cancels from these
+per-area series. The back series are `back_temperature` and `back_heat_flux`. Without
 a surface tag or a live face of it they read `NaN`, as do the back series without a
 back. The two keywords change nothing in the solve. A line heated at both ends,
 tagged `:front` and `:rear`, solved with `surface = :front, back = :rear` reports
@@ -974,8 +1047,13 @@ whose sum over the tags `outflow` names is the numerator of `mass_loss_rate` and
 faces of $\mathbf x_f\cdot\bar{\mathbf n}_t$, with $\mathbf x_f$ the face centre and
 $\bar{\mathbf n}_t$ the tag's area-weighted mean outward unit normal at the reference
 positions; it is signed (a line's back at the origin reads $-0$) and `NaN` for a tag that
-closes on itself ($|\sum_fA_f\mathbf n_f|<10^{-12}\sum_fA_f$). The smallest extent of a
-live cell (§15.5.6) is `extras.min_cell_thickness`.
+closes on itself ($|\sum_fA_f\mathbf n_f|<10^{-12}\sum_fA_f$), as the circles of a full
+annulus do. On a meridian section an area is that of the surface the tag's edges sweep
+within the wedge, so the means are weighted by the radius; the axis faces have none, and
+its series are the plain means of §12.7.6. There the position of a side is its radius and
+of an end its height. The smallest extent of a
+live cell (§15.5.6) is `extras.min_cell_thickness`, on a meridian section a length of the
+section.
 
 **On a mesh of more dimensions** the series are not reconstructed afterwards. The
 integrator keeps the state it ends on, and an observer of each accepted step, run after
@@ -989,8 +1067,11 @@ by the integrator and the steps are those of a solve without outputs, and append
 entry to every series; a residual that raises a transport failure leaves that entry
 `NaN`, with a warning naming the time. The states at the times of `snapshots` are kept,
 in memory or written to a file as they are taken (`SnapshotStore`), and the fields are
-derived from them on demand (`snapshot`). On a planar mesh of two dimensions the areas,
-the flows and the extensive series are per metre of depth (§13.2.5).
+derived from them on demand (`snapshot`). On a mesh of two dimensions the areas, the
+flows and the extensive series (the outflows, the inventories and the ledger, a
+snapshot's masses) are those of the mesh's cross-section measure: of its depth on a
+planar mesh, 1 m by default, and of its wedge on a meridian section, the full turn by
+default, whose areas are those of surfaces of revolution (§13.2.5, §13.2.6).
 
 **Without gas transport.** Gas transport is refused on a mesh of more dimensions
 (§1.2.2), so a gas a reaction produces stays in its cell and stores its heat there. On a
