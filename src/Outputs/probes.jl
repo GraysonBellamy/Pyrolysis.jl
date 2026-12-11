@@ -63,8 +63,9 @@ cell's least-squares gradient over its live face neighbours' centres times
 the offset from the cell's centre to the point's position at the snapshot
 (its local coordinates mapped through the snapshot's nodes), exact for a
 linear field, and the cell's value where those centres do not span every
-direction (a column one cell wide). A mesh of more than one dimension only;
-on a line read [`get_profile`](@ref) or `sol(t)`.
+direction (a column one cell wide). On a meridian section the point is
+`(r, z)`, a point of the section. A mesh of more than one dimension only; on
+a line read [`get_profile`](@ref) or `sol(t)`.
 """
 function probe(
     sol::PyrolysisSolution,
@@ -127,8 +128,8 @@ Per live face of the boundary tag `tag` at snapshot `snapshot`, from one
 residual evaluation of its state in a definition whose boundary states are
 its own: the snapshot's time `t` [s], the faces, their `center` [m] and
 `area` [m², for the mesh's cross-section measure on a mesh of two
-dimensions], the surface
-temperature `T` [K], the `heat_flux` the condition applies, positive into the
+dimensions: on a meridian section the face's surface of revolution within the
+wedge, zero on the axis], the surface temperature `T` [K], the `heat_flux` the condition applies, positive into the
 domain (under a prescribed temperature the conducted flux) [W/m²], and the
 outward `mass_flux` of every component summed [kg/(m²·s)]. Their area-weighted
 means are the tag's series at that time (`sol.boundary_T`,
@@ -182,7 +183,8 @@ so the node values of a linear field are exact wherever those cells' fits
 span every direction; each quadrilateral is cut on its edges by marching
 squares, a saddle resolved by the cell's own value, and the segments are
 joined where they share an edge. A polyline is closed when its first and
-last points are the same.
+last points are the same. On a meridian section the polylines lie in the
+section, in `(r, z)`.
 """
 function contour(sol::PyrolysisSolution, field::Symbol, level::Real; snapshot::Integer)
     _snapshots(sol, "contour")

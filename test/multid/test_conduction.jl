@@ -1498,12 +1498,13 @@ function _mirror_states(cp)
 end
 
 # A half-domain state as a full-domain state: each cell's unknowns at its
-# direct and its mirror image, each node's position at its direct image and,
-# its first coordinate reversed, at its mirror image.
-function _lift_mirrored(uh, half, full)
+# direct and its mirror image (`cells`, the planar deck's by default), each
+# node's position at its direct image and, its first coordinate reversed, at
+# its mirror image.
+function _lift_mirrored(uh, half, full; cells = _CELL_IMAGES)
     Lh, Lf = half.def.layout, full.def.layout
     u = zeros(state_length(Lf))
-    for (i, images) in enumerate(_CELL_IMAGES), c in images
+    for (i, images) in enumerate(cells), c in images
         for j = 1:n_components(Lh)
             u[mass_index(Lf, c, j)] = uh[mass_index(Lh, i, j)]
         end
@@ -1536,15 +1537,15 @@ function _relative_gap(a, b; floor = 0.0)
 end
 
 # Per row kind: the half domain's rows `dh`, the full domain's rows `df` at
-# their direct images and at their mirror images; on a moving mesh also the
-# node velocities `wh` and `wf`. A node row's first component is reversed at
-# the mirror image.
-function _mirror_kinds(dh, df, Lh, Lf; wh = nothing, wf = nothing)
+# their direct images and at their mirror images (`cells`, the planar deck's
+# by default); on a moving mesh also the node velocities `wh` and `wf`. A node
+# row's first component is reversed at the mirror image.
+function _mirror_kinds(dh, df, Lh, Lf; wh = nothing, wf = nothing, cells = _CELL_IMAGES)
     kinds = Pair{Symbol,NTuple{3,Vector{Float64}}}[]
     by_cell(index) = (
-        [dh[index(Lh, i)] for i in eachindex(_CELL_IMAGES)],
-        [df[index(Lf, c)] for (c, _) in _CELL_IMAGES],
-        [df[index(Lf, c)] for (_, c) in _CELL_IMAGES],
+        [dh[index(Lh, i)] for i in eachindex(cells)],
+        [df[index(Lf, c)] for (c, _) in cells],
+        [df[index(Lf, c)] for (_, c) in cells],
     )
     for j = 1:n_components(Lh)
         push!(kinds, Symbol(:mass, j) => by_cell((L, i) -> mass_index(L, i, j)))
@@ -1589,9 +1590,28 @@ function _mirror_check(label, kinds; θV = 0.0)
     return worst
 end
 
+# On fixed meshes, at every state of `_mirror_states` but `perturbed`: the
+# half domain's rows against the full domain's at the lifted state, per kind,
+# the cells' images `cells`; returns the largest gaps.
+function _mirrored_rows(half, full; cells = _CELL_IMAGES)
+    Lh, Lf = half.def.layout, full.def.layout
+    worst = (0.0, 0.0)
+    for (name, uh) in pairs(_mirror_states(half))
+        name === :perturbed && continue
+        @testset "$name" begin
+            dh = _rows_at(half, uh)
+            df = _rows_at(full, _lift_mirrored(uh, half, full; cells))
+            @test all(isfinite, dh)
+            @test all(isfinite, df)
+            worst =
+                max.(worst, _mirror_check("$name", _mirror_kinds(dh, df, Lh, Lf; cells)))
+        end
+    end
+    return worst
+end
+
 function _half_against_full_fixed(energy)
     half, full = _half_domain(energy), _full_domain(energy)
-    Lh, Lf = half.def.layout, full.def.layout
     @test findall(find_kernel(ConductionKernel, half.def.kernels).mirror) ==
           sort(boundary_faces(half.def.setup.topology, :left))
     @test find_kernel(ConductionKernel, full.def.kernels).mirror === nothing
@@ -1599,17 +1619,7 @@ function _half_against_full_fixed(energy)
     xh, xf = half.problem.mesh.positions, full.problem.mesh.positions
     @test all(nd -> xh[nd] == xf[_NODE_IMAGES[nd][1]], eachindex(xh))
     @test all(nd -> xh[nd] == SVector(-1, 1) .* xf[_NODE_IMAGES[nd][2]], eachindex(xh))
-    worst = (0.0, 0.0)
-    for (name, uh) in pairs(_mirror_states(half))
-        name === :perturbed && continue
-        @testset "$name" begin
-            dh = _rows_at(half, uh)
-            df = _rows_at(full, _lift_mirrored(uh, half, full))
-            @test all(isfinite, dh)
-            @test all(isfinite, df)
-            worst = max.(worst, _mirror_check("$name", _mirror_kinds(dh, df, Lh, Lf)))
-        end
-    end
+    worst = _mirrored_rows(half, full)
     @info "a half domain against the full one, fixed mesh, $(energy) form" half_against_full =
         worst[1] full_against_its_mirror = worst[2]
 end
@@ -1870,4 +1880,372 @@ end
     :enthalpy,
 )
     _axis_tensors(energy)
+end
+
+# ============================================================================
+# The meridian section: a half domain against the full one
+# ============================================================================
+
+# The full meridian section [0, R] × [−H/2, H/2] of n_r × 2n_h cells and its
+# half z < 0 of n_r × n_h cells, both moved by a displacement whose radial
+# component vanishes on the axis and is even in z, and whose axial component
+# vanishes on the mid-plane z = 0 and is odd in z: the full mesh is its own
+# mirror image across the mid-plane, the axis stays at r = 0 and the
+# mid-plane a straight line of nodes.
+const _RR, _RH, _RNR, _RNH = 0.01, 0.01, 4, 3
+const _RADII = collect(range(0.0, _RR; length = _RNR + 1))
+const _HALF_Z = collect(range(-_RH / 2, 0.0; length = _RNH + 1))
+const _FULL_Z = [_HALF_Z; -reverse(_HALF_Z[1:(end-1)])]
+_meridian_mirrored(x) = SVector(
+    x[1] + 0.15 * _RR / _RNR * sin(π * x[1] / _RR) * cos(π * x[2] / _RH),
+    x[2] + 0.15 * _RH / (2 * _RNH) * sin(2π * x[2] / _RH) * sin(π * x[1] / _RR + 0.3),
+)
+
+# Half-section cell (a, b) is the full section's cell (a, b), its mirror
+# image the cell (a, 2n_h + 1 − b); half-section node (a, b) is the full
+# section's node (a, b), its mirror image the node (a, 2n_h + 2 − b), so that
+# a node on the mid-plane is its own image.
+const _RZ_CELL_IMAGES =
+    [(a + (b - 1) * _RNR, a + (2 * _RNH - b) * _RNR) for b = 1:_RNH for a = 1:_RNR]
+const _RZ_NODE_IMAGES = [
+    (a + (b - 1) * (_RNR + 1), a + (2 * _RNH + 1 - b) * (_RNR + 1)) for b = 1:(_RNH+1)
+    for a = 1:(_RNR+1)
+]
+
+# diag(4, 1) in the axis column and in the rows of cells on either side of
+# the mid-plane, where the axis's and the plane's normals are then principal
+# directions; elsewhere diag(4, 1) turned by −30° below the mid-plane and by
+# 30° above it, the mirror images of each other.
+const _RZ_HALF_K =
+    [_sym(_tensor(a == 1 || b == _RNH ? 0.0 : -π / 6)) for b = 1:_RNH for a = 1:_RNR]
+const _RZ_FULL_K = [
+    _sym(_tensor(a == 1 || b in (_RNH, _RNH + 1) ? 0.0 : b > _RNH ? π / 6 : -π / 6)) for
+    b = 1:(2*_RNH) for a = 1:_RNR
+]
+
+# The ends under a flux that varies with r and not with z; the outer side
+# convective (`_mirror_side`).
+_meridian_flux() =
+    RadiativeFluxBC(AtFace((x, t) -> 5e4 * (1 - 0.3 * (x[1] / _RR)^2))) +
+    RadiativeBC(T_inf = 300.0)
+
+# A fixed deck of the charring solid on the nodes `_RADII` × `zs` under the
+# conditions `thermal`, its temperature even in z.
+_meridian_problem(zs, thermal; symmetry = ()) = PyrolysisProblem(
+    mesh = box_mesh(
+        _RADII,
+        zs;
+        transform = _meridian_mirrored,
+        coordinates = Cylindrical(),
+        fixed = true,
+    ),
+    material = _charring(),
+    bc_set = BoundaryConditionSet(; thermal, symmetry),
+    T_initial = x -> 600.0 + 3e6 * x[2]^2 + 2e4 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+)
+
+# The half section with its mid-plane :top a symmetry tag (with `symmetry =
+# ()` adiabatic), and the full section.
+_meridian_half(energy; symmetry = (:top,)) = setup(
+    _meridian_problem(
+        _HALF_Z,
+        (bottom = _meridian_flux(), right = _mirror_side());
+        symmetry,
+    );
+    energy_state = energy,
+    tensor = _RZ_HALF_K,
+)
+_meridian_full(energy) = setup(
+    _meridian_problem(
+        _FULL_Z,
+        (bottom = _meridian_flux(), top = _meridian_flux(), right = _mirror_side()),
+    );
+    energy_state = energy,
+    tensor = _RZ_FULL_K,
+)
+
+function _meridian_half_against_full(energy)
+    half, full = _meridian_half(energy), _meridian_full(energy)
+    th, tf = half.def.setup.topology, full.def.setup.topology
+    # The half's mid-plane and both sections' axes take the mirror datum.
+    @test length(axis_faces(th)) == _RNH
+    @test length(axis_faces(tf)) == 2 * _RNH
+    @test findall(find_kernel(ConductionKernel, half.def.kernels).mirror) ==
+          sort([boundary_faces(th, :top); axis_faces(th)])
+    @test findall(find_kernel(ConductionKernel, full.def.kernels).mirror) ==
+          sort(axis_faces(tf))
+    # The meshes are each other's images, exactly; the axis lies at r = 0.
+    xh, xf = half.problem.mesh.positions, full.problem.mesh.positions
+    @test all(nd -> xh[nd] == xf[_RZ_NODE_IMAGES[nd][1]], eachindex(xh))
+    @test all(nd -> xh[nd] == SVector(1, -1) .* xf[_RZ_NODE_IMAGES[nd][2]], eachindex(xh))
+    @test all(nd -> xf[nd][1] == 0, 1:(_RNR+1):length(xf))
+    worst = _mirrored_rows(half, full; cells = _RZ_CELL_IMAGES)
+    @info "a half meridian section against the full one, $(energy) form" half_against_full =
+        worst[1] full_against_its_mirror = worst[2]
+end
+
+# The negative control: with its mid-plane merely adiabatic the half
+# section's cells beside the plane fit their gradients without the mirror
+# datum, and their fluxes differ from the full section's (the temperature
+# varies along the plane and the mesh is distorted). Its axis cells keep
+# theirs.
+function _meridian_half_without_symmetry(energy)
+    plain, full = _meridian_half(energy; symmetry = ()), _meridian_full(energy)
+    topo = plain.def.setup.topology
+    @test findall(find_kernel(ConductionKernel, plain.def.kernels).mirror) ==
+          sort(axis_faces(topo))
+    states = _mirror_states(plain)
+    for name in (:start, :mixed)
+        uh = states[name]
+        kinds = _mirror_kinds(
+            _rows_at(plain, uh),
+            _rows_at(full, _lift_mirrored(uh, plain, full; cells = _RZ_CELL_IMAGES)),
+            plain.def.layout,
+            full.def.layout;
+            cells = _RZ_CELL_IMAGES,
+        )
+        gap = maximum(_relative_gap(a, b) for (_, (a, b, _)) in kinds)
+        @info "the half meridian section without its symmetry tag against the full one, $(energy) form, $(name)" gap
+        @test gap > 1e-6
+    end
+end
+
+@testset "a half meridian section beside its symmetry plane has the full section's rows: $(energy) form" for energy in
+                                                                                                             (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_half_against_full(energy)
+end
+
+@testset "the half meridian section with its plane merely adiabatic differs from the full section: $(energy) form" for energy in
+                                                                                                                       (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_half_without_symmetry(energy)
+end
+
+# ============================================================================
+# The meridian section: linear fields
+# ============================================================================
+
+# The unit square of a meridian section waved, the axis kept at r = 0; its
+# first column of cells on the axis.
+_waved_meridian() = box_mesh(
+    0:0.2:1.0,
+    0:0.25:1.0;
+    transform = _wave,
+    coordinates = Cylindrical(),
+    fixed = true,
+)
+
+# The field T = 600 + b·x under the uniform tensor `A` (k = 2) on the waved
+# meridian section, set up in the form `energy` (the axis cells take the
+# mirror datum): the largest error of the interior faces' conducted flux per
+# unit area against the exact −n·(k A b), over the largest exact one, at the
+# faces whose cells `pair(o, nb)` selects; the largest error of the gradient
+# against `b` over |b| in the cells `cell(i)` selects, and in the others.
+function _meridian_linear_errors(A, b, energy; pair = (o, nb) -> true, cell = i -> true)
+    cp = _interface_setup(
+        _waved_meridian(),
+        A;
+        k = 2.0,
+        T = x -> 600.0 + dot(b, x),
+        thermal = (;),
+        energy,
+    )
+    _, c = _residual(cp)
+    topo = cp.def.setup.topology
+    g = cp.ws.derived.geometry
+    flux, scale = 0.0, 0.0
+    for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        nb == 0 && continue
+        exact = -dot(g.face_normal[f], 2.0 * A * b)
+        scale = max(scale, abs(exact))
+        pair(o, nb) && (flux = max(flux, abs(c.F_energy[f] - exact)))
+    end
+    selected, others = 0.0, 0.0
+    for i = 1:n_cells(topo)
+        e = norm(cell_gradient(c, Val(2), i) - b) / norm(b)
+        cell(i) ? (selected = max(selected, e)) : (others = max(others, e))
+    end
+    return (; flux = flux / scale, gradient = selected, others)
+end
+
+# The axis column of the waved meridian section: the cells with a face on the
+# axis.
+function _axis_column()
+    topo = _waved_meridian().topology
+    return Set(topo.faces[f].cells[1] for f in axis_faces(topo))
+end
+
+# A field linear in z alone is even in r, so the axis datum ∂T/∂r = 0 agrees
+# with it: every gradient and every interior face's flux is exact. A field
+# that also varies with r is not even: the axis cells' fits are not exact (the
+# datum enters them), and every face between two cells off the axis column
+# still is.
+function _meridian_linear(A, energy)
+    e = _meridian_linear_errors(A, SVector(0.0, -200.0), energy)
+    @test e.flux < 1e-12
+    @test e.gradient < 1e-12
+    axis = _axis_column()
+    @test length(axis) == 4
+    off = i -> !(i in axis)
+    e = _meridian_linear_errors(
+        A,
+        SVector(300.0, -200.0),
+        energy;
+        pair = (o, nb) -> off(o) && off(nb),
+        cell = off,
+    )
+    @test e.flux < 1e-12
+    @test e.gradient < 1e-12
+    @test e.others > 1e-6
+end
+
+@testset "linear fields on a waved meridian section with axis cells: exact fluxes under $(name), $(energy) form" for (
+        name,
+        A,
+    ) in (
+        ("the identity", SMatrix{2,2}(1.0I)),
+        ("diag(4, 1)", SMatrix{2,2}(Diagonal(SVector(4.0, 1.0)))),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _meridian_linear(A, energy)
+end
+
+# ============================================================================
+# The meridian section: a steady manufactured solution
+# ============================================================================
+
+# T = 300 + 100 cos(πr/2) sin(πz) on the meridian section [0, 1]² of a
+# cylinder, even in r and 300 K on its outer side and its ends, under the
+# conductivity k A, A = diag(A_rr, A_zz), with the planar manufactured
+# solution's ρ, c and k: the source
+# −[(1/r) ∂_r(r k A_rr ∂_r T) + ∂_z(k A_zz ∂_z T)] / (ρc), at the cell
+# centres, makes it steady. The mesh is the square moved by the planar
+# solution's distortion, which keeps the axis at r = 0.
+_meridian_mms_T(x) = 300.0 + 100.0 * cos(π * x[1] / 2) * sin(π * x[2])
+function _meridian_mms_source(A)
+    return (x, t) -> begin
+        a, b = π / 2, π
+        S, C = sin(b * x[2]), cos(a * x[1])
+        # sin(a r)/r, a on the axis
+        sr = x[1] == 0 ? a : sin(a * x[1]) / x[1]
+        div = -100 * (A[1, 1] * a * (sr + a * C) * S + A[2, 2] * b^2 * C * S)
+        return -PLANAR_MMS_k * div / (PLANAR_MMS_ρ * PLANAR_MMS_c)
+    end
+end
+
+# The cell-temperature L² (over the revolved volume) and L∞ errors of the
+# steady state on n × n cells, held at 300 K on every face but the axis's,
+# in the form `energy`.
+function _meridian_mms_error(n, A, energy)
+    s = SolidComponent(:s, ρ = PLANAR_MMS_ρ, c = PLANAR_MMS_c, k = PLANAR_MMS_k)
+    held = DirichletThermalBC(300.0)
+    problem = PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 1.0; length = n + 1),
+            range(0.0, 1.0; length = n + 1);
+            transform = planar_mms_square,
+            coordinates = Cylindrical(),
+            fixed = true,
+        ),
+        material = Material(name = :conductor, components = (s,), reactions = ()),
+        bc_set = BoundaryConditionSet(thermal = (right = held, bottom = held, top = held)),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> PLANAR_MMS_ρ],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(
+        problem;
+        energy_state = energy,
+        tensor = A,
+        sources = VolumetricSources(nothing, _meridian_mms_source(A)),
+    )
+    layout = cp.def.layout
+    rows = [energy_index(layout, i) for i = 1:n_cells(layout)]
+    u = copy(cp.u0)
+    du = zeros(length(u))
+    J = jac_prototype(cp.jacobian)
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    scale = maximum(abs, du[rows])
+    for _ = 1:2
+        residual!(du, u, cp.def, 0.0, cp.ws)
+        jacobian!(J, cp.jacobian, u, 0.0)
+        u[rows] .-= J[rows, rows] \ du[rows]
+    end
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    @test maximum(abs, du[rows]) <= 1e-10 * scale
+    ds = cp.ws.derived
+    g = ds.geometry
+    e = [ds.T[i] - _meridian_mms_T(g.cell_center[i]) for i = 1:n_cells(layout)]
+    return sqrt(sum(e .^ 2 .* g.cell_volume) / sum(g.cell_volume)), maximum(abs, e)
+end
+
+function _meridian_mms(name, A, energy)
+    sizes = (8, 16, 32, 64)
+    errors = [_meridian_mms_error(n, A, energy) for n in sizes]
+    l2, linf = first.(errors), last.(errors)
+    l2_orders = log2.(l2[1:(end-1)] ./ l2[2:end])
+    linf_orders = log2.(linf[1:(end-1)] ./ linf[2:end])
+    @info "steady manufactured solution on a meridian section under $(name), $(energy) form, $(join(sizes, ", ")) cells a side" l2 =
+        join(l2, ", ") linf = join(linf, ", ") l2_orders = join(l2_orders, ", ") linf_orders =
+        join(linf_orders, ", ")
+    @test all(>=(1.9), l2_orders)
+    @test all(>=(1.9), linf_orders)
+end
+
+@testset "a steady manufactured solution even in r on a distorted meridian section with axis cells: second order under $(name), $(energy) form" for (
+        name,
+        A,
+    ) in (
+        ("the identity", SMatrix{2,2}(1.0I)),
+        ("diag(4, 1)", SMatrix{2,2}(Diagonal(SVector(4.0, 1.0)))),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _meridian_mms(name, A, energy)
+end
+
+# ============================================================================
+# The meridian section: containment and allocations
+# ============================================================================
+
+# The full meridian section of the half-domain comparison: axis cells, a
+# tensor aligned in the axis column and turned elsewhere, the charring solid.
+function _meridian_containment(energy)
+    cp = _meridian_full(energy)
+    for (name, u) in pairs(_mirror_states(cp))
+        @testset "$name" begin
+            _contained(cp, u)
+        end
+    end
+end
+
+function _meridian_allocations(energy)
+    r, j = _allocations(_meridian_full(energy))
+    @test r == 0
+    @test j == 0
+end
+
+@testset "containment on a meridian section with axis cells and a tensor: $(energy) form" for energy in
+                                                                                              (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_containment(energy)
+end
+
+@testset "no allocations on a meridian section with axis cells and a tensor: $(energy) form" for energy in
+                                                                                                 (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_allocations(energy)
 end

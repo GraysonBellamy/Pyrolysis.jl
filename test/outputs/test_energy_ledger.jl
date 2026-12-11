@@ -297,12 +297,13 @@ const _PLANAR_DECKS = (
 # The time of the evaluation: the swirl at 0.95 of its peak.
 const _T_PLANAR = 0.3
 
-# Physical and trial states of a planar problem: its start, a mixed profile, a
-# hot state, a perturbation of every unknown (the nodes by a twentieth of the
-# smallest extent along each axis, so no cell inverts), every mass and
-# temperature negative. The correction of a prescribed mesh velocity is the
-# state's node velocity, so the nodes move with the field at the evaluation
-# time.
+# Physical and trial states of a planar problem or a meridian section: its
+# start, a mixed profile, a hot state, a perturbation of every unknown (the
+# nodes by a twentieth of the smallest extent along each axis, so no cell
+# inverts; a node on the axis of a meridian section keeps its zero radius),
+# every mass and temperature negative. The correction of a prescribed mesh
+# velocity is the state's node velocity, so the nodes move with the field at
+# the evaluation time.
 function _planar_states(cp)
     L, s = cp.def.layout, cp.def.setup
     topo = s.topology
@@ -327,9 +328,10 @@ function _planar_states(cp)
             (a, b) -> min.(a, b),
             (cell_extents(cell_corners(x, topo, i)) for i = 1:n),
         )
+        on_axis = Set(nd for f in axis_faces(topo) for nd in topo.faces[f].nodes)
         for nd = 1:n_nodes(L), k = 1:2
             r = position_index(L, nd, k)
-            perturbed[r] = cp.u0[r] + 0.05h[k] * sin(r)
+            perturbed[r] = k == 1 && nd in on_axis ? cp.u0[r] : cp.u0[r] + 0.05h[k] * sin(r)
         end
     end
     states = (;
@@ -646,4 +648,180 @@ end
     @test abs(audit.mass.defect) <= 1e-8 * audit.mass.initial
     @test audit.mass.inflow < 0
     @test radiative >= 0.5 * audit.energy.inflow > 0
+end
+
+# A meridian section of `nr × nz` cells, `[r0, r0 + 1 cm] × [0, 1 cm]` revolved
+# over the full turn, from the axis where `r0 = 0`: the material of `_planar`
+# under the conditions `thermal`, the bottom adiabatic.
+const _R_MERIDIAN = 0.01
+function _meridian(; nr = 4, nz = 8, r0 = 0.0, transform = identity, thermal, inert = false)
+    return PyrolysisProblem(
+        mesh = box_mesh(
+            collect(range(r0, r0 + _R_MERIDIAN; length = nr + 1)),
+            collect(range(0.0, 0.01; length = nz + 1));
+            transform,
+            coordinates = Cylindrical(),
+        ),
+        material = _planar(; inert).material,
+        bc_set = BoundaryConditionSet(; thermal),
+        T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+        ξ_initial = inert ? [x -> 800.0] : [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 2.0),
+    )
+end
+
+# A radiant flux falling with the radius on the top, a convective side.
+_flux_map() =
+    RadiativeFluxBC(AtFace((x, t) -> 5e4 * (1 - 0.3x[1] / _R_MERIDIAN))) +
+    RadiativeBC(T_inf = 300.0)
+_heated() = (top = _flux_map(), right = ConvectiveBC(h = 15.0, T_inf = 300.0))
+
+# The interior nodes moved off the rectangle's lines; the radial displacement
+# vanishes on the axis, so the axis stays a line of nodes at r = 0.
+_distorted_meridian(x) = SVector(
+    x[1] + 0.0015sin(π * x[1] / _R_MERIDIAN) * sin(2π * x[2] / 0.01),
+    x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / _R_MERIDIAN),
+)
+# Per cell, diag(4, 1) in the column on the axis, whose radial direction is
+# then principal as the axis's mirror datum requires, and turned by 30°
+# elsewhere.
+function _axis_aligned(nr, nz)
+    aligned = @SMatrix [4.0 0.0; 0.0 1.0]
+    turned = _rotation(π / 6) * aligned * _rotation(π / 6)'
+    return [ir == 1 ? aligned : turned for iz = 1:nz for ir = 1:nr]
+end
+# A mesh velocity whose radial component vanishes on the axis, its sense
+# alternating.
+_swirl_meridian(x, t) =
+    1e-4 * SVector(-(x[2] - 0.005) * x[1] / _R_MERIDIAN, x[1] - 0.005) * sin(2π * t)
+
+# Heat through two tags whose face areas grow with the radius, and the axis;
+# the cross term of a tensor on distorted cells; an inner face of nonzero
+# area; a moving metric weighted by the radius under the potential closure and
+# the column's balance rows, with the reaction's strain rates; a prescribed
+# mesh velocity over a solid at rest, whose moving faces carry mass and its
+# enthalpy.
+const _MERIDIAN_DECKS = (
+    "from the axis, a flux map on top, the side convective" =>
+        (() -> _meridian(thermal = _heated()), (;)),
+    "distorted cells, a tensor aligned in the axis column" => (
+        () -> _meridian(
+            nr = 5,
+            nz = 4,
+            transform = _distorted_meridian,
+            thermal = _heated(),
+        ),
+        (; tensor = _axis_aligned(5, 4)),
+    ),
+    "hollow, both radial faces convective" => (
+        () -> _meridian(
+            r0 = 0.004,
+            thermal = (; _heated()..., left = ConvectiveBC(h = 25.0, T_inf = 900.0)),
+        ),
+        (;),
+    ),
+    "potential closure" => (
+        () -> _meridian(thermal = _heated()),
+        (; use_ale = true, slip = (:right => 1,)),
+    ),
+    "column balance" => (
+        () -> _meridian(nr = 1, thermal = _heated()),
+        (; use_ale = true, closure = :balance),
+    ),
+    "prescribed velocity" => (
+        () -> _meridian(
+            inert = true,
+            thermal = (
+                top = HeatFluxBC(2e4),
+                right = ConvectiveBC(h = 15.0, T_inf = 300.0),
+            ),
+        ),
+        (; use_ale = true, correction = PrescribedCorrection(_swirl_meridian)),
+    ),
+)
+
+# The rows of the planar testset above on a meridian section, where a face's
+# area is that of its surface of revolution: per cell the enthalpy rate
+# against `Σ_f σ_f F_energy A_f + S_energy + Σ_j S_mass h_j` and each
+# component's mass rate against `Σ_f σ_f F_mass A_f + S_mass`, their sums
+# against the ledger. The axis faces have no area and carry nothing.
+function _meridian_cell_rows(deck, build, options, energy)
+    cp = setup(build(); energy_state = energy, options...)
+    def, ws = cp.def, cp.ws
+    L, topo = def.layout, def.setup.topology
+    NC = n_components(L)
+    axis = axis_faces(topo)
+    hollow = startswith(deck, "hollow")
+    @test isempty(axis) == hollow
+    for (state, u) in pairs(_planar_states(cp))
+        du = zeros(length(u))
+        residual!(du, u, def, _T_PLANAR, ws)
+        @test all(isfinite, du)
+        ds, c = buffers(ws, def, Float64)
+        A = ds.geometry.face_area
+        flux(f) = c.F_energy[f] * A[f]
+        Σrate, Σmass = 0.0, 0.0
+        for i = 1:n_cells(L)
+            σ(f) = topo.faces[f].cells[1] == i ? -1.0 : 1.0
+            faces = topo.cells[i].faces
+            formation = sum(c.S_mass[j, i] * ds.h[j, i] for j = 1:NC)
+            expected = sum(σ(f) * flux(f) for f in faces) + c.S_energy[i] + formation
+            dm = [du[mass_index(L, i, j)] for j = 1:NC]
+            rate =
+                energy === :enthalpy ? du[energy_index(L, i)] :
+                ds.cp_sum[i] * du[energy_index(L, i)] + sum(dm .* ds.h[:, i])
+            scale =
+                sum(f -> abs(flux(f)), faces) +
+                abs(c.S_energy[i]) +
+                sum(j -> abs(c.S_mass[j, i] * ds.h[j, i]), 1:NC)
+            # The temperature form divides by the heat capacity and the test
+            # multiplies back.
+            @test abs(rate - expected) <= (energy === :enthalpy ? 1e-12 : 1e-11) * scale
+            for j = 1:NC
+                terms = [σ(f) * c.F_mass[j, f] * A[f] for f in faces]
+                @test abs(dm[j] - (sum(terms) + c.S_mass[j, i])) <=
+                      1e-12 * (sum(abs, terms) + abs(c.S_mass[j, i]))
+            end
+            Σrate += rate
+            Σmass += sum(dm)
+        end
+        # At the negative masses and temperatures the gross is zero, and the
+        # bounds ask an exact zero.
+        E, outflow = ledger_rates(def, c, ds)
+        sources = sum(
+            abs(c.S_energy[i]) + sum(j -> abs(c.S_mass[j, i] * ds.h[j, i]), 1:NC) for
+            i = 1:n_cells(L)
+        )
+        @test abs(Σrate - E) <= 1e-12 * (sum(f -> abs(flux(f)), 1:n_faces(topo)) + sources)
+        carried = sum(abs(c.F_mass[j, f] * A[f]) for f = 1:n_faces(topo) for j = 1:NC)
+        produced = sum(abs(c.S_mass[j, i]) for i = 1:n_cells(L) for j = 1:NC)
+        @test abs(Σmass + outflow) <= 1e-12 * (carried + produced)
+        # The axis faces are adiabatic and impermeable, per unit area as well.
+        for f in axis
+            @test A[f] == 0
+            @test c.F_energy[f] == 0
+            @test all(iszero, view(c.F_mass, :, f))
+        end
+        hollow && @test all(f -> A[f] > 0, boundary_faces(topo, :left))
+        state === :negative && continue
+        if startswith(deck, "from the axis")
+            # Each heated tag carries a share of the boundary's heat, so a
+            # wrong radius weight on either shows.
+            total = sum(abs(flux(f)) for f = 1:n_faces(topo) if topo.faces[f].cells[2] == 0)
+            for tag in (:top, :right)
+                @test sum(f -> abs(flux(f)), boundary_faces(topo, tag)) >= 1e-3 * total
+            end
+        elseif deck == "prescribed velocity"
+            @test maximum(abs, c.F_mass) > 0
+        end
+    end
+end
+
+@testset "the cell rows of a meridian section against their faces and the ledger: $(deck), $(energy) form" for (
+        deck,
+        (build, options),
+    ) in _MERIDIAN_DECKS,
+    energy in (:temperature, :enthalpy)
+
+    _meridian_cell_rows(deck, build, options, energy)
 end

@@ -365,3 +365,124 @@ end
     @test half.extras.live_mass ≈ 0.5 .* one.extras.live_mass rtol = 1e-12
     @test half.extras.cross_section_area_history == fill(0.5, nt)
 end
+
+# A solid cylinder 1 cm in radius and 1 cm high of an inert solid, its
+# meridian section of 3 × 4 cells (the rings unequal) revolved over the wedge
+# `Θ`, heated on top, convective on the side, its bottom adiabatic.
+const _R_CYL, _H_CYL = 0.01, 0.01
+_cylinder(Θ) = PyrolysisProblem(
+    mesh = box_mesh(
+        [0.0, 0.004, 0.007, _R_CYL],
+        collect(range(0.0, _H_CYL; length = 5));
+        coordinates = Cylindrical(),
+        cross_section = Θ,
+    ),
+    material = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = RadiativeFluxBC(2e4) + RadiativeBC(T_inf = 300.0),
+            right = ConvectiveBC(h = 20.0, T_inf = 300.0),
+        ),
+    ),
+    T_initial = x -> 300.0 + 1e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 2.0),
+    output_times = collect(0.0:0.5:2.0),
+)
+
+# The axis's faces have no area, so its temperature is the plain mean of its
+# faces', each its cell's; a side's area is `Θ r̄ L` summed over its faces,
+# which telescopes to `Θ R H` on the side and `Θ R²/2` on each end.
+function _meridian_series(energy)
+    topo = _cylinder(2π).mesh.topology
+    on_axis = [topo.faces[f].cells[1] for f in axis_faces(topo)]
+    @test length(on_axis) == 4
+    for Θ in (2π, 1.0)
+        sol = solve(_cylinder(Θ); energy_state = energy, back = :axis)
+        @test succeeded(sol)
+        @test sol.back === :axis
+        @test snapshot_times(sol) == sol.t
+        nt = length(sol.t)
+        @test sol.boundary_area[:axis] == zeros(nt)
+        @test sol.boundary_area[:right] ≈ fill(Θ * _R_CYL * _H_CYL, nt) rtol = 1e-14
+        @test sol.boundary_area[:top] ≈ fill(Θ * _R_CYL^2 / 2, nt) rtol = 1e-14
+        @test sol.boundary_area[:bottom] ≈ fill(Θ * _R_CYL^2 / 2, nt) rtol = 1e-14
+        mean_T = [sum(snapshot(sol, k).T[on_axis]) / length(on_axis) for k = 1:nt]
+        @test sol.boundary_T[:axis] ≈ mean_T rtol = 1e-14
+        @test sol.extras.back_temperature == sol.boundary_T[:axis]
+        # Heated from above, the axis column warms.
+        @test mean_T[end] > mean_T[1]
+    end
+end
+
+@testset "a meridian section: the axis reads plain means of no area, the sides surfaces of revolution: $(energy) form" for energy in
+                                                                                                                           (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_series(energy)
+end
+
+# A 1 cm line in cylindrical coordinates whose face at r = 0 is tagged
+# `:axis`, and a planar 1 cm square of 2 × 2 cells whose left side is: there
+# `:axis` names an ordinary tag, which takes a condition and may be the
+# surface.
+function _ordinary_axis()
+    solid = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    )
+    rz = _cylinder(2π)
+    caught = @test_throws ArgumentError solve(rz; surface = :axis)
+    message = sprint(showerror, caught.value)
+    @test occursin("surface = :axis is the axis of the meridian section", message)
+    @test occursin("have no area", message)
+
+    line = PyrolysisProblem(
+        mesh = uniform_mesh(0.01, 6; coordinates = Cylindrical(), bottom = :axis),
+        material = solid,
+        bc_set = BoundaryConditionSet(
+            thermal = (axis = AdiabaticBC(), top = HeatFluxBC(1e4)),
+        ),
+        T_initial = z -> 300.0,
+        ξ_initial = [z -> 800.0],
+        tspan = (0.0, 2.0),
+    )
+    @test isempty(axis_faces(line.mesh.topology))
+    sol = solve(line; surface = :axis, back = :top)
+    @test succeeded(sol)
+    @test sol.surface === :axis
+    @test all(iszero, sol.boundary_area[:axis])
+    @test all(isfinite, sol.surface_T)
+
+    b = box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01])
+    sides = ((:axis, :right), (:bottom, :top))
+    square = PyrolysisProblem(
+        mesh = cell_mesh(
+            b.positions,
+            [c.nodes for c in b.topology.cells];
+            tag = (i, k, s) -> sides[k][s+1],
+        ),
+        material = solid,
+        bc_set = BoundaryConditionSet(thermal = (axis = HeatFluxBC(1e4),)),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 2.0),
+    )
+    @test isempty(axis_faces(square.mesh.topology))
+    sol = solve(square; surface = :axis)
+    @test succeeded(sol)
+    @test sol.surface === :axis
+    @test sol.boundary_area[:axis] ≈ fill(0.01, length(sol.t)) rtol = 1e-14
+    @test sol.surface_T == sol.boundary_T[:axis]
+    @test sol.extras.surface_heat_flux_net ≈ fill(1e4, length(sol.t)) rtol = 1e-12
+end
+
+@testset "the surface may not be a meridian section's axis; elsewhere :axis is an ordinary tag" begin
+    _ordinary_axis()
+end

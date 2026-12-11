@@ -39,7 +39,11 @@ or once no live cell borders it; per-area quantities divide by the current
 area of the faces they name unless noted, and means over faces are
 area-weighted, plain means where the faces' area is zero. On a mesh of two
 dimensions areas, masses and totals are those of the mesh's cross-section
-measure, the depth of a planar mesh.
+measure: the depth of a planar mesh, the wedge angle of a meridian section
+(a cylindrical mesh, revolved about `r = 0`), where an area is that of the
+surface of revolution within the wedge and a total that of the wedge, and a
+per-area quantity is per m² of the faces it names, the wedge angle
+cancelling.
 
 - `gas_generation_rate`: the gas the reactions and phase changes of the live
   cells produce, net, per unit initial area of the surface faces [kg/(m²·s)]
@@ -91,7 +95,8 @@ measure, the depth of a planar mesh.
   surface faces [kg/(m²·s)]
 - `cross_section_area_history`: the mesh's cross-section measure: a line's
   face area [m²], axial length [m] or solid angle [sr] (planar, cylindrical,
-  spherical), a planar mesh's depth [m] (1 for hexahedra)
+  spherical), a planar mesh's depth [m] (1 for hexahedra), a meridian
+  section's wedge angle [rad]
 - `live_cells`: the number of live cells
 - `deactivation_times`: the time of every deactivation, one entry per deactivated
   cell, in order [s]
@@ -187,7 +192,10 @@ The solution at the saved times:
   `NaN` in a deactivated cell; empty on a mesh of more dimensions
 - `boundary_T`: per boundary tag, the area-weighted surface temperature of
   its faces at every saved time [K]; after cells beyond a tag's faces are
-  deactivated, of the face bounding the live cells on that side
+  deactivated, of the face bounding the live cells on that side. On the axis
+  of a meridian section, whose faces have no area, the plain mean over its
+  faces, which is the mean temperature of the cells on the axis, each at its
+  centre
 - `surface_T`: the surface temperature of the surface faces (`NaN` without a
   surface) [K]
 - `mass_loss_rate`: the mass leaving through the boundary tags `outflow`
@@ -200,22 +208,24 @@ The solution at the saved times:
   without outflow, without a blowing model, or on a face its condition fixes
   in closed form)
 - `boundary_area`: per boundary tag, the current area of its live faces [m²;
-  for the mesh's cross-section measure on a mesh of two dimensions], zero once no live cell
-  borders it; the per-tag means are means over this area, and their
-  integrals are the products
+  for the mesh's cross-section measure on a mesh of two dimensions: on a
+  meridian section the area of the tag's surface of revolution within the
+  wedge, zero on the axis], zero once no live cell borders it; the per-tag
+  means are means over this area, and their integrals are the products
 - `boundary_heat_flux`: per boundary tag, the `net`, `absorbed`,
   `reradiation`, `convection` and `conduction` heat fluxes of its condition,
   area-weighted over its faces [W/m²], as the surface's `extras` define them
 - `boundary_outflow`: per boundary tag, the mass leaving through its live
   faces [kg/s; for the mesh's cross-section measure on a mesh of two
-  dimensions], the integral
-  of `boundary_mass_flux`
+  dimensions, the wedge's on a meridian section], the integral of
+  `boundary_mass_flux`
 - `boundary_position`: per boundary tag, the `mean` (area-weighted), `min` and
   `max` over its live faces of the face centre's coordinate `x_f·n̄` along
   `n̄`, the tag's area-weighted mean outward unit normal at the reference
   positions [m]; `NaN` for a tag whose faces close on themselves
   (`|Σ A_f n_f| < 10⁻¹² Σ A_f`); signed, so a line's back at the origin reads
-  `-0.0`
+  `-0.0`. On a meridian section the radius of a side, the height of an end,
+  and `-0.0` on the axis
 - `surface`, `back`: the boundary tags whose faces the surface and back series
   read (`solve`'s keywords of the same names), `nothing` for none
 - `extras`: the [`SolutionExtras`](@ref) series
@@ -395,7 +405,9 @@ end
 
 The boundary tags of a solution's surface and back series: each given tag,
 which must be a boundary tag of the mesh, or by default `:top` and `:bottom`
-where the mesh has them, `nothing` where it does not.
+where the mesh has them, `nothing` where it does not. The axis of a meridian
+section is refused as the surface, whose per-area series divide by its area,
+which is zero; as the back it reads the plain means of its faces.
 """
 function series_tags(
     topo::MeshTopology;
@@ -416,6 +428,14 @@ function _series_tag(topo, given, default, role)
             ")",
         ),
     )
+    role === :surface &&
+        any(f -> topo.faces[f].tag === given, axis_faces(topo)) &&
+        throw(
+            ArgumentError(
+                "surface = :$given is the axis of the meridian section, whose faces " *
+                "have no area: the surface's per-area series divide by it",
+            ),
+        )
     return given
 end
 

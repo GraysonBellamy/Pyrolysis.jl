@@ -30,6 +30,36 @@ using Pyrolysis.ColoredJacobian:
 cellid(c, l, M) = c + (l - 1) * M
 nodeid(a, b, M) = a + (b - 1) * (M + 1)
 
+# A box as copies of a line of `N` cells, for the helpers below: copy `c`
+# lies between the copy lines at `x[c]` and `x[c + 1]` across the line, and
+# each of its cells holds `a[c]` times its line cell's volume. The line runs
+# along the box's axis `along`: the second, the copies columns side by side
+# (the maps above), or the first, the copies rows stacked along `z` (the
+# line's direction fastest). A helper given an integer `M` in its place takes
+# the box above, `M` unit columns.
+struct Copies
+    N::Int
+    x::Vector{Float64}
+    a::Vector{Float64}
+    along::Int
+end
+
+_copies(p::Copies, N) = p
+_copies(M::Integer, N) = Copies(N, collect(0.0:1.0:M), ones(M), 2)
+n_copies(p::Copies) = length(p.x) - 1
+
+# Box cell of line cell `l` in copy `c`, and box node of line node `b` on copy
+# line `a`.
+_cell(p::Copies, l, c) = p.along == 2 ? cellid(c, l, n_copies(p)) : l + (c - 1) * p.N
+_node(p::Copies, b, a) = p.along == 2 ? nodeid(a, b, n_copies(p)) : b + (a - 1) * (p.N + 1)
+
+# The point of the box at `s` along the line and `x` across it.
+_point(p::Copies, s, x) = p.along == 2 ? SVector(x, s) : SVector(s, x)
+
+# The factor of each copy's energy unknown and energy rows: the copy's `a` in
+# the inventory form, which is extensive, one for a temperature.
+_energy_factors(p::Copies, L) = energy_state(L) isa EnthalpyState ? p.a : ones(n_copies(p))
+
 function _wood()
     virgin = SolidComponent(
         :wood,
@@ -72,30 +102,31 @@ _top() =
 _T(z) = 600.0 + 2e4 * z
 const _ξ = (z -> 450.0 - 1e4 * z, z -> 15.0 + 1e3 * z, z -> 0.5)
 
-_deck_line() = PyrolysisProblem(
-    mesh = stretched_mesh(0.01, 8, 1.1),
+_deck_line(mesh = stretched_mesh(0.01, 8, 1.1); bottom = AdiabaticBC()) = PyrolysisProblem(
+    mesh = mesh,
     material = _wood(),
-    bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = AdiabaticBC())),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = bottom)),
     T_initial = _T,
     ξ_initial = collect(_ξ),
     tspan = (0.0, 1.0),
 )
 
-# The line's node heights `z`, to the last bit, as `M` columns.
-_deck_box(M, z) = PyrolysisProblem(
-    mesh = box_mesh(collect(0.0:1.0:M), z),
+# The line's material and graded start on a box whose axis `k` runs along the
+# line, under the conditions `thermal`.
+_deck_box(mesh, k, thermal) = PyrolysisProblem(
+    mesh = mesh,
     material = _wood(),
-    bc_set = BoundaryConditionSet(
-        thermal = (
-            top = _top(),
-            bottom = AdiabaticBC(),
-            left = AdiabaticBC(),
-            right = AdiabaticBC(),
-        ),
-    ),
-    T_initial = x -> _T(x[2]),
-    ξ_initial = [x -> f(x[2]) for f in _ξ],
+    bc_set = BoundaryConditionSet(thermal = thermal),
+    T_initial = x -> _T(x[k]),
+    ξ_initial = [x -> f(x[k]) for f in _ξ],
     tspan = (0.0, 1.0),
+)
+
+# The line's node heights `z`, to the last bit, as `M` columns.
+_deck_box(M, z) = _deck_box(
+    box_mesh(collect(0.0:1.0:M), z),
+    2,
+    (top = _top(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC()),
 )
 
 const _SLIP = (:left => 1, :right => 1)
@@ -117,7 +148,9 @@ _moving(problem; kwargs...) = @test_logs (:warn, r"do not fill") match_mode = :a
 # thinnest cell, so they stay ordered), every mass and temperature negative,
 # and the mixed state with the top cell emptied (its masses minus a thousandth
 # of the mixed ones), so one boundary cell holds no conducting mass and its
-# neighbours do.
+# neighbours do. Collapsed and inverted cells are not states of these
+# identities: the box takes the geometry's floors where the line has nothing
+# to floor, so the two differ there inside the floors' band.
 function _states(@nospecialize(cp), top)
     L = cp.def.layout
     n = n_cells(L)
@@ -161,29 +194,40 @@ function _states(@nospecialize(cp), top)
 end
 
 # A line state as a box state, written from zeros so nothing is taken from the
-# box's own start: every column a copy of the line, node `(a, b)` at
-# `(a − 1, z_b)`; under node velocities every node of level `b` moves with the
-# line's node `b`, laterally at rest. The multipliers stay zero.
-function _lift(u1, @nospecialize(cp1), @nospecialize(cp2), M)
+# box's own start: copy `c` holds the line's masses times `a[c]`, and its
+# energy unknown times `a[c]` in the inventory form (a temperature unchanged);
+# node `(a, b)` of the box above at `(a − 1, z_b)`, every node of a copy at its
+# line node along the line and its copy line across it; under node velocities
+# every node moves with its line node, at rest across the line. The
+# multipliers stay zero.
+function _lift(u1, @nospecialize(cp1), @nospecialize(cp2), copies)
     L1, L2 = cp1.def.layout, cp2.def.layout
     u2 = zeros(state_length(L2))
     N = n_cells(L1)
-    for l = 1:N, c = 1:M
+    p = _copies(copies, N)
+    e = _energy_factors(p, L2)
+    for l = 1:N, c = 1:n_copies(p)
         for j = 1:n_components(L1)
-            u2[mass_index(L2, cellid(c, l, M), j)] = u1[mass_index(L1, l, j)]
+            u2[mass_index(L2, _cell(p, l, c), j)] = p.a[c] * u1[mass_index(L1, l, j)]
         end
-        u2[energy_index(L2, cellid(c, l, M))] = u1[energy_index(L1, l)]
+        u2[energy_index(L2, _cell(p, l, c))] = e[c] * u1[energy_index(L1, l)]
     end
     is_moving(L2) || return u2
-    for b = 1:(N+1), a = 1:(M+1)
-        nd = nodeid(a, b, M)
-        u2[position_index(L2, nd, 1)] = a - 1
-        u2[position_index(L2, nd, 2)] = u1[position_index(L1, b)]
+    for b = 1:(N+1), a = 1:(n_copies(p)+1)
+        nd = _node(p, b, a)
+        u2[position_index(L2, nd, 3 - p.along)] = p.x[a]
+        u2[position_index(L2, nd, p.along)] = u1[position_index(L1, b)]
         if closure_unknowns(L2) === :velocities
-            u2[velocity_index(L2, nd, 2)] = u1[velocity_index(L1, b)]
+            u2[velocity_index(L2, nd, p.along)] = u1[velocity_index(L1, b)]
         end
     end
     return u2
+end
+
+# The cell of a line's `:top` face.
+function _top_cell(@nospecialize(cp))
+    topo = cp.def.setup.topology
+    return topo.faces[only(boundary_faces(topo, :top))].cells[1]
 end
 
 const _T_EVAL = 0.5
@@ -228,31 +272,27 @@ function _small(kind, v, s; rtol = 1e-12)
 end
 
 # The mass rows per component, so no component is held to another's scale,
-# and the energy rows.
-function _cell_kinds(d1, d2, L1, L2, M)
+# and the energy rows; the box's rows of extensive unknowns (the masses, the
+# inventory form's energy) divided by their copy's factor, so the scale of a
+# kind is the line's.
+function _cell_kinds(d1, d2, L1, L2, copies)
     N = n_cells(L1)
+    p = _copies(copies, N)
+    M = n_copies(p)
+    e = _energy_factors(p, L2)
+    mass(j, l, c) =
+        (d1[mass_index(L1, l, j)], d2[mass_index(L2, _cell(p, l, c), j)] / p.a[c])
+    energy(l, c) = (d1[energy_index(L1, l)], d2[energy_index(L2, _cell(p, l, c))] / e[c])
     kinds = Pair{String,Vector{NTuple{2,Float64}}}[]
     for j = 1:n_components(L1)
-        push!(
-            kinds,
-            "mass[$j]" => [
-                (d1[mass_index(L1, l, j)], d2[mass_index(L2, cellid(c, l, M), j)]) for
-                l = 1:N for c = 1:M
-            ],
-        )
+        push!(kinds, "mass[$j]" => [mass(j, l, c) for l = 1:N for c = 1:M])
     end
-    push!(
-        kinds,
-        "energy" => [
-            (d1[energy_index(L1, l)], d2[energy_index(L2, cellid(c, l, M))]) for l =
-                1:N for c = 1:M
-        ],
-    )
+    push!(kinds, "energy" => [energy(l, c) for l = 1:N for c = 1:M])
     return kinds
 end
 
-function _cells_agree(d1, d2, L1, L2, M)
-    for (kind, pairs) in _cell_kinds(d1, d2, L1, L2, M)
+function _cells_agree(d1, d2, L1, L2, copies)
+    for (kind, pairs) in _cell_kinds(d1, d2, L1, L2, copies)
         @test _agrees(kind, pairs)
     end
 end
@@ -260,13 +300,14 @@ end
 # With no conducting mass a cell conducts nothing and its boundary face is
 # insulated, on either side: every energy row is zero at `negative`, the
 # emptied cell's at `emptied`.
-function _empty_cells(name, d1, d2, L1, L2, M, top)
+function _empty_cells(name, d1, d2, L1, L2, copies, top)
     if name === :negative
         @test all(i -> iszero(d1[energy_index(L1, i)]), 1:n_cells(L1))
         @test all(i -> iszero(d2[energy_index(L2, i)]), 1:n_cells(L2))
     elseif name === :emptied
+        p = _copies(copies, n_cells(L1))
         @test iszero(d1[energy_index(L1, top)])
-        @test all(c -> iszero(d2[energy_index(L2, cellid(c, top, M))]), 1:M)
+        @test all(c -> iszero(d2[energy_index(L2, _cell(p, top, c))]), 1:n_copies(p))
     end
 end
 
@@ -287,9 +328,9 @@ _lateral(d2, L2, N, M, columns) =
 
 # The lifted start against the box's own start, per kind, to 1e-13 of the
 # kind's scale; the multipliers after the box's consistent rule.
-function _lifted_start(@nospecialize(cp1), @nospecialize(cp2), M)
+function _lifted_start(@nospecialize(cp1), @nospecialize(cp2), copies)
     L1, L2 = cp1.def.layout, cp2.def.layout
-    u2 = _lift(cp1.u0, cp1, cp2, M)
+    u2 = _lift(cp1.u0, cp1, cp2, copies)
     for j = 1:n_components(L1)
         @test _agrees(
             "mass[$j]",
@@ -343,23 +384,32 @@ end
 
 # Each state's assertions are a function of their own, and each testset only
 # calls one, so no function compiles many testsets at once.
-function _fixed_state(@nospecialize(cp1), @nospecialize(cp2), M, name, u1, top)
+function _fixed_state(@nospecialize(cp1), @nospecialize(cp2), copies, name, u1, top)
     L1, L2 = cp1.def.layout, cp2.def.layout
     d1 = _residual(cp1, u1)
-    d2 = _residual(cp2, _lift(u1, cp1, cp2, M))
+    d2 = _residual(cp2, _lift(u1, cp1, cp2, copies))
     @test all(isfinite, d1) && all(isfinite, d2)
-    _cells_agree(d1, d2, L1, L2, M)
-    _empty_cells(name, d1, d2, L1, L2, M, top)
+    _cells_agree(d1, d2, L1, L2, copies)
+    _empty_cells(name, d1, d2, L1, L2, copies, top)
     return nothing
 end
 
-function _fixed_member(@nospecialize(cp1), @nospecialize(cp2), M, states, top, energy)
-    @testset "fixed, M = $M, lifted start, $energy form" begin
-        _lifted_start(cp1, cp2, M)
+function _fixed_member(
+    @nospecialize(cp1),
+    @nospecialize(cp2),
+    copies,
+    states,
+    top,
+    energy;
+    member = "fixed",
+)
+    M = n_copies(_copies(copies, n_cells(cp1.def.layout)))
+    @testset "$member, M = $M, lifted start, $energy form" begin
+        _lifted_start(cp1, cp2, copies)
     end
     for (name, u1) in pairs(states)
-        @testset "fixed, M = $M, $name, $energy form" begin
-            _fixed_state(cp1, cp2, M, name, u1, top)
+        @testset "$member, M = $M, $name, $energy form" begin
+            _fixed_state(cp1, cp2, copies, name, u1, top)
         end
     end
 end
@@ -513,10 +563,10 @@ function _balance_member(@nospecialize(cp1), @nospecialize(cp2), states, top, en
     end
 end
 
-# Each box cell's centroid is at the middle of its column and of its line
-# cell, each node at its column line and its line node's height; the
-# centroids to round-off of the box's width.
-function _maps(@nospecialize(cp1), @nospecialize(cp2), M)
+# Each box cell's centroid is at the middle of its copy and at its line cell's
+# centre along the line, each node at its copy line and its line node; the
+# centroids to round-off of the box's extent.
+function _maps(@nospecialize(cp1), @nospecialize(cp2), copies)
     _residual(cp1, cp1.u0)
     _residual(cp2, cp2.u0)
     z_c = [cp1.ws.derived.geometry.cell_center[l][1] for l = 1:n_cells(cp1.def.layout)]
@@ -524,12 +574,18 @@ function _maps(@nospecialize(cp1), @nospecialize(cp2), M)
     z = cp1.def.setup.reference.positions
     nodes = cp2.problem.mesh.positions
     N = length(z_c)
+    p = _copies(copies, N)
+    M = n_copies(p)
+    h = maximum(x -> maximum(abs, x), nodes)
     @test all(
-        isapprox(centres[cellid(c, l, M)], SVector(c - 0.5, z_c[l]); atol = 1e-14M) for
-        l = 1:N for c = 1:M
+        isapprox(
+            centres[_cell(p, l, c)],
+            _point(p, z_c[l], (p.x[c] + p.x[c+1]) / 2);
+            atol = 1e-14h,
+        ) for l = 1:N for c = 1:M
     )
     @test all(
-        nodes[nodeid(a, b, M)] == SVector(a - 1.0, z[b]) for b = 1:(N+1) for a = 1:(M+1)
+        nodes[_node(p, b, a)] == _point(p, z[b], p.x[a]) for b = 1:(N+1) for a = 1:(M+1)
     )
 end
 
@@ -542,8 +598,7 @@ end
     cp1m = _moving(line; energy_state = energy)
     z = cp1m.def.setup.reference.positions
     @test z == cp1f.def.setup.reference.positions
-    topo = cp1m.def.setup.topology
-    top = topo.faces[only(boundary_faces(topo, :top))].cells[1]
+    top = _top_cell(cp1m)
     fixed_states, moving_states = _states(cp1f, top), _states(cp1m, top)
     for M in (1, 2, 4)
         box = _deck_box(M, z)
@@ -559,6 +614,92 @@ end
             _balance_member(cp1m, cp2, moving_states, top, energy)
         end
     end
+end
+
+# A meridian section uniform along `z` against the cylindrical line of its
+# radii, to the last bit, whose measure is its unit axial length: `M` rows each
+# 1 m high. Each box cell is its line cell's ring, of the line cell's volume,
+# its side faces of the line's face areas and its centroid at the line cell's
+# midpoint, and the faces between rows carry no flux, so a line state lifted
+# copies the masses and the energy unknown into every row unchanged, in both
+# forms, and the rows compare directly. The line's top, its outer face, is the
+# box's `:right`; the line's bottom is the box's axis, which takes no
+# condition, or on a hollow section its inner face `:left`, under the line's
+# condition; the ends in `z` are adiabatic.
+_rows(N, M) = Copies(N, collect(0.0:1.0:M), ones(M), 1)
+
+# The residual-level deck's nodes as radii from the axis, or shifted off it.
+_radii(shift) = [x[1] + shift for x in stretched_mesh(0.01, 8, 1.1).positions]
+
+function _axially_uniform(energy, Ms; shift = 0.0, inner = AdiabaticBC())
+    r = _radii(shift)
+    line = _deck_line(line_mesh(r; coordinates = Cylindrical()); bottom = inner)
+    cp1 = setup(line; energy_state = energy)
+    top = _top_cell(cp1)
+    states = _states(cp1, top)
+    section = r[1] == 0 ? "solid" : "hollow"
+    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    thermal = r[1] == 0 ? ends : merge(ends, (left = inner,))
+    for M in Ms
+        p = _rows(length(r) - 1, M)
+        mesh = box_mesh(r, p.x; coordinates = Cylindrical(), pinned = ())
+        cp2 = setup(_deck_box(mesh, 1, thermal); energy_state = energy)
+        @testset "cell and node maps, $section, M = $M, $energy form" begin
+            _maps(cp1, cp2, p)
+        end
+        _fixed_member(cp1, cp2, p, states, top, energy; member = "fixed, $section")
+    end
+end
+
+@testset "a meridian section uniform along z reproduces the cylindrical line's rows: $(energy) form" for energy in
+                                                                                                         (
+    :temperature,
+    :enthalpy,
+)
+    _axially_uniform(energy, (1, 2, 4))
+    _axially_uniform(
+        energy,
+        (1, 2);
+        shift = 0.004,
+        inner = ConvectiveBC(h = 15.0, T_inf = 300.0),
+    )
+end
+
+# A meridian section uniform in `r` against the planar line, of the line's
+# node heights to the last bit: `M` rings about the axis, unequal on purpose.
+# Ring `c` between the radii `ρ_{c−1}` and `ρ_c` has top and bottom faces of
+# area `a_c = π (ρ_c² − ρ_{c−1}²)` and cells of `a_c` times their line cell's
+# volume, so every radial weight cancels in a temperature row, and an
+# extensive unknown or row carries `a_c`. The line's top and bottom are the
+# box's, its side `:right` is adiabatic.
+_rings(N, ρ) = Copies(N, ρ, [π * (ρ[c+1]^2 - ρ[c]^2) for c = 1:(length(ρ)-1)], 2)
+
+const _RING_RADII =
+    (0.5 .* [0.0, 1.0], 0.5 .* [0.0, 0.6, 1.0], 0.5 .* [0.0, 0.3, 0.6, 0.8, 1.0])
+
+function _radially_uniform(energy)
+    cp1 = setup(_deck_line(); energy_state = energy)
+    z = cp1.def.setup.reference.positions
+    top = _top_cell(cp1)
+    states = _states(cp1, top)
+    thermal = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
+    for ρ in _RING_RADII
+        p = _rings(length(z) - 1, ρ)
+        mesh = box_mesh(ρ, z; coordinates = Cylindrical())
+        cp2 = setup(_deck_box(mesh, 2, thermal); energy_state = energy)
+        @testset "cell and node maps, M = $(n_copies(p)), $energy form" begin
+            _maps(cp1, cp2, p)
+        end
+        _fixed_member(cp1, cp2, p, states, top, energy)
+    end
+end
+
+@testset "a meridian section of unequal rings uniform in r reproduces the line's rows: $(energy) form" for energy in
+                                                                                                           (
+    :temperature,
+    :enthalpy,
+)
+    _radially_uniform(energy)
 end
 
 # After integration, in the full tier only: the pull-request workflow sets
@@ -764,8 +905,7 @@ end
     cp1f = setup(line; energy_state = energy)
     cp1m = _moving(line; energy_state = energy)
     z = cp1m.def.setup.reference.positions
-    topo = cp1m.def.setup.topology
-    top = topo.faces[only(boundary_faces(topo, :top))].cells[1]
+    top = _top_cell(cp1m)
     fixed_states, moving_states = _states(cp1f, top), _states(cp1m, top)
     box = _deck_box(2, z)
     members = (

@@ -916,3 +916,62 @@ end
 @testset "a meridian section's axis takes no condition, no symmetry and no deformation gradient" begin
     _axis_refusals()
 end
+
+# ============================================================================
+# A meridian section through solve
+# ============================================================================
+
+# A solid cylinder 1 cm in radius and 1 cm high of `_wood`, its meridian
+# section of 3 × 4 cells from the axis, heated on top and on its side, its
+# bottom adiabatic; hot enough that the solid reacts within the span.
+_rz_cylinder() = PyrolysisProblem(
+    mesh = box_mesh(
+        collect(range(0.0, 0.01; length = 4)),
+        collect(range(0.0, 0.01; length = 5));
+        coordinates = Cylindrical(),
+    ),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), right = _top())),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 1e4 * x[1],
+    ξ_initial = [x -> f(x[2]) for f in _Ξ],
+    tspan = (0.0, 1.0),
+    output_times = collect(0.0:0.25:1.0),
+)
+
+# Both energy forms on the fixed section: every per-tag series finite, the
+# axis's included; the forms' temperatures the same to their tolerance; the
+# solid converting while no mass crosses the boundary.
+function _meridian_solve()
+    reltol = 1e-6
+    problem = _rz_cylinder()
+    n = n_cells(problem.mesh.topology)
+    temperature, enthalpy = map((:temperature, :enthalpy)) do energy
+        solve(problem; energy_state = energy, reltol)
+    end
+    for sol in (temperature, enthalpy)
+        @test sol.retcode === :Success
+        @test sol.t == problem.output_times
+        @test snapshot_times(sol) == sol.t
+        tags = sort(collect(keys(sol.boundary_T)))
+        @test tags == [:axis, :bottom, :right, :top]
+        for tag in tags, (name, v) in _tag_series(sol, tag)
+            @test length(v) == length(sol.t)
+            @test all(isfinite, v)
+        end
+        # The solid converts; its gas stays in its cell and no face is open,
+        # so the inventory of every component together holds.
+        reactant = [sum(snapshot(sol, k).m[1, :]) for k in eachindex(sol.t)]
+        @test all(<(0), diff(reactant))
+        @test reactant[end] < 0.99 * reactant[1]
+        live = sol.extras.live_mass
+        @test maximum(abs, live .- live[1]) <= 1e-12 * live[1]
+    end
+    T(sol) = reduce(vcat, (snapshot(sol, k).T for k in eachindex(sol.t)))
+    scale = maximum(abs, T(temperature))
+    @test length(T(enthalpy)) == n * length(temperature.t)
+    @test maximum(abs, T(temperature) .- T(enthalpy)) <= 1e2 * reltol * scale
+end
+
+@testset "a meridian section through solve, fixed, in both energy forms" begin
+    _meridian_solve()
+end

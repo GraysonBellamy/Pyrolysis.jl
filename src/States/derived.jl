@@ -18,7 +18,9 @@ Constants fixed at setup, per cell unless stated:
 - `positions`: reference node positions [m], the geometry of a fixed mesh,
   the `D` coordinates of every node in turn
 - `thickness`: initial size `hᵢ(0)` [m]: on a line the distance between the
-  cell's two nodes, in more dimensions `Vᵢ(0)^(1/D)`
+  cell's two nodes, in more dimensions the smallest of the cell's extents
+  (`cell_extents`, the mean chords of its quadrilateral or hexahedron; of
+  its meridian section on a cylindrical mesh)
 - `cross_section`: the cross-section measure `A₀` of the mesh
 """
 struct CellReference
