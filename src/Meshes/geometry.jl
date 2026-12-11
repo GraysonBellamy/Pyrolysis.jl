@@ -221,8 +221,8 @@ end
 """
 	geometry!(g::MeshGeometry{D}, x, A, topology::MeshTopology{D}) -> g    (D = 2, 3)
 
-Compute every metric of a mesh of quadrilaterals or hexahedra from the node
-positions `x` (the flat vector of the `D` coordinates of every node in turn).
+Compute every metric of a planar mesh of quadrilaterals or hexahedra from the
+node positions `x` (the flat vector of the `D` coordinates of every node in turn).
 Each face's sweep vectors are exact integrals over its straight or bilinear
 surface; its area vector is their sum, its area the vector's length, its
 normal the vector over the area (owner to neighbour by the topology's node
@@ -307,6 +307,92 @@ function geometry!(
     end
     Θ = primal(A)
     Θ == 1 || _scale_measure!(g, Θ)
+    return g
+end
+
+"""
+	geometry!(g::MeshGeometry{2}, x, A, topology::MeshTopology{2,Cylindrical}) -> g
+
+Compute every metric of a meridian section from the node positions `x = (r, z)`
+of every node in turn, the section revolved about the axis `r = 0` over the
+wedge angle `A` (its plain value). A face is the surface its straight edge
+sweeps: with `E` the edge's area vector in the section (the edge rotated, of
+length `L`) and `r₁`, `r₂` its nodes' radii, its normal is `E / L`, its centre
+the edge's midpoint, its area `A L (r₁ + r₂)/2` and its sweep vectors
+`A (r₁/3 + r₂/6) E` and `A (r₁/6 + r₂/3) E`, the integrals `∫ N_q n dA` with
+`dA = A r ds`. A face on the axis has zero area and zero sweep vectors and the
+normal of its edge. A cell's volume follows from the divergence identity in
+three dimensions, `Vᵢ = (1/3) Σ_f σ_f Σ_q x_q · s_{q,f}`, so its rate of change
+is the sweep of its faces; its corner volumes are `A ∫ N_a r dA` by Gauss
+quadrature, exact for the integrand; its centre is the centroid of its section,
+not weighted by the radius.
+
+A trial state can collapse a face or a cell. With `ℓ` the mesh's reference
+length times `LENGTH_FLOOR_FRACTION`, an edge with `L² < 2 ℓ²` takes the length
+`√(smooth_floor(E · E, ℓ²))`, at least `ℓ`, so its normal `E / L` shrinks
+smoothly to the zero vector; a cell whose section area lies within
+`2 LENGTH_FLOOR_FRACTION h²` of zero (`h` the reference length) takes the
+guarded centroid that equals the corners' mean at zero area. Every metric is
+then finite and continuously differentiable in the node positions; above the
+floors each is the expression stated first.
+"""
+function geometry!(
+    g::MeshGeometry{2,T},
+    x::AbstractVector,
+    A,
+    topo::MeshTopology{2,Cylindrical},
+) where {T}
+    Θ = primal(A)
+    h = topo.reference_length
+    floor2 = (LENGTH_FLOOR_FRACTION * h)^2
+    φ = LENGTH_FLOOR_FRACTION * h^2
+    @inbounds for n = 1:n_nodes(topo)
+        g.node_position[n] = SVector{2,T}(x[2*(n-1)+1], x[2*(n-1)+2])
+    end
+    @inbounds for f = 1:n_faces(topo)
+        n1, n2 = topo.faces[f].nodes
+        p1, p2 = g.node_position[n1], g.node_position[n2]
+        E = _rot(p2 - p1)
+        e2 = dot(E, E)
+        L = primal(e2) >= 2 * floor2 ? norm(E) : sqrt(smooth_floor(e2, floor2))
+        g.face_area[f] = Θ * L * ((p1[1] + p2[1]) / 2)
+        g.face_normal[f] = E / L
+        g.face_center[f] = (p1 + p2) / 2
+        g.face_sweep[1, f] = (Θ * (p1[1] / 3 + p2[1] / 6)) * E
+        g.face_sweep[2, f] = (Θ * (p1[1] / 6 + p2[1] / 3)) * E
+    end
+    @inbounds for i = 1:n_cells(topo)
+        cell = topo.cells[i]
+        V = zero(T)
+        for f in cell.faces
+            σ = topo.faces[f].cells[1] == i ? 1 : -1
+            nodes = topo.faces[f].nodes
+            for q in eachindex(nodes)
+                V += σ * dot(g.node_position[nodes[q]], g.face_sweep[q, f])
+            end
+        end
+        V /= 3
+        g.cell_volume[i] = V
+        p = map(n -> g.node_position[n], cell.nodes)
+        m = zero(SVector{2,T})
+        Ω = zero(T)
+        for a in eachindex(p)
+            g.cell_node_volume[a, i] = zero(T)
+        end
+        for ξ in _gauss_points(Val(2))
+            N, dN = _shape(ξ)
+            J = sum(p[a] * dN[a, :]' for a in eachindex(p))
+            dA = det(J) / 4
+            xq = sum(N[a] * p[a] for a in eachindex(p))
+            Ω += dA
+            m += dA * xq
+            for a in eachindex(p)
+                g.cell_node_volume[a, i] += N[a] * (Θ * xq[1] * dA)
+            end
+        end
+        g.cell_center[i] = m / Ω
+        abs(primal(Ω)) >= 2φ || (g.cell_center[i] = _collapsed_centre(m, Ω, p, φ))
+    end
     return g
 end
 

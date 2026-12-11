@@ -774,3 +774,174 @@ end
     @test all(n -> all(isfinite, n), g.face_normal)
     @test all(c -> all(isfinite, c), g.face_center)
 end
+
+# ============================================================================
+# The radius of a meridian section
+# ============================================================================
+
+using Pyrolysis.Kernels: find_kernel, ConductionKernel, RelativeFluxKernel
+
+# The nodes of the axis faces of `topo`, sorted.
+_axis_nodes(topo) = sort(unique(nd for f in axis_faces(topo) for nd in topo.faces[f].nodes))
+
+# A solid cylinder 1 cm in radius and 1 cm tall, the meridian section of 3 × 3
+# cells, heated on top; rows of four nodes, the first of each on the axis.
+_rz_cylinder(material) = PyrolysisProblem(
+    mesh = box_mesh(
+        [0.0, 0.003, 0.007, 0.01],
+        [0.0, 0.002, 0.005, 0.01];
+        coordinates = Cylindrical(),
+    ),
+    material = material,
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0),),
+    ),
+    T_initial = x -> 700.0 - 1e4 * x[2],
+    ξ_initial = material.name === :wood ? [x -> 450.0, x -> 15.0, x -> 0.5] : [x -> 800.0],
+    tspan = (0.0, 1.0),
+)
+
+# The node positions of the state `u` of a moving mesh, flat.
+_positions(u, L) =
+    [u[position_index(L, nd, k)] for k = 1:dimension(L), nd = 1:n_nodes(L)][:]
+
+@testset "a meridian section refuses a node at a negative radius by name" begin
+    z = [0.0, 0.004, 0.01]
+    caught = @test_throws ArgumentError box_mesh(
+        [-1e-12, 0.004, 0.01],
+        z;
+        coordinates = Cylindrical(),
+    )
+    @test occursin(
+        "node 1 lies at the negative radius -1.0e-12",
+        sprint(showerror, caught.value),
+    )
+    @test box_mesh([0.0, 0.004, 0.01], z; coordinates = Cylindrical()) isa Mesh{2}
+end
+
+# An axis node's radius is held at zero by its row, and a factorisation can
+# leave it a rounding below: the domain test admits a radius below zero by
+# less than the node's radial position tolerance, and rejects one beyond it,
+# naming that node. A test of `r < 0` would end a solve on the rounding.
+function _radius_in_the_check(energy)
+    cp = setup(
+        _rz_cylinder(_wood());
+        energy_state = energy,
+        use_ale = true,
+        slip = (:right => 1,),
+    )
+    L = cp.def.layout
+    topo = cp.def.setup.topology
+    axis = _axis_nodes(topo)
+    @test axis == [1, 5, 9, 13]
+    # Two axis nodes above the pinned bottom.
+    a, b = axis[2], axis[3]
+    ka, kb = position_index(L, a, 1), position_index(L, b, 1)
+    @test cp.u0[ka] === 0.0
+    @test cp.u0[kb] === 0.0
+    @test 1e-20 < cp.abstol[ka]
+    # A rounding below zero: admitted, and the domain test accepts the state.
+    u = copy(cp.u0)
+    u[ka] = -1e-20
+    @test !inadmissible(u, L, cp.def.setup, cp.abstol)
+    @test DomainCheck(cp)(u, nothing, 0.0) == false
+    # Twice the tolerance below zero: every cell stays valid, the state does not.
+    v = copy(cp.u0)
+    v[kb] = -2 * cp.abstol[kb]
+    x = _positions(v, L)
+    @test all(i -> cell_valid(cell_corners(x, topo, i)), 1:n_cells(L))
+    @test inadmissible(v, L, cp.def.setup, cp.abstol)
+    # Both: the domain test rejects the state and names the node beyond its
+    # tolerance and its radius, not the node within it.
+    v[ka] = -1e-20
+    check = DomainCheck(cp)
+    @test check(v, nothing, 0.0) == true
+    @test check.monitor.outcome === :invalid_cell
+    message = check.monitor.message
+    @test occursin("node $b lies at the negative radius $(v[kb])", message)
+    @test !occursin("node $a ", message)
+end
+
+@testset "the radius in the domain test: $(energy) form" for energy in
+                                                             (:temperature, :enthalpy)
+    _radius_in_the_check(energy)
+end
+
+# A prescribed motion that keeps the outline of the cylinder of `_rz_cylinder`.
+_rz_stir(x, t) = 2e-2 * SVector(x[1] * (0.01 - x[1]), x[2] * (0.01 - x[2])) * cos(t)
+
+# The relative fluxes of a meridian section floor each face's area at 1e-8 of
+# its area at the reference metric; an axis face, of no area, carries nothing.
+function _area_floors()
+    planar = setup(
+        _slab(_inert(); nx = 2, transform = identity);
+        use_ale = true,
+        correction = PrescribedCorrection(_swirl),
+    )
+    @test find_kernel(RelativeFluxKernel, planar.def.kernels).area_floor === nothing
+    problem = _rz_cylinder(_inert())
+    cp = setup(problem; use_ale = true, correction = PrescribedCorrection(_rz_stir))
+    floors = find_kernel(RelativeFluxKernel, cp.def.kernels).area_floor
+    @test floors isa Vector{Float64}
+    topo = cp.def.setup.topology
+    g = MeshGeometry{Float64}(topo)
+    geometry!(g, reduce(vcat, problem.mesh.positions), topo.cross_section, topo)
+    @test floors == 1e-8 .* abs.(g.face_area)
+    @test length(axis_faces(topo)) == 3
+    @test findall(iszero, floors) == sort(axis_faces(topo))
+end
+
+@testset "the relative fluxes floor the face areas of a meridian section only" begin
+    _area_floors()
+end
+
+# Off a meridian section `:axis` names a side like any other tag: it takes a
+# condition, its faces no mirror datum, and its nodes move freely.
+function _axis_as_a_tag()
+    line = PyrolysisProblem(
+        mesh = uniform_mesh(0.01, 4; coordinates = Cylindrical(), bottom = :axis),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(
+            thermal = (axis = HeatFluxBC(1e4), top = ConvectiveBC(h = 10.0, T_inf = 300.0)),
+        ),
+        T_initial = r -> 500.0,
+        ξ_initial = [r -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    b = box_mesh([0.0, 0.01, 0.02], [0.0, 0.005, 0.01])
+    sides = ((:axis, :right), (:bottom, :top))
+    box = PyrolysisProblem(
+        mesh = cell_mesh(
+            b.positions,
+            [c.nodes for c in b.topology.cells];
+            tag = (i, k, s) -> sides[k][s+1],
+        ),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(
+            thermal = (axis = HeatFluxBC(1e4), top = ConvectiveBC(h = 10.0, T_inf = 300.0)),
+        ),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    for problem in (line, box)
+        topo = problem.mesh.topology
+        @test :axis in boundary_tags(topo)
+        @test isempty(axis_faces(topo))
+        cp = setup(problem)
+        @test find_kernel(ConductionKernel, cp.def.kernels).mirror === nothing
+        @test isempty(axis_faces(cp.def.setup.topology))
+    end
+    # Under the potential closure the side's nodes keep both components free.
+    cp = setup(box; use_ale = true)
+    topo = cp.def.setup.topology
+    side =
+        sort(unique(nd for f in boundary_faces(topo, :axis) for nd in topo.faces[f].nodes))
+    free = cp.def.closure.free
+    @test all(nd -> nd in topo.pinned || (free[2*nd-1] && free[2*nd]), side)
+    @test any(nd -> !(nd in topo.pinned), side)
+end
+
+@testset "off a meridian section :axis is an ordinary tag" begin
+    _axis_as_a_tag()
+end

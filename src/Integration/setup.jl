@@ -77,6 +77,15 @@ function _require_supported(
         for (what, needed) in line
             needed && throw(ArgumentError("$what is a line's: the mesh has $D dimensions"))
         end
+        _require_axis_free(problem.bc_set, problem.mesh.topology)
+        deformation &&
+            geometric_dimension(problem.mesh.topology) > D &&
+            throw(
+                ArgumentError(
+                    "the deformation gradient's rows take a planar velocity gradient: the " *
+                    "mesh is axisymmetric",
+                ),
+            )
     end
     if radiation_model !== SURFACE_ABSORPTION && !(coordinates isa Planar)
         # The radiation rows carry fluxes per unit face area and the cell
@@ -772,6 +781,39 @@ function _check_mirror_principal(kernel::ConductionKernel, topo, g0)
     return nothing
 end
 
+# The tags of the axis faces take no declaration: no condition (their faces
+# have no area) and no symmetry (the axis is a symmetry line already).
+function _require_axis_free(bc_set, topo)
+    for tag in unique(topo.faces[f].tag for f in axis_faces(topo))
+        (haskey(bc_set.thermal, tag) || haskey(bc_set.mass, tag)) && throw(
+            ArgumentError(
+                "the axis :$tag takes no boundary condition: its faces have no area",
+            ),
+        )
+        tag in bc_set.symmetry && throw(
+            ArgumentError(
+                "the axis :$tag is a symmetry line of the mesh: it is not declared one",
+            ),
+        )
+    end
+    return nothing
+end
+
+# The axis of a meridian section as a held direction, `tag => 1`: the radial
+# position of a node on the axis does not change. None on every other mesh.
+function _axis_hold(topo)
+    faces = axis_faces(topo)
+    return isempty(faces) ? Pair{Symbol,Int}[] : [topo.faces[first(faces)].tag => 1]
+end
+
+# The relative-flux kernel of `topo`: on a mesh of quadrilaterals with a
+# revolved direction its face areas floored in the relative velocity,
+# elsewhere `kernel` itself (a line's areas are its coordinate system's, which
+# its own kernel reads).
+_floored_areas(kernel, ::MeshTopology{1}, g0) = kernel
+_floored_areas(kernel, topo::MeshTopology{D}, g0) where {D} =
+    geometric_dimension(topo) > D ? with_area_floors(kernel, g0) : kernel
+
 # The coordinate axis each symmetry tag of a moving mesh is normal to, as
 # `tag => k`: every face of the tag has `|n_k| ≥ 1 − 10⁻¹²` at the reference
 # positions. The velocity component `k` of the tag's nodes is then held at
@@ -794,10 +836,10 @@ function _symmetry_axes(bc_set, topo::MeshTopology{D}, g0) where {D}
     return held
 end
 
-# The (node, component) pairs the symmetry tags `held` hold at zero under a
-# prescribed mesh velocity. The balance rows of a column hold the lateral
-# components of every node and the pinned nodes already: there a tag is
-# accepted on a lateral side or where its nodes are pinned, and refused
+# The (node, component) pairs the symmetry tags and the axis `held` hold at
+# zero under a prescribed mesh velocity. The balance rows of a column hold
+# the lateral components of every node and the pinned nodes already: there a
+# tag is accepted on a lateral side or where its nodes are pinned, and refused
 # otherwise.
 function _held_by_node(held, topo::MeshTopology{D}, correction) where {D}
     bound = Tuple{Int,Int}[]
@@ -1176,6 +1218,11 @@ start) on a moving mesh. Gas transport, in-depth radiation, the variable
 cross section, the equidistribution correction and deactivation are a
 line's, and `closure`, `slip`, `tensor`, `history` and `deformation` are the
 other meshes': a problem that names one where it does not apply is refused.
+On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
+component of every node on the axis is held at zero under each closure, the
+cells on the axis take the mirror datum in their gradient fits (their
+conductivity tensors must have the radial direction as a principal one), the
+axis takes no boundary condition, and `deformation` is refused.
 """
 function setup(
     problem::PyrolysisProblem{<:Mesh{D}};
@@ -1311,7 +1358,9 @@ function setup(
         i = 1:n
     ]
     lateral = chi ? LateralShrinkage(material, topo.cross_section, sum(M0)) : nothing
-    held = use_ale ? _symmetry_axes(problem.bc_set, topo, g0) : Pair{Symbol,Int}[]
+    held =
+        use_ale ? vcat(_symmetry_axes(problem.bc_set, topo, g0), _axis_hold(topo)) :
+        Pair{Symbol,Int}[]
     cl =
         !use_ale ? nothing :
         potential ? PotentialClosure(topo; slip = (slip..., held...)) :
@@ -1336,15 +1385,19 @@ function setup(
     relative =
         correction isa NoCorrection ? () :
         (
-            RelativeFluxKernel(
+            _floored_areas(
+                RelativeFluxKernel(
+                    topo,
+                    g0,
+                    material,
+                    laws,
+                    reference;
+                    history,
+                    temperature_scale = Float64(abstol),
+                    history_scale = Float64(reltol * threshold),
+                ),
                 topo,
                 g0,
-                material,
-                laws,
-                reference;
-                history,
-                temperature_scale = Float64(abstol),
-                history_scale = Float64(reltol * threshold),
             ),
         )
     band = something(

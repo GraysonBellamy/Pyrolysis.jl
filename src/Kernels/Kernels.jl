@@ -58,6 +58,6 @@ export exposed_face
 export BoundaryPatch, ThermalBoundaryKernel, boundary_energy_flux, boundary_condition
 export conducted_flux, boundary_conductivity, solved_surface_fractions, bound_condition
 export with_fresh_states
-export RelativeFluxKernel, van_albada
+export RelativeFluxKernel, with_area_floors, van_albada
 
 end # module Kernels

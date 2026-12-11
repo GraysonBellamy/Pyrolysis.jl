@@ -15,8 +15,10 @@ layered material, for one).
 Cell `i` lies between nodes `i` and `i + 1`; face `f` sits at node `f`. The
 face at `x[1]` is tagged `bottom`, the face at `x[end]` is tagged `top`, and
 every other face is `:interior` with its normal pointing toward increasing
-`x`. `cross_section` is the planar face area, the axial length of a cylinder
-or the solid angle of a sphere (defaults 1, 1 and 4π).
+`x`. `cross_section` is the planar face area, the axial length [m] of a
+cylinder or the solid angle of a sphere (defaults 1, 1 and 4π); on a
+cylindrical mesh of two dimensions it is the wedge angle [rad] instead
+([`cell_mesh`](@ref)).
 
 The back node `x[1]` is pinned. With `fixed = true` every node is pinned and
 the geometry never changes. `lagrangian` lists the nodes that always move with
@@ -187,10 +189,10 @@ function _side_corners(D::Int, k::Int, s::Int)
 end
 
 """
-	cell_mesh(positions, cells; tag, cross_section = 1, pinned = nothing,
-	          fixed = false, lagrangian = Int[]) -> Mesh{D}
+	cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section,
+	          pinned = nothing, fixed = false, lagrangian = Int[]) -> Mesh{D}
 
-A planar mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
+A mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
 node positions (`SVector{D}` each) and, per cell, its `2^D` node ids in the
 tensor order of the reference cell `[0, 1]^D`, the first axis fastest (in 2D
 `(0, 0), (1, 0), (0, 1), (1, 1)`). Every cell must be valid: the Jacobian
@@ -212,22 +214,41 @@ node otherwise (whether a moving mesh without a pinned node is determined is
 its closure's to decide). With `fixed = true` every node is pinned.
 `lagrangian` lists the nodes that always move with the solid.
 
-`cross_section` is the mesh's cross-section measure: the depth [m] of a mesh
-of quadrilaterals, whose face areas and cell volumes are its edges' lengths
-and its cells' areas times the depth (1 m by default); a mesh of hexahedra
-holds its own areas and volumes, and refuses a measure other than 1.
+`coordinates` is the mesh's coordinate system ([`CoordinateSystem`](@ref)) and
+`cross_section` its measure. A planar mesh of quadrilaterals has the positions
+`(x, y)` and the depth [m] as its measure, its face areas and cell volumes its
+edges' lengths and its cells' areas times the depth (1 m by default); a mesh
+of hexahedra is planar, holds its own areas and volumes, and refuses a
+measure other than 1. A `Cylindrical` mesh of quadrilaterals is the meridian
+section of a body of revolution: positions `(r, z)` with `r ≥ 0` (a node at
+negative radius is refused by name), the measure its wedge angle [rad] in
+`(0, 2π]` (the full turn by default). There a boundary face whose nodes all
+lie at `r = 0` is tagged `:axis` without calling `tag`, and `tag` may not
+return `:axis` for another face; on every other mesh `:axis` is an ordinary
+tag. Spherical coordinates are a line's.
 """
 function cell_mesh(
     positions::AbstractVector{<:SVector{D,<:Real}},
     cells::AbstractVector{<:NTuple{K,Integer}};
     tag,
-    cross_section::Real = default_cross_section(Planar(), Val(D)),
+    coordinates::CoordinateSystem = Planar(),
+    cross_section::Union{Nothing,Real} = nothing,
     pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
 ) where {D,K}
     D in (2, 3) || throw(ArgumentError("cell meshes are two- or three-dimensional"))
     K == 1 << D || throw(ArgumentError("a $(D)D cell has $(1 << D) nodes, not $K"))
+    coordinates isa Spherical && throw(ArgumentError("spherical coordinates are a line's"))
+    D == 3 &&
+        !(coordinates isa Planar) &&
+        throw(
+            ArgumentError(
+                "a mesh of hexahedra is planar: cylindrical coordinates are a meridian " *
+                "section's, a mesh of quadrilaterals",
+            ),
+        )
+    cross_section = something(cross_section, default_cross_section(coordinates, Val(D)))
     isfinite(cross_section) && cross_section > 0 ||
         throw(ArgumentError("cross_section must be finite and positive"))
     D == 3 &&
@@ -235,6 +256,13 @@ function cell_mesh(
         throw(
             ArgumentError(
                 "a mesh of hexahedra holds its own areas and volumes: its cross_section is 1",
+            ),
+        )
+    coordinates isa Cylindrical &&
+        cross_section > 2π &&
+        throw(
+            ArgumentError(
+                "the cross_section of a meridian section is its wedge angle, in (0, 2π]",
             ),
         )
     nn = length(positions)
@@ -253,6 +281,17 @@ function cell_mesh(
                 "corner node $(c[a])",
             ),
         )
+    end
+    rz = coordinates isa Cylindrical
+    if rz
+        for (n, p) in enumerate(positions)
+            p[1] < 0 && throw(
+                ArgumentError(
+                    "node $n lies at the negative radius $(p[1]): a meridian section " *
+                    "lies in r ≥ 0",
+                ),
+            )
+        end
     end
 
     KF = K ÷ 2
@@ -286,7 +325,17 @@ function cell_mesh(
     tags = Dict{Symbol,Vector{Int}}()
     for f in eachindex(faces)
         faces[f].cells[2] == 0 || continue
-        t = tag(owner_side[f]...)
+        on_axis = rz && all(n -> positions[n][1] == 0, faces[f].nodes)
+        t = on_axis ? :axis : tag(owner_side[f]...)
+        !on_axis &&
+            rz &&
+            t === :axis &&
+            throw(
+                ArgumentError(
+                    "the tag :axis is the axis's on a meridian section: face $f, off " *
+                    "r = 0, takes another tag",
+                ),
+            )
         t isa Symbol && t !== :interior ||
             throw(ArgumentError("boundary tags must be symbols other than :interior"))
         faces[f] = FT(faces[f].nodes, faces[f].cells, t)
@@ -304,8 +353,8 @@ function cell_mesh(
         throw(ArgumentError("lagrangian node ids must lie in 1:$nn"))
 
     CT = Cell{D,2D,K}
-    topology = MeshTopology{D,Planar,FT,CT}(
-        Planar(),
+    topology = MeshTopology{D,typeof(coordinates),FT,CT}(
+        coordinates,
         faces,
         [CT(cell_faces[i], ntuple(a -> Int(cells[i][a]), K)) for i in eachindex(cells)],
         nn,
@@ -338,35 +387,41 @@ _box_tags(::Val{2}) = ((:left, :right), (:bottom, :top))
 _box_tags(::Val{3}) = ((:left, :right), (:front, :back), (:bottom, :top))
 
 """
-	box_mesh(coordinates...; transform = identity, cross_section = 1,
-	         pinned = nothing, fixed = false, lagrangian = Int[]) -> Mesh{D}
+	box_mesh(node_coordinates...; transform = identity, coordinates = Planar(),
+	         cross_section, pinned = nothing, fixed = false,
+	         lagrangian = Int[]) -> Mesh{D}
 
-A structured mesh of quadrilaterals (two coordinate vectors) or hexahedra
-(three) on the tensor product of the strictly increasing node coordinates of
-each axis, every node then moved by `transform(x::SVector) -> SVector`.
-Nodes and cells are numbered with the first axis fastest. The sides are
-tagged `:left` and `:right` along x, then `:bottom` and `:top` along the last
-axis, and in 3D `:front` and `:back` along y. Keywords as [`cell_mesh`](@ref).
+A structured mesh of quadrilaterals (two vectors of node coordinates) or
+hexahedra (three) on the tensor product of the strictly increasing node
+coordinates of each axis, every node then moved by
+`transform(x::SVector) -> SVector`. Nodes and cells are numbered with the
+first axis fastest. The sides are tagged `:left` and `:right` along x, then
+`:bottom` and `:top` along the last axis, and in 3D `:front` and `:back` along
+y. With `coordinates = Cylindrical()` the axes are `r` and `z`: the box is a
+solid cylinder where `r[1] = 0`, its faces on the axis tagged `:axis` in place
+of `:left`, and a hollow one where `r[1] > 0`. Keywords as
+[`cell_mesh`](@ref).
 """
 function box_mesh(
-    coordinates::Vararg{AbstractVector{<:Real},D};
+    node_coordinates::Vararg{AbstractVector{<:Real},D};
     transform = identity,
-    cross_section::Real = default_cross_section(Planar(), Val(D)),
+    coordinates::CoordinateSystem = Planar(),
+    cross_section::Union{Nothing,Real} = nothing,
     pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
 ) where {D}
     D in (2, 3) || throw(ArgumentError("box meshes are two- or three-dimensional"))
-    for (k, x) in enumerate(coordinates)
+    for (k, x) in enumerate(node_coordinates)
         length(x) >= 2 || throw(ArgumentError("axis $k needs at least two nodes"))
         all(n -> x[n] > x[n-1], 2:length(x)) ||
             throw(ArgumentError("the node coordinates of axis $k must increase strictly"))
     end
-    dims = ntuple(k -> length(coordinates[k]), Val(D))
+    dims = ntuple(k -> length(node_coordinates[k]), Val(D))
     ids = LinearIndices(dims)
     positions = [
         SVector{D,Float64}(
-            transform(SVector{D,Float64}(ntuple(k -> coordinates[k][I[k]], Val(D)))),
+            transform(SVector{D,Float64}(ntuple(k -> node_coordinates[k][I[k]], Val(D)))),
         ) for I in CartesianIndices(dims)
     ][:]
     cells = [
@@ -380,6 +435,7 @@ function box_mesh(
         positions,
         cells;
         tag = (i, k, s) -> names[k][s+1],
+        coordinates,
         cross_section,
         pinned,
         fixed,

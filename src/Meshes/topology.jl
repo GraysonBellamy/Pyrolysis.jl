@@ -9,14 +9,28 @@ How the face areas and cell volumes of a mesh follow from its node positions.
 In 1D the position is the coordinate `x` along the column (planar) or the
 radius `r` (cylindrical, spherical). The mesh's cross-section measure `A`
 completes the metric: the face area in planar geometry, the axial length of
-a cylinder, the solid angle of a sphere.
+a cylinder, the solid angle of a sphere. On a mesh of quadrilaterals the
+coordinates are `(x, y)` in planar geometry, the measure the mesh's depth
+[m], and `(r, z)` in cylindrical geometry, the meridian section of a body of
+revolution about `r = 0`, the measure the wedge angle [rad]. Spherical
+coordinates are a line's.
 """
 abstract type CoordinateSystem end
 
 "Planar coordinates: face area `A`, cell volume `A (x₊ − x₋)`."
 struct Planar <: CoordinateSystem end
 
-"Cylindrical radial coordinates: face area `2π r A`, cell volume `π (r₊² − r₋²) A`."
+"""
+	Cylindrical
+
+Cylindrical coordinates. On a line the position is the radius: face area
+`2π r A`, cell volume `π (r₊² − r₋²) A`, the measure `A` the axial length
+[m]. On a mesh of quadrilaterals the node positions are `(r, z)`, the
+meridian section revolved about the axis `r = 0` over the wedge angle `Θ`
+[rad], the mesh's measure: a face of the section of length `L` between radii
+`r₁` and `r₂` has area `Θ L (r₁ + r₂)/2`, a cell the volume `Θ ∫ r dA` of its
+section.
+"""
 struct Cylindrical <: CoordinateSystem end
 
 "Spherical radial coordinates: face area `A r²`, cell volume `A (r₊³ − r₋³) / 3`."
@@ -25,8 +39,8 @@ struct Spherical <: CoordinateSystem end
 """
 	geometric_dimension(coordinates) -> Int
 
-The exponent `d` of the coordinate system: face areas scale as `r^(d − 1)` and
-every cell satisfies `V = (1/d) Σ_f A_f (x_f · n_f)`.
+The exponent `d` of the coordinate system on a line: face areas scale as
+`r^(d − 1)` and every cell satisfies `V = (1/d) Σ_f A_f (x_f · n_f)`.
 """
 geometric_dimension(::Planar) = 1
 geometric_dimension(::Cylindrical) = 2
@@ -68,10 +82,12 @@ default_cross_section(::Planar) = 1.0
 default_cross_section(::Cylindrical) = 1.0
 default_cross_section(::Spherical) = 4π
 
-# The cross-section measure of a planar mesh of two or three dimensions when
-# the caller names none: a depth of 1 m for quadrilaterals; hexahedra hold their
-# own areas and volumes, and their measure is 1.
+# The cross-section measure of a mesh of two or three dimensions when the
+# caller names none: a depth of 1 m for planar quadrilaterals, the full turn
+# for a meridian section; hexahedra hold their own areas and volumes, and
+# their measure is 1.
 default_cross_section(::Planar, ::Val{D}) where {D} = 1.0
+default_cross_section(::Cylindrical, ::Val{2}) = 2π
 
 # ============================================================================
 # Faces, cells, topology
@@ -177,9 +193,24 @@ interior_tags(t::MeshTopology) =
 	axis_faces(topology) -> Vector{Int}
 
 The boundary faces that lie on the mesh's axis of revolution, whose areas are
-zero: none on a mesh with no revolved direction.
+zero: the faces tagged `:axis` of a meridian section (a cylindrical mesh of
+quadrilaterals), none on a mesh with no revolved direction, where `:axis` is
+an ordinary tag.
 """
 axis_faces(::MeshTopology) = Int[]
+axis_faces(t::MeshTopology{2,Cylindrical}) = get(t.boundary_tags, :axis, Int[])
+
+"""
+	geometric_dimension(topology) -> Int
+
+The dimension of the body the mesh describes: the mesh's own dimension plus
+its revolved directions. A line's is its coordinate system's,
+`geometric_dimension(topology.coordinates)`; a planar mesh's is its
+dimension, and a meridian section's three. Every cell satisfies
+`V = (1/d) Σ_f A_f (x_f · n_f)` with `d` this dimension.
+"""
+geometric_dimension(t::MeshTopology{D}) where {D} =
+    D + geometric_dimension(t.coordinates) - 1
 
 """
 	is_fixed(topology) -> Bool

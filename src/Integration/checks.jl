@@ -10,7 +10,8 @@ more negative than its absolute tolerance, a live cell at or below absolute
 zero ([`below_absolute_zero`](@ref)), or on a moving mesh a live cell that is
 not valid, the Jacobian determinant of its map not positive at one of its
 corners ([`invalid_corner`](@ref Pyrolysis.Meshes.invalid_corner); on a line,
-crossed nodes), or a non-positive cross-section area. Read from the raw
+crossed nodes), on a moving meridian section a node whose radius lies below
+minus its position tolerance, or a non-positive cross-section area. Read from the raw
 state, never through a guard: the trial temperatures keep a state outside the
 domain evaluable, and this test keeps it from being accepted.
 
@@ -37,6 +38,7 @@ function inadmissible(
             invalid_corner(_state_corners(u, layout, topo, i)) == 0 || return true
         end
     end
+    _negative_radius(u, layout, topo, abstol) == 0 || return true
     has_chi(layout) && u[area_index(layout)] <= 0 && return true
     return below_absolute_zero(u, layout, setup) != 0
 end
@@ -47,6 +49,46 @@ end
         nd -> SVector{D}(ntuple(k -> u[position_index(layout, nd, k)], Val(D))),
         topo.cells[i].nodes,
     )
+
+# The first node of a moving meridian section whose radius in `u` lies below
+# minus its radial position tolerance, or zero. A node on the axis is held at
+# `r = 0` by its row, and a factorisation can leave it a rounding below, which
+# the tolerance admits. Zero on every other mesh, whose validity is its cells'
+# corners alone.
+_negative_radius(u, layout::StateLayout, topo::MeshTopology, abstol) = 0
+function _negative_radius(u, layout::StateLayout, topo::MeshTopology{2,Cylindrical}, abstol)
+    is_moving(layout) || return 0
+    @inbounds for nd = 1:n_nodes(topo)
+        k = position_index(layout, nd, 1)
+        u[k] < -abstol[k] && return nd
+    end
+    return 0
+end
+
+# On a moving meridian section where no live cell of `u` is invalid (that
+# cell is named instead), the domain monitor records the first node beyond its
+# radial tolerance: the outcome `:invalid_cell` and a message naming the node
+# and its radius. Nothing on every other mesh.
+_record_negative_radius!(m, u, layout::StateLayout, topo::MeshTopology, abstol) = nothing
+function _record_negative_radius!(
+    m,
+    u,
+    layout::StateLayout,
+    topo::MeshTopology{2,Cylindrical},
+    abstol,
+)
+    nd = _negative_radius(u, layout, topo, abstol)
+    nd == 0 && return nothing
+    for i = 1:n_cells(layout)
+        layout.mask[energy_index(layout, i)] || continue
+        invalid_corner(_state_corners(u, layout, topo, i)) == 0 || return nothing
+    end
+    m.outcome = :invalid_cell
+    m.message =
+        "node $nd lies at the negative radius $(u[position_index(layout, nd, 1)]), " *
+        "beyond its position tolerance"
+    return nothing
+end
 
 # On a mesh of more than one dimension, the domain monitor records the first
 # live cell of `u` that is not valid and its corner, as it records a cell at or
@@ -386,6 +428,7 @@ function (check::DomainCheck)(u, p, t)
         m.cold = below_absolute_zero(u, layout, setup)
         m.cold_t = t
         _record_invalid_cell!(m, u, layout, setup.topology)
+        _record_negative_radius!(m, u, layout, setup.topology, check.abstol)
         return _reject!(m)
     end
     m.cold = 0

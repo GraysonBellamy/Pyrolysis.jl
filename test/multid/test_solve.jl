@@ -847,3 +847,72 @@ end
 
     _symmetry_distorted(energy, options)
 end
+
+# ============================================================================
+# The axis of a meridian section takes no declaration
+# ============================================================================
+
+using Pyrolysis.Kernels: ConductionKernel
+
+# A 1 cm square of 2 × 2 cells whose first side is the axis of a meridian
+# section, or on a planar box a side tagged `:axis`.
+_axis_mesh(::Cylindrical) =
+    box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01]; coordinates = Cylindrical())
+function _axis_mesh(::Planar)
+    b = box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01])
+    sides = ((:axis, :right), (:bottom, :top))
+    return cell_mesh(
+        b.positions,
+        [c.nodes for c in b.topology.cells];
+        tag = (i, k, s) -> sides[k][s+1],
+    )
+end
+
+# `_wood` on that square, heated on top, under the further conditions `bc`.
+_axis_problem(coordinates; thermal = (;), bc...) = PyrolysisProblem(
+    mesh = _axis_mesh(coordinates),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(; thermal = merge((top = _top(),), thermal), bc...),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> f(x[2]) for f in _Ξ],
+    tspan = (0.0, 1.0),
+)
+
+# The message of the exception a `@test_throws` caught.
+_message(caught) = sprint(showerror, caught.value)
+
+function _axis_refusals()
+    rz = Cylindrical()
+    caught = @test_throws ArgumentError setup(
+        _axis_problem(rz; thermal = (axis = AdiabaticBC(),)),
+    )
+    @test occursin("the axis :axis takes no boundary condition", _message(caught))
+    @test occursin("its faces have no area", _message(caught))
+    caught = @test_throws ArgumentError setup(
+        _axis_problem(rz; mass = (axis = ImpermeableBC(),)),
+    )
+    @test occursin("the axis :axis takes no boundary condition", _message(caught))
+    @test occursin("its faces have no area", _message(caught))
+    caught = @test_throws ArgumentError setup(_axis_problem(rz; symmetry = (:axis,)))
+    @test occursin("the axis :axis is a symmetry line of the mesh", _message(caught))
+    @test occursin("it is not declared one", _message(caught))
+    caught = @test_throws ArgumentError setup(
+        _axis_problem(rz);
+        use_ale = true,
+        deformation = true,
+    )
+    @test occursin("the deformation gradient's rows", _message(caught))
+    @test occursin("the mesh is axisymmetric", _message(caught))
+    # A planar side tagged :axis takes them: a mass condition, and a symmetry
+    # declaration whose faces take the mirror datum.
+    @test setup(_axis_problem(Planar(); mass = (axis = ImpermeableBC(),))) isa
+          Pyrolysis.Integration.PreparedProblem
+    cp = setup(_axis_problem(Planar(); symmetry = (:axis,)))
+    topo = cp.def.setup.topology
+    @test findall(find_kernel(ConductionKernel, cp.def.kernels).mirror) ==
+          sort(boundary_faces(topo, :axis))
+end
+
+@testset "a meridian section's axis takes no condition, no symmetry and no deformation gradient" begin
+    _axis_refusals()
+end

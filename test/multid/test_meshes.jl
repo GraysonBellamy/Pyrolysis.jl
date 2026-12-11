@@ -1,6 +1,7 @@
 using Test
 using ForwardDiff
 using LinearAlgebra
+using Random
 using StaticArrays
 using Pyrolysis
 using Pyrolysis.Meshes
@@ -415,4 +416,448 @@ end
     hex = box_mesh(0:1.0, 0:1.0, 0:1.0; cross_section = 1)
     @test hex.topology.cross_section === 1.0
     @test box_mesh(0:1.0, 0:1.0, 0:1.0).topology.cross_section === 1.0
+end
+
+# The n-point Gauss–Legendre rule on [0, 1]: its nodes by Newton's method on the
+# Legendre polynomial Pₙ of t = 2x − 1, its weights 1/((1 − t²) Pₙ′(t)²).
+function _gauss_legendre(n::Int)
+    nodes, weights = zeros(n), zeros(n)
+    for i = 1:n
+        t = cos(π * (i - 0.25) / (n + 0.5))
+        dp = 0.0
+        for _ = 1:8
+            p0, p1 = 1.0, t
+            for k = 2:n
+                p0, p1 = p1, ((2k - 1) * t * p1 - (k - 1) * p0) / k
+            end
+            dp = n * (t * p1 - p0) / (t^2 - 1)
+            t -= p1 / dp
+        end
+        nodes[i], weights[i] = (1 + t) / 2, 1 / ((1 - t^2) * dp^2)
+    end
+    return nodes, weights
+end
+
+# Twelve points: exact for polynomials of degree 23 in each variable, far
+# beyond every integrand of a bilinear cell of revolution.
+const _GL12 = _gauss_legendre(12)
+
+# The bilinear shape functions of the reference square at (ξ, η), corners in
+# tensor order, and their derivatives along ξ and along η.
+_bilinear(ξ, η) = (
+    SVector((1 - ξ) * (1 - η), ξ * (1 - η), (1 - ξ) * η, ξ * η),
+    SVector(η - 1, 1 - η, -η, η),
+    SVector(ξ - 1, -ξ, 1 - ξ, ξ),
+)
+
+# The integrals over the meridian section of the quadrilateral with corners
+# `p` in tensor order, by the 12 × 12 Gauss rule on its bilinear map: the
+# section's area |Ω| = ∫ dA and centroid ∫ x dA / |Ω|, and, revolved over the
+# wedge angle Θ, the volume Θ ∫ r dA and the corner volumes Θ ∫ N_a r dA.
+function _section_integrals(p, Θ)
+    nodes, weights = _GL12
+    Ω, V = 0.0, 0.0
+    m = zero(SVector{2,Float64})
+    W = zero(SVector{4,Float64})
+    for (ξ, wξ) in zip(nodes, weights), (η, wη) in zip(nodes, weights)
+        N, Nξ, Nη = _bilinear(ξ, η)
+        x = sum(N[a] * p[a] for a = 1:4)
+        xξ = sum(Nξ[a] * p[a] for a = 1:4)
+        xη = sum(Nη[a] * p[a] for a = 1:4)
+        dA = wξ * wη * (xξ[1] * xη[2] - xξ[2] * xη[1])
+        Ω += dA
+        m += dA * x
+        V += Θ * x[1] * dA
+        W += (Θ * x[1] * dA) * N
+    end
+    return (; Ω, centroid = m / Ω, V, W)
+end
+
+# The sides of a quadrilateral with corners in tensor order, counter-clockwise.
+const _CCW_SIDES = ((1, 2), (2, 4), (4, 3), (3, 1))
+
+# The outward unit normal of the side joining corners `a` and `b` of the cell
+# with corners `p`, from the cell's counter-clockwise order alone: the side's
+# tangent turned clockwise.
+function _outward_normal(p, a, b)
+    i, j = _CCW_SIDES[findfirst(s -> Set(s) == Set((a, b)), _CCW_SIDES)]
+    t = p[j] - p[i]
+    return SVector(t[2], -t[1]) / norm(t)
+end
+
+# The sweep vectors ∫ N_q n dA of the straight side from `a` to `b`, of outward
+# normal `n`, revolved over Θ (dA = Θ r ds), by the 12-point Gauss rule along
+# the side: N₁ = 1 − t is the shape function of `a`, N₂ = t that of `b`.
+function _side_sweeps(a, b, n, Θ)
+    nodes, weights = _GL12
+    s1, s2 = 0.0, 0.0
+    for (t, w) in zip(nodes, weights)
+        r = a[1] + t * (b[1] - a[1])
+        s1 += w * (1 - t) * r
+        s2 += w * t * r
+    end
+    L = norm(b - a)
+    return (Θ * L * s1) * n, (Θ * L * s2) * n
+end
+
+_counterclockwise(p) = (p[1], p[2], p[4], p[3])
+
+# Every turn of the counter-clockwise boundary is to the left, by a margin.
+function _convex(p)
+    v = _counterclockwise(p)
+    return all(1:4) do k
+        e1 = v[mod1(k + 1, 4)] - v[k]
+        e2 = v[mod1(k + 2, 4)] - v[mod1(k + 1, 4)]
+        e1[1] * e2[2] - e1[2] * e2[1] > 1e-3
+    end
+end
+
+# The smallest interior angle [°].
+function _smallest_angle(p)
+    v = _counterclockwise(p)
+    return minimum(1:4) do k
+        a = v[mod1(k - 1, 4)] - v[k]
+        b = v[mod1(k + 1, 4)] - v[k]
+        acosd(clamp(dot(a, b) / (norm(a) * norm(b)), -1, 1))
+    end
+end
+
+# A random convex quadrilateral of the half-plane r ≥ 0, corners in tensor
+# order: `:generic`, a unit square with every corner moved by up to 0.3, away
+# from the axis; `:skewed`, a square with corners moved by up to 0.15, then
+# scaled, sheared and turned until an angle is under 35°, one time in five
+# touching the axis at a corner; `:axis`, a cell whose side from corner 1 to
+# corner 3 lies on the axis.
+function _random_section_cell(rng, kind)
+    unit = (SVector(0.0, 0.0), SVector(1.0, 0.0), SVector(0.0, 1.0), SVector(1.0, 1.0))
+    while true
+        if kind === :axis
+            h = 0.4 + 1.6rand(rng)
+            p = (
+                SVector(0.0, 0.0),
+                SVector(0.1 + 2rand(rng), -0.6 + 1.2rand(rng)),
+                SVector(0.0, h),
+                SVector(0.1 + 2rand(rng), h - 0.6 + 1.2rand(rng)),
+            )
+            _convex(p) && return p
+        else
+            skewed = kind === :skewed
+            δ = skewed ? 0.15 : 0.3
+            q = map(c -> c + δ * SVector(2rand(rng) - 1, 2rand(rng) - 1), unit)
+            if skewed
+                s = (1.5 + 2.5rand(rng)) * (rand(rng) < 0.5 ? -1 : 1)
+                θ = 2π * rand(rng)
+                turn = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
+                shear = @SMatrix [1.0 s; 0.0 1.0]
+                scale = SMatrix{2,2}(0.3 + 2rand(rng), 0.0, 0.0, 0.3 + 2rand(rng))
+                q = map(c -> turn * shear * scale * c, q)
+            end
+            r0 = minimum(c -> c[1], q)
+            shift = skewed ? (rand(rng) < 0.2 ? 0.0 : 3rand(rng)) : 0.05 + 3rand(rng)
+            p = map(c -> SVector(c[1] - r0 + shift, c[2]), q)
+            _convex(p) && (!skewed || _smallest_angle(p) < 35) && return p
+        end
+    end
+end
+
+# The metric of a one-cell meridian section with corners `p` against closed
+# forms and Gauss quadrature, the derivative of its volume against the sweep
+# operator, and the closed surface of its wedge.
+function _check_section_cell(p, kind)
+    mesh = cell_mesh(
+        collect(p),
+        [(1, 2, 3, 4)];
+        tag = (i, k, s) -> Symbol(:side, k, s),
+        coordinates = Cylindrical(),
+    )
+    topo = mesh.topology
+    Θ = topo.cross_section
+    g = _geometry(mesh)
+    ref = _section_integrals(p, Θ)
+    V = g.cell_volume[1]
+    @test V ≈ ref.V rtol = 1e-13
+    @test g.cell_node_volume[:, 1] ≈ ref.W rtol = 1e-13
+    # The centre is the centroid of the section, not weighted by the radius;
+    # its error is measured against the cell's size.
+    @test norm(g.cell_center[1] - ref.centroid) <= 1e-13 * sqrt(ref.Ω)
+    closed = zero(SVector{2,Float64})
+    divergence = 0.0
+    for f in topo.cells[1].faces
+        σ = _σ(topo, f, 1)
+        n1, n2 = topo.faces[f].nodes
+        a, b = p[n1], p[n2]
+        n = _outward_normal(p, n1, n2)
+        # Pappus: the edge's length times the circumference of its midpoint.
+        @test g.face_area[f] ≈ Θ * norm(b - a) * (a[1] + b[1]) / 2 rtol = 1e-13
+        @test g.face_normal[f] ≈ n rtol = 1e-13
+        @test g.face_center[f] == (a + b) / 2
+        s1, s2 = _side_sweeps(a, b, n, Θ)
+        @test g.face_sweep[1, f] ≈ s1 rtol = 1e-13
+        @test g.face_sweep[2, f] ≈ s2 rtol = 1e-13
+        closed += σ * g.face_area[f] * g.face_normal[f]
+        divergence += σ * (dot(a, g.face_sweep[1, f]) + dot(b, g.face_sweep[2, f]))
+    end
+    # The divergence identity in three dimensions, V = (1/3) Σ σ x·s, and the
+    # closed surface of the wedge: its two planar sides close the section's
+    # faces, Σ σ A n = Θ |Ω| e_r.
+    @test divergence / 3 ≈ V rtol = 1e-13
+    @test norm(closed - Θ * ref.Ω * SVector(1.0, 0.0)) <= 1e-13 * Θ * ref.Ω
+    # ∂V/∂x by AD equals the sweep operator Σ_f σ_f s_{q,f} of each node q.
+    x = _flat(mesh)
+    dV = ForwardDiff.gradient(y -> _geometry(mesh, y).cell_volume[1], x)
+    op = zeros(length(x))
+    for f in topo.cells[1].faces, (q, nd) in enumerate(topo.faces[f].nodes)
+        op[(2nd-1):(2nd)] .+= _σ(topo, f, 1) .* g.face_sweep[q, f]
+    end
+    @test all(isfinite, dV)
+    @test dV ≈ op rtol = 1e-13
+    # Only a side with both corners on r = 0 is an axis face.
+    @test length(axis_faces(topo)) == (kind === :axis ? 1 : 0)
+    return nothing
+end
+
+function _section_cells(kind, seed)
+    rng = Xoshiro(seed)
+    for _ = 1:300
+        _check_section_cell(_random_section_cell(rng, kind), kind)
+    end
+end
+
+@testset "the metric of a meridian section against closed forms and Gauss: $kind cells" for (
+    kind,
+    seed,
+) in (
+    (:generic, 1),
+    (:skewed, 2),
+    (:axis, 3),
+)
+    _section_cells(kind, seed)
+end
+
+function _axis_faces_of_a_box()
+    r, z = [0.0, 0.002, 0.005, 0.009], [0.0, 0.003, 0.004, 0.01]
+    mesh = box_mesh(r, z; coordinates = Cylindrical())
+    topo = mesh.topology
+    Θ = topo.cross_section
+    g = _geometry(mesh)
+    x = _flat(mesh)
+    faces = axis_faces(topo)
+    @test faces == boundary_faces(topo, :axis)
+    @test length(faces) == length(z) - 1
+    for f in faces
+        n1, n2 = topo.faces[f].nodes
+        a, b = mesh.positions[n1], mesh.positions[n2]
+        @test a[1] == 0 && b[1] == 0
+        # No area and no sweep; the normal of its edge, out of the section.
+        @test g.face_area[f] === 0.0
+        @test iszero(g.face_sweep[1, f]) && iszero(g.face_sweep[2, f])
+        @test g.face_normal[f] == SVector(-1.0, 0.0)
+        @test g.face_center[f] == (a + b) / 2
+        # The area grows at Θ L/2 per unit radius of either node, a finite
+        # slope, and does not change as the nodes slide along the axis.
+        dA = ForwardDiff.gradient(y -> _geometry(mesh, y).face_area[f], x)
+        @test all(isfinite, dA)
+        for nd in (n1, n2)
+            @test dA[2nd-1] ≈ Θ * abs(b[2] - a[2]) / 2 rtol = 1e-15
+            @test dA[2nd] == 0
+        end
+    end
+end
+
+@testset "the faces on the axis of a meridian section" begin
+    _axis_faces_of_a_box()
+end
+
+# One row of rectangles, 1 m high and revolved over the full turn, has the
+# volumes and areas of the cylindrical line of 1 m on the same radii.
+function _rectangles_against_the_line(r)
+    box = box_mesh(r, [0.0, 1.0]; coordinates = Cylindrical())
+    line = line_mesh(r; coordinates = Cylindrical())
+    tb, tl = box.topology, line.topology
+    gb, gl = _geometry(box), _geometry(line)
+    @test n_cells(tb) == n_cells(tl)
+    for l = 1:n_cells(tl)
+        @test [box.positions[n][1] for n in tb.cells[l].nodes] == r[[l, l + 1, l, l + 1]]
+        @test gb.cell_volume[l] ≈ gl.cell_volume[l] rtol = 1e-14
+        # Corners 1 and 3 lie on the radial node line l, corners 2 and 4 on l + 1.
+        @test gb.cell_node_volume[1, l] + gb.cell_node_volume[3, l] ≈
+              gl.cell_node_volume[1, l] rtol = 1e-14
+        @test gb.cell_node_volume[2, l] + gb.cell_node_volume[4, l] ≈
+              gl.cell_node_volume[2, l] rtol = 1e-14
+        # The box's centre is the section's centroid, the line's the midpoint:
+        # one radius on a rectangle.
+        @test gb.cell_center[l][1] ≈ gl.cell_center[l][1] rtol = 1e-14
+    end
+    outer = only(boundary_faces(tb, :right))
+    @test gb.face_area[outer] ≈ gl.face_area[only(boundary_faces(tl, :top))] rtol = 1e-14
+    if r[1] > 0
+        inner = only(boundary_faces(tb, :left))
+        @test gb.face_area[inner] ≈ gl.face_area[only(boundary_faces(tl, :bottom))] rtol =
+            1e-14
+    else
+        @test gb.face_area[only(axis_faces(tb))] ==
+              gl.face_area[only(boundary_faces(tl, :bottom))] ==
+              0
+    end
+end
+
+@testset "a row of rectangles against the cylindrical line: $name" for (name, r) in (
+    ("solid", [0.0, 0.002, 0.0045, 0.008, 0.012]),
+    ("hollow", [0.003, 0.005, 0.0085, 0.012]),
+)
+    _rectangles_against_the_line(r)
+end
+
+# A meridian section whose radii stretch with height and whose heights rise
+# with radius; the axis stays at r = 0.
+_rz_wave(x::SVector{2}) =
+    SVector(x[1] * (1 + 0.2sin(150x[2])), x[2] + 0.15x[1] + 0.0004sin(400x[1]))
+
+function _wedge_angle_scales_the_measures()
+    r, z = collect(range(0, 0.01; length = 5)), collect(range(0, 0.01; length = 5))
+    full = box_mesh(r, z; coordinates = Cylindrical(), transform = _rz_wave)
+    unit = box_mesh(
+        r,
+        z;
+        coordinates = Cylindrical(),
+        transform = _rz_wave,
+        cross_section = 1.0,
+    )
+    @test full.topology.cross_section == 2π
+    @test unit.topology.cross_section == 1.0
+    @test !isempty(axis_faces(full.topology))
+    g, g1 = _geometry(full), _geometry(unit)
+    # The extensive measures scale with the wedge angle; the normals and the
+    # centres do not depend on it.
+    for field in (:face_area, :face_sweep, :cell_volume, :cell_node_volume)
+        @test getfield(g1, field) ≈ getfield(g, field) ./ 2π rtol = 1e-15
+    end
+    for field in (:face_normal, :face_center, :cell_center)
+        @test getfield(g1, field) == getfield(g, field)
+    end
+end
+
+@testset "the wedge angle scales every measure of a meridian section" begin
+    _wedge_angle_scales_the_measures()
+end
+
+function _meridian_tags_and_refusals()
+    z = [0.0, 0.004, 0.01]
+    solid = box_mesh([0.0, 0.003, 0.01], z; coordinates = Cylindrical()).topology
+    hollow = box_mesh([0.002, 0.005, 0.01], z; coordinates = Cylindrical()).topology
+    # The sides on r = 0 are the axis in place of :left; a hollow box keeps :left.
+    @test boundary_tags(solid) == [:axis, :bottom, :right, :top]
+    @test boundary_tags(hollow) == [:bottom, :left, :right, :top]
+    @test axis_faces(solid) == boundary_faces(solid, :axis)
+    @test length(axis_faces(solid)) == length(z) - 1
+    @test isempty(axis_faces(hollow))
+    # On a planar mesh and on a line, :axis is an ordinary tag.
+    square = [SVector(0.0, 0.0), SVector(1.0, 0.0), SVector(0.0, 1.0), SVector(1.0, 1.0)]
+    planar = cell_mesh(
+        square,
+        [(1, 2, 3, 4)];
+        tag = (i, k, s) -> (k, s) == (1, 0) ? :axis : :wall,
+    ).topology
+    @test boundary_tags(planar) == [:axis, :wall]
+    @test isempty(axis_faces(planar))
+    line = line_mesh([0.0, 0.002, 0.01]; coordinates = Cylindrical(), bottom = :axis)
+    @test boundary_tags(line.topology) == [:axis, :top]
+    @test isempty(axis_faces(line.topology))
+
+    # The mesh's dimension plus its revolved directions.
+    meshes = (
+        line_mesh([0.0, 1.0]),
+        line_mesh([0.0, 1.0]; coordinates = Cylindrical()),
+        line_mesh([0.0, 1.0]; coordinates = Spherical()),
+        box_mesh([0.0, 1.0], [0.0, 1.0]),
+        box_mesh([0.0, 1.0], [0.0, 1.0]; coordinates = Cylindrical()),
+        box_mesh([0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
+    )
+    @test [geometric_dimension(m.topology) for m in meshes] == [1, 2, 3, 2, 3, 3]
+
+    # The refusals, each by name.
+    ring = [
+        SVector(0.002, 0.0),
+        SVector(0.005, 0.0),
+        SVector(0.002, 0.004),
+        SVector(0.005, 0.004),
+    ]
+    err = @test_throws ArgumentError cell_mesh(
+        ring,
+        [(1, 2, 3, 4)];
+        tag = (i, k, s) -> (k, s) == (1, 0) ? :axis : :wall,
+        coordinates = Cylindrical(),
+    )
+    @test occursin("the tag :axis is the axis's on a meridian section", err.value.msg)
+    @test occursin("off r = 0", err.value.msg)
+    err = @test_throws ArgumentError box_mesh(
+        [0.0, 1.0],
+        [0.0, 1.0];
+        coordinates = Spherical(),
+    )
+    @test occursin("spherical coordinates are a line's", err.value.msg)
+    err = @test_throws ArgumentError box_mesh(
+        [0.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 1.0];
+        coordinates = Cylindrical(),
+    )
+    @test occursin("a mesh of hexahedra is planar", err.value.msg)
+    rz(; o...) = box_mesh([0.0, 0.003, 0.01], z; coordinates = Cylindrical(), o...)
+    @test rz(cross_section = 2π).topology.cross_section == 2π
+    for Θ in (7.0, nextfloat(2π))
+        err = @test_throws ArgumentError rz(cross_section = Θ)
+        @test occursin("wedge angle, in (0, 2π]", err.value.msg)
+    end
+    for Θ in (0.0, Inf)
+        err = @test_throws ArgumentError rz(cross_section = Θ)
+        @test occursin("cross_section must be finite and positive", err.value.msg)
+    end
+    err = @test_throws ArgumentError box_mesh(
+        [0.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 1.0];
+        cross_section = 0.5,
+    )
+    @test occursin("a mesh of hexahedra holds its own areas and volumes", err.value.msg)
+    # A transform that moves the axis to r = −1 mm: every cell stays valid, and
+    # the radius check names the first node beyond the axis.
+    err = @test_throws ArgumentError rz(transform = x -> SVector(x[1] - 0.001, x[2]))
+    @test occursin("node 1 lies at the negative radius -0.001", err.value.msg)
+end
+
+@testset "the tags and the refusals of a meridian section" begin
+    _meridian_tags_and_refusals()
+end
+
+# The box without keywords: the tensor product of its node coordinates, the
+# first axis fastest, its cells in tensor order and its sides tagged by name,
+# planar and of measure 1.
+function _box_without_keywords(axes...)
+    D = length(axes)
+    dims = length.(axes)
+    ids = LinearIndices(dims)
+    positions = [SVector(ntuple(k -> axes[k][I[k]], D)) for I in CartesianIndices(dims)][:]
+    # Corner `a` of a cell sits at the offsets of the bits of `a − 1`.
+    offset(a) = CartesianIndex(ntuple(k -> ((a - 1) >> (k - 1)) & 1, D))
+    cells = [ntuple(a -> ids[I+offset(a)], 1 << D) for I in CartesianIndices(dims .- 1)][:]
+    names =
+        D == 2 ? ((:left, :right), (:bottom, :top)) :
+        ((:left, :right), (:front, :back), (:bottom, :top))
+    reference = cell_mesh(positions, cells; tag = (i, k, s) -> names[k][s+1])
+    mesh = box_mesh(axes...)
+    @test mesh.positions == reference.positions
+    topo = mesh.topology
+    @test topo isa MeshTopology{D,Planar}
+    @test topo.cross_section === 1.0
+    for field in fieldnames(MeshTopology)
+        @test getfield(topo, field) == getfield(reference.topology, field)
+    end
+end
+
+@testset "a box without keywords is planar, of measure 1: $(length(axes))D" for axes in (
+    ([0.0, 0.25, 1.0], [0.0, 0.3, 1.0]),
+    ([0.0, 0.25, 1.0], [0.0, 0.5, 0.7, 1.0], [0.0, 0.3, 1.0]),
+)
+    _box_without_keywords(axes...)
 end

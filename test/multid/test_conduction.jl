@@ -1793,3 +1793,81 @@ end
 
     _symmetric_allocations(energy, moving)
 end
+
+# ============================================================================
+# The axis of a meridian section: the mirror datum
+# ============================================================================
+
+# The kernel `k` without its mirror table.
+_unmirrored(k::ConductionKernel{A,F,C}) where {A,F,C} =
+    ConductionKernel{A,F,C}(k.d_floor, k.tensor, k.contact)
+
+# A 3 × 2 meridian section of a cylinder 1 m in radius and height: the cells
+# of its first column on the axis, their centres at r = 0.15 m.
+_meridian() = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0]; coordinates = Cylindrical())
+
+# The axis is a symmetry line: each axis cell's fit takes the mirror datum,
+# `e_r e_rᵀ` with no right-hand side, on top of its neighbours' data; the
+# other cells' fits are those of a kernel without the table.
+function _axis_datum(energy)
+    cp = _symmetric_setup(_meridian(); symmetry = (), energy_state = energy)
+    kw = find_kernel(ConductionKernel, cp.def.kernels)
+    topo = cp.def.setup.topology
+    axis = axis_faces(topo)
+    @test length(axis) == 2
+    @test kw.mirror isa Vector{Bool}
+    @test findall(kw.mirror) == sort(axis)
+    k0 = _unmirrored(kw)
+    @test k0.mirror === nothing
+    _residual(cp)
+    ds = cp.ws.derived
+    g = ds.geometry
+    @test all(f -> g.face_normal[f] == SVector(-1.0, 0.0), axis)
+    on = [topo.faces[f].cells[1] for f in axis]
+    e_r = SVector(1.0, 0.0)
+    for i = 1:n_cells(topo)
+        M1, b1 = _normal_equations(kw, ds, topo, i, Float64)
+        M0, b0 = _normal_equations(k0, ds, topo, i, Float64)
+        @test b1 == b0
+        @test M1 == (i in on ? M0 + e_r * e_r' : M0)
+    end
+end
+
+@testset "the mirror datum at the axis: e_r e_rᵀ in an axis cell's normal matrix, $(energy) form" for energy in
+                                                                                                      (
+    :temperature,
+    :enthalpy,
+)
+    _axis_datum(energy)
+end
+
+# The mirror image of an axis cell has the cell's own tensor only where the
+# radial direction is a principal one: `K_rz ≠ 0` in an axis cell is refused,
+# `diag(4, 1)` there accepted, a turned tensor off the axis too.
+function _axis_tensors(energy)
+    rz = _meridian()
+    aligned = SMatrix{2,2}(Diagonal(SVector(4.0, 1.0)))
+    turned = _tensor(π / 6)
+    @test turned[1, 2] != 0
+    caught = @test_throws ArgumentError _symmetric_setup(
+        rz;
+        symmetry = (),
+        energy_state = energy,
+        tensor = x -> x[1] < 0.3 ? turned : aligned,
+    )
+    message = sprint(showerror, caught.value)
+    @test occursin("principal direction", message)
+    @test occursin(":axis", message)
+    for tensor in (aligned, x -> x[1] < 0.3 ? aligned : turned)
+        cp = _symmetric_setup(rz; symmetry = (), energy_state = energy, tensor)
+        @test find_kernel(ConductionKernel, cp.def.kernels).mirror isa Vector{Bool}
+    end
+end
+
+@testset "axis cells refuse a tensor whose radial direction is not principal, $(energy) form" for energy in
+                                                                                                  (
+    :temperature,
+    :enthalpy,
+)
+    _axis_tensors(energy)
+end
