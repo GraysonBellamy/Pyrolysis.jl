@@ -1,0 +1,104 @@
+{
+  "code": "OpenFOAM-dev",
+  "repository": "https://github.com/OpenFOAM/OpenFOAM-dev",
+  "commit": "a953bced6f120f631b70b458074850c143b98a07",
+  "commit_date": "2026-04-10",
+  "platform": "linux64GccDPInt32Opt",
+  "application": "foamRun",
+  "solver_module": "solid",
+  "processes": 1,
+  "binaries_sha256": {
+    "foamRun": "38e3da9499bba470d4b80e36a596b03f02340b53343bf0954fdcbd8b533451db",
+    "blockMesh": "d2e6671e46572a6d4ca6511caff5fcf53afc91421f9d99305d69dd6bf6c23a2d",
+    "foamPostProcess": "9b2e85bf64119fcb7a0b684c9a02a00222fea5a954d2000fc5a7b87c93b61da7",
+    "checkMesh": "d7f02abcf44546eda0a72fd94b07d134479d0fd5a5a446f3430c55acf8975a43"
+  },
+  "machine": {
+    "cpu_model": "Intel(R) Core(TM) Ultra 7 155H",
+    "kernel": "Linux 7.3.6-3-cachyos"
+  },
+  "run_date": "2026-12-11",
+  "commands": [
+    "blockMesh",
+    "foamRun",
+    "foamPostProcess -func writeCellCentres -time '40,80,160'",
+    "foamPostProcess -func writeCellVolumes -time '40,80,160'"
+  ],
+  "extraction": "cells: the internal fields C, Vc and T of the time directories 40, 80 and 160 in cell order, at ten significant digits; probes: the rows of postProcessing/probes/0/T at 40, 80 and 160 s as written",
+  "runs": [
+    {
+      "case": "wedge_cylinder",
+      "cells": "20 x 20 x 1",
+      "deltaT_s": 0.05,
+      "ddt_scheme": "CrankNicolson 1",
+      "end_time_s": 160,
+      "inputs_sha256": {
+        "wedge_cylinder/system/blockMeshDict": "ed0462f543b95f46e90e059b82618588c6b4ed2ea7650768a1fd0eec573dffc3",
+        "wedge_cylinder/system/controlDict": "445c503ce85212fe39f80980c4152489e6e4095a7f9dc701fb832b72460d770c",
+        "wedge_cylinder/system/fvSchemes": "438a6057d998ecac24f4354cf3c4368a4dc136e2217ca2b2e6aeda571fbc2471",
+        "wedge_cylinder/system/fvSolution": "492ed170f0184b75e1b83c8081d9f2141f77dff913d62bb77a23134e62b03bbd",
+        "wedge_cylinder/constant/physicalProperties": "55982bbebe466caab4ac85e83983a61b04d8eef3fdcd4358e3b00ebb56b54815",
+        "wedge_cylinder/0/T": "9147ad884c92da28d19033ed2651b4041f9c3599f11446b42675838038f9d7a8"
+      },
+      "success": true,
+      "foamRun_execution_time_s": 0.633994,
+      "native_outputs_sha256": {
+        "40/T": "d75a8761c5df1cb3fcbef67a73b58efa77a56dd647133d1e61042a214d4547b8",
+        "40/C": "10088635030bf748d06f3e4c7a3ddab3f8e91975f96ffb81b3a51fa0b156645c",
+        "40/Vc": "8bc532d153f488346bbbe94f9e729a1be486becedd0bdec62b5c23ea78046e9b",
+        "80/T": "7067184473fd02f527068b8c909dff0eba109692889e4c9a4473328e5f43ed4d",
+        "80/C": "6c3ad07557661ae540f6bc07ccc7f630c388f488cf6ed0d45f4e95a34cd38c70",
+        "80/Vc": "eb587a1ccfc28598e49ad77915e29fabf68020e7cc05dca9aeefc5112bbccdbe",
+        "160/T": "5cd4495a3270a718b04706367166b942ea015f5ddb7eb38ba6faa25b39c2353c",
+        "160/C": "8b269e9084ad17e9eadeabb416d8b56136e5bfa2693969fa52410921e9a30c6b",
+        "160/Vc": "711390074edcb57b6b1da134d85fcc3829f831f5e59264c8dd9e8d0c58b8b3aa",
+        "postProcessing/probes/0/T": "ef99d391c8e64c2bb113069d84bd216eec6f94785049de145d066c0042d5a2af"
+      },
+      "extracted_full_precision_sha256": {
+        "wedge_cylinder_cells.csv": "309e5aa37d0f2e7a9b18566ea2bfb67a5cc49c1c0fbd1eb387b9264d48f37cec",
+        "wedge_cylinder_probes.csv": "801f516332b5cb716143ec4bd60ed79db6b5ee7b1aa3575d1fb498cb9b7ac1e2"
+      },
+      "committed_outputs_sha256": {
+        "wedge_cylinder_cells.csv": "f4c91066fdc710f6a808752b562d1d9de1b6d6bf91a99399c712307999102731",
+        "wedge_cylinder_probes.csv": "a1383ea7f8cbb3c06bc25bb1c43d800636cade8afde29cd5cf9348d1d8449bd7"
+      }
+    },
+    {
+      "case": "wedge_cylinder_fine",
+      "cells": "40 x 40 x 1",
+      "deltaT_s": 0.05,
+      "ddt_scheme": "CrankNicolson 1",
+      "end_time_s": 160,
+      "inputs_sha256": {
+        "wedge_cylinder_fine/system/blockMeshDict": "04f4647855ee0d28eabd24a8312b93491898ad96cb1013c4cbbae0335e370eae",
+        "wedge_cylinder_fine/system/controlDict": "6f71e4233aad21b262c486284786dfce5f9d5094d3935a598bee3a05764be4d0",
+        "wedge_cylinder_fine/system/fvSchemes": "438a6057d998ecac24f4354cf3c4368a4dc136e2217ca2b2e6aeda571fbc2471",
+        "wedge_cylinder_fine/system/fvSolution": "492ed170f0184b75e1b83c8081d9f2141f77dff913d62bb77a23134e62b03bbd",
+        "wedge_cylinder_fine/constant/physicalProperties": "55982bbebe466caab4ac85e83983a61b04d8eef3fdcd4358e3b00ebb56b54815",
+        "wedge_cylinder_fine/0/T": "9147ad884c92da28d19033ed2651b4041f9c3599f11446b42675838038f9d7a8"
+      },
+      "success": true,
+      "foamRun_execution_time_s": 1.504354,
+      "native_outputs_sha256": {
+        "40/T": "56dfb9d1ed5d95969ec19977faf43252123e07abe6da40290eb0bd6cd0786b60",
+        "40/C": "7f5b91e76752debd2ab529d37d6e87fecd7850f9ce3c386c39976bbd5e0f31cc",
+        "40/Vc": "7c891f4509b9aafdebed84b65eae8486d38b03e3fb0aa31ef1bb9219cdac18da",
+        "80/T": "13345b8135693b96147aee9fd28826ecd7e6e9e4a7597d0581ad01e74b402fc1",
+        "80/C": "1c0e91bb0f4b51b13dbe655ab67eba64ad54c4f89a1e3b084c4bd6a2ce22bb75",
+        "80/Vc": "dac89fe759f4db0bcc85b546bc0716f32da83a61b9291aeef512baeed3d8c041",
+        "160/T": "c5feb3d947dda42e61e71718f8326bb91947b4d7c22ca49885216d9c34d93a2a",
+        "160/C": "ef9e77f2846e139b7d64a6898fc54688be3fca5593d69e61b238df6ae345a3a3",
+        "160/Vc": "c44323f645c99c21492de47693d36c45ed56567c5a88679c31afe7531aba6d3e",
+        "postProcessing/probes/0/T": "101eb6346bb728c02c5c79a6055d4191ae0db13bc467fcad9337ef5561026f20"
+      },
+      "extracted_full_precision_sha256": {
+        "wedge_cylinder_fine_cells.csv": "b172f389db712326893ec762e4e6f10827c805f8afa23078eace33d33a1a822e",
+        "wedge_cylinder_fine_probes.csv": "45a0db4a5067298feecaef1310375c27f507eb765849c470f56f4313405d45ee"
+      },
+      "committed_outputs_sha256": {
+        "wedge_cylinder_fine_cells.csv": "5d5a8bd4d76f3a07a0d42c2c1b4f3131fe6ee5ca927076ecd285d60eb26931e0",
+        "wedge_cylinder_fine_probes.csv": "6b2371b40dd1a832bfc55ce29b493396f06d38b1d893e935058258eb6560c7d1"
+      }
+    }
+  ]
+}
