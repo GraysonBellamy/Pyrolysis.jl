@@ -30,6 +30,7 @@ include("potential.jl")
 include("lateral.jl")
 
 export Closure, BalanceRowClosure, closure_rows!, consistent_velocities!, rank_check
+export hold_components
 export PotentialClosure, consistent_multipliers, multiplier_rows!
 export Correction, NoCorrection, PrescribedCorrection, EquidistributionCorrection
 export LayerCorrection, EQUIDISTRIBUTION_TIME, bind_correction, activation, correction!

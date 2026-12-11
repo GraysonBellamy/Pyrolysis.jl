@@ -174,6 +174,14 @@ interior_tags(t::MeshTopology) =
     sort!(unique!([f.tag for f in t.faces if f.cells[2] != 0 && f.tag !== :interior]))
 
 """
+	axis_faces(topology) -> Vector{Int}
+
+The boundary faces that lie on the mesh's axis of revolution, whose areas are
+zero: none on a mesh with no revolved direction.
+"""
+axis_faces(::MeshTopology) = Int[]
+
+"""
 	is_fixed(topology) -> Bool
 
 Whether every node is pinned, so the geometry never changes.

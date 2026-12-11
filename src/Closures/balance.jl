@@ -48,15 +48,54 @@ the column's levels stay level and the rows are the 1D rows.
 
 `pinned` lists the nodes at rest, `row_node[k]` the node whose velocity row
 carries cell `k`'s balance and `order` the cells from the pinned nodes
-outward.
+outward. `bound` lists the (node, component) pairs a prescribed mesh
+velocity holds at zero (see [`hold_components`](@ref)), `nothing` where it
+holds none.
 """
-struct BalanceRowClosure{C<:Correction,X} <: Closure
+struct BalanceRowClosure{C<:Correction,X,B} <: Closure
     pinned::Vector{Int}
     row_node::Vector{Int}
     order::Vector{Int}
     ties::Vector{Tuple{Int,Int}}
     correction::C
     lateral::X
+    bound::B
+end
+
+# The closure that holds no component at zero beyond its own rows.
+BalanceRowClosure(pinned, row_node, order, ties, correction::C, lateral::X) where {C,X} =
+    BalanceRowClosure{C,X,Nothing}(
+        pinned,
+        row_node,
+        order,
+        ties,
+        correction,
+        lateral,
+        nothing,
+    )
+
+"""
+	hold_components(closure::BalanceRowClosure, bound) -> BalanceRowClosure
+
+`closure`, of a mesh of two or three dimensions under a
+[`PrescribedCorrection`](@ref), with the velocity component `k` of node `nd`
+held at zero for every pair `(nd, k)` of `bound`, in the rows and in the
+consistent velocities, whatever the prescribed function returns there;
+`closure` itself where `bound` is empty.
+"""
+function hold_components(cl::BalanceRowClosure, bound::Vector{Tuple{Int,Int}})
+    isempty(bound) && return cl
+    cl.correction isa PrescribedCorrection ||
+        throw(ArgumentError("only a prescribed mesh velocity holds components by node"))
+    return BalanceRowClosure(
+        cl.pinned,
+        cl.row_node,
+        cl.order,
+        cl.ties,
+        cl.correction,
+        cl.lateral,
+        bound,
+    )
 end
 
 """
@@ -372,6 +411,42 @@ function _velocity_rows!(
     return nothing
 end
 
+# A prescribed velocity whose closure holds components by node, on a mesh of
+# two or three dimensions: the prescribed rows, then each held component's
+# row `0 = w`.
+function _velocity_rows!(
+    c,
+    cl::BalanceRowClosure{<:Correction,<:Any,Vector{Tuple{Int,Int}}},
+    corr::PrescribedCorrection,
+    ds,
+    topo::MeshTopology{2},
+    t,
+)
+    return _held_velocity_rows!(c, cl, corr, ds, topo, t)
+end
+function _velocity_rows!(
+    c,
+    cl::BalanceRowClosure{<:Correction,<:Any,Vector{Tuple{Int,Int}}},
+    corr::PrescribedCorrection,
+    ds,
+    topo::MeshTopology{3},
+    t,
+)
+    return _held_velocity_rows!(c, cl, corr, ds, topo, t)
+end
+function _held_velocity_rows!(c, cl, corr, ds, topo::MeshTopology{D}, t) where {D}
+    @inbounds for nd = 1:n_nodes(topo)
+        w = corr.w(_node_vector(ds.x, Val(D), nd), t)
+        for k = 1:D
+            c.r_velocity[D*(nd-1)+k] = ds.w[D*(nd-1)+k] - w[k]
+        end
+    end
+    @inbounds for (nd, k) in cl.bound
+        c.r_velocity[D*(nd-1)+k] = ds.w[D*(nd-1)+k]
+    end
+    return nothing
+end
+
 """
 	consistent_velocities!(w, closure, c, ds, topology, t) -> w
 
@@ -477,6 +552,43 @@ function _consistent_velocities!(
         for k = 1:D
             w[D*(nd-1)+k] = v[k]
         end
+    end
+    return w
+end
+
+# A prescribed velocity whose closure holds components by node: the
+# prescribed velocities, each held component zero.
+function _consistent_velocities!(
+    w,
+    cl::BalanceRowClosure{<:Correction,<:Any,Vector{Tuple{Int,Int}}},
+    corr::PrescribedCorrection,
+    c,
+    ds,
+    topo::MeshTopology{2},
+    t,
+)
+    return _held_consistent_velocities!(w, cl, corr, ds, topo, t)
+end
+function _consistent_velocities!(
+    w,
+    cl::BalanceRowClosure{<:Correction,<:Any,Vector{Tuple{Int,Int}}},
+    corr::PrescribedCorrection,
+    c,
+    ds,
+    topo::MeshTopology{3},
+    t,
+)
+    return _held_consistent_velocities!(w, cl, corr, ds, topo, t)
+end
+function _held_consistent_velocities!(w, cl, corr, ds, topo::MeshTopology{D}, t) where {D}
+    for nd = 1:n_nodes(topo)
+        v = corr.w(_node_vector(ds.x, Val(D), nd), t)
+        for k = 1:D
+            w[D*(nd-1)+k] = v[k]
+        end
+    end
+    for (nd, k) in cl.bound
+        w[D*(nd-1)+k] = zero(eltype(w))
     end
     return w
 end

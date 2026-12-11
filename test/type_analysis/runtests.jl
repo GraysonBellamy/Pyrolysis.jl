@@ -11,7 +11,8 @@ moving mesh under the
 equidistribution correction, a moving mesh with a phase change,
 boundary parameters of position on a moving mesh (a gas boundary with a
 resistance) and under radiative transfer on a fixed one, and a planar mesh of
-quadrilaterals, fixed and moving between slip walls, in both energy forms.
+quadrilaterals, fixed and moving between slip walls, and fixed beside a
+symmetry plane, in both energy forms.
 Reports are limited to the package's own modules.
 """
 
@@ -141,6 +142,19 @@ _slab() = PyrolysisProblem(
     tspan = (0.0, 100.0),
 )
 
+# The slab's half beside a symmetry plane at its left side.
+_half_slab() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
+    material = _char(),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(50e3) + RadiativeBC(T_inf = 300.0),),
+        symmetry = (:left,),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.0],
+    tspan = (0.0, 100.0),
+)
+
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
     mesh = stretch === nothing ? uniform_mesh(0.01, 8) : stretched_mesh(0.01, 8, stretch),
     material = mat,
@@ -253,6 +267,7 @@ const _configurations = (
         problem = _slab,
         options = (use_ale = true, slip = (:left => 1, :right => 1)),
     ),
+    planar_symmetry = (problem = _half_slab, options = (;)),
 )
 
 if _load_jet()

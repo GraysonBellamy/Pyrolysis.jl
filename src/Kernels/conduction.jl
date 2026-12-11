@@ -81,13 +81,38 @@ metrics then do not depend on the state, and the kernel reads their plain
 values under every derivative pass. `contact` holds, on a line with an
 interface of finite contact conductance `h`, each face's contact resistance
 `1/h` (zero on the other faces), the face conductivity `a_f` there being
-[`face_conductivity`](@ref)'s; `nothing` otherwise.
+[`face_conductivity`](@ref)'s; `nothing` otherwise. `mirror` flags the
+boundary faces across which the solution is even (the faces of a symmetry
+tag; see [`with_mirror`](@ref)), `nothing` where there are none.
+
+A cell with a flagged face takes its mirror neighbour's datum in its fit: the
+mirror image of the cell across the face, at `x_i + 2 d n` (`d` the
+centre-to-face distance) with the cell's temperature, has `d′ = 2 d n` and a
+zero right-hand side, and its weighted dyad `d′ d′ᵀ/|d′|²` is `n nᵀ`. That is
+the zero-flux row `(K_i n)·∇T = 0` at unit weight wherever `n` is a principal
+direction of `K_i`, which `setup` requires of every flagged face.
 """
-struct ConductionKernel{A,F,C} <: Kernel
+struct ConductionKernel{A,F,C,M} <: Kernel
     d_floor::Vector{Float64}
     tensor::A
     contact::C
+    mirror::M
 end
+
+# The kernel with no face taking the mirror datum.
+ConductionKernel{A,F,C}(d_floor, tensor, contact) where {A,F,C} =
+    ConductionKernel{A,F,C,Nothing}(d_floor, tensor, contact, nothing)
+
+"""
+	with_mirror(kernel::ConductionKernel, mirror) -> ConductionKernel
+
+`kernel` with the boundary faces flagged in `mirror` (one `Bool` per face)
+taking the mirror datum in their cells' gradient fits; `kernel` itself where
+`mirror` is `nothing`.
+"""
+with_mirror(kernel::ConductionKernel, ::Nothing) = kernel
+with_mirror(k::ConductionKernel{A,F,C}, mirror::Vector{Bool}) where {A,F,C} =
+    ConductionKernel{A,F,C,Vector{Bool}}(k.d_floor, k.tensor, k.contact, mirror)
 
 """
 	face_conductivity(contact, f, k_o, k_n, d_o, d_n)
@@ -260,6 +285,35 @@ end
         o, nb = topo.faces[f].cells
         j = o == i ? nb : o
         (j == 0 || !ds.active[j]) && continue
+        Mj, bj = _datum(kernel, ds, f, i, j)
+        M += Mj
+        b += bj
+    end
+    return M, b
+end
+
+# The normal matrix and right-hand side of live cell `i`'s fit where faces
+# take the mirror datum: a flagged boundary face adds its mirror neighbour's
+# `n nᵀ`, with no right-hand side.
+@inline function _normal_equations(
+    kernel::ConductionKernel{A,F,C,Vector{Bool}},
+    ds,
+    topo::MeshTopology{D},
+    i,
+    ::Type{T},
+) where {A,F,C,D,T}
+    M = zero(SMatrix{D,D,T})
+    b = zero(SVector{D,T})
+    for f in topo.cells[i].faces
+        o, nb = topo.faces[f].cells
+        j = o == i ? nb : o
+        if j == 0
+            kernel.mirror[f] || continue
+            n = _metric(kernel, ds.geometry.face_normal[f])
+            M += n * n'
+            continue
+        end
+        ds.active[j] || continue
         Mj, bj = _datum(kernel, ds, f, i, j)
         M += Mj
         b += bj

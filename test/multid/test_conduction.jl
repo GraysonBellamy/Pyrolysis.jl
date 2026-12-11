@@ -1210,3 +1210,586 @@ end
     @test all(>=(1.9), orders)
     @test finest >= 1.9
 end
+
+# ============================================================================
+# Symmetry faces: the mirror datum
+# ============================================================================
+
+using Pyrolysis.Kernels: _normal_equations
+
+# A 3 × 2 box under the thermal conditions `thermal`, its `:left` a symmetry
+# tag unless `symmetry` says otherwise.
+function _symmetric_setup(
+    mesh;
+    tensor = nothing,
+    symmetry = (:left,),
+    thermal = (top = HeatFluxBC(2e4), right = ConvectiveBC(h = 10.0, T_inf = 300.0)),
+    options...,
+)
+    s = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = 1.0)
+    problem = PyrolysisProblem(
+        mesh = mesh,
+        material = Material(name = :solid, components = (s,), reactions = ()),
+        bc_set = BoundaryConditionSet(; thermal, symmetry),
+        T_initial = x -> 500.0 + 30x[1] - 20x[2] + 5x[1] * x[2],
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+    )
+    return setup(problem; tensor, options...)
+end
+
+@testset "the mirror datum: a symmetry face adds n nᵀ to its cell's normal matrix" begin
+    mesh = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0]; transform = _wave)
+    with = _symmetric_setup(mesh)
+    without = _symmetric_setup(mesh; symmetry = ())
+    kw = find_kernel(ConductionKernel, with.def.kernels)
+    k0 = find_kernel(ConductionKernel, without.def.kernels)
+    topo = with.def.setup.topology
+    @test k0 isa ConductionKernel{<:Any,<:Any,<:Any,Nothing}
+    @test k0.mirror === nothing
+    @test kw.mirror isa Vector{Bool}
+    @test findall(kw.mirror) == sort(boundary_faces(topo, :left))
+    # Every residual reads the same derived state on both sides.
+    _residual(with)
+    _residual(without)
+    ds = with.ws.derived
+    g = ds.geometry
+    for i = 1:n_cells(topo)
+        M1, b1 = _normal_equations(kw, ds, topo, i, Float64)
+        M0, b0 = _normal_equations(k0, without.ws.derived, topo, i, Float64)
+        @test b1 == b0
+        added = sum(
+            (
+                g.face_normal[f] * g.face_normal[f]' for
+                f in topo.cells[i].faces if kw.mirror[f]
+            );
+            init = zero(M0),
+        )
+        @test M1 ≈ M0 + added rtol = 1e-15
+        any(f -> kw.mirror[f], topo.cells[i].faces) || @test M1 == M0
+    end
+    # The cells away from the plane keep their gradients; a cell on it does not.
+    G1, G0 = with.ws.contributions.gradient, without.ws.contributions.gradient
+    on = [topo.faces[f].cells[1] for f in boundary_faces(topo, :left)]
+    for i = 1:n_cells(topo)
+        i in on && continue
+        any(j -> j in on, (topo.faces[f].cells[2] for f in topo.cells[i].faces)) && continue
+        @test G1[:, i] == G0[:, i]
+    end
+    @test any(i -> G1[:, i] != G0[:, i], on)
+end
+
+@testset "symmetry faces refused where the mirror cannot hold" begin
+    box = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0])
+    # A normal that is not a principal direction of the cell's tensor.
+    @test_throws "not a principal direction" _symmetric_setup(box; tensor = _tensor(π / 6))
+    aligned = _symmetric_setup(box; tensor = _tensor(0.0))
+    @test find_kernel(ConductionKernel, aligned.def.kernels).mirror isa Vector{Bool}
+    # A symmetry tag that also takes a condition, or one the mesh lacks.
+    @test_throws "takes no condition" BoundaryConditionSet(
+        thermal = (left = AdiabaticBC(),),
+        symmetry = (:left,),
+    )
+    @test_throws "takes no condition" BoundaryConditionSet(
+        mass = (left = ImpermeableBC(),),
+        symmetry = :left,
+    )
+    @test_throws ArgumentError _symmetric_setup(box; symmetry = (:middle,))
+    # An oblique symmetry face of a moving mesh; the same face on a fixed one.
+    slanted = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0]; transform = _shear)
+    @test_throws "not normal to a coordinate axis" _symmetric_setup(
+        slanted;
+        use_ale = true,
+        slip = (:bottom => 2,),
+    )
+    @test _symmetric_setup(slanted) isa Pyrolysis.Integration.PreparedProblem
+    # Under the balance rows of a column a symmetry face across its axis needs
+    # its nodes pinned; on a lateral side it is held already.
+    column = box_mesh([0.0, 1.0], [0.0, 0.4, 1.0])
+    @test_throws "only on a lateral side" _symmetric_setup(
+        column;
+        symmetry = (:top,),
+        thermal = (right = HeatFluxBC(2e4),),
+        use_ale = true,
+        closure = :balance,
+    )
+    @test _symmetric_setup(column; use_ale = true, closure = :balance) isa
+          Pyrolysis.Integration.PreparedProblem
+    @test _symmetric_setup(
+        column;
+        symmetry = (:bottom,),
+        thermal = (top = HeatFluxBC(2e4),),
+        use_ale = true,
+        closure = :balance,
+    ) isa Pyrolysis.Integration.PreparedProblem
+end
+
+@testset "a symmetry tag of a moving mesh holds its normal velocity component" begin
+    box = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0])
+    cp = _symmetric_setup(box; use_ale = true, slip = (:bottom => 2,))
+    cl = cp.def.closure
+    topo = cp.def.setup.topology
+    left = Set(nd for f in boundary_faces(topo, :left) for nd in topo.faces[f].nodes)
+    for nd = 1:n_nodes(topo)
+        nd in topo.pinned && continue
+        @test cl.free[2*(nd-1)+1] == !(nd in left)
+        @test cl.free[2*(nd-1)+2]
+    end
+end
+
+# ============================================================================
+# Symmetry faces: a half domain against the full one
+# ============================================================================
+
+using Pyrolysis.Integration: consistent_state!
+
+# The full domain [−W, W] × [0, H] of 2m × n cells and its half x > 0 of m × n
+# cells, both moved by a displacement odd across x = 0 in its first component
+# and even in its second: the full mesh is its own mirror image, and the plane
+# x = 0 stays a straight line of nodes.
+const _MW, _MH, _MM, _MN = 0.01, 0.01, 4, 6
+const _HALF_X = collect(range(0.0, _MW; length = _MM + 1))
+const _FULL_X = [-reverse(_HALF_X[2:end]); _HALF_X]
+const _MIRROR_Z = collect(range(0.0, _MH; length = _MN + 1))
+_mirrored(x) = SVector(
+    x[1] + 0.15 * _MW / _MM * sin(π * x[1] / _MW) * sin(2π * x[2] / _MH),
+    x[2] + 0.15 * _MH / _MN * sin(π * x[2] / _MH) * cos(π * x[1] / (2 * _MW)),
+)
+
+# Half-domain cell (a, b) is the full domain's cell (m + a, b), its mirror
+# image the cell (m + 1 − a, b); half-domain node (a, b) is the full domain's
+# node (m + a, b), its mirror image the node (m + 2 − a, b), so that a node on
+# the plane is its own image.
+const _CELL_IMAGES = [
+    (_MM + a + (b - 1) * 2 * _MM, _MM + 1 - a + (b - 1) * 2 * _MM) for b = 1:_MN for
+    a = 1:_MM
+]
+const _NODE_IMAGES = [
+    (_MM + a + (b - 1) * (2 * _MM + 1), _MM + 2 - a + (b - 1) * (2 * _MM + 1)) for
+    b = 1:(_MN+1) for a = 1:(_MM+1)
+]
+
+# diag(4, 1) in the column of cells on either side of the plane, whose normal
+# is then a principal direction; elsewhere diag(4, 1) turned by 30° for x > 0
+# and by −30° for x < 0, the mirror images of each other.
+const _HALF_K = [_sym(_tensor(ix == 1 ? 0.0 : π / 6)) for iz = 1:_MN for ix = 1:_MM]
+const _FULL_K = [
+    _sym(_tensor(ix in (_MM, _MM + 1) ? 0.0 : ix > _MM ? π / 6 : -π / 6)) for iz =
+        1:_MN for ix = 1:(2*_MM)
+]
+
+# A char-forming solid whose gas does not move.
+_charring() = Material(
+    name = :wood,
+    components = (
+        SolidComponent(
+            :wood,
+            ρ_intrinsic = 1500.0,
+            λ = 0.0,
+            ρ = 500.0,
+            c = 1500.0,
+            k = 0.15,
+            ε = 0.9,
+        ),
+        SolidComponent(
+            :char,
+            ρ_intrinsic = 1800.0,
+            λ = 0.0,
+            ρ = 150.0,
+            c = 1100.0,
+            k = 0.08,
+            ε = 0.95,
+        ),
+        GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+    ),
+    reactions = (
+        Reaction(
+            :pyrolysis,
+            1 => (2, 3);
+            A = 1e10,
+            E = 1.5e5,
+            h = -3e5,
+            yields = (0.25, 0.75),
+        ),
+    ),
+)
+
+# The top under a flux even in x; the outer sides convective.
+_mirror_flux() =
+    RadiativeFluxBC(AtFace((x, t) -> 5e4 * (1 - 0.3 * cos(π * x[1] / _MW)))) +
+    RadiativeBC(T_inf = 300.0)
+_mirror_side() = ConvectiveBC(h = 15.0, T_inf = 300.0)
+
+# A deck on the nodes `xs` × z under the conditions `thermal` (the bottom
+# adiabatic), its temperature even in x.
+_mirror_problem(xs, thermal; symmetry = (), fixed = true) = PyrolysisProblem(
+    mesh = box_mesh(xs, _MIRROR_Z; transform = _mirrored, fixed),
+    material = _charring(),
+    bc_set = BoundaryConditionSet(; thermal, symmetry),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1]^2 / _MW,
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+)
+
+# The half domain with its :left a symmetry tag (with `symmetry = ()` an
+# adiabatic side like the bottom), and the full domain: fixed, or moving under
+# the potential closure with the outer sides slip walls (the symmetry tag holds
+# its nodes' first velocity component itself).
+function _half_domain(energy; moving = false, symmetry = (:left,))
+    problem = _mirror_problem(
+        _HALF_X,
+        (top = _mirror_flux(), right = _mirror_side());
+        symmetry,
+        fixed = !moving,
+    )
+    options = moving ? (use_ale = true, slip = (:right => 1,)) : (;)
+    return setup(problem; energy_state = energy, tensor = _HALF_K, options...)
+end
+function _full_domain(energy; moving = false)
+    problem = _mirror_problem(
+        _FULL_X,
+        (top = _mirror_flux(), left = _mirror_side(), right = _mirror_side());
+        fixed = !moving,
+    )
+    options = moving ? (use_ale = true, slip = (:left => 1, :right => 1)) : (;)
+    return setup(problem; energy_state = energy, tensor = _FULL_K, options...)
+end
+
+# States of a set-up deck: its start, a mixed reacting profile whose
+# temperature varies in every direction, a hot state, negative masses and
+# temperatures, and every unknown perturbed (the node positions by a twentieth
+# of a cell).
+function _mirror_states(cp)
+    layout = cp.def.layout
+    u0 = cp.u0
+    n = n_cells(layout)
+    s = cp.def.setup
+    V = s.reference.volume
+    cell(T, ξ) = begin
+        u = copy(u0)
+        for i = 1:n
+            m = Tuple(ξ(i) .* V[i])
+            for j in eachindex(m)
+                u[mass_index(layout, i, j)] = m[j]
+            end
+            u[energy_index(layout, i)] =
+                energy_state_value(energy_state(layout), s, T(i), m, i)
+        end
+        u
+    end
+    perturbed = u0 .* (1 .+ 0.2 .* sin.(1:length(u0)))
+    if is_moving(layout)
+        h = minimum(s.reference.thickness)
+        for nd = 1:n_nodes(layout), k = 1:2
+            r = position_index(layout, nd, k)
+            perturbed[r] = u0[r] + 0.05h * sin(r)
+        end
+    end
+    return (;
+        start = copy(u0),
+        mixed = cell(
+            i -> 450.0 + 300.0 * i / n + 40.0 * sin(1.7i),
+            i -> (450.0 * (0.4 + 0.5i / n), 20.0 + 60.0i / n, 0.3),
+        ),
+        hot = cell(i -> 950.0, i -> (300.0, 40.0, 1.0)),
+        negative = cell(i -> -300.0 - i, i -> (-450.0, -15.0i, -0.5)),
+        perturbed,
+    )
+end
+
+# A half-domain state as a full-domain state: each cell's unknowns at its
+# direct and its mirror image, each node's position at its direct image and,
+# its first coordinate reversed, at its mirror image.
+function _lift_mirrored(uh, half, full)
+    Lh, Lf = half.def.layout, full.def.layout
+    u = zeros(state_length(Lf))
+    for (i, images) in enumerate(_CELL_IMAGES), c in images
+        for j = 1:n_components(Lh)
+            u[mass_index(Lf, c, j)] = uh[mass_index(Lh, i, j)]
+        end
+        u[energy_index(Lf, c)] = uh[energy_index(Lh, i)]
+        is_moving(Lf) && (u[multiplier_index(Lf, c)] = uh[multiplier_index(Lh, i)])
+    end
+    if is_moving(Lf)
+        for (nd, (direct, mirror)) in enumerate(_NODE_IMAGES), k = 1:2
+            u[position_index(Lf, mirror, k)] =
+                (k == 1 ? -1 : 1) * uh[position_index(Lh, nd, k)]
+            u[position_index(Lf, direct, k)] = uh[position_index(Lh, nd, k)]
+        end
+    end
+    return u
+end
+
+# The residual of a set-up deck at `u`.
+function _rows_at(cp, u; t = 0.3)
+    du = zeros(length(u))
+    residual!(du, u, cp.def, t, cp.ws)
+    return du
+end
+
+# The largest difference of `b` from `a` over the largest entry of `a`, or
+# over `floor` where that is larger; where both vanish, `b` must be zero.
+function _relative_gap(a, b; floor = 0.0)
+    s = max(maximum(abs, a), floor)
+    s == 0 && return all(iszero, b) ? 0.0 : Inf
+    return maximum(abs, a .- b) / s
+end
+
+# Per row kind: the half domain's rows `dh`, the full domain's rows `df` at
+# their direct images and at their mirror images; on a moving mesh also the
+# node velocities `wh` and `wf`. A node row's first component is reversed at
+# the mirror image.
+function _mirror_kinds(dh, df, Lh, Lf; wh = nothing, wf = nothing)
+    kinds = Pair{Symbol,NTuple{3,Vector{Float64}}}[]
+    by_cell(index) = (
+        [dh[index(Lh, i)] for i in eachindex(_CELL_IMAGES)],
+        [df[index(Lf, c)] for (c, _) in _CELL_IMAGES],
+        [df[index(Lf, c)] for (_, c) in _CELL_IMAGES],
+    )
+    for j = 1:n_components(Lh)
+        push!(kinds, Symbol(:mass, j) => by_cell((L, i) -> mass_index(L, i, j)))
+    end
+    push!(kinds, :energy => by_cell(energy_index))
+    is_moving(Lh) || return kinds
+    push!(kinds, :multiplier => by_cell(multiplier_index))
+    for k = 1:2
+        σ = k == 1 ? -1.0 : 1.0
+        push!(
+            kinds,
+            Symbol(:position, k) => (
+                [dh[position_index(Lh, nd, k)] for nd in eachindex(_NODE_IMAGES)],
+                [df[position_index(Lf, c, k)] for (c, _) in _NODE_IMAGES],
+                [σ * df[position_index(Lf, c, k)] for (_, c) in _NODE_IMAGES],
+            ),
+            Symbol(:velocity, k) => (
+                [wh[2*(nd-1)+k] for nd in eachindex(_NODE_IMAGES)],
+                [wf[2*(c-1)+k] for (c, _) in _NODE_IMAGES],
+                [σ * wf[2*(c-1)+k] for (_, c) in _NODE_IMAGES],
+            ),
+        )
+    end
+    return kinds
+end
+
+# Per kind, the half domain's rows against the full domain's, and the full
+# domain's against their mirror images, at 1e-12 of the kind's scale (the
+# multipliers' rows, round-off on both sides at a consistent state, over at
+# least `θV`); returns the largest of each.
+function _mirror_check(label, kinds; θV = 0.0)
+    worst = (0.0, 0.0)
+    for (kind, (a, b, c)) in kinds
+        floor = kind === :multiplier ? θV : 0.0
+        gaps = (_relative_gap(a, b; floor), _relative_gap(b, c; floor))
+        all(<=(1e-12), gaps) ||
+            @info "$label, $kind: half against full, full against its mirror" gaps
+        @test gaps[1] <= 1e-12
+        @test gaps[2] <= 1e-12
+        worst = max.(worst, gaps)
+    end
+    return worst
+end
+
+function _half_against_full_fixed(energy)
+    half, full = _half_domain(energy), _full_domain(energy)
+    Lh, Lf = half.def.layout, full.def.layout
+    @test findall(find_kernel(ConductionKernel, half.def.kernels).mirror) ==
+          sort(boundary_faces(half.def.setup.topology, :left))
+    @test find_kernel(ConductionKernel, full.def.kernels).mirror === nothing
+    # The meshes are each other's images, exactly.
+    xh, xf = half.problem.mesh.positions, full.problem.mesh.positions
+    @test all(nd -> xh[nd] == xf[_NODE_IMAGES[nd][1]], eachindex(xh))
+    @test all(nd -> xh[nd] == SVector(-1, 1) .* xf[_NODE_IMAGES[nd][2]], eachindex(xh))
+    worst = (0.0, 0.0)
+    for (name, uh) in pairs(_mirror_states(half))
+        name === :perturbed && continue
+        @testset "$name" begin
+            dh = _rows_at(half, uh)
+            df = _rows_at(full, _lift_mirrored(uh, half, full))
+            @test all(isfinite, dh)
+            @test all(isfinite, df)
+            worst = max.(worst, _mirror_check("$name", _mirror_kinds(dh, df, Lh, Lf)))
+        end
+    end
+    @info "a half domain against the full one, fixed mesh, $(energy) form" half_against_full =
+        worst[1] full_against_its_mirror = worst[2]
+end
+
+# The negative control: with its plane merely adiabatic the half domain's
+# cells on the plane fit their gradients without the mirror datum, and their
+# fluxes differ from the full domain's (the temperature varies along the
+# plane and the mesh is distorted).
+function _half_without_symmetry(energy)
+    plain, full = _half_domain(energy; symmetry = ()), _full_domain(energy)
+    @test find_kernel(ConductionKernel, plain.def.kernels).mirror === nothing
+    states = _mirror_states(plain)
+    for name in (:start, :mixed)
+        uh = states[name]
+        kinds = _mirror_kinds(
+            _rows_at(plain, uh),
+            _rows_at(full, _lift_mirrored(uh, plain, full)),
+            plain.def.layout,
+            full.def.layout,
+        )
+        gap = maximum(_relative_gap(a, b) for (_, (a, b, _)) in kinds)
+        @info "the half domain without its symmetry tag against the full one, $(energy) form, $(name)" gap
+        @test gap > 1e-6
+    end
+end
+
+# Under the potential closure the multipliers are set consistent on both
+# sides; the node velocities and every row are compared there and at
+# multipliers moved off the consistent ones, mirrored, where the multipliers'
+# rows are of physical size.
+function _half_against_full_moving(energy)
+    half, full = _half_domain(energy; moving = true), _full_domain(energy; moving = true)
+    Lh, Lf = half.def.layout, full.def.layout
+    @test closure_unknowns(Lh) === :multipliers
+    @test closure_unknowns(Lf) === :multipliers
+    worst = (0.0, 0.0)
+    for (name, u) in pairs(_mirror_states(half))
+        name === :perturbed && continue
+        @testset "$name" begin
+            uh = consistent_state!(copy(u), half.def, half.ws, 0.3)
+            uf = consistent_state!(_lift_mirrored(uh, half, full), full.def, full.ws, 0.3)
+            λ = (
+                [uh[multiplier_index(Lh, i)] for i in eachindex(_CELL_IMAGES)],
+                [uf[multiplier_index(Lf, c)] for (c, _) in _CELL_IMAGES],
+                [uf[multiplier_index(Lf, c)] for (_, c) in _CELL_IMAGES],
+            )
+            worst = max.(worst, _mirror_check("$name", [:consistent_multipliers => λ]))
+            dh = _rows_at(half, uh)
+            wh = copy(half.ws.derived.w)
+            θV = maximum(abs, half.ws.contributions.θ .* half.ws.derived.V_eval)
+            df = _rows_at(full, uf)
+            wf = copy(full.ws.derived.w)
+            @test all(isfinite, dh)
+            @test all(isfinite, df)
+            kinds = _mirror_kinds(dh, df, Lh, Lf; wh, wf)
+            worst = max.(worst, _mirror_check("$name, consistent", kinds; θV))
+            off = copy(uh)
+            for i = 1:n_cells(Lh)
+                off[multiplier_index(Lh, i)] *= 1 + 0.2 * sin(i)
+            end
+            dh = _rows_at(half, off)
+            wh = copy(half.ws.derived.w)
+            df = _rows_at(full, _lift_mirrored(off, half, full))
+            wf = copy(full.ws.derived.w)
+            @test all(isfinite, dh)
+            @test all(isfinite, df)
+            kinds = _mirror_kinds(dh, df, Lh, Lf; wh, wf)
+            worst =
+                max.(worst, _mirror_check("$name, off the consistent multipliers", kinds))
+        end
+    end
+    @info "a half domain against the full one, potential closure, $(energy) form" half_against_full =
+        worst[1] full_against_its_mirror = worst[2]
+end
+
+@testset "a half domain beside its symmetry plane has the full domain's rows, fixed mesh: $(energy) form" for energy in
+                                                                                                              (
+    :temperature,
+    :enthalpy,
+)
+    _half_against_full_fixed(energy)
+end
+
+@testset "the half domain with its plane merely adiabatic differs from the full domain: $(energy) form" for energy in
+                                                                                                            (
+    :temperature,
+    :enthalpy,
+)
+    _half_without_symmetry(energy)
+end
+
+@testset "a half domain beside its symmetry plane has the full domain's rows, potential closure: $(energy) form" for energy in
+                                                                                                                     (
+    :temperature,
+    :enthalpy,
+)
+    _half_against_full_moving(energy)
+end
+
+# ============================================================================
+# Symmetry faces: containment and allocations
+# ============================================================================
+
+# The residual finite, the dense Jacobian finite and inside the pattern, and
+# the colored Jacobian equal to it per entry, at `u`.
+function _contained(cp, u; t = 0.3)
+    @test all(isfinite, _rows_at(cp, u; t))
+    Jd = dense_jacobian(cp.def, cp.ws, u, t)
+    @test all(isfinite, Jd)
+    @test isempty(missing_entries(Jd, cp.jacobian.pattern))
+    J = jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, t)
+    @test compare_entries(Matrix(J), Jd; rtol = 1e-12).passed
+end
+
+# Trial states of the moving half domain, from smooth nonzero multipliers: a
+# face of the symmetry plane collapsed (node (1, 3) on node (1, 4)), and the
+# cell (1, 3) beside the plane flattened (its top nodes on its bottom ones,
+# which collapses its face on the plane too).
+function _plane_trial_states(cp)
+    L = cp.def.layout
+    base = copy(cp.u0)
+    for i = 1:n_cells(L)
+        base[multiplier_index(L, i)] = 1e-7 * sin(1.3i)
+    end
+    node(a, b) = a + (b - 1) * (_MM + 1)
+    at(nd) = SVector(cp.u0[position_index(L, nd, 1)], cp.u0[position_index(L, nd, 2)])
+    function moved(moves)
+        u = copy(base)
+        for (nd, x) in moves, k = 1:2
+            u[position_index(L, nd, k)] = x[k]
+        end
+        return u
+    end
+    return (
+        "a collapsed face on the plane" => moved([node(1, 3) => at(node(1, 4))]),
+        "a flattened cell on the plane" =>
+            moved([node(1, 4) => at(node(1, 3)), node(2, 4) => at(node(2, 3))]),
+    )
+end
+
+function _symmetric_containment(energy, moving)
+    cp = _half_domain(energy; moving)
+    for (name, u) in pairs(_mirror_states(cp))
+        @testset "$name" begin
+            _contained(cp, u)
+        end
+    end
+    moving || return nothing
+    for (name, u) in _plane_trial_states(cp)
+        @testset "$name" begin
+            _contained(cp, u)
+        end
+    end
+    return nothing
+end
+
+function _symmetric_allocations(energy, moving)
+    r, j = _allocations(_half_domain(energy; moving))
+    @test r == 0
+    @test j == 0
+end
+
+@testset "containment with a symmetry face, $(name): $(energy) form" for (name, moving) in
+                                                                         (
+        ("fixed mesh", false),
+        ("potential closure", true),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _symmetric_containment(energy, moving)
+end
+
+@testset "no allocations with a symmetry face, $(name): $(energy) form" for (
+        name,
+        moving,
+    ) in (
+        ("fixed mesh", false),
+        ("potential closure", true),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _symmetric_allocations(energy, moving)
+end

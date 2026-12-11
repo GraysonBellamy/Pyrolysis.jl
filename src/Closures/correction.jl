@@ -25,7 +25,10 @@ struct NoCorrection <: Correction end
 
 A prescribed mesh velocity `w(x, t)` over a solid at rest, for verification:
 every velocity row is `0 = wₙ − w(xₙ, t)`, and the correction is the state's
-node velocity, `c = w`.
+node velocity, `c = w`. On a mesh of two or three dimensions the components a
+symmetry tag holds (the component along its normal, of each of its nodes)
+are zero whatever `w` returns there, at every time, in the rows and in the
+consistent initial velocities alike.
 """
 struct PrescribedCorrection{F} <: Correction
     w::F

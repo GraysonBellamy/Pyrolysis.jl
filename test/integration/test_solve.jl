@@ -393,3 +393,182 @@ end
         @test isequal(getfield(topology, name), getfield(topology0, name))
     end
 end
+
+# ============================================================================
+# A symmetry tag on a line
+# ============================================================================
+
+# A 1 cm line of char-forming wood whose gas does not move, heated on top, its
+# bottom a symmetry tag or (with `symmetry = ()`) unnamed.
+_symmetric_wood_line(symmetry) = PyrolysisProblem(
+    mesh = uniform_mesh(0.01, 20),
+    material = Material(
+        name = :wood,
+        components = (
+            SolidComponent(
+                :wood,
+                ρ_intrinsic = 1500.0,
+                λ = 0.0,
+                ρ = 500.0,
+                c = 1500.0,
+                k = 0.15,
+                ε = 0.9,
+            ),
+            SolidComponent(
+                :char,
+                ρ_intrinsic = 1800.0,
+                λ = 0.0,
+                ρ = 150.0,
+                c = 1100.0,
+                k = 0.08,
+                ε = 0.95,
+            ),
+            GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+        ),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+    ),
+    bc_set = BoundaryConditionSet(;
+        thermal = (
+            top = RadiativeFluxBC(5e4) +
+                  RadiativeBC(T_inf = 300.0) +
+                  ConvectiveBC(h = 10.0, T_inf = 300.0),
+        ),
+        symmetry,
+    ),
+    T_initial = z -> 300.0,
+    ξ_initial = [z -> 450.0, z -> 15.0, z -> 0.5],
+    tspan = (0.0, 30.0),
+)
+
+# A 1 cm slab charring from a hot top, its gas leaving through the top into air
+# under lumped transfer and Darcy flow, its bottom a symmetry tag or unnamed.
+function _symmetric_gas_line(symmetry)
+    virgin = SolidComponent(
+        :virgin,
+        ρ = 600.0,
+        c = (1200.0, 2.0),
+        k = (0.15, 1e-4),
+        λ = 2e-6,
+        ρ_intrinsic = 1400.0,
+    )
+    char = SolidComponent(
+        :char,
+        ρ = 150.0,
+        c = 900.0,
+        k = 0.08,
+        λ = 1e-5,
+        κ = 1e-11,
+        ρ_intrinsic = 1800.0,
+    )
+    gas = GaseousComponent(:gas, M = 0.03, c = (1000.0, 0.4), k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1006.0, k = 0.026)
+    material = Material(
+        name = :gas_slab,
+        gas_transport = LumpedTransfer(),
+        mixing = MaterialMixing(κ = MixingSpec(PARALLEL)),
+        components = (virgin, char, gas, air),
+        reactions = (
+            Reaction(
+                :pyro,
+                1 => (2, 3);
+                A = 5e8,
+                E = 1.3e5,
+                h = 5e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+        depletion_limiter = DepletionLimiter(threshold = 1.0),
+    )
+    L = 0.01
+    return PyrolysisProblem(
+        mesh = stretched_mesh(L, 8, 1.15),
+        material = material,
+        bc_set = BoundaryConditionSet(;
+            thermal = (
+                top = ConvectiveBC(h = 15.0, T_inf = 300.0, blowing = CouetteFilm()) +
+                      RadiativeFluxBC(3e4),
+            ),
+            mass = (
+                top = AmbientGasBC(
+                    GasReservoir(P = 1e5, T = 300.0, mole_fractions = (air = 1.0,)),
+                ),
+            ),
+            symmetry,
+        ),
+        T_initial = z -> 500.0 + 3e4 * z,
+        ξ_initial = [
+            z -> 600.0 * (1 - 0.6 * max(0.0, z / L - 0.4) / 0.6),
+            z -> 150.0 * max(0.0, z / L - 0.4) / 0.6,
+            z -> 0.3 + 40.0 * z,
+            z -> 0.5 - 20.0 * z,
+        ],
+        tspan = (0.0, 10.0),
+    )
+end
+
+# Every value a solution holds, by path: numbers, symbols and arrays of them
+# are leaves; dictionaries, named tuples, other arrays and records are walked.
+# The problem, its residual definition and the integrator's own solution hold
+# the declarations, which differ by the tag's name; `solve_time` is a wall
+# time.
+function _solution_leaves(sol)
+    out = Pair{String,Any}[]
+    for f in fieldnames(typeof(sol))
+        f in (:problem, :definition, :raw_solution, :solve_time) && continue
+        _leaves!(out, String(f), getfield(sol, f))
+    end
+    return out
+end
+function _leaves!(out, path, x)
+    if x isa Union{Number,Symbol,AbstractString,Nothing} ||
+       x isa AbstractArray{<:Union{Number,Symbol}}
+        push!(out, path => x)
+    elseif x isa AbstractDict
+        for k in sort!(collect(keys(x)))
+            _leaves!(out, "$path[$k]", x[k])
+        end
+    elseif x isa Union{NamedTuple,AbstractArray}
+        for k in keys(x)
+            _leaves!(out, "$path[$k]", x[k])
+        end
+    elseif !(x isa IO)
+        for f in fieldnames(typeof(x))
+            _leaves!(out, "$path.$f", getfield(x, f))
+        end
+    end
+    return out
+end
+
+# A line fits no gradient, so its symmetry tag is an adiabatic, impermeable
+# tag like an unnamed one: the two solutions are equal in every field.
+function _line_symmetry(build, energy, options)
+    sym = Integration.solve(build((:bottom,)); energy_state = energy, options...)
+    plain = Integration.solve(build(()); energy_state = energy, options...)
+    @test sym.retcode === :Success
+    a, b = _solution_leaves(sym), _solution_leaves(plain)
+    @test first.(a) == first.(b)
+    differ = [name for ((name, x), (_, y)) in zip(a, b) if !(x == y || isequal(x, y))]
+    @test isempty(differ)
+end
+
+@testset "a symmetry tag on a line is an unnamed tag: $(name), $(motion), $(energy) form" for (
+        name,
+        build,
+    ) in (
+        ("no gas transport", _symmetric_wood_line),
+        ("gas transport", _symmetric_gas_line),
+    ),
+    (motion, options) in (("fixed", (;)), ("moving", (; use_ale = true))),
+    energy in (:temperature, :enthalpy)
+
+    _line_symmetry(build, energy, options)
+end

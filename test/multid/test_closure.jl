@@ -146,3 +146,60 @@ end
     # A mesh of two columns is refused.
     @test_throws ArgumentError BalanceRowClosure(box_mesh(0:0.5:1.0, z).topology)
 end
+
+# ============================================================================
+# A symmetry tag under a prescribed mesh velocity
+# ============================================================================
+
+using Pyrolysis.Assembly: residual!
+using Pyrolysis.Integration: setup, consistent_state!
+
+@testset "a prescribed velocity holds a symmetry tag's normal component at every time" begin
+    # The function moves the left side outward from t = 0.5 on: the symmetry
+    # tag's x components stay zero all the same, in the rows and in the
+    # consistent velocities; every other component follows the function.
+    w(x, t) = SVector(1e-3 * (t > 0.5 ? 1 + x[2] : x[1]), 2e-4 * x[2] * (1 + t))
+    problem(symmetry) = PyrolysisProblem(
+        mesh = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0]),
+        material = Material(
+            name = :solid,
+            components = (SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = 1.0),),
+        ),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),); symmetry),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+    )
+    plain = setup(problem(()); use_ale = true, correction = PrescribedCorrection(w))
+    @test plain.def.closure.bound === nothing
+    cp = setup(problem((:left,)); use_ale = true, correction = PrescribedCorrection(w))
+    L = cp.def.layout
+    topo = cp.def.setup.topology
+    left =
+        sort(unique(nd for f in boundary_faces(topo, :left) for nd in topo.faces[f].nodes))
+    @test cp.def.closure.bound == [(nd, 1) for nd in left]
+    for t in (0.2, 0.8)
+        u = copy(cp.u0)
+        consistent_state!(u, cp.def, cp.ws, t)
+        for nd = 1:n_nodes(topo)
+            x = SVector(u[position_index(L, nd, 1)], u[position_index(L, nd, 2)])
+            v = w(x, t)
+            @test u[velocity_index(L, nd, 1)] === (nd in left ? 0.0 : v[1])
+            @test u[velocity_index(L, nd, 2)] == v[2]
+        end
+        # The rows at velocities that follow the function everywhere: zero but
+        # on the held components, where they are the velocity itself.
+        for nd = 1:n_nodes(topo)
+            x = SVector(u[position_index(L, nd, 1)], u[position_index(L, nd, 2)])
+            u[velocity_index(L, nd, 1)] = w(x, t)[1]
+        end
+        du = zeros(length(u))
+        residual!(du, u, cp.def, t, cp.ws)
+        for nd = 1:n_nodes(topo)
+            r = du[velocity_index(L, nd, 1)]
+            @test r == (nd in left ? u[velocity_index(L, nd, 1)] : 0.0)
+            @test du[velocity_index(L, nd, 2)] == 0.0
+        end
+        t > 0.5 && @test all(nd -> u[velocity_index(L, nd, 1)] != 0, left)
+    end
+end

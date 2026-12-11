@@ -46,7 +46,7 @@ include("relative_flux.jl")
 export Kernel, Contributions, reset!, contribute!, find_kernel
 export ReactionKernel
 export PhaseChangeKernel, phase_change_exchange
-export ConductionKernel, normal_conductivity, cell_gradient, gradient_support
+export ConductionKernel, with_mirror, normal_conductivity, cell_gradient, gradient_support
 export face_conductivity
 export GasTransportKernel, face_peclet
 export RadiativeTransferKernel, MirrorBack, OpenBack, consistent_radiation!

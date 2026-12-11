@@ -733,3 +733,117 @@ end
         end
     end
 end
+
+# ============================================================================
+# A symmetry tag through solve
+# ============================================================================
+
+# A 2 cm × 1 cm rectangle of 4 × 3 cells heated on top, convective on the
+# right and adiabatic below, its :left a symmetry tag (with `symmetry = ()`
+# unnamed, so adiabatic); the temperature varies along the plane.
+_half_rectangle(; symmetry = (:left,), transform = identity) = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4); transform),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(;
+        thermal = (
+            top = _top(),
+            bottom = AdiabaticBC(),
+            right = ConvectiveBC(h = 20.0, T_inf = 300.0),
+        ),
+        symmetry,
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 1e4 * x[1] * x[2] / 0.01,
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+)
+
+# Every per-tag series of `sol` for `tag`, by name.
+function _tag_series(sol, tag)
+    out = Pair{String,Vector{Float64}}[
+        "boundary_T[$tag]"=>sol.boundary_T[tag],
+        "boundary_area[$tag]"=>sol.boundary_area[tag],
+        "boundary_outflow[$tag]"=>sol.boundary_outflow[tag],
+        "boundary_mass_flux[$tag]"=>sol.boundary_mass_flux[tag],
+    ]
+    for (k, v) in pairs(sol.boundary_heat_flux[tag])
+        push!(out, "boundary_heat_flux[$tag].$k" => v)
+    end
+    for (k, v) in pairs(sol.boundary_position[tag])
+        push!(out, "boundary_position[$tag].$k" => v)
+    end
+    return out
+end
+
+# On a rectangle under an isotropic conductivity the face fluxes need no
+# gradient, so the mirror datum moves the solution by round-off only. It does
+# change the gradients of the cells on the plane, and with them the conduction
+# series read on their adiabatic faces: :left's, and :bottom's, which holds
+# the corner cell's face. Every other series is held at 1e-12 of its largest
+# magnitude.
+function _symmetry_against_unnamed(energy)
+    sym = solve(_half_rectangle(); energy_state = energy)
+    plain = solve(_half_rectangle(symmetry = ()); energy_state = energy)
+    @test sym.retcode === :Success
+    @test plain.retcode === :Success
+    @test sym.t == plain.t
+    tags = sort(collect(keys(plain.boundary_T)))
+    @test :left in tags
+    @test sort(collect(keys(sym.boundary_T))) == tags
+    off = String[]
+    largest = 0.0
+    for tag in tags
+        for ((name, got), (_, want)) in zip(_tag_series(sym, tag), _tag_series(plain, tag))
+            @test length(got) == length(want) == length(sym.t)
+            @test all(isfinite, got)
+            tag in (:left, :bottom) && endswith(name, ".conduction") && continue
+            s = maximum(abs, want)
+            gap = maximum(
+                i -> got[i] == want[i] ? 0.0 : abs(got[i] - want[i]) / s,
+                eachindex(want);
+                init = 0.0,
+            )
+            gap <= 1e-12 || push!(off, name)
+            largest = max(largest, gap)
+        end
+    end
+    @info "a symmetry tag against the tag unnamed, $(energy) form: the largest relative difference of a series" largest
+    @test isempty(off)
+end
+
+@testset "a symmetry tag through solve against the tag unnamed, fixed rectangle: $(energy) form" for energy in
+                                                                                                     (
+    :temperature,
+    :enthalpy,
+)
+    _symmetry_against_unnamed(energy)
+end
+
+# diag(4, 1) in the column of cells on the plane, whose normal is then a
+# principal direction, and turned by 30° elsewhere.
+_plane_tensor(x) = x[1] < 0.005 ? _anisotropic(0.0) : _anisotropic(π / 6)
+
+function _symmetry_distorted(energy, options)
+    sol = solve(
+        _half_rectangle(transform = _inside);
+        energy_state = energy,
+        tensor = _plane_tensor,
+        options...,
+    )
+    @test sol.retcode === :Success
+    for (name, v) in _tag_series(sol, :left)
+        @test length(v) == length(sol.t)
+        @test all(isfinite, v)
+    end
+end
+
+@testset "a symmetry tag through solve on a distorted half domain with a tensor, $(case): $(energy) form" for (
+        case,
+        options,
+    ) in (
+        ("fixed", (;)),
+        ("moving under the potential closure", (; use_ale = true, slip = (:right => 1,))),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _symmetry_distorted(energy, options)
+end

@@ -403,6 +403,8 @@ impermeable ([`thermal_condition`](@ref), [`mass_condition`](@ref)).
 # Fields
 - `thermal::TT`: `NamedTuple{tags, Tuple{<: AbstractThermalBC, ...}}`
 - `mass::MT`: `NamedTuple{tags, Tuple{<: AbstractMassBC, ...}}`
+- `symmetry::Vector{Symbol}`: the tags of the planes the solution is even
+  across (see the keyword constructor)
 
 # Example
 ```julia
@@ -420,15 +422,36 @@ condition of any tag, named or not, is `thermal_condition(bc_set, tag)` and
 struct BoundaryConditionSet{TT<:NamedTuple,MT<:NamedTuple}
     thermal::TT
     mass::MT
+    symmetry::Vector{Symbol}
 end
 
+BoundaryConditionSet(thermal::NamedTuple, mass::NamedTuple) =
+    BoundaryConditionSet(thermal, mass, Symbol[])
+
 """
-	BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;))
+	BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;),
+	                     symmetry = ())
 
 The conditions by boundary tag: each kind (`thermal`, `mass`) takes a
 NamedTuple of `tag = BC` entries. The set holds exactly the tags it names.
+
+`symmetry` names the boundary tags of planes the solution is even across, a
+half domain's mid-plane for one: such a tag is adiabatic and impermeable and
+takes no condition of either kind, and on a mesh of two or three dimensions
+each of its cells' gradient fits takes its mirror neighbour's datum across
+it, so the half domain's rows are the full domain's. Its faces' normals must
+be principal directions of their cells' conductivity tensors (`setup` refuses
+the problem otherwise). On a moving mesh the normal component of its nodes'
+velocity is held at zero under every closure, a prescribed mesh velocity
+included, so the plane stays in place: its faces must be normal to one
+coordinate axis. On a line a symmetry tag is an adiabatic, impermeable tag,
+as one the set does not name.
 """
-function BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;))
+function BoundaryConditionSet(;
+    thermal::NamedTuple = (;),
+    mass::NamedTuple = (;),
+    symmetry = (),
+)
     # Validate that thermal and mass payloads are AbstractThermalBC / AbstractMassBC
     # at every tag — fail loudly if a user passes the wrong BC kind to the wrong slot.
     for (tag, bc) in pairs(thermal)
@@ -440,7 +463,19 @@ function BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;
         bc isa AbstractMassBC ||
             throw(ArgumentError("mass[$tag] must be an AbstractMassBC, got $(typeof(bc))"))
     end
-    BoundaryConditionSet(thermal, mass)
+    tags = Symbol[]
+    for tag in (symmetry isa Symbol ? (symmetry,) : symmetry)
+        tag isa Symbol ||
+            throw(ArgumentError("a symmetry tag is a Symbol, got $(repr(tag))"))
+        (haskey(thermal, tag) || haskey(mass, tag)) && throw(
+            ArgumentError(
+                "the symmetry tag :$tag takes no condition: a symmetry plane is " *
+                "adiabatic and impermeable",
+            ),
+        )
+        tag in tags || push!(tags, tag)
+    end
+    BoundaryConditionSet(thermal, mass, tags)
 end
 
 """
@@ -463,11 +498,14 @@ mass_condition(set::BoundaryConditionSet, tag::Symbol) = get(set.mass, tag, Impe
 """
 	check_condition_tags(bc_set, tags)
 
-Throw an `ArgumentError` naming every tag of `bc_set`, of either kind, that is
-not in `tags`, the boundary tags of the mesh the conditions apply to.
+Throw an `ArgumentError` naming every tag of `bc_set`, of either kind or of
+symmetry, that is not in `tags`, the boundary tags of the mesh the conditions
+apply to.
 """
 function check_condition_tags(set::BoundaryConditionSet, tags)
-    unknown = Symbol[t for t in union(keys(set.thermal), keys(set.mass)) if !(t in tags)]
+    unknown = Symbol[
+        t for t in union(keys(set.thermal), keys(set.mass), set.symmetry) if !(t in tags)
+    ]
     isempty(unknown) || throw(
         ArgumentError(
             "the boundary conditions name " *

@@ -720,10 +720,103 @@ function _kernels(
         phase...,
         transport...,
         radiation...,
-        ConductionKernel(topo, g0; tensor = tensors, contact),
+        with_mirror(
+            ConductionKernel(topo, g0; tensor = tensors, contact),
+            _mirror_faces(problem.bc_set, topo),
+        ),
         boundary,
         relative...,
     )
+end
+
+# The boundary faces whose cells take the mirror datum in their gradient fits:
+# the faces of the set's symmetry tags and the mesh's axis faces, flagged; none
+# on a line (which fits no gradient: a symmetry tag there is an adiabatic,
+# impermeable tag like any other) or where the mesh has no such face.
+function _mirror_faces(bc_set, topo::MeshTopology{D}) where {D}
+    D == 1 && return nothing
+    faces = vcat(
+        Int[f for tag in bc_set.symmetry for f in boundary_faces(topo, tag)],
+        axis_faces(topo),
+    )
+    isempty(faces) && return nothing
+    mirror = fill(false, n_faces(topo))
+    mirror[faces] .= true
+    return mirror
+end
+
+# How far `K n` may stray from the normal `n` of a face that takes the mirror
+# datum, relative to `|K n|`: a tensor built from an orientation is symmetric
+# about the face only to round-off.
+const MIRROR_PRINCIPAL_TOLERANCE = 1e-8
+
+# Every face that takes the mirror datum has a normal that is a principal
+# direction of its cell's conductivity tensor at the reference positions, so
+# that the mirror image of the cell has the cell's own tensor.
+_check_mirror_principal(::Nothing, topo, g0) = nothing
+_check_mirror_principal(::ConductionKernel{A,F,C,Nothing}, topo, g0) where {A,F,C} = nothing
+function _check_mirror_principal(kernel::ConductionKernel, topo, g0)
+    kernel.tensor === nothing && return nothing
+    for f in eachindex(kernel.mirror)
+        kernel.mirror[f] || continue
+        i = topo.faces[f].cells[1]
+        n = g0.face_normal[f]
+        Kn = kernel.tensor[i] * n
+        norm(Kn - dot(n, Kn) * n) <= MIRROR_PRINCIPAL_TOLERANCE * norm(Kn) || throw(
+            ArgumentError(
+                "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its " *
+                "normal is not a principal direction of cell $i's conductivity tensor",
+            ),
+        )
+    end
+    return nothing
+end
+
+# The coordinate axis each symmetry tag of a moving mesh is normal to, as
+# `tag => k`: every face of the tag has `|n_k| ≥ 1 − 10⁻¹²` at the reference
+# positions. The velocity component `k` of the tag's nodes is then held at
+# zero, so the plane stays in place; a tag normal to no coordinate axis is
+# refused. None on a line.
+function _symmetry_axes(bc_set, topo::MeshTopology{D}, g0) where {D}
+    held = Pair{Symbol,Int}[]
+    D == 1 && return held
+    for tag in bc_set.symmetry
+        faces = boundary_faces(topo, tag)
+        k = findfirst(k -> all(f -> abs(g0.face_normal[f][k]) >= 1 - 1e-12, faces), 1:D)
+        k === nothing && throw(
+            ArgumentError(
+                "the symmetry tag :$tag is not normal to a coordinate axis: a symmetry " *
+                "face of a moving mesh must be",
+            ),
+        )
+        push!(held, tag => k)
+    end
+    return held
+end
+
+# The (node, component) pairs the symmetry tags `held` hold at zero under a
+# prescribed mesh velocity. The balance rows of a column hold the lateral
+# components of every node and the pinned nodes already: there a tag is
+# accepted on a lateral side or where its nodes are pinned, and refused
+# otherwise.
+function _held_by_node(held, topo::MeshTopology{D}, correction) where {D}
+    bound = Tuple{Int,Int}[]
+    for (tag, k) in held
+        nodes = unique(nd for f in boundary_faces(topo, tag) for nd in topo.faces[f].nodes)
+        if correction isa PrescribedCorrection
+            append!(bound, ((nd, k) for nd in nodes))
+        else
+            k < D ||
+                all(in(topo.pinned), nodes) ||
+                throw(
+                    ArgumentError(
+                        "the balance rows hold the symmetry tag :$tag only on a lateral " *
+                        "side of the column or where its nodes are pinned",
+                    ),
+                )
+        end
+    end
+    return unique!(sort!(bound))
 end
 
 # The radiation rows per face of a radiation model.
@@ -1218,20 +1311,24 @@ function setup(
         i = 1:n
     ]
     lateral = chi ? LateralShrinkage(material, topo.cross_section, sum(M0)) : nothing
+    held = use_ale ? _symmetry_axes(problem.bc_set, topo, g0) : Pair{Symbol,Int}[]
     cl =
         !use_ale ? nothing :
-        potential ? PotentialClosure(topo; slip) :
-        BalanceRowClosure(
-            topo;
-            correction = bind_correction(
-                correction,
-                topo,
-                reference,
-                m0,
-                material,
-                threshold,
+        potential ? PotentialClosure(topo; slip = (slip..., held...)) :
+        hold_components(
+            BalanceRowClosure(
+                topo;
+                correction = bind_correction(
+                    correction,
+                    topo,
+                    reference,
+                    m0,
+                    material,
+                    threshold,
+                ),
+                lateral,
             ),
-            lateral,
+            _held_by_node(held, topo, correction),
         )
     cl === nothing ||
         rank_check(cl, topo, g0) ||
@@ -1287,6 +1384,7 @@ function setup(
         mask,
     )
     _check_transfer_entry(kernels, topo, deactivation)
+    _check_mirror_principal(find_kernel(ConductionKernel, kernels), topo, g0)
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)
     ws = ResidualWorkspace(def, T0)
 
