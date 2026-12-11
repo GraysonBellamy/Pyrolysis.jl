@@ -779,7 +779,10 @@ const _PLANAR_DECKS = (
     ),
 )
 
-function _planar_audit(problem, options, energy, reltol)
+# The solve of `problem` under the recorder and its audit. With `mass_leaves`
+# the mesh sweeps the solid out through a face: a tenth of the mass and more
+# leaves, and the mass ledger closes on it to 1e-6.
+function _recorder_audit(problem, options, energy, reltol; mass_leaves = false)
     rec = ConservationRecorder()
     sol = Integration.solve(
         problem;
@@ -793,10 +796,16 @@ function _planar_audit(problem, options, energy, reltol)
     @test rec.steps == sol.statistics.accepted
     audit = conservation_audit(sol, rec)
     @test audit.mass.final ≈ sol.extras.live_mass[end] rtol = 1e-12
-    # No net mass crosses the boundary: no face carries any without a
-    # prescribed velocity, and a rotation's net flux is zero. The mass is the
-    # start's to round-off.
-    @test abs(audit.mass.defect) <= 1e-12 * audit.mass.initial
+    if mass_leaves
+        @test abs(audit.mass.inflow) > 0.1 * audit.mass.initial
+        @test abs(audit.mass.relative) <= 1e-6
+    else
+        # No net mass crosses the boundary: no face carries any without a
+        # prescribed velocity, a rotation carries none net and a swirl none to
+        # first order in its displacement. The mass is the start's to
+        # round-off.
+        @test abs(audit.mass.defect) <= 1e-12 * audit.mass.initial
+    end
     return audit
 end
 
@@ -807,14 +816,14 @@ if !_fast()
         ) in _PLANAR_DECKS,
         energy in (:temperature, :enthalpy)
 
-        coarse = _planar_audit(build(), options, energy, 1e-6)
+        coarse = _recorder_audit(build(), options, energy, 1e-6)
         deck == "prescribed velocity" || @test coarse.mass.inflow == 0
         if energy === :enthalpy
             @test abs(coarse.energy.relative) <= 1e-6
         else
             # The temperature form's defect is the integrator's: it falls with
             # the tolerance.
-            fine = _planar_audit(build(), options, energy, 1e-8)
+            fine = _recorder_audit(build(), options, energy, 1e-8)
             @info "planar recorder ($deck, temperature form), reltol 1e-6 and 1e-8" coarse.energy fine.energy
             @test abs(fine.energy.defect) < abs(coarse.energy.defect) / 10
         end
@@ -960,5 +969,111 @@ if !_fast()
         else
             @info "recorder across the stop ($deck, $name policy, temperature form)" audit.mass audit.energy
         end
+    end
+end
+
+# The recorder on meridian sections: a section of 4 × 8 cells, 1 cm × 1 cm
+# from the axis, revolved over the full turn, its face areas and cell volumes
+# growing with the radius and its axis faces of no area; the full tier only.
+const _R_SECTION = 0.01
+
+# The material of `_slab` on the section, under the conditions `thermal` and
+# the bottom adiabatic; the axis takes none.
+function _section(; thermal, inert = false, tspan = (0.0, 2.0))
+    return PyrolysisProblem(
+        mesh = box_mesh(
+            collect(range(0.0, _R_SECTION; length = 5)),
+            collect(range(0.0, 0.01; length = 9));
+            coordinates = Cylindrical(),
+        ),
+        material = _slab(; inert).material,
+        bc_set = BoundaryConditionSet(thermal = (; bottom = AdiabaticBC(), thermal...)),
+        T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+        ξ_initial = inert ? [x -> 800.0] : [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = tspan,
+    )
+end
+
+# Reacting wood on a fixed mesh: heat through the top under a flux falling
+# with the radius and through the convective side, two tags whose face areas
+# grow with the radius.
+_section_fixed() = _section(
+    thermal = (
+        top = RadiativeFluxBC(AtFace((x, t) -> 5e4 * (1 - 0.3x[1] / _R_SECTION))) +
+              RadiativeBC(T_inf = 300.0),
+        right = ConvectiveBC(h = 15.0, T_inf = 300.0),
+    ),
+)
+
+# An inert section heated on top, its side convective, until `t_end`.
+_section_inert(t_end) = _section(
+    inert = true,
+    thermal = (top = HeatFluxBC(_Q), right = ConvectiveBC(h = 15.0, T_inf = 300.0)),
+    tspan = (0.0, t_end),
+)
+
+# A mesh velocity circulating about the section's centre, its sense
+# alternating; its radial component carries the radius, so it vanishes on the
+# axis. On the side its radial component is odd about the mid-height, and it
+# moves the two ends alike: the mass it sweeps across the boundary cancels to
+# first order in the displacement, and what remains, about 1e-12 of the mass,
+# is second order. Its deck asserts the mass defect, not a zero inflow, and
+# ends at 1.3 s, not a whole number of periods.
+_swirl_section(x, t) =
+    1e-4 * SVector(-(x[2] - 0.005) * x[1] / _R_SECTION, x[1] - 0.005) * sin(2π * t)
+
+# Per deck: the problem, the solve's options, what crosses the boundary (no
+# mass, `:sealed`; mass both ways and none net, `:balanced`; or mass leaving,
+# `:leaving`: the mesh compressed along the axis at w = −s z, the top face
+# sweeping the solid out through it, a third of the mass by 2 s), and the
+# tolerance the temperature form's defect at `reltol` 1e-6 is compared with.
+# The swirl's is 1e-9: its defect at 1e-6 is about 1e-10 of the gross, four
+# orders below the tolerance, and changes sign, so over two decades its fall
+# depends on where the run ends; over three it falls by more than 30 at every
+# end time.
+const _SECTION_DECKS = (
+    "fixed, reacting" => (_section_fixed, (;), :sealed, 1e-8),
+    "a prescribed swirl" => (
+        () -> _section_inert(1.3),
+        (; use_ale = true, correction = PrescribedCorrection(_swirl_section)),
+        :balanced,
+        1e-9,
+    ),
+    "compressed along the axis" => (
+        () -> _section_inert(2.0),
+        (;
+            use_ale = true,
+            correction = PrescribedCorrection((x, t) -> SVector(0.0, -_S * x[2])),
+        ),
+        :leaving,
+        1e-8,
+    ),
+)
+
+# The ledgers of one deck in one form: the inventory form's energy closes to
+# 1e-6 at `reltol` 1e-6; the temperature form's defect is the integrator's and
+# falls tenfold from `reltol` 1e-6 to `fine_reltol`.
+function _section_ledger(deck, build, options, crossing, fine_reltol, energy)
+    leaves = crossing === :leaving
+    coarse = _recorder_audit(build(), options, energy, 1e-6; mass_leaves = leaves)
+    crossing === :sealed && @test coarse.mass.inflow == 0
+    if energy === :enthalpy
+        @test abs(coarse.energy.relative) <= 1e-6
+    else
+        fine = _recorder_audit(build(), options, energy, fine_reltol; mass_leaves = leaves)
+        @info "recorder on a meridian section ($deck, temperature form), reltol 1e-6 and $fine_reltol" coarse.energy fine.energy coarse.mass fine.mass
+        @test abs(fine.energy.defect) < abs(coarse.energy.defect) / 10
+    end
+    return nothing
+end
+
+if !_fast()
+    @testset "the recorder on a meridian section: $(deck), $(energy) form" for (
+            deck,
+            (build, options, crossing, fine_reltol),
+        ) in _SECTION_DECKS,
+        energy in (:temperature, :enthalpy)
+
+        _section_ledger(deck, build, options, crossing, fine_reltol, energy)
     end
 end
