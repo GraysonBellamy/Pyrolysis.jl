@@ -812,6 +812,33 @@ _integrated_box(M::Integer) = _integrated_box(
     (top = _top(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC()),
 )
 
+# The boxes of 1, 2 and 4 columns, each with its copies' description.
+_columns() = [(M, _integrated_box(M)) for M in (1, 2, 4)]
+
+# A solid cylinder of radius 1 cm in twenty equal rings, heated on its outer
+# face, and the box of `M` rows each 1 m high on its radii, its side heated
+# and its ends in `z` adiabatic; the box's surface series is its side and its
+# back series the axis.
+_cylinder() = _integrated_line(uniform_mesh(0.01, _N; coordinates = Cylindrical()))
+
+function _rows_box(M)
+    r = [x[1] for x in uniform_mesh(0.01, _N; coordinates = Cylindrical()).positions]
+    p = _rows(_N, M)
+    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    return p, _integrated_box(_section_mesh(r, p), ends)
+end
+
+const _AXIS_SERIES = (surface = :right, back = :axis)
+
+# The box of the rings of radii `ρ` about the axis on the planar line's node
+# heights, heated on top, its side adiabatic.
+function _rings_box(ρ)
+    z = [x[1] for x in uniform_mesh(0.01, _N).positions]
+    sides = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
+    mesh = box_mesh(ρ, z; coordinates = Cylindrical())
+    return _rings(_N, ρ), _integrated_box(mesh, sides)
+end
+
 _solved(problem; kwargs...) = solve(problem; saveat = _SAVEAT, kwargs...)
 
 _counts(@nospecialize(s)) = (s.statistics.accepted, s.statistics.rejected)
@@ -866,13 +893,22 @@ end
 # step amplifies it to the size of the tolerance, so two problems that differ
 # only in the last bits of their arithmetic take different steps. Step times
 # are not compared: at a relative tolerance of 1e-8 they differ by about 2e-6
-# relative, with the same counts.
-function _fixed_first_step(energy, reltol)
-    line = _solved(_integrated_line(); energy_state = energy, reltol, dt = 0.1)
-    for M in (1, 2, 4)
-        box = _solved(_integrated_box(M); energy_state = energy, reltol, dt = 0.1)
-        @testset "fixed, M = $M, first step 0.1 s, reltol $reltol, $energy form" begin
-            _strict(line, box, M)
+# relative, with the same counts. `boxes` holds each box with its copies'
+# description, `series` the box's surface and back tags.
+function _fixed_first_step(
+    energy,
+    reltol;
+    line = _integrated_line(),
+    boxes = _columns(),
+    member = "fixed",
+    series = (;),
+)
+    l = _solved(line; energy_state = energy, reltol, dt = 0.1)
+    for (copies, problem) in boxes
+        box = _solved(problem; energy_state = energy, reltol, dt = 0.1, series...)
+        M = n_copies(_copies(copies, _N))
+        @testset "$member, M = $M, first step 0.1 s, reltol $reltol, $energy form" begin
+            _strict(l, box, copies)
         end
     end
 end
@@ -894,12 +930,20 @@ function _default(@nospecialize(line), @nospecialize(box), M, reltol)
     return nothing
 end
 
-function _default_first_step(energy, reltol)
-    line = _solved(_integrated_line(); energy_state = energy, reltol)
-    for M in (1, 2, 4)
-        box = _solved(_integrated_box(M); energy_state = energy, reltol)
-        @testset "fixed, M = $M, default first step, reltol $reltol, $energy form" begin
-            _default(line, box, M, reltol)
+function _default_first_step(
+    energy,
+    reltol;
+    line = _integrated_line(),
+    boxes = _columns(),
+    member = "fixed",
+    series = (;),
+)
+    l = _solved(line; energy_state = energy, reltol)
+    for (copies, problem) in boxes
+        box = _solved(problem; energy_state = energy, reltol, series...)
+        M = n_copies(_copies(copies, _N))
+        @testset "$member, M = $M, default first step, reltol $reltol, $energy form" begin
+            _default(l, box, copies, reltol)
         end
     end
 end
@@ -949,15 +993,10 @@ end
 # face, under its balance rows, against the box of `M` rows each 1 m high
 # under the potential closure: its surface is its side and its back the axis.
 function _axially_uniform_moving(energy)
-    mesh = uniform_mesh(0.01, _N; coordinates = Cylindrical())
-    r = [x[1] for x in mesh.positions]
-    lines = _moving_solves(_integrated_line(mesh), energy)
-    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    lines = _moving_solves(_cylinder(), energy)
     for M in (1, 2)
-        p = _rows(_N, M)
-        box = _integrated_box(_section_mesh(r, p), ends)
-        boxes =
-            _moving_solves(box, energy; slip = _ENDS_SLIP, surface = :right, back = :axis)
+        p, box = _rows_box(M)
+        boxes = _moving_solves(box, energy; slip = _ENDS_SLIP, _AXIS_SERIES...)
         @testset "potential, solid, M = $M, after integration, $energy form" begin
             _falls(lines, boxes, p, "potential, solid")
         end
@@ -969,15 +1008,24 @@ end
 # side, its `:bottom` pinned as the line's first node is.
 function _radially_uniform_moving(energy)
     lines = _moving_solves(_integrated_line(), energy)
-    z = [x[1] for x in uniform_mesh(0.01, _N).positions]
-    sides = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
     for ρ in _RING_RADII[1:2]
-        p = _rings(_N, ρ)
-        box = _integrated_box(box_mesh(ρ, z; coordinates = Cylindrical()), sides)
+        p, box = _rings_box(ρ)
         boxes = _moving_solves(box, energy; slip = (:right => 1,))
         @testset "potential, M = $(n_copies(p)), after integration, $energy form" begin
             _falls(lines, boxes, p, "potential")
         end
+    end
+end
+
+# The planar column against the box of one ring about the axis on its node
+# heights, both under their balance rows: the ring is a single column of
+# cells, its `:bottom` pinned as the line's first node is.
+function _radially_uniform_balance(energy)
+    lines = _moving_solves(_integrated_line(), energy)
+    p, box = _rings_box(_RING_RADII[1])
+    boxes = _moving_solves(box, energy; closure = :balance)
+    @testset "balance, one ring, after integration, $energy form" begin
+        _falls(lines, boxes, p, "balance, one ring")
     end
 end
 
@@ -1000,6 +1048,35 @@ if !_fast()
     )
         _axially_uniform_moving(energy)
         _radially_uniform_moving(energy)
+        _radially_uniform_balance(energy)
+    end
+end
+
+# Both identities on fixed meridian sections: the solid cylinder against the
+# boxes of 1, 2 and 4 rows, read with the box's side as the surface and its
+# axis as the back, and the planar line against the boxes of unequal rings,
+# each held to the line's steps and temperatures from a first step of 0.1 s
+# and to the columns' tolerance statement from the default first step, inside
+# which the sections' largest differences sit (counts by at most 4, the
+# temperatures 44 times the tolerance at 1e-6 and 140 times at 1e-8, both on
+# the rings in the inventory form).
+if !_fast()
+    @testset "a fixed meridian section reproduces the line after integration: $(energy) form" for energy in
+                                                                                                  (
+        :temperature,
+        :enthalpy,
+    )
+        solid = (
+            line = _cylinder(),
+            boxes = [_rows_box(M) for M in (1, 2, 4)],
+            member = "fixed, solid",
+            series = _AXIS_SERIES,
+        )
+        rings = (boxes = [_rings_box(ρ) for ρ in _RING_RADII], member = "fixed, rings")
+        for reltol in (1e-6, 1e-8), section in (solid, rings)
+            _fixed_first_step(energy, reltol; section...)
+            _default_first_step(energy, reltol; section...)
+        end
     end
 end
 
