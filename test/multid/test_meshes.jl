@@ -357,3 +357,62 @@ end
         end
     end
 end
+
+@testset "the cross-section measure of a mesh of quadrilaterals: $name" for (name, build) in
+                                                                            (
+    ("box", o -> box_mesh(0:0.25:1.0, [0.0, 0.2, 0.5, 1.0]; o...)),
+    ("shear", o -> box_mesh(0:0.25:1.0, 0:0.25:1.0; transform = _shear, o...)),
+    ("wave", o -> box_mesh(0:0.2:1.0, 0:0.25:1.0; transform = _wave, o...)),
+)
+    m1 = build((;))
+    @test m1.topology.cross_section == 1.0
+    g1 = _geometry(m1)
+    # The keyword omitted is depth 1, in every bit.
+    g = _geometry(build((; cross_section = 1.0)))
+    for field in fieldnames(MeshGeometry)
+        @test _bits_equal(getfield(g, field), getfield(g1, field))
+    end
+    for Θ in (0.25, 3.0)
+        m = build((; cross_section = Θ))
+        @test m.topology.cross_section == Θ
+        g = _geometry(m)
+        # A power of two commutes with every rounding; 3 to round-off.
+        same(a, b) = Θ == 0.25 ? a == b : isapprox(a, b; rtol = 1e-15)
+        @test same(g.face_area, Θ .* g1.face_area)
+        @test same(g.cell_volume, Θ .* g1.cell_volume)
+        @test same(g.cell_node_volume, Θ .* g1.cell_node_volume)
+        @test same(g.face_sweep, Θ .* g1.face_sweep)
+        @test g.face_normal == g1.face_normal
+        @test g.face_center == g1.face_center
+        @test g.cell_center == g1.cell_center
+        @test sum(g.cell_volume) ≈ Θ * sum(g1.cell_volume) rtol = 1e-15
+        # The divergence identity holds at every depth.
+        topo = m.topology
+        for i = 1:n_cells(topo)
+            S = sum(
+                _σ(topo, f, i) * g.face_area[f] * g.face_normal[f] for
+                f in topo.cells[i].faces
+            )
+            @test norm(S) <= 1e-15 * Θ
+        end
+    end
+end
+
+@testset "the cross-section measure refused where it cannot hold" begin
+    for bad in (0.0, -1.0, Inf, NaN)
+        @test_throws "cross_section must be finite and positive" box_mesh(
+            0:1.0,
+            0:1.0;
+            cross_section = bad,
+        )
+    end
+    @test_throws "a mesh of hexahedra holds its own areas and volumes" box_mesh(
+        0:1.0,
+        0:1.0,
+        0:1.0;
+        cross_section = 2.0,
+    )
+    hex = box_mesh(0:1.0, 0:1.0, 0:1.0; cross_section = 1)
+    @test hex.topology.cross_section === 1.0
+    @test box_mesh(0:1.0, 0:1.0, 0:1.0).topology.cross_section === 1.0
+end

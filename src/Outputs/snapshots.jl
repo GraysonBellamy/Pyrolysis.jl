@@ -47,7 +47,8 @@ _fnv1a(h::UInt64, x::Union{Int64,UInt64,Float64}) = _fnv1a(h, reinterpret(UInt8,
 
 # The fingerprint of a state layout and its reference node positions: every
 # row's kind and whether it is differential, in order (the blocks and their
-# offsets), and the positions' bits.
+# offsets), the positions' bits, and the mesh's coordinate system and
+# cross-section measure.
 function snapshot_fingerprint(def::ResidualDefinition)
     layout = def.layout
     S = state_length(layout)
@@ -81,6 +82,9 @@ function snapshot_fingerprint(def::ResidualDefinition)
     for x in def.setup.reference.positions
         h = _fnv1a(h, Float64(x))
     end
+    topo = def.setup.topology
+    h = _fnv1a(h, codeunits(String(nameof(typeof(topo.coordinates)))))
+    h = _fnv1a(h, Float64(topo.cross_section))
     return h
 end
 
@@ -177,8 +181,9 @@ end
 
 The fields of snapshot `k` of `store`, through the state mapping of `def`:
 `(; t, T, ξ, m, x, cell_centers, active)`, the cell temperatures [K], the
-concentrations [kg/m³] and the component masses [kg] (`NC × n_cells`, per
-metre of depth on a mesh of two dimensions), the node positions and the cell
+concentrations [kg/m³] and the component masses [kg] (`NC × n_cells`, for
+the mesh's cross-section measure on a mesh of two dimensions), the node
+positions and the cell
 centres as `SVector`s [m], and which cells are live. `T` and `ξ` are `NaN` in
 a cell that is not live.
 """

@@ -62,11 +62,16 @@ The position `r₊` of the face that encloses the volume `V` above the face at
 @inline outer_position(::Cylindrical, r0, V, A) = sqrt(r0^2 + V / (π * A))
 @inline outer_position(::Spherical, r0, V, A) = cbrt(r0^3 + 3V / A)
 
-# The cross-section measure a mesh gets when the caller names none: unit area,
+# The cross-section measure a line gets when the caller names none: unit area,
 # unit axial length, the full sphere.
 default_cross_section(::Planar) = 1.0
 default_cross_section(::Cylindrical) = 1.0
 default_cross_section(::Spherical) = 4π
+
+# The cross-section measure of a planar mesh of two or three dimensions when
+# the caller names none: a depth of 1 m for quadrilaterals; hexahedra hold their
+# own areas and volumes, and their measure is 1.
+default_cross_section(::Planar, ::Val{D}) where {D} = 1.0
 
 # ============================================================================
 # Faces, cells, topology

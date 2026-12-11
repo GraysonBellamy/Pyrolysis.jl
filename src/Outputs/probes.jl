@@ -126,7 +126,8 @@ end
 Per live face of the boundary tag `tag` at snapshot `snapshot`, from one
 residual evaluation of its state in a definition whose boundary states are
 its own: the snapshot's time `t` [s], the faces, their `center` [m] and
-`area` [m², per metre of depth on a mesh of two dimensions], the surface
+`area` [m², for the mesh's cross-section measure on a mesh of two
+dimensions], the surface
 temperature `T` [K], the `heat_flux` the condition applies, positive into the
 domain (under a prescribed temperature the conducted flux) [W/m²], and the
 outward `mass_flux` of every component summed [kg/(m²·s)]. Their area-weighted

@@ -317,3 +317,51 @@ end
     @test p.mean ≈ 0.01 .+ w .* sol.t rtol = 1e-10
     @test p.max .- p.min ≈ zeros(nt) atol = 1e-15
 end
+
+@testset "areas and outflow are those of the mesh's depth" begin
+    solid = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    )
+    w = 1e-4
+    rise(x, t) = SVector(0.0, w)
+    problem(depth) = PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 0.02; length = 5),
+            range(0.0, 0.01; length = 9);
+            cross_section = depth,
+        ),
+        material = solid,
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
+        T_initial = x -> 600.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 0.5),
+        output_times = collect(0.0:0.1:0.5),
+    )
+    one, half = map((1.0, 0.5)) do depth
+        solve(problem(depth); use_ale = true, correction = PrescribedCorrection(rise))
+    end
+    @test succeeded(one) && succeeded(half)
+    nt = length(half.t)
+    @test half.boundary_area[:top] ≈ fill(0.5 * 0.02, nt) rtol = 1e-14
+    @test half.boundary_area[:left] ≈ fill(0.5 * 0.01, nt) rtol = 1e-14
+    @test half.boundary_outflow[:top] ≈ fill(-800.0 * w * 0.02 * 0.5, nt) rtol = 1e-10
+    @test half.boundary_outflow[:bottom] ≈ fill(800.0 * w * 0.02 * 0.5, nt) rtol = 1e-10
+    for tag in (:top, :bottom, :left, :right)
+        @test half.boundary_area[tag] ≈ 0.5 .* one.boundary_area[tag] rtol = 1e-12
+        @test half.boundary_outflow[tag] ≈ 0.5 .* one.boundary_outflow[tag] rtol = 1e-12 atol =
+            1e-20
+        @test half.boundary_heat_flux[tag].net ≈ one.boundary_heat_flux[tag].net rtol =
+            1e-12 atol = 1e-12
+    end
+    # Per-area series do not depend on the depth; totals do. The net outflow
+    # is zero but for rounding (what enters the top leaves the bottom), so it
+    # is held against the gross flux.
+    gross = 800.0 * w
+    @test maximum(abs, half.mass_loss_rate .- one.mass_loss_rate) <= 1e-12 * gross
+    @test maximum(abs, half.extras.mass_outflow .- 0.5 .* one.extras.mass_outflow) <=
+          1e-12 * gross * 0.5 * 0.02
+    @test half.extras.live_mass ≈ 0.5 .* one.extras.live_mass rtol = 1e-12
+    @test half.extras.cross_section_area_history == fill(0.5, nt)
+end

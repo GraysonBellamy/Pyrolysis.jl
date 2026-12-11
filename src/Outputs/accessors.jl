@@ -90,7 +90,8 @@ cell_centers, active)`, the cell temperatures [K], the concentrations
 and the cell centres as `SVector`s [m], and which cells are live; `T` and `ξ`
 are `NaN` in a cell that is not live. On a mesh of more than one dimension
 they are derived from the kept state through the state mapping, the masses
-per metre of depth on a mesh of two dimensions; on a line they are the saved
+those of the mesh's cross-section measure on a mesh of two dimensions; on a
+line they are the saved
 time `k`'s columns of `sol.T`, `sol.ξ`, `sol.m`, `sol.z` (the mesh's nodes on a
 fixed line) and `sol.cell_centers`.
 """

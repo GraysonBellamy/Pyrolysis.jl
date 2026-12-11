@@ -187,8 +187,8 @@ function _side_corners(D::Int, k::Int, s::Int)
 end
 
 """
-	cell_mesh(positions, cells; tag, pinned = nothing, fixed = false,
-	          lagrangian = Int[]) -> Mesh{D}
+	cell_mesh(positions, cells; tag, cross_section = 1, pinned = nothing,
+	          fixed = false, lagrangian = Int[]) -> Mesh{D}
 
 A planar mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
 node positions (`SVector{D}` each) and, per cell, its `2^D` node ids in the
@@ -210,19 +210,33 @@ The nodes of the faces tagged with a tag in `pinned` are pinned; `pinned =
 nothing` pins the faces tagged `:bottom` where the mesh has that tag and no
 node otherwise (whether a moving mesh without a pinned node is determined is
 its closure's to decide). With `fixed = true` every node is pinned.
-`lagrangian` lists the nodes that always move with the solid. The
-cross-section measure is 1: 2D faces and cells are per unit depth.
+`lagrangian` lists the nodes that always move with the solid.
+
+`cross_section` is the mesh's cross-section measure: the depth [m] of a mesh
+of quadrilaterals, whose face areas and cell volumes are its edges' lengths
+and its cells' areas times the depth (1 m by default); a mesh of hexahedra
+holds its own areas and volumes, and refuses a measure other than 1.
 """
 function cell_mesh(
     positions::AbstractVector{<:SVector{D,<:Real}},
     cells::AbstractVector{<:NTuple{K,Integer}};
     tag,
+    cross_section::Real = default_cross_section(Planar(), Val(D)),
     pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
 ) where {D,K}
     D in (2, 3) || throw(ArgumentError("cell meshes are two- or three-dimensional"))
     K == 1 << D || throw(ArgumentError("a $(D)D cell has $(1 << D) nodes, not $K"))
+    isfinite(cross_section) && cross_section > 0 ||
+        throw(ArgumentError("cross_section must be finite and positive"))
+    D == 3 &&
+        cross_section != 1 &&
+        throw(
+            ArgumentError(
+                "a mesh of hexahedra holds its own areas and volumes: its cross_section is 1",
+            ),
+        )
     nn = length(positions)
     all(p -> all(isfinite, p), positions) ||
         throw(ArgumentError("node positions must be finite"))
@@ -298,7 +312,7 @@ function cell_mesh(
         tags,
         pin,
         lag,
-        1.0,
+        Float64(cross_section),
         _shortest_face(positions, faces),
         nothing,
     )
@@ -324,8 +338,8 @@ _box_tags(::Val{2}) = ((:left, :right), (:bottom, :top))
 _box_tags(::Val{3}) = ((:left, :right), (:front, :back), (:bottom, :top))
 
 """
-	box_mesh(coordinates...; transform = identity, pinned = nothing, fixed = false,
-	         lagrangian = Int[]) -> Mesh{D}
+	box_mesh(coordinates...; transform = identity, cross_section = 1,
+	         pinned = nothing, fixed = false, lagrangian = Int[]) -> Mesh{D}
 
 A structured mesh of quadrilaterals (two coordinate vectors) or hexahedra
 (three) on the tensor product of the strictly increasing node coordinates of
@@ -337,6 +351,7 @@ axis, and in 3D `:front` and `:back` along y. Keywords as [`cell_mesh`](@ref).
 function box_mesh(
     coordinates::Vararg{AbstractVector{<:Real},D};
     transform = identity,
+    cross_section::Real = default_cross_section(Planar(), Val(D)),
     pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
@@ -365,6 +380,7 @@ function box_mesh(
         positions,
         cells;
         tag = (i, k, s) -> names[k][s+1],
+        cross_section,
         pinned,
         fixed,
         lagrangian,

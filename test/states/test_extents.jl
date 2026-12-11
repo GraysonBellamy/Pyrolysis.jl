@@ -124,3 +124,47 @@ end
         end
     end
 end
+
+@testset "the tolerances at a depth: masses scale, lengths do not: $(energy) form" for energy in
+                                                                                       (
+    :temperature,
+    :enthalpy,
+)
+    problem(depth) = PyrolysisProblem(
+        mesh = box_mesh(
+            [0.0, 0.002, 0.004, 0.006],
+            [0.0, 0.001, 0.003, 0.006, 0.010];
+            cross_section = depth,
+        ),
+        material = Material(
+            name = :inert,
+            components = (SolidComponent(:s, ρ = 800.0, c = 1000.0, k = 0.3),),
+        ),
+        bc_set = BoundaryConditionSet(thermal = (top = AdiabaticBC(),)),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    kw = (; use_ale = true, slip = (:left => 1, :right => 1), energy_state = energy)
+    one = setup(problem(1.0); kw...)
+    L = one.def.layout
+    inventory = energy_state(L) isa EnthalpyState
+    for Θ in (0.5, 3.0)
+        cp = setup(problem(Θ); kw...)
+        @test cp.def.setup.reference.cross_section == Θ
+        @test cp.def.setup.reference.thickness == one.def.setup.reference.thickness
+        for i = 1:n_cells(L)
+            r = mass_index(L, i, 1)
+            @test cp.abstol[r] ≈ Θ * one.abstol[r] rtol = 1e-14
+            r = energy_index(L, i)
+            inventory ? (@test cp.abstol[r] ≈ Θ * one.abstol[r] rtol = 1e-14) :
+            (@test cp.abstol[r] == one.abstol[r])
+            r = multiplier_index(L, i)
+            @test cp.abstol[r] == one.abstol[r]
+        end
+        for nd = 1:n_nodes(L), k = 1:2
+            r = position_index(L, nd, k)
+            @test cp.abstol[r] == one.abstol[r]
+        end
+    end
+end

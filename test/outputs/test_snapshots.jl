@@ -14,8 +14,12 @@ _solid() = Material(
 )
 
 # A 2 cm × 1 cm slab of 4 × 3 cells heated on top.
-_slab(; width = 0.02) = PyrolysisProblem(
-    mesh = box_mesh(range(0.0, width; length = 5), range(0.0, 0.01; length = 4)),
+_slab(; width = 0.02, mesh_options...) = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, width; length = 5),
+        range(0.0, 0.01; length = 4);
+        mesh_options...,
+    ),
     material = _solid(),
     bc_set = BoundaryConditionSet(
         thermal = (
@@ -84,6 +88,11 @@ _bits(x) = reinterpret(UInt64, collect(Float64, x))
         # Another problem's file, another format, another version: refused.
         other = setup(_slab(width = 0.03); energy_state = energy)
         @test_throws ArgumentError open_snapshots(path, other)
+        # The same layout and positions at another depth.
+        deeper = setup(_slab(cross_section = 2.0); energy_state = energy)
+        @test_throws "fingerprint" open_snapshots(path, deeper)
+        unit = setup(_slab(cross_section = 1.0); energy_state = energy)
+        @test snapshot_times(open_snapshots(path, unit)) == memory.t
         twin =
             setup(problem; energy_state = energy == :temperature ? :enthalpy : :temperature)
         @test_throws ArgumentError open_snapshots(path, twin)

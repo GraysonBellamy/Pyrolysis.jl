@@ -14,8 +14,9 @@ the index first. Each file holds the snapshot's node positions (on a mesh of
 two dimensions with a zero third coordinate), its cells (quadrilaterals or
 hexahedra) and, per cell, the fields named in `fields` and the array `active`
 (1 for a live cell, 0 for a dead one). The arrays are named in ASCII, one per
-component: `T` [K], `xi_<component>` [kg/m³] and `m_<component>` [kg, per
-metre of depth on a mesh of two dimensions], a component whose name is not
+component: `T` [K], `xi_<component>` [kg/m³] and `m_<component>` [kg, for
+the mesh's cross-section measure on a mesh of two dimensions], a component
+whose name is not
 ASCII by its index. `T` and `xi_*` are `NaN` in a dead cell. Other keywords
 go to WriteVTK's `vtk_grid`: by default the data are compressed and appended
 in binary; `append = false, ascii = true` writes them as text. A line is

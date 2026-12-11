@@ -38,7 +38,8 @@ and back faces are those of the tags `PyrolysisSolution.surface` and
 or once no live cell borders it; per-area quantities divide by the current
 area of the faces they name unless noted, and means over faces are
 area-weighted, plain means where the faces' area is zero. On a mesh of two
-dimensions areas are per metre of depth.
+dimensions areas, masses and totals are those of the mesh's cross-section
+measure, the depth of a planar mesh.
 
 - `gas_generation_rate`: the gas the reactions and phase changes of the live
   cells produce, net, per unit initial area of the surface faces [kg/(m²·s)]
@@ -88,8 +89,9 @@ dimensions areas are per metre of depth.
   into the domain [W/m²]
 - `MLR_gauge`: the outflow of `mass_loss_rate` per unit initial area of the
   surface faces [kg/(m²·s)]
-- `cross_section_area_history`: the cross-section measure (the area of a
-  planar column) [m²]
+- `cross_section_area_history`: the mesh's cross-section measure: a line's
+  face area [m²], axial length [m] or solid angle [sr] (planar, cylindrical,
+  spherical), a planar mesh's depth [m] (1 for hexahedra)
 - `live_cells`: the number of live cells
 - `deactivation_times`: the time of every deactivation, one entry per deactivated
   cell, in order [s]
@@ -198,14 +200,15 @@ The solution at the saved times:
   without outflow, without a blowing model, or on a face its condition fixes
   in closed form)
 - `boundary_area`: per boundary tag, the current area of its live faces [m²;
-  per metre of depth on a mesh of two dimensions], zero once no live cell
+  for the mesh's cross-section measure on a mesh of two dimensions], zero once no live cell
   borders it; the per-tag means are means over this area, and their
   integrals are the products
 - `boundary_heat_flux`: per boundary tag, the `net`, `absorbed`,
   `reradiation`, `convection` and `conduction` heat fluxes of its condition,
   area-weighted over its faces [W/m²], as the surface's `extras` define them
 - `boundary_outflow`: per boundary tag, the mass leaving through its live
-  faces [kg/s; per metre of depth on a mesh of two dimensions], the integral
+  faces [kg/s; for the mesh's cross-section measure on a mesh of two
+  dimensions], the integral
   of `boundary_mass_flux`
 - `boundary_position`: per boundary tag, the `mean` (area-weighted), `min` and
   `max` over its live faces of the face centre's coordinate `x_f·n̄` along

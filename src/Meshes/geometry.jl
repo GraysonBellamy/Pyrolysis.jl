@@ -206,6 +206,18 @@ end
     return x̄ + (m - V * x̄) * r
 end
 
+# The extensive metrics of a mesh of quadrilaterals or hexahedra computed per
+# unit cross-section measure, times the measure `Θ`: face areas, sweep
+# vectors, cell volumes and corner volumes. Kept out of line, so that the
+# metric of a mesh of unit measure compiles as it would without it.
+@noinline function _scale_measure!(g::MeshGeometry, Θ)
+    g.face_area .*= Θ
+    g.face_sweep .*= Θ
+    g.cell_volume .*= Θ
+    g.cell_node_volume .*= Θ
+    return g
+end
+
 """
 	geometry!(g::MeshGeometry{D}, x, A, topology::MeshTopology{D}) -> g    (D = 2, 3)
 
@@ -218,15 +230,18 @@ order) and its center the normal-weighted mean of its nodes, the centroid of
 a planar face. Cell volumes follow from the divergence identity over the
 sweep vectors, `Vᵢ = (1/D) Σ_f σ_f Σ_q x_q · s_{q,f}`; cell centroids and
 lumped corner volumes from Gauss quadrature of the multilinear map, exact for
-these integrands. `A` is not read: 2D faces and cells are per unit depth.
+these integrands. The areas, sweep vectors, volumes and corner volumes are
+those of the section times the cross-section measure `A` (its plain value: on
+these meshes it is a constant of the mesh), the depth [m] of a mesh of
+quadrilaterals and 1 for hexahedra; normals and centres do not depend on it.
 
 A trial state can collapse a face or a cell. With `ℓ` the mesh's reference
-length times `LENGTH_FLOOR_FRACTION`, a face whose area `a` has
+length times `LENGTH_FLOOR_FRACTION`, a face whose area `a` per unit measure has
 `a² < 2 ℓ^(2(D−1))` takes the area `√(smooth_floor(S · S, ℓ^(2(D−1))))`, at
 least `ℓ^(D−1)`, so its normal `S / a` shrinks smoothly to the zero vector and
 its center moves to the mean of its nodes by the weight `1 − S · S / a²`. A
-cell whose volume lies within `2 LENGTH_FLOOR_FRACTION h^D` of zero (`h` the
-reference length) takes the guarded centroid that equals the corners' mean at
+cell whose volume per unit measure lies within `2 LENGTH_FLOOR_FRACTION h^D`
+of zero (`h` the reference length) takes the guarded centroid that equals the corners' mean at
 zero volume. Every metric is then finite and continuously differentiable in
 the node positions; above the floors each is the expression stated first.
 """
@@ -290,6 +305,8 @@ function geometry!(
         g.cell_center[i] = m / V
         abs(primal(V)) >= 2φ || (g.cell_center[i] = _collapsed_centre(m, V, p, φ))
     end
+    Θ = primal(A)
+    Θ == 1 || _scale_measure!(g, Θ)
     return g
 end
 

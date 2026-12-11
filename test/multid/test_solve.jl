@@ -201,11 +201,12 @@ _inside(x::SVector{2}) = SVector(
     x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
     x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
 )
-_example() = PyrolysisProblem(
+_example(; mesh_options...) = PyrolysisProblem(
     mesh = box_mesh(
         range(0.0, 0.02; length = 5),
         range(0.0, 0.01; length = 4);
         transform = _inside,
+        mesh_options...,
     ),
     material = _wood(),
     bc_set = BoundaryConditionSet(
@@ -549,4 +550,186 @@ end
     @test snapshot_times(a) == [0.0]
     @test snapshot(a, 1).T == fill(500.0, 4)
     _same_outputs(a, b, :temperature)
+end
+
+# ============================================================================
+# The cross-section measure: what is extensive scales with the depth
+# ============================================================================
+
+const _DEPTH_CASES =
+    (("fixed", (;)), ("moving between slip walls", (; use_ale = true, slip = _SLIP)))
+
+# The factor of each row of the state (`state`) or of the residual (`residual`)
+# between depths: masses, the inventory form's energy and the multipliers'
+# rows carry the depth; temperatures, positions and the multipliers do not.
+function _depth_factors(cp, Θ, what)
+    L = cp.def.layout
+    f = ones(state_length(L))
+    inventory = energy_state(L) isa EnthalpyState
+    for i = 1:n_cells(L)
+        for j = 1:n_components(L)
+            f[mass_index(L, i, j)] = Θ
+        end
+        inventory && (f[energy_index(L, i)] = Θ)
+        if is_moving(L) && closure_unknowns(L) === :multipliers && what === :residual
+            f[multiplier_index(L, i)] = Θ
+        end
+    end
+    return f
+end
+
+# The row kinds of a state, for per-kind scales.
+function _row_kind(L)
+    kind = fill(:other, state_length(L))
+    for i = 1:n_cells(L)
+        for j = 1:n_components(L)
+            kind[mass_index(L, i, j)] = Symbol(:mass, j)
+        end
+        kind[energy_index(L, i)] = :energy
+        is_moving(L) &&
+            closure_unknowns(L) === :multipliers &&
+            (kind[multiplier_index(L, i)] = :multiplier)
+    end
+    if is_moving(L)
+        for nd = 1:n_nodes(L), k = 1:dimension(L)
+            kind[position_index(L, nd, k)] = Symbol(:position, k)
+        end
+    end
+    return kind
+end
+
+function _perturbed(cp)
+    L = cp.def.layout
+    u = copy(cp.u0)
+    for r in eachindex(u)
+        is_differential(L)[r] && (u[r] *= 1 + 0.2 * sin(r))
+    end
+    if is_moving(L)
+        h = minimum(cp.def.setup.reference.thickness)
+        for nd = 1:n_nodes(L), k = 1:2
+            r = position_index(L, nd, k)
+            u[r] += 0.05h * sin(r)
+        end
+    end
+    return u
+end
+
+@testset "rows at a depth are the depth-1 rows or the depth times them: $case, $(energy) form" for (
+        case,
+        kw,
+    ) in _DEPTH_CASES,
+    energy in (:temperature, :enthalpy)
+
+    cp1 = setup(_example(); energy_state = energy, kw...)
+    L = cp1.def.layout
+    kind = _row_kind(L)
+    states = (("the start", copy(cp1.u0)), ("a perturbed state", _perturbed(cp1)))
+    for Θ in (2.0, 0.5, 0.1)
+        lift, scale = _depth_factors(cp1, Θ, :state), _depth_factors(cp1, Θ, :residual)
+        rows = map(states) do (name, u1)
+            # Fresh workspaces on both sides: the inventory form's caloric
+            # inversion is warm-started from a workspace's last temperatures.
+            a = setup(_example(); energy_state = energy, kw...)
+            b = setup(_example(; cross_section = Θ); energy_state = energy, kw...)
+            # The start lifts exactly, but for the consistent multipliers,
+            # which are round-off on both sides.
+            if Θ in (2.0, 0.5) && name == "the start"
+                rows = findall(!=(:multiplier), kind)
+                @test b.u0[rows] == (lift .* u1)[rows]
+            end
+            d1, dΘ = zeros(length(u1)), zeros(length(u1))
+            residual!(d1, u1, a.def, 0.5, a.ws)
+            residual!(dΘ, lift .* u1, b.def, 0.5, b.ws)
+            (name, scale .* d1, dΘ)
+        end
+        # A kind's scale is its largest row over both states, so a kind that
+        # is round-off at the consistent start is held to the perturbed one.
+        kscale = Dict(
+            k => maximum(abs(r[2][i]) for r in rows for i in findall(==(k), kind)) for
+            k in unique(kind)
+        )
+        for (name, want, got) in rows
+            @testset "depth $Θ, $name" begin
+                if Θ in (2.0, 0.5)
+                    @test got == want
+                else
+                    @test all(
+                        i -> abs(got[i] - want[i]) <= 1e-12 * kscale[kind[i]],
+                        eachindex(got),
+                    )
+                end
+            end
+        end
+    end
+end
+
+# Every series and state of a solution a depth acts on, by name: `true` where
+# the depth multiplies it.
+function _depth_fields(sol)
+    out = Tuple{String,Vector{Float64},Bool}[]
+    add(name, v, extensive) =
+        push!(out, (name, Float64.(collect(Iterators.flatten(v))), extensive))
+    for k in eachindex(snapshot_times(sol))
+        s = snapshot(sol, k)
+        add("snapshot[$k].T", s.T, false)
+        add("snapshot[$k].ξ", s.ξ, false)
+        add("snapshot[$k].m", s.m, true)
+        add("snapshot[$k].x", s.x, false)
+        add("snapshot[$k].cell_centers", s.cell_centers, false)
+    end
+    add("surface_T", sol.surface_T, false)
+    add("mass_loss_rate", sol.mass_loss_rate, false)
+    for f in (:total_mass, :MLR_gauge, :surface_heat_flux_net, :surface_heat_flux_absorbed)
+        add("extras.$f", getproperty(sol.extras, f), false)
+    end
+    for f in (:live_mass, :live_energy, :energy_rate, :cross_section_area_history)
+        add("extras.$f", getproperty(sol.extras, f), true)
+    end
+    for tag in sort(collect(keys(sol.boundary_area)))
+        add("boundary_area[$tag]", sol.boundary_area[tag], true)
+        add("boundary_outflow[$tag]", sol.boundary_outflow[tag], true)
+        add("boundary_T[$tag]", sol.boundary_T[tag], false)
+        for f in keys(sol.boundary_heat_flux[tag])
+            add("boundary_heat_flux[$tag].$f", sol.boundary_heat_flux[tag][f], false)
+        end
+    end
+    return out
+end
+
+@testset "a solve at a depth scales what is extensive: $case, $(energy) form" for (
+        case,
+        kw,
+    ) in _DEPTH_CASES,
+    energy in (:temperature, :enthalpy)
+
+    sol1 = solve(_example(); energy_state = energy, dt = 0.1, kw...)
+    @test sol1.retcode === :Success
+    f1 = _depth_fields(sol1)
+    # A heat flux that is round-off on both sides (the conduction series of
+    # an adiabatic face) is held against the surface's absorbed flux.
+    absorbed = maximum(abs, sol1.boundary_heat_flux[:top].absorbed)
+    # The keyword omitted is depth 1, in every bit.
+    one = solve(_example(; cross_section = 1.0); energy_state = energy, dt = 0.1, kw...)
+    @test all(((a, b),) -> isequal(a[2], b[2]), zip(f1, _depth_fields(one)))
+    @test isequal(one.extras.gradient_support, sol1.extras.gradient_support)
+    for Θ in (2.0, 0.5, 0.1)
+        solΘ = solve(_example(; cross_section = Θ); energy_state = energy, dt = 0.1, kw...)
+        @test solΘ.retcode === :Success
+        @test solΘ.statistics.accepted == sol1.statistics.accepted
+        @test solΘ.statistics.rejected == sol1.statistics.rejected
+        @test solΘ.t == sol1.t
+        bound = Θ == 0.1 ? 1e-10 : 1e-11
+        for ((name, v1, extensive), (_, vΘ, _)) in zip(f1, _depth_fields(solΘ))
+            want = extensive ? Θ .* v1 : v1
+            s = maximum(abs, filter(isfinite, want); init = 0.0)
+            occursin(".conduction", name) && (s = max(s, absorbed))
+            ok =
+                length(vΘ) == length(want) && all(
+                    i -> isequal(vΘ[i], want[i]) || abs(vΘ[i] - want[i]) <= bound * s,
+                    eachindex(want),
+                )
+            ok || @info "depth $Θ: $name off" maximum(abs, vΘ .- want) s
+            @test ok
+        end
+    end
 end
