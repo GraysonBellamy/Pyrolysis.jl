@@ -105,6 +105,7 @@ include("Integration/Integration.jl")
 include("Internal.jl")
 
 using .Meshes: uniform_mesh, stretched_mesh, line_mesh, box_mesh, cell_mesh
+using .Meshes: annulus_mesh, sector_mesh
 using .Meshes: Planar, Cylindrical, Spherical, MeshTopology, MeshGeometry
 using .Closures: NoCorrection, EquidistributionCorrection, ActivationTime
 using .Closures: PrescribedCorrection
@@ -180,6 +181,7 @@ export RadiationModel, SURFACE_ABSORPTION, RADIATIVE_TRANSFER
 
 # The mesh
 export uniform_mesh, stretched_mesh, line_mesh, box_mesh, cell_mesh
+export annulus_mesh, sector_mesh
 export Planar, Cylindrical, Spherical
 export MeshTopology, MeshGeometry
 

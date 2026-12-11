@@ -33,7 +33,7 @@ export geometric_dimension, face_area, shell_volume, outer_position
 export Face, Cell, MeshTopology, Mesh
 export n_cells, n_faces, n_nodes, boundary_faces, boundary_tags, is_fixed, live_face
 export interior_faces, interior_tags, retag_interior, axis_faces
-export line_mesh, cell_mesh, box_mesh
+export line_mesh, cell_mesh, box_mesh, annulus_mesh, sector_mesh
 export uniform_mesh, stretched_mesh
 export MeshGeometry, geometry!, cell_distance, center_to_face_distance
 export reference_face_centers

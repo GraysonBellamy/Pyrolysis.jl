@@ -486,3 +486,105 @@ end
 @testset "the surface may not be a meridian section's axis; elsewhere :axis is an ordinary tag" begin
     _ordinary_axis()
 end
+
+# An inert solid between the radii 4 and 10 mm, half a metre deep, on a full
+# ring of 2 × 12 cells and on sectors of 2 × 3 cells of 30° each, heated on
+# the outer circle, every other side adiabatic.
+const _R_POLAR = [0.004, 0.007, 0.01]
+const _DEPTH_POLAR = 0.5
+_polar(mesh, thermal) = PyrolysisProblem(
+    mesh = mesh,
+    material = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(thermal = thermal),
+    T_initial = x -> 300.0 + 1e4 * (x[1] + 0.5x[2]),
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 2.0),
+    output_times = collect(0.0:0.5:2.0),
+)
+
+# The full ring's circles close on themselves, so they have no position; its
+# outer area is that of its chords, n_θ · 2 r_o sin(π/n_θ) Θ. On a sector each
+# ray lies on a line through the centre, at the coordinate 0 along its
+# normal, and the outer arc's chords, of equal angles, lie at r_o cos 15°
+# times the cosine of their midpoints' angles from the bisector (−30°, 0°,
+# 30°).
+function _polar_series(energy)
+    n_θ = 12
+    r_i, r_o = _R_POLAR[1], _R_POLAR[end]
+    ring = solve(
+        _polar(
+            annulus_mesh(_R_POLAR, n_θ; cross_section = _DEPTH_POLAR),
+            (outer = HeatFluxBC(2e4), inner = AdiabaticBC()),
+        );
+        energy_state = energy,
+        surface = :outer,
+        back = :inner,
+    )
+    @test succeeded(ring)
+    nt = length(ring.t)
+    @test nt == 5
+    for tag in (:inner, :outer)
+        p = ring.boundary_position[tag]
+        @test all(isnan, p.mean) && all(isnan, p.min) && all(isnan, p.max)
+    end
+    chords(r) = n_θ * 2r * sin(π / n_θ) * _DEPTH_POLAR
+    @test ring.boundary_area[:outer] ≈ fill(chords(r_o), nt) rtol = 1e-13
+    @test ring.boundary_area[:inner] ≈ fill(chords(r_i), nt) rtol = 1e-13
+    @test ring.boundary_heat_flux[:outer].net ≈ fill(2e4, nt) rtol = 1e-12
+    @test all(iszero, ring.boundary_heat_flux[:inner].net)
+    @test all(isfinite, ring.boundary_T[:inner]) && all(isfinite, ring.boundary_T[:outer])
+    @test ring.surface_T == ring.boundary_T[:outer]
+
+    for θ1 in (0.0, π / 6)
+        θ = θ1 .+ [0.0, π / 6, π / 3, π / 2]
+        sector = solve(
+            _polar(
+                sector_mesh(_R_POLAR, θ; cross_section = _DEPTH_POLAR),
+                (
+                    outer = HeatFluxBC(2e4),
+                    inner = AdiabaticBC(),
+                    start = AdiabaticBC(),
+                    stop = AdiabaticBC(),
+                ),
+            );
+            energy_state = energy,
+            surface = :outer,
+        )
+        @test succeeded(sector)
+        @test length(sector.t) == nt
+        start, stop = sector.boundary_position[:start], sector.boundary_position[:stop]
+        if θ1 == 0
+            # :start lies on y = 0, its normal (0, −1): the coordinate is ±0.
+            @test all(iszero, start.mean) &&
+                  all(iszero, start.min) &&
+                  all(iszero, start.max)
+        end
+        for p in (start, stop), s in (p.mean, p.min, p.max)
+            @test all(v -> abs(v) <= 1e-15 * r_o, s)
+        end
+        outer = sector.boundary_position[:outer]
+        @test all(isfinite, outer.mean) &&
+              all(isfinite, outer.min) &&
+              all(isfinite, outer.max)
+        d = r_o * cos(π / 12)
+        @test outer.max ≈ fill(d, nt) rtol = 1e-13
+        @test outer.min ≈ fill(d * cos(π / 6), nt) rtol = 1e-13
+        @test outer.mean ≈ fill(d * (1 + 2cos(π / 6)) / 3, nt) rtol = 1e-13
+        @test sector.boundary_area[:outer] ≈ fill(3 * 2r_o * sin(π / 12) * _DEPTH_POLAR, nt) rtol =
+            1e-13
+        @test sector.boundary_area[:start] ≈ fill((r_o - r_i) * _DEPTH_POLAR, nt) rtol =
+            1e-13
+    end
+end
+
+@testset "a ring's circles have no position, a sector's rays lie through its centre: $(energy) form" for energy in
+                                                                                                         (
+    :temperature,
+    :enthalpy,
+)
+    _polar_series(energy)
+end

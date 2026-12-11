@@ -12,8 +12,8 @@ equidistribution correction, a moving mesh with a phase change,
 boundary parameters of position on a moving mesh (a gas boundary with a
 resistance) and under radiative transfer on a fixed one, and a planar mesh of
 quadrilaterals, fixed and moving between slip walls, and fixed beside a
-symmetry plane, and a fixed meridian section from the axis, in both energy
-forms.
+symmetry plane, a fixed meridian section from the axis, and a fixed annulus
+of planar quadrilaterals, in both energy forms.
 Reports are limited to the package's own modules.
 """
 
@@ -173,6 +173,19 @@ _cylinder() = PyrolysisProblem(
     tspan = (0.0, 100.0),
 )
 
+# An annulus between the radii 4 and 10 mm of 2 × 8 planar quadrilaterals,
+# heated on its outer circle.
+_annulus() = PyrolysisProblem(
+    mesh = annulus_mesh([0.004, 0.007, 0.01], 8),
+    material = _char(),
+    bc_set = BoundaryConditionSet(
+        thermal = (outer = RadiativeFluxBC(50e3) + RadiativeBC(T_inf = 300.0),),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.0],
+    tspan = (0.0, 100.0),
+)
+
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
     mesh = stretch === nothing ? uniform_mesh(0.01, 8) : stretched_mesh(0.01, 8, stretch),
     material = mat,
@@ -287,6 +300,7 @@ const _configurations = (
     ),
     planar_symmetry = (problem = _half_slab, options = (;)),
     axisymmetric_fixed = (problem = _cylinder, options = (;)),
+    annulus_fixed = (problem = _annulus, options = (;)),
 )
 
 if _load_jet()

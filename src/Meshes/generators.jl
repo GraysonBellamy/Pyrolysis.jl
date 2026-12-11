@@ -442,3 +442,127 @@ function box_mesh(
         lagrangian,
     )
 end
+
+# ============================================================================
+# Polar meshes
+# ============================================================================
+
+function _check_radii(r::AbstractVector{<:Real})
+    length(r) >= 2 || throw(ArgumentError("a polar mesh needs at least two radii"))
+    r[1] > 0 || throw(
+        ArgumentError(
+            "a polar mesh needs a positive inner radius: a solid disc is not a mesh of " *
+            "quadrilaterals about its centre",
+        ),
+    )
+    all(n -> r[n] > r[n-1], 2:length(r)) ||
+        throw(ArgumentError("the radii of a polar mesh must increase strictly"))
+    return nothing
+end
+
+"""
+	annulus_mesh(r, n_θ; cross_section, pinned = nothing, fixed = false,
+	             lagrangian = Int[]) -> Mesh{2}
+
+A full annulus of quadrilaterals in planar coordinates: the nodes at
+`(r_i cos θ_j, r_i sin θ_j)` on the strictly increasing radii `r` [m] and the
+`n_θ ≥ 3` angles `θ_j = 2π(j − 1)/n_θ`, joined by straight edges. Nodes and
+cells are numbered with the radial index fastest; a cell's reference axes are
+radial and counter-clockwise. The last ring of cells closes on the first ring's
+nodes, so the mesh has no boundary along `θ`: its boundary faces are the inner
+circle's, tagged `:inner`, and the outer circle's, tagged `:outer`. The chords
+make the mesh's area `(n_θ/2) sin(2π/n_θ) (r_o² − r_i²)`, which falls short of
+the annulus's by a relative `O(n_θ⁻²)`.
+
+The inner radius must be positive: a solid disc is not a mesh of
+quadrilaterals about its centre, and is run as an annulus with a small
+insulated hole. No node is pinned unless `pinned` names a tag. The measure is
+the depth [m] (1 by default); keywords as [`cell_mesh`](@ref).
+"""
+function annulus_mesh(
+    r::AbstractVector{<:Real},
+    n_θ::Integer;
+    cross_section::Union{Nothing,Real} = nothing,
+    pinned = nothing,
+    fixed::Bool = false,
+    lagrangian::AbstractVector{<:Integer} = Int[],
+)
+    _check_radii(r)
+    n_θ >= 3 || throw(ArgumentError("an annulus needs at least three cells around"))
+    nr = length(r)
+    positions = [
+        Float64(r[i]) * SVector(reverse(sincospi(2 * (j - 1) / n_θ))) for j = 1:n_θ for
+        i = 1:nr
+    ]
+    id(i, j) = i + (mod1(j, n_θ) - 1) * nr
+    cells = [
+        (id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)) for j = 1:n_θ for
+        i = 1:(nr-1)
+    ]
+    # Every side along θ is shared by two cells: only the circles are tagged.
+    return cell_mesh(
+        positions,
+        cells;
+        tag = (i, k, s) -> s == 0 ? :inner : :outer,
+        cross_section,
+        pinned,
+        fixed,
+        lagrangian,
+    )
+end
+
+"""
+	sector_mesh(r, θ; cross_section, pinned = nothing, fixed = false,
+	            lagrangian = Int[]) -> Mesh{2}
+
+A sector of an annulus of quadrilaterals in planar coordinates: the nodes at
+`(r_i cos θ_j, r_i sin θ_j)` on the strictly increasing radii `r` [m] and the
+strictly increasing node angles `θ` [rad], joined by straight edges. Nodes and
+cells are numbered with the radial index fastest; a cell's reference axes are
+radial and counter-clockwise. The boundary faces are tagged `:inner` and
+`:outer` on the circles, `:start` on the ray at `θ[1]` and `:stop` on the ray
+at `θ[end]`.
+
+The inner radius must be positive and the sector must span less than a full
+turn (a full ring is an [`annulus_mesh`](@ref)); a cell spanning π or more is
+refused as not valid. No node is pinned unless `pinned` names a tag. The
+measure is the depth [m] (1 by default); keywords as [`cell_mesh`](@ref).
+"""
+function sector_mesh(
+    r::AbstractVector{<:Real},
+    θ::AbstractVector{<:Real};
+    cross_section::Union{Nothing,Real} = nothing,
+    pinned = nothing,
+    fixed::Bool = false,
+    lagrangian::AbstractVector{<:Integer} = Int[],
+)
+    _check_radii(r)
+    length(θ) >= 2 || throw(ArgumentError("a sector needs at least two node angles"))
+    all(n -> θ[n] > θ[n-1], 2:length(θ)) ||
+        throw(ArgumentError("the node angles of a sector must increase strictly"))
+    θ[end] - θ[1] < 2π || throw(
+        ArgumentError(
+            "a sector spans less than a full turn: a full ring is an annulus_mesh",
+        ),
+    )
+    nr = length(r)
+    positions = [
+        Float64(r[i]) * SVector(reverse(sincos(Float64(θ[j])))) for j = 1:length(θ) for
+        i = 1:nr
+    ]
+    id(i, j) = i + (j - 1) * nr
+    cells = [
+        (id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)) for j =
+            1:(length(θ)-1) for i = 1:(nr-1)
+    ]
+    names = ((:inner, :outer), (:start, :stop))
+    return cell_mesh(
+        positions,
+        cells;
+        tag = (i, k, s) -> names[k][s+1],
+        cross_section,
+        pinned,
+        fixed,
+        lagrangian,
+    )
+end

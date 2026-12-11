@@ -2249,3 +2249,285 @@ end
 )
     _meridian_allocations(energy)
 end
+
+# ============================================================================
+# The annulus: a steady manufactured solution
+# ============================================================================
+
+# T = 300 + 100 sin(πs)(1 + ½ cos 2θ), s = (r − r_i)/L, L = r_o − r_i, on the
+# planar annulus r_i = 0.2 ≤ r ≤ r_o = 1, under the conductivity k K with
+# K = a_r r̂r̂ᵀ + a_t θ̂θ̂ᵀ, a_r and a_t constant (both 1: the identity). In polar
+# coordinates ∇T = T_r r̂ + (T_θ/r) θ̂ and ∇·(q_r r̂ + q_θ θ̂) =
+# (1/r) ∂_r(r q_r) + (1/r) ∂_θ q_θ, so
+#   ∇·(k K∇T) = k [a_r (T_rr + T_r/r) + a_t T_θθ/r²],
+# with g = 1 + ½ cos 2θ
+#   T_r = 100 (π/L) cos(πs) g,  T_rr = −100 (π/L)² sin(πs) g,
+#   T_θθ = −200 sin(πs) cos 2θ.
+# The source −∇·(k K∇T)/(ρc), at the cell centres, makes it steady; ρ, c and
+# k are the planar manufactured solution's.
+const _ANNULUS_RI, _ANNULUS_RO = 0.2, 1.0
+_angle(x) = atan(x[2], x[1])
+_annulus_s(x) = (norm(x) - _ANNULUS_RI) / (_ANNULUS_RO - _ANNULUS_RI)
+_annulus_mms_T(x) = 300.0 + 100.0 * sinpi(_annulus_s(x)) * (1 + 0.5 * cos(2 * _angle(x)))
+function _annulus_mms_source(a_r, a_t)
+    return (x, t) -> begin
+        r, θ, s = norm(x), _angle(x), _annulus_s(x)
+        L = _ANNULUS_RO - _ANNULUS_RI
+        g = 1 + 0.5 * cos(2θ)
+        T_r = 100 * (π / L) * cospi(s) * g
+        T_rr = -100 * (π / L)^2 * sinpi(s) * g
+        T_θθ = -200 * sinpi(s) * cos(2θ)
+        div = a_r * (T_rr + T_r / r) + a_t * T_θθ / r^2
+        return -PLANAR_MMS_k * div / (PLANAR_MMS_ρ * PLANAR_MMS_c)
+    end
+end
+
+# The ring-orthotropic tensor a_r r̂r̂ᵀ + a_t θ̂θ̂ᵀ at the angle of `x`,
+# symmetrised.
+function _ring_tensor(x, a_r, a_t)
+    e_r = normalize(x)
+    e_θ = SVector(-e_r[2], e_r[1])
+    return _sym(a_r * e_r * e_r' + a_t * e_θ * e_θ')
+end
+
+# The cell-temperature L² and L∞ errors of the steady state on the annulus of
+# n × 6n cells, the exact field held at the face centres of both circles (a
+# chord's centre lies inside its circle), in the form `energy`; the identity
+# where a_r = a_t, else the ring tensor at each cell's centroid.
+function _annulus_mms_error(n, a_r, a_t, energy)
+    s = SolidComponent(:s, ρ = PLANAR_MMS_ρ, c = PLANAR_MMS_c, k = PLANAR_MMS_k)
+    held = DirichletThermalBC(AtFace((x, t) -> _annulus_mms_T(x)))
+    problem = PyrolysisProblem(
+        mesh = annulus_mesh(
+            range(_ANNULUS_RI, _ANNULUS_RO; length = n + 1),
+            6n;
+            fixed = true,
+        ),
+        material = Material(name = :conductor, components = (s,), reactions = ()),
+        bc_set = BoundaryConditionSet(thermal = (inner = held, outer = held)),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> PLANAR_MMS_ρ],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(
+        problem;
+        energy_state = energy,
+        tensor = a_r == a_t ? nothing : x -> _ring_tensor(x, a_r, a_t),
+        sources = VolumetricSources(nothing, _annulus_mms_source(a_r, a_t)),
+    )
+    layout = cp.def.layout
+    rows = [energy_index(layout, i) for i = 1:n_cells(layout)]
+    u = copy(cp.u0)
+    du = zeros(length(u))
+    J = jac_prototype(cp.jacobian)
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    scale = maximum(abs, du[rows])
+    for _ = 1:2
+        residual!(du, u, cp.def, 0.0, cp.ws)
+        jacobian!(J, cp.jacobian, u, 0.0)
+        u[rows] .-= J[rows, rows] \ du[rows]
+    end
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    @test maximum(abs, du[rows]) <= 1e-10 * scale
+    ds = cp.ws.derived
+    g = ds.geometry
+    e = [ds.T[i] - _annulus_mms_T(g.cell_center[i]) for i = 1:n_cells(layout)]
+    return sqrt(sum(e .^ 2 .* g.cell_volume) / sum(g.cell_volume)), maximum(abs, e)
+end
+
+function _annulus_mms(name, a_r, a_t, energy)
+    sizes = (8, 16, 32, 64)
+    errors = [_annulus_mms_error(n, a_r, a_t, energy) for n in sizes]
+    l2, linf = first.(errors), last.(errors)
+    l2_orders = log2.(l2[1:(end-1)] ./ l2[2:end])
+    linf_orders = log2.(linf[1:(end-1)] ./ linf[2:end])
+    @info "steady manufactured solution on an annulus under $(name), $(energy) form, $(join(sizes, ", ")) cells radially" l2 =
+        join(l2, ", ") linf = join(linf, ", ") l2_orders = join(l2_orders, ", ") linf_orders =
+        join(linf_orders, ", ")
+    @test all(o -> 1.9 <= o <= 2.1, l2_orders)
+    @test all(o -> 1.9 <= o <= 2.1, linf_orders)
+end
+
+@testset "a steady manufactured solution on an annulus: second order under $(name), $(energy) form" for (
+        name,
+        a_r,
+        a_t,
+    ) in (
+        ("an isotropic conductivity", 1.0, 1.0),
+        ("a ring-orthotropic tensor, k_r/k_t = 10", 10.0, 1.0),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _annulus_mms(name, a_r, a_t, energy)
+end
+
+# ============================================================================
+# The annulus: a 60° sector against the full ring
+# ============================================================================
+
+# A 60° sector of 5 × 5 cells on the radii 4 to 12 mm, its rays :start and
+# :stop symmetry tags, and the full annulus of 5 × 30 cells on the same radii.
+# The symmetry group of the hexagon takes the sector onto each sixth
+# k = 0, …, 5 of the annulus: the rotation by k·60° for even k, the
+# reflection across the ray at (k + 1)·30° for odd k (sixth 1 is the sector's
+# mirror image across :stop).
+const _POLAR_R = collect(range(0.004, 0.012; length = 6))
+const _PNR, _PNS = 5, 5
+function _dihedral(k)
+    iseven(k) && return _rot(k * π / 3)
+    α = (k + 1) * π / 6
+    return @SMatrix [cos(2α) sin(2α); sin(2α) -cos(2α)]
+end
+
+# Sector cell (i, j) under the k-th element: the annulus cell (i, 5k + j) for
+# even k and (i, 5k + 6 − j) for odd k, so the annulus cell (i, j) for k = 0.
+_image_cell(i, j, k) = i + (k * _PNS + (iseven(k) ? j : _PNS + 1 - j) - 1) * _PNR
+
+# Each sector cell's six images, the k-th at entry k + 1.
+const _SECTOR_IMAGES =
+    [ntuple(m -> _image_cell(i, j, m - 1), 6) for j = 1:_PNS for i = 1:_PNR]
+
+# diag(4, 1) along (r, θ) at the angle of each sector cell's centroid, and at
+# the ray's angle in the cells beside :start and :stop, whose normals are then
+# principal directions; on the annulus each sector cell's tensor carried to
+# its images by the same group element. Both symmetrised.
+_sector_angle(j) = j == 1 ? 0.0 : j == _PNS ? π / 3 : (j - 0.5) * π / (3 * _PNS)
+const _SECTOR_K = [_sym(_tensor(_sector_angle(j))) for j = 1:_PNS for i = 1:_PNR]
+const _ANNULUS_K = let K = Vector{SMatrix{2,2,Float64,4}}(undef, 6 * _PNS * _PNR)
+    for (c, images) in enumerate(_SECTOR_IMAGES), k = 0:5
+        G = _dihedral(k)
+        K[images[k+1]] = _sym(G * _SECTOR_K[c] * G')
+    end
+    K
+end
+
+# The charring solid, its outer circle under a flux with six-fold symmetry in
+# θ, its inner circle convective (`_mirror_side`), its temperature radial.
+_polar_problem(mesh; symmetry = ()) = PyrolysisProblem(
+    mesh = mesh,
+    material = _charring(),
+    bc_set = BoundaryConditionSet(;
+        thermal = (
+            outer = RadiativeFluxBC(
+                AtFace((x, t) -> 5e4 * (1 + 0.3 * cos(6 * _angle(x)))),
+            ) + RadiativeBC(T_inf = 300.0),
+            inner = _mirror_side(),
+        ),
+        symmetry,
+    ),
+    T_initial = x -> 600.0 + 2e4 * norm(x),
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+)
+
+# The sector with its rays symmetry tags (with `symmetry = ()` adiabatic), and
+# the full annulus.
+_polar_sector(energy; symmetry = (:start, :stop)) = setup(
+    _polar_problem(
+        sector_mesh(_POLAR_R, range(0.0, π / 3; length = _PNS + 1); fixed = true);
+        symmetry,
+    );
+    energy_state = energy,
+    tensor = _SECTOR_K,
+)
+_polar_annulus(energy) = setup(
+    _polar_problem(annulus_mesh(_POLAR_R, 6 * _PNS; fixed = true));
+    energy_state = energy,
+    tensor = _ANNULUS_K,
+)
+
+# At the sector's states lifted to every sixth of the annulus, per kind: the
+# sector's rows against the annulus's in the sector's cells, and the annulus's
+# rows there against their images under each of the other five elements. The
+# rays' normals are oblique to the axes (the :stop ray at 60°).
+function _sector_against_annulus(energy)
+    sector, annulus = _polar_sector(energy), _polar_annulus(energy)
+    ts = sector.def.setup.topology
+    @test findall(find_kernel(ConductionKernel, sector.def.kernels).mirror) ==
+          sort([boundary_faces(ts, :start); boundary_faces(ts, :stop)])
+    @test find_kernel(ConductionKernel, annulus.def.kernels).mirror === nothing
+    @test sort(reduce(vcat, collect.(_SECTOR_IMAGES))) == 1:n_cells(annulus.def.layout)
+    Ls, La = sector.def.layout, annulus.def.layout
+    worst = (0.0, 0.0)
+    for (name, us) in pairs(_mirror_states(sector))
+        name === :perturbed && continue
+        @testset "$name" begin
+            d_sector = _rows_at(sector, us)
+            d_annulus = _rows_at(
+                annulus,
+                _lift_mirrored(us, sector, annulus; cells = _SECTOR_IMAGES),
+            )
+            @test all(isfinite, d_sector)
+            @test all(isfinite, d_annulus)
+            for m = 2:6
+                cells = [(c[1], c[m]) for c in _SECTOR_IMAGES]
+                kinds = _mirror_kinds(d_sector, d_annulus, Ls, La; cells)
+                worst = max.(worst, _mirror_check("$name, image $(m - 1)", kinds))
+            end
+        end
+    end
+    @info "a 60° sector against the annulus, $(energy) form" sector_against_annulus =
+        worst[1] annulus_against_its_images = worst[2]
+end
+
+# The negative control: with its rays merely adiabatic the sector's cells
+# beside them fit their gradients without the mirror datum, and their rows
+# differ from the annulus's.
+function _sector_without_symmetry(energy)
+    plain, annulus = _polar_sector(energy; symmetry = ()), _polar_annulus(energy)
+    @test find_kernel(ConductionKernel, plain.def.kernels).mirror === nothing
+    states = _mirror_states(plain)
+    cells = [(c[1], c[2]) for c in _SECTOR_IMAGES]
+    for name in (:start, :mixed)
+        us = states[name]
+        kinds = _mirror_kinds(
+            _rows_at(plain, us),
+            _rows_at(annulus, _lift_mirrored(us, plain, annulus; cells = _SECTOR_IMAGES)),
+            plain.def.layout,
+            annulus.def.layout;
+            cells,
+        )
+        gap = maximum(_relative_gap(a, b) for (_, (a, b, _)) in kinds)
+        @info "the sector without its symmetry tags against the annulus, $(energy) form, $(name)" gap
+        @test gap > 1e-6
+    end
+end
+
+@testset "a 60° sector between symmetry rays has the full annulus's rows: $(energy) form" for energy in
+                                                                                              (
+    :temperature,
+    :enthalpy,
+)
+    _sector_against_annulus(energy)
+end
+
+@testset "the sector with its rays merely adiabatic differs from the annulus: $(energy) form" for energy in
+                                                                                                  (
+    :temperature,
+    :enthalpy,
+)
+    _sector_without_symmetry(energy)
+end
+
+# ============================================================================
+# The annulus: containment
+# ============================================================================
+
+# The annulus of the sector comparison: periodic in θ, a turned tensor in
+# every cell, the charring solid.
+function _annulus_containment(energy)
+    cp = _polar_annulus(energy)
+    for (name, u) in pairs(_mirror_states(cp))
+        @testset "$name" begin
+            _contained(cp, u)
+        end
+    end
+end
+
+@testset "containment on an annulus with a turned tensor in every cell: $(energy) form" for energy in
+                                                                                            (
+    :temperature,
+    :enthalpy,
+)
+    _annulus_containment(energy)
+end

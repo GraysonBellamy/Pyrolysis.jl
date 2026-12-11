@@ -266,3 +266,92 @@ end
 @testset "the tolerances of a moving meridian section" begin
     _meridian_tolerances()
 end
+
+# The mean chords of a quadrilateral with corners `p` in tensor order, by
+# hand: its area by the shoelace formula over its counter-clockwise corners,
+# over half the sum of its sides' spans across each axis (|Δy| for x, |Δx|
+# for y).
+function _mean_chords(p)
+    v = (p[1], p[2], p[4], p[3])
+    edges = [v[mod1(k + 1, 4)] - v[k] for k = 1:4]
+    area =
+        sum(v[k][1] * v[mod1(k + 1, 4)][2] - v[mod1(k + 1, 4)][1] * v[k][2] for k = 1:4) / 2
+    return SVector(
+        area / (sum(e -> abs(e[2]), edges) / 2),
+        area / (sum(e -> abs(e[1]), edges) / 2),
+    )
+end
+
+@testset "the extents of a polar cell are its mean chords along x and y" begin
+    r1, r2 = 0.004, 0.006
+    # A cell of a sector from 30° to 60°, centred at 45°, corners r(cos θ, sin θ).
+    # Its area, the trapezoid of its two chords, is (r₂² − r₁²) sin(30°)/2. Its
+    # sides span across x (|Δy|) (r₂ − r₁)/2 and (r₂ − r₁)√3/2 along the rays
+    # and r₁(√3 − 1)/2, r₂(√3 − 1)/2 along the chords, half their sum
+    # (√3 r₂ − r₁)/2; the cell is its own mirror image in the line at 45°, so
+    # its |Δx| sum the same. Both extents are (r₂² − r₁²)/(2(√3 r₂ − r₁)),
+    # 1.564 mm: neither the radial length 2 mm nor the arc r̄Δθ = 2.618 mm.
+    mesh = sector_mesh([r1, r2], [π / 6, π / 3])
+    flat = reduce(vcat, mesh.positions)
+    e = (r2^2 - r1^2) / (2 * (√3 * r2 - r1))
+    @test cell_extents(cell_corners(flat, mesh.topology, 1)) ≈ SVector(e, e) rtol = 1e-14
+    # The same cell centred at 0°, from −15° to 15°: its rays span
+    # (r₂ − r₁) sin 15° across x each and its chords 2r sin 15°, half their sum
+    # 2r₂ sin 15°; across y the rays span (r₂ − r₁) cos 15° each and the
+    # chords, vertical, nothing, half the sum (r₂ − r₁) cos 15°.
+    mesh = sector_mesh([r1, r2], [-π / 12, π / 12])
+    flat = reduce(vcat, mesh.positions)
+    area = (r2^2 - r1^2) / 4
+    @test cell_extents(cell_corners(flat, mesh.topology, 1)) ≈
+          SVector(area / (2r2 * sin(π / 12)), area / ((r2 - r1) * cos(π / 12))) rtol = 1e-14
+end
+
+function _annulus_tolerances()
+    # A ring of 2 × 8 cells pinned on its inner circle: each node's position
+    # tolerance along x and along y is the share of the narrowest cell around
+    # it along that axis, the cells' mean chords as on any planar cell, and
+    # each cell's multiplier tolerance the share of its least extent squared
+    # over the first step.
+    r, n_θ = [0.004, 0.005, 0.007], 8
+    mesh = annulus_mesh(r, n_θ; pinned = (:inner,))
+    topo = mesh.topology
+    problem = PyrolysisProblem(
+        mesh = mesh,
+        material = Material(
+            name = :inert,
+            components = (SolidComponent(:s, ρ = 800.0, c = 1000.0, k = 0.3),),
+        ),
+        bc_set = BoundaryConditionSet(thermal = (outer = AdiabaticBC(),)),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    reltol, threshold, dt = 1e-6, 1e-2, 1e-3
+    share = reltol * threshold
+    cp = setup(problem; use_ale = true, reltol, threshold, time_scale = dt)
+    L = cp.def.layout
+    tol = cp.abstol
+    corners = [map(nd -> mesh.positions[nd], c.nodes) for c in topo.cells]
+    chords = map(_mean_chords, corners)
+    @test [cell_extents(p) for p in corners] ≈ chords rtol = 1e-13
+    # A quarter turn maps each cell onto the cell two angles further on
+    # (four cells on), swapping its extents along x and y.
+    for i = 1:(n_cells(topo)-4)
+        @test reverse(chords[i+4]) ≈ chords[i] rtol = 1e-13
+    end
+    @test cp.def.setup.reference.thickness ≈ minimum.(chords) rtol = 1e-13
+    h = fill(Inf, 2, n_nodes(topo))
+    for (i, c) in enumerate(topo.cells), nd in c.nodes, k = 1:2
+        h[k, nd] = min(h[k, nd], chords[i][k])
+    end
+    for nd = 1:n_nodes(topo), k = 1:2
+        @test tol[position_index(L, nd, k)] ≈ share * h[k, nd] rtol = 1e-13
+    end
+    for i = 1:n_cells(L)
+        @test tol[multiplier_index(L, i)] ≈ share * minimum(chords[i])^2 / dt rtol = 1e-13
+    end
+end
+
+@testset "the tolerances of a moving annulus follow its cells' planar extents" begin
+    _annulus_tolerances()
+end

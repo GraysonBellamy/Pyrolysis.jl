@@ -861,3 +861,343 @@ end
 )
     _box_without_keywords(axes...)
 end
+
+# The node of an annulus or a sector on radius `i` at angle `j`, and the cell
+# from radius `i` to `i + 1` and angle `j` to `j + 1`: the radial index fastest.
+_polar_node(i, j, n_r) = i + (j - 1) * n_r
+_polar_cell(i, j, n_r) = i + (j - 1) * (n_r - 1)
+
+# The radius index of node `nd` of a polar mesh of `n_r` radii.
+_radius_of(nd, n_r) = (nd - 1) % n_r + 1
+
+# An annulus of `n_θ` cells around: a ring that closes on itself, so its
+# boundary is its two circles; its nodes at `r_i (cos θ_j, sin θ_j)`, nodes
+# and cells numbered with the radial index fastest, each cell's corners in
+# tensor order (radial, then counter-clockwise), the last ring of cells
+# closing on the first ring's nodes.
+function _annulus_topology(r, n_θ)
+    mesh = annulus_mesh(r, n_θ)
+    topo = mesh.topology
+    n_r = length(r)
+    @test topo isa MeshTopology{2,Planar}
+    @test topo.cross_section === 1.0
+    @test n_nodes(topo) == n_r * n_θ
+    @test n_cells(topo) == (n_r - 1) * n_θ
+    # The rays' edges and the circles' chords.
+    @test n_faces(topo) == (n_r - 1) * n_θ + n_r * n_θ
+    @test boundary_tags(topo) == [:inner, :outer]
+    @test count(f -> f.cells[2] == 0, topo.faces) == 2n_θ
+    # No boundary face along θ: each tag's faces are chords of its circle.
+    for (tag, i) in ((:inner, 1), (:outer, n_r))
+        faces = boundary_faces(topo, tag)
+        @test length(faces) == n_θ
+        @test all(f -> all(nd -> _radius_of(nd, n_r) == i, topo.faces[f].nodes), faces)
+    end
+    # Each interior face lies between two cells, the lower-numbered its owner.
+    for face in topo.faces
+        o, nb = face.cells
+        nb == 0 && continue
+        @test face.tag === :interior
+        @test 1 <= o < nb <= n_cells(topo)
+    end
+    for j = 1:n_θ, i = 1:n_r
+        x = mesh.positions[_polar_node(i, j, n_r)]
+        @test norm(x - r[i] * SVector(cospi(2(j - 1) / n_θ), sinpi(2(j - 1) / n_θ))) <=
+              1e-15 * r[i]
+    end
+    @test topo.cells[1].nodes == (1, 2, n_r + 1, n_r + 2)
+    for j = 1:n_θ, i = 1:(n_r-1)
+        next = j == n_θ ? 1 : j + 1
+        @test topo.cells[_polar_cell(i, j, n_r)].nodes == (
+            _polar_node(i, j, n_r),
+            _polar_node(i + 1, j, n_r),
+            _polar_node(i, next, n_r),
+            _polar_node(i + 1, next, n_r),
+        )
+    end
+    # The last ring's cells close on nodes 1 … n_r.
+    last = [topo.cells[_polar_cell(i, n_θ, n_r)].nodes for i = 1:(n_r-1)]
+    @test [c[3] for c in last] == 1:(n_r-1)
+    @test [c[4] for c in last] == 2:n_r
+end
+
+@testset "an annulus: a ring closed on itself, numbered radially first: $(length(r) - 1) × $n_θ" for (
+    r,
+    n_θ,
+) in (
+    ([0.004, 0.01], 3),
+    ([0.002, 0.003, 0.0045, 0.006], 3),
+    ([0.004, 0.007, 0.01], 8),
+    ([0.001, 0.002, 0.004, 0.008, 0.016], 17),
+)
+    _annulus_topology(r, n_θ)
+end
+
+# Every cell of an annulus is valid, its first reference axis outward along
+# the radius at its first angle, its second counter-clockwise to the next.
+function _annulus_orientation(r, n_θ)
+    mesh = annulus_mesh(r, n_θ)
+    topo = mesh.topology
+    n_r = length(r)
+    for j = 1:n_θ, i = 1:(n_r-1)
+        p = map(nd -> mesh.positions[nd], topo.cells[_polar_cell(i, j, n_r)].nodes)
+        @test all(>(0), corner_jacobians(p))
+        θ = 2π * (j - 1) / n_θ
+        radial, around = SVector(cos(θ), sin(θ)), SVector(-sin(θ), cos(θ))
+        e1, e2 = p[2] - p[1], p[3] - p[1]
+        @test norm(e1 / norm(e1) - radial) <= 1e-14
+        # The edge to the next angle turns counter-clockwise: r_i sin(2π/n_θ)
+        # along the tangent, and to the left of the outward edge.
+        @test dot(e2, around) ≈ r[i] * sin(2π / n_θ) rtol = 1e-13
+        @test e1[1] * e2[2] - e1[2] * e2[1] > 0
+    end
+end
+
+@testset "an annulus's cells are valid, outward then counter-clockwise: n_θ = $n_θ" for n_θ in
+                                                                                        (
+    3,
+    4,
+    7,
+    24,
+)
+    _annulus_orientation([0.002, 0.003, 0.0045, 0.006], n_θ)
+end
+
+# The metric of an annulus at depth Θ: nodes on their circles, the chords'
+# area against its closed form, each face's area, the boundary's normals out
+# of the ring.
+function _annulus_metric(r, n_θ, Θ)
+    mesh = annulus_mesh(r, n_θ; cross_section = Θ)
+    topo = mesh.topology
+    @test topo.cross_section == Θ
+    n_r = length(r)
+    g = _geometry(mesh)
+    for j = 1:n_θ, i = 1:n_r
+        @test norm(mesh.positions[_polar_node(i, j, n_r)]) ≈ r[i] rtol = 1e-15
+    end
+    # n_θ isosceles triangles of apex angle 2π/n_θ per circle.
+    chords = (n_θ / 2) * sin(2π / n_θ) * (r[end]^2 - r[1]^2)
+    @test sum(g.cell_volume) ≈ Θ * chords rtol = 1e-13
+    @test all(>(0), g.cell_volume)
+    for f = 1:n_faces(topo)
+        a, b = map(nd -> _radius_of(nd, n_r), topo.faces[f].nodes)
+        if a == b
+            # A chord of circle a.
+            @test g.face_area[f] ≈ 2r[a] * sin(π / n_θ) * Θ rtol = 1e-13
+        else
+            # An edge along a ray, between neighbouring radii.
+            @test abs(a - b) == 1
+            @test g.face_area[f] ≈ abs(r[b] - r[a]) * Θ rtol = 1e-13
+        end
+    end
+    # A chord's centre is its midpoint, on the bisector of its angle: the
+    # outward normal points along it on the outer circle, against it on the
+    # inner.
+    for (tag, sign) in ((:outer, 1), (:inner, -1)), f in boundary_faces(topo, tag)
+        c = g.face_center[f]
+        @test norm(g.face_normal[f] - sign * c / norm(c)) <= 1e-13
+    end
+end
+
+@testset "the metric of an annulus: n_θ = $n_θ, depth $Θ" for n_θ in (3, 12, 50),
+    Θ in (1.0, 0.25)
+
+    _annulus_metric([0.003, 0.004, 0.0065, 0.01], n_θ, Θ)
+end
+
+# The chords fall short of the annulus by the relative deficit
+# d = 1 − sin(2π/n_θ)/(2π/n_θ) = x²/6 − x⁴/120 + …, x = 2π/n_θ: doubling n_θ
+# divides it by 4(1 − 3x²/80 + …), which approaches 4 as x² (within 1e-3 of 4
+# from n_θ = 96 on; 3.990 at 24, 3.997 at 48).
+function _annulus_deficit()
+    r = [0.004, 0.006, 0.01]
+    disc = π * (r[end]^2 - r[1]^2)
+    deficit(n) = 1 - sum(_geometry(annulus_mesh(r, n)).cell_volume) / disc
+    closed(n) = 1 - sin(2π / n) / (2π / n)
+    departure = Float64[]
+    for n in (24, 48, 96, 192)
+        ratio = deficit(n) / deficit(2n)
+        # The areas hold to 1e-13 of their closed form, so the ratio to 1e-8
+        # of the closed form's, the deficit at n_θ = 384 being 4.5e-5.
+        @test ratio ≈ closed(n) / closed(2n) rtol = 1e-8
+        n >= 96 && @test abs(ratio - 4) <= 1e-3
+        push!(departure, 4 - ratio)
+    end
+    @test all(>(0), departure)
+    @test issorted(departure; rev = true)
+end
+
+@testset "the area deficit of an annulus's chords falls as n_θ⁻²" begin
+    _annulus_deficit()
+end
+
+# A sector on non-uniform angles: its tags and their faces, the rays'
+# outward normals, its area against the chords' closed form.
+function _sector_metric()
+    r = [0.005, 0.01, 0.02]
+    θ = [0.1, 0.35, 0.5, 0.95, 1.6]
+    n_r, n_a = length(r), length(θ)
+    mesh = sector_mesh(r, θ)
+    topo = mesh.topology
+    @test topo isa MeshTopology{2,Planar}
+    @test topo.cross_section === 1.0
+    @test n_nodes(topo) == n_r * n_a
+    @test n_cells(topo) == (n_r - 1) * (n_a - 1)
+    @test n_faces(topo) == (n_r - 1) * n_a + n_r * (n_a - 1)
+    @test boundary_tags(topo) == [:inner, :outer, :start, :stop]
+    @test length.(boundary_faces.(Ref(topo), [:inner, :outer, :start, :stop])) ==
+          [n_a - 1, n_a - 1, n_r - 1, n_r - 1]
+    for j = 1:n_a, i = 1:n_r
+        x = mesh.positions[_polar_node(i, j, n_r)]
+        @test norm(x - r[i] * SVector(cos(θ[j]), sin(θ[j]))) <= 1e-15 * r[i]
+    end
+    for j = 1:(n_a-1), i = 1:(n_r-1)
+        nodes = topo.cells[_polar_cell(i, j, n_r)].nodes
+        @test nodes == (
+            _polar_node(i, j, n_r),
+            _polar_node(i + 1, j, n_r),
+            _polar_node(i, j + 1, n_r),
+            _polar_node(i + 1, j + 1, n_r),
+        )
+        @test all(>(0), corner_jacobians(map(nd -> mesh.positions[nd], nodes)))
+    end
+    g = _geometry(mesh)
+    # :start lies on the ray at θ[1], :stop on the ray at θ[end]; each is
+    # outward, the ray's direction turned clockwise at the start and
+    # counter-clockwise at the stop.
+    for (tag, j, n) in (
+        (:start, 1, SVector(sin(θ[1]), -cos(θ[1]))),
+        (:stop, n_a, SVector(-sin(θ[end]), cos(θ[end]))),
+    )
+        for f in boundary_faces(topo, tag)
+            @test all(nd -> (nd - 1) ÷ n_r + 1 == j, topo.faces[f].nodes)
+            @test norm(g.face_normal[f] - n) <= 1e-15
+            a, b = map(nd -> _radius_of(nd, n_r), topo.faces[f].nodes)
+            @test g.face_area[f] ≈ abs(r[b] - r[a]) rtol = 1e-13
+        end
+    end
+    for (tag, i) in ((:inner, 1), (:outer, n_r)), f in boundary_faces(topo, tag)
+        @test all(nd -> _radius_of(nd, n_r) == i, topo.faces[f].nodes)
+    end
+    chords = sum(sin(θ[j+1] - θ[j]) / 2 for j = 1:(n_a-1)) * (r[end]^2 - r[1]^2)
+    @test sum(g.cell_volume) ≈ chords rtol = 1e-13
+end
+
+@testset "a sector: its tags, its rays' normals and its area" begin
+    _sector_metric()
+end
+
+# A sector nearly a full turn is accepted while each of its cells spans less
+# than π, and refused as not valid where one cell spans more; a cell spanning
+# Float64(π), just below π, is accepted, its area small and positive.
+function _sector_spans()
+    r = [0.01, 0.015, 0.02]
+    for θ in (collect(range(0.0, 2π - 0.05; length = 9)), [0.0, π - 0.025, 2π - 0.05])
+        mesh = sector_mesh(r, θ)
+        topo = mesh.topology
+        @test n_cells(topo) == (length(r) - 1) * (length(θ) - 1)
+        for c in topo.cells
+            @test all(>(0), corner_jacobians(map(nd -> mesh.positions[nd], c.nodes)))
+        end
+        g = _geometry(mesh)
+        chords = sum(sin(θ[j+1] - θ[j]) / 2 for j = 1:(length(θ)-1)) * (r[end]^2 - r[1]^2)
+        @test sum(g.cell_volume) ≈ chords rtol = 1e-13
+    end
+    err = @test_throws ArgumentError sector_mesh(r, [0.0, 2π - 0.05])
+    @test occursin("cell 1 is not valid", err.value.msg)
+    @test occursin("corner node 1", err.value.msg)
+    half = sector_mesh(r[1:2], [0.0, π])
+    p = map(nd -> half.positions[nd], half.topology.cells[1].nodes)
+    J = corner_jacobians(p)
+    @test sin(Float64(π)) > 0
+    @test all(>(0), J)
+    @test all(<(1e-15 * (r[2] - r[1]) * r[2]), J)
+end
+
+@testset "a sector of nearly a full turn, and of a cell spanning Float64(π)" begin
+    _sector_spans()
+end
+
+# The refusals of the polar generators, each by its message's key words.
+function _polar_refusals()
+    for (build, words) in (
+        (() -> annulus_mesh([0.01], 6), ("at least two radii",)),
+        (() -> annulus_mesh([0.0, 0.01], 6), ("positive inner radius", "solid disc")),
+        (() -> annulus_mesh([-0.01, 0.01], 6), ("positive inner radius", "solid disc")),
+        (() -> annulus_mesh([0.01, 0.01, 0.02], 6), ("radii", "increase strictly")),
+        (() -> annulus_mesh([0.02, 0.01], 6), ("radii", "increase strictly")),
+        (() -> annulus_mesh([0.01, 0.02], 2), ("at least three cells around",)),
+        (() -> annulus_mesh([0.01, 0.02], 0), ("at least three cells around",)),
+        (() -> sector_mesh([0.01], [0.0, 1.0]), ("at least two radii",)),
+        (
+            () -> sector_mesh([0.0, 0.01], [0.0, 1.0]),
+            ("positive inner radius", "solid disc"),
+        ),
+        (() -> sector_mesh([0.02, 0.01], [0.0, 1.0]), ("radii", "increase strictly")),
+        (() -> sector_mesh([0.01, 0.02], [0.5]), ("at least two node angles",)),
+        (
+            () -> sector_mesh([0.01, 0.02], [0.0, 1.0, 1.0]),
+            ("node angles", "increase strictly"),
+        ),
+        (
+            () -> sector_mesh([0.01, 0.02], [0.0, 2.0, 1.5]),
+            ("node angles", "increase strictly"),
+        ),
+        (
+            () -> sector_mesh([0.01, 0.02], [0.0, 2π]),
+            ("less than a full turn", "annulus_mesh"),
+        ),
+        (
+            () -> sector_mesh([0.01, 0.02], [-1.0, 2.0, 5.5]),
+            ("less than a full turn", "annulus_mesh"),
+        ),
+        (
+            () -> sector_mesh([0.01, 0.02], [0.0, 3.5]),
+            ("cell 1 is not valid", "corner node 1"),
+        ),
+        # The cell from angle 1 to 4.5 rad, cell 3, spans more than π: its
+        # Jacobian is negative at its first corner, node 4.
+        (
+            () -> sector_mesh([0.01, 0.02, 0.03], [0.0, 1.0, 4.5]),
+            ("cell 3 is not valid", "corner node 4"),
+        ),
+    )
+        err = @test_throws ArgumentError build()
+        for w in words
+            @test occursin(w, err.value.msg)
+        end
+    end
+end
+
+@testset "the refusals of the polar generators" begin
+    _polar_refusals()
+end
+
+# Neither polar generator pins a node unless `pinned` names a tag; `fixed`
+# pins every node; `lagrangian` passes through.
+function _polar_pinning()
+    r = [0.01, 0.015, 0.02]
+    n_r, n_θ = length(r), 5
+    ring(; o...) = annulus_mesh(r, n_θ; o...).topology
+    @test ring().pinned == Int[]
+    @test !is_fixed(ring())
+    @test ring(pinned = (:inner,)).pinned == [_polar_node(1, j, n_r) for j = 1:n_θ]
+    @test ring(pinned = (:outer,)).pinned == [_polar_node(n_r, j, n_r) for j = 1:n_θ]
+    @test ring(fixed = true).pinned == collect(1:(n_r*n_θ))
+    @test is_fixed(ring(fixed = true))
+    @test ring(lagrangian = [5, 2, 5]).lagrangian == [2, 5]
+    @test_throws "cannot pin :bottom" annulus_mesh(r, n_θ; pinned = (:bottom,))
+    @test_throws "cannot pin :start" annulus_mesh(r, n_θ; pinned = (:start,))
+    θ = [0.0, 0.4, 1.0]
+    wedge(; o...) = sector_mesh(r, θ; o...).topology
+    @test wedge().pinned == Int[]
+    @test wedge(pinned = (:inner,)).pinned == [_polar_node(1, j, n_r) for j = 1:3]
+    @test wedge(pinned = (:start,)).pinned == collect(1:n_r)
+    @test wedge(pinned = (:stop, :start)).pinned == [1:n_r; (2n_r+1):(3n_r)]
+    @test is_fixed(wedge(fixed = true))
+    @test wedge(fixed = true).pinned == collect(1:(3n_r))
+end
+
+@testset "the polar generators pin no node unless asked" begin
+    _polar_pinning()
+end
