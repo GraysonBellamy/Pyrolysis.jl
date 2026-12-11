@@ -1,0 +1,17 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+8,"L² cell-temperature error at t_end",0.34595795136840213,0.0,0.34595795136840213,1.0379999999999998,true
+8,"L∞ cell-temperature error at t_end",0.8690632954809416,0.0,0.8690632954809416,2.6073,true
+8,"steadiness, max |T(t_end) − T(0.8 t_end)|",1.1368683772161603e-13,0.0,1.1368683772161603e-13,1.0e-6,true
+8,"mesh area's relative error against the chords' (n_θ/2) sin(2π/n_θ)/π − 1",-0.0028533426503629666,-0.0028533426503631887,2.220446049250313e-16,1.0e-12,true
+16,"L² cell-temperature error at t_end",0.08982430218132309,0.0,0.08982430218132309,1.0379999999999998,true
+16,"L∞ cell-temperature error at t_end",0.24663058247972458,0.0,0.24663058247972458,2.6073,true
+16,"steadiness, max |T(t_end) − T(0.8 t_end)|",8.526512829121202e-13,0.0,8.526512829121202e-13,1.0e-6,true
+16,"mesh area's relative error against the chords' (n_θ/2) sin(2π/n_θ)/π − 1",-0.000713794177091498,-0.00071379417709172,2.220446049250313e-16,1.0e-12,true
+32,"L² cell-temperature error at t_end",0.02268300048163951,0.0,0.02268300048163951,1.0379999999999998,true
+32,"L∞ cell-temperature error at t_end",0.06522132136069558,0.0,0.06522132136069558,2.6073,true
+32,"steadiness, max |T(t_end) − T(0.8 t_end)|",1.1368683772161603e-13,0.0,1.1368683772161603e-13,1.0e-6,true
+32,"mesh area's relative error against the chords' (n_θ/2) sin(2π/n_θ)/π − 1",-0.00017847721239172554,-0.00017847721239194758,2.220446049250313e-16,1.0e-12,true
+64,"L² cell-temperature error at t_end",0.0056852790102600095,0.0,0.0056852790102600095,1.0379999999999998,true
+64,"L∞ cell-temperature error at t_end",0.01672654983190114,0.0,0.01672654983190114,2.6073,true
+64,"steadiness, max |T(t_end) − T(0.8 t_end)|",7.389644451905042e-13,0.0,7.389644451905042e-13,1.0e-6,true
+64,"mesh area's relative error against the chords' (n_θ/2) sin(2π/n_θ)/π − 1",-4.462109502667566e-5,-4.4621095026897706e-5,2.220446049250313e-16,1.0e-12,true

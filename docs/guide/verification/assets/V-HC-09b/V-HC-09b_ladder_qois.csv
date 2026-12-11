@@ -1,0 +1,21 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+8,"L² cell-temperature error at t_end",0.027388294526755508,0.0,0.027388294526755508,0.08217,true
+8,"L∞ cell-temperature error at t_end",0.29149006595650917,0.0,0.29149006595650917,0.8744999999999999,true
+8,"steadiness, max |T(t_end) − T(0.8 t_end)|",9.663381206337363e-13,0.0,9.663381206337363e-13,1.0e-6,true
+8,"hole's error, max |T − T_disc| over the first ring, against the closed form at its centre radius",1.884968592041389,1.5968976064403348,0.28807098560105415,0.8643000000000001,true
+8,"hole's error, max |T − T_disc| over the ring nearest r_o/2, against the closed form at its centre radius",0.18975645710094113,0.1663745642817813,0.02338189281915984,0.07014000000000001,true
+16,"L² cell-temperature error at t_end",0.007006050611934748,0.0,0.007006050611934748,0.08217,true
+16,"L∞ cell-temperature error at t_end",0.09361030334360976,0.0,0.09361030334360976,0.8744999999999999,true
+16,"steadiness, max |T(t_end) − T(0.8 t_end)|",7.389644451905042e-13,0.0,7.389644451905042e-13,1.0e-6,true
+16,"hole's error, max |T − T_disc| over the first ring, against the closed form at its centre radius",2.131847522324847,2.0393291013219215,0.09251842100292551,0.8643000000000001,true
+16,"hole's error, max |T − T_disc| over the ring nearest r_o/2, against the closed form at its centre radius",0.19319515891146466,0.18673797955355745,0.006457179357907211,0.07014000000000001,true
+32,"L² cell-temperature error at t_end",0.0017631393395407897,0.0,0.0017631393395407897,0.08217,true
+32,"L∞ cell-temperature error at t_end",0.02607129454884216,0.0,0.02607129454884216,0.8744999999999999,true
+32,"steadiness, max |T(t_end) − T(0.8 t_end)|",2.8421709430404007e-13,0.0,2.8421709430404007e-13,1.0e-6,true
+32,"hole's error, max |T − T_disc| over the first ring, against the closed form at its centre radius",2.2918097812142264,2.266041823760887,0.025767957453339374,0.8643000000000001,true
+32,"hole's error, max |T − T_disc| over the ring nearest r_o/2, against the closed form at its centre radius",0.19932630314679045,0.19762624752384145,0.0017000556229490038,0.07014000000000001,true
+64,"L² cell-temperature error at t_end",0.00044154819460278603,0.0,0.00044154819460278603,0.08217,true
+64,"L∞ cell-temperature error at t_end",0.006851564611395133,0.0,0.006851564611395133,0.8744999999999999,true
+64,"steadiness, max |T(t_end) − T(0.8 t_end)|",6.821210263296962e-13,0.0,6.821210263296962e-13,1.0e-6,true
+64,"hole's error, max |T − T_disc| over the first ring, against the closed form at its centre radius",2.3846406076053768,2.3778686209416966,0.006771986663680174,0.8643000000000001,true
+64,"hole's error, max |T − T_disc| over the ring nearest r_o/2, against the closed form at its centre radius",0.1926919989958833,0.19227859505109868,0.0004134039447846183,0.07014000000000001,true
