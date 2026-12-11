@@ -128,13 +128,15 @@ Per live face of the boundary tag `tag` at snapshot `snapshot`, from one
 residual evaluation of its state in a definition whose boundary states are
 its own: the snapshot's time `t` [s], the faces, their `center` [m] and
 `area` [m², for the mesh's cross-section measure on a mesh of two
-dimensions: on a meridian section the face's surface of revolution within the
-wedge, zero on the axis], the surface temperature `T` [K], the `heat_flux` the condition applies, positive into the
-domain (under a prescribed temperature the conducted flux) [W/m²], and the
-outward `mass_flux` of every component summed [kg/(m²·s)]. Their area-weighted
-means are the tag's series at that time (`sol.boundary_T`,
-`sol.boundary_heat_flux`, `sol.boundary_mass_flux`). A mesh of more than one
-dimension only.
+dimensions: on a meridian section the face's surface of revolution within
+the wedge, zero on the axis], the surface temperature `T` [K], the
+`heat_flux` the condition applies, positive into the domain (under a
+prescribed temperature the conducted flux) [W/m²], and the outward
+`mass_flux` of every component summed [kg/(m²·s)]. Their area-weighted means
+are the tag's series at that time (`sol.boundary_T`, `sol.boundary_heat_flux`,
+`sol.boundary_mass_flux`); where the tag's faces have no area, as on the axis
+of a meridian section, the series are their plain means. A mesh of more than
+one dimension only.
 """
 function boundary_distribution(sol::PyrolysisSolution, tag::Symbol; snapshot::Integer)
     store = _snapshots(sol, "boundary_distribution")

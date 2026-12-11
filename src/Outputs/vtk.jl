@@ -16,11 +16,17 @@ hexahedra) and, per cell, the fields named in `fields` and the array `active`
 (1 for a live cell, 0 for a dead one). The arrays are named in ASCII, one per
 component: `T` [K], `xi_<component>` [kg/m³] and `m_<component>` [kg, for
 the mesh's cross-section measure on a mesh of two dimensions], a component
-whose name is not
-ASCII by its index. `T` and `xi_*` are `NaN` in a dead cell. Other keywords
-go to WriteVTK's `vtk_grid`: by default the data are compressed and appended
-in binary; `append = false, ascii = true` writes them as text. A line is
-refused: its fields are `sol.T` and [`get_profile`](@ref).
+whose name is not ASCII by its index. `T` and `xi_*` are `NaN` in a dead
+cell. Each file's field data name the mesh: `coordinates`, the coordinate
+system's name (`Planar`, or `Cylindrical` for a meridian section, whose
+positions `(r, z)` are written as `(r, z, 0)`), and `cross_section`, its
+measure (the depth [m] of a planar mesh of quadrilaterals, the wedge angle
+[rad] of a meridian section, 1 for hexahedra). Other keywords go to
+WriteVTK's `vtk_grid`: by default the data are compressed and appended in
+binary; `append = false, ascii = true` writes them as text, where WriteVTK
+writes the name `coordinates` holds as plain text, which ParaView's reader
+does not take as field data (it then reads none of the file's field data).
+A line is refused: its fields are `sol.T` and [`get_profile`](@ref).
 
 The method is the extension `PyrolysisVTKExt`'s, loaded with WriteVTK
 (`using WriteVTK`); without it the call says which package to load.

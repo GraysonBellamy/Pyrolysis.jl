@@ -18,7 +18,14 @@ module PyrolysisVTKExt
 
 using Pyrolysis: Pyrolysis, PyrolysisSolution, snapshot, snapshot_times
 using Pyrolysis.Meshes: Cell, MeshTopology
-using WriteVTK: MeshCell, VTKCellData, VTKCellTypes, paraview_collection, vtk_grid, vtk_save
+using WriteVTK:
+    MeshCell,
+    VTKCellData,
+    VTKCellTypes,
+    VTKFieldData,
+    paraview_collection,
+    vtk_grid,
+    vtk_save
 
 # A cell's corners in VTK's order, from their tensor order (first axis
 # fastest): a quadrilateral's counter-clockwise; a hexahedron's base
@@ -68,6 +75,9 @@ function _write_vtk(
     names = [
         _ascii_name(c, j) for (j, c) in enumerate(sol.definition.setup.material.components)
     ]
+    # The mesh's coordinate system by name and its measure, as field data of
+    # every file: a meridian section's positions (r, z) are written as (r, z, 0).
+    coordinates = string(nameof(typeof(topo.coordinates)))
     times = snapshot_times(sol)
     width = ndigits(length(times))
     pvd = paraview_collection(base)
@@ -78,6 +88,8 @@ function _write_vtk(
             points[a, n] = x[a]
         end
         vtk = vtk_grid("$(base)_$(lpad(k, width, '0'))", points, cells; kwargs...)
+        vtk["coordinates", VTKFieldData()] = coordinates
+        vtk["cross_section", VTKFieldData()] = topo.cross_section
         :T in fields && (vtk["T", VTKCellData()] = s.T)
         if :ξ in fields
             for (j, name) in enumerate(names)

@@ -478,3 +478,310 @@ end
     @test isempty(sol2.probes)
     @test_throws "probe and along a segment with line_profile" get_profile(sol2, :T, 1)
 end
+
+# A solid cylinder 1 cm in radius and 1 cm high of the inert solid, its
+# meridian section of 3 × 4 cells from the axis (the rings unequal) revolved
+# over the full turn, heated on its outer radius and on top, its bottom
+# adiabatic, saved at four times.
+const _RZ_R = [0.0, 0.004, 0.007, 0.01]
+const _RZ_Z = collect(range(0.0, 0.01; length = 5))
+const _RZ_Q_SIDE, _RZ_Q_TOP = 1.5e4, 3e4
+_rz_heated() = PyrolysisProblem(
+    mesh = box_mesh(_RZ_R, _RZ_Z; coordinates = Cylindrical()),
+    material = _inert(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = HeatFluxBC(_RZ_Q_TOP),
+            right = HeatFluxBC(_RZ_Q_SIDE),
+            bottom = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 300.0 + 1e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 2.0),
+    output_times = [0.0, 0.5, 1.0, 2.0],
+)
+
+# The section's cell of ring `I` and row `J`, numbered with `r` fastest as
+# `box_mesh` numbers them, and back.
+_rz_index(I, J) = I + (J - 1) * (length(_RZ_R) - 1)
+_rz_ring_row(i) = (mod1(i, length(_RZ_R) - 1), cld(i, length(_RZ_R) - 1))
+
+# The cell that holds the point `p` of the section, off its interior node
+# lines.
+_rz_cell(p) = _rz_index(
+    min(searchsortedlast(_RZ_R, p[1]), length(_RZ_R) - 1),
+    min(searchsortedlast(_RZ_Z, p[2]), length(_RZ_Z) - 1),
+)
+
+# The centroid of cell `i`'s rectangle in `(r, z)`.
+function _rz_centroid(i)
+    I, J = _rz_ring_row(i)
+    return SVector((_RZ_R[I] + _RZ_R[I+1]) / 2, (_RZ_Z[J] + _RZ_Z[J+1]) / 2)
+end
+
+# The least-squares gradient of the cell values `T` in cell `i`, written out:
+# the differences to its face neighbours' centroids in `(r, z)`, each weighted
+# by the inverse square of its distance, with no image across the axis.
+function _rz_gradient(T, i)
+    I, J = _rz_ring_row(i)
+    M, b = zero(SMatrix{2,2,Float64}), zero(SVector{2,Float64})
+    for (I2, J2) in ((I - 1, J), (I + 1, J), (I, J - 1), (I, J + 1))
+        (1 <= I2 < length(_RZ_R) && 1 <= J2 < length(_RZ_Z)) || continue
+        j = _rz_index(I2, J2)
+        d = _rz_centroid(j) - _rz_centroid(i)
+        M += d * d' / dot(d, d)
+        b += (T[j] - T[i]) * d / dot(d, d)
+    end
+    return M \ b
+end
+
+# The cell values `T` interpolated in cell `i` to the point `p`: the cell's
+# value plus its gradient times the offset from its centroid.
+_rz_interpolated(T, i, p) =
+    T[i] + dot(_rz_gradient(T, i), SVector{2,Float64}(p...) - _rz_centroid(i))
+
+# The node values of `T` (by ring and row of the nodes): per node, the mean
+# over the cells around it of each cell's interpolation to the node.
+function _rz_node_values(T)
+    nr, nz = length(_RZ_R) - 1, length(_RZ_Z) - 1
+    V = zeros(nr + 1, nz + 1)
+    for I = 1:(nr+1), J = 1:(nz+1)
+        x = SVector(_RZ_R[I], _RZ_Z[J])
+        around = [
+            _rz_index(I2, J2) for
+            I2 in (I - 1, I), J2 in (J - 1, J) if 1 <= I2 <= nr && 1 <= J2 <= nz
+        ]
+        V[I, J] = sum(_rz_interpolated(T, i, x) for i in around) / length(around)
+    end
+    return V
+end
+
+# The node values `V` taken linearly along the edge of the section's mesh
+# that holds `p`: a ring's radius where `p` lies on one, else a row's
+# height; `nothing` where `p` lies on no edge.
+function _rz_on_edge(V, p)
+    if p[1] in _RZ_R
+        I = findfirst(==(p[1]), _RZ_R)
+        J = min(searchsortedlast(_RZ_Z, p[2]), length(_RZ_Z) - 1)
+        s = (p[2] - _RZ_Z[J]) / (_RZ_Z[J+1] - _RZ_Z[J])
+        return V[I, J] + s * (V[I, J+1] - V[I, J])
+    elseif p[2] in _RZ_Z
+        J = findfirst(==(p[2]), _RZ_Z)
+        I = min(searchsortedlast(_RZ_R, p[1]), length(_RZ_R) - 1)
+        s = (p[1] - _RZ_R[I]) / (_RZ_R[I+1] - _RZ_R[I])
+        return V[I, J] + s * (V[I+1, J] - V[I, J])
+    end
+    return nothing
+end
+
+# Probes and profiles of the heated cylinder at points `(r, z)` of its
+# section: the value is the cell's, with `interpolate` the cell's
+# least-squares interpolation in `(r, z)`; the axis is a line of the section
+# like any other, and a point off the section is refused. The cells' centres
+# are their rectangles' centroids, not weighted by the radius, and their
+# masses those of their rings over the full turn.
+function _meridian_points(energy)
+    sol = solve(_rz_heated(); energy_state = energy)
+    @test sol.retcode === :Success
+    @test snapshot_times(sol) == sol.t
+    k = length(sol.t)
+    s = snapshot(sol, k)
+    for i in eachindex(s.cell_centers)
+        I, J = _rz_ring_row(i)
+        @test s.cell_centers[i] ≈ _rz_centroid(i) rtol = 1e-14
+        ring = 2π * (_RZ_R[I+1]^2 - _RZ_R[I]^2) / 2 * (_RZ_Z[J+1] - _RZ_Z[J])
+        @test s.m[1, i] ≈ s.ξ[1, i] * ring rtol = 1e-13
+    end
+    # Inside a cell, on the axis, and in a cell on the axis.
+    for p in ((0.0055, 0.0061), (0.0, 0.0061), (0.0013, 0.0021))
+        i = _rz_cell(p)
+        @test probe(sol, :T, p; snapshot = k) == s.T[i]
+        @test probe(sol, :m1, p; snapshot = k) == s.m[1, i]
+        v = probe(sol, :T, p; snapshot = k, interpolate = true)
+        @test abs(v - _rz_interpolated(s.T, i, p)) <= 1e-12 * v
+    end
+    # A negative radius, beyond the outer radius, above the top.
+    for p in ((-1e-4, 0.005), (0.0101, 0.005), (0.005, 0.0101))
+        @test_throws "lies in no cell of the mesh" probe(sol, :T, p; snapshot = k)
+    end
+    # Along a radius from the axis: the points `(r, z)`, their distance the
+    # radius, their values those of the cells of the row.
+    radius = line_profile(sol, :T, (0.0, 0.0061), (0.01, 0.0061); n = 9, snapshot = k)
+    @test all(p -> p[2] == 0.0061, radius.points)
+    @test [p[1] for p in radius.points] ≈ range(0.0, 0.01; length = 9) rtol = 1e-15
+    @test radius.distance ≈ range(0.0, 0.01; length = 9) rtol = 1e-15
+    @test radius.values == s.T[_rz_cell.(radius.points)]
+    @test unique(_rz_cell.(radius.points)) == [_rz_index(I, 3) for I = 1:3]
+    # Along the axis: the cells of the axis column.
+    axis = line_profile(sol, :T, (0.0, 0.0), (0.0, 0.01); n = 6, snapshot = k)
+    @test all(p -> p[1] == 0.0, axis.points)
+    @test _rz_cell.(axis.points) == _rz_index.(1, [1, 1, 2, 3, 4, 4])
+    @test axis.values == s.T[_rz_cell.(axis.points)]
+    # Along `z` inside the section, interpolated.
+    column = line_profile(
+        sol,
+        :T,
+        (0.0055, 0.0),
+        (0.0055, 0.01);
+        n = 6,
+        snapshot = k,
+        interpolate = true,
+    )
+    @test all(p -> p[1] == 0.0055, column.points)
+    for (p, v) in zip(column.points, column.values)
+        @test abs(v - _rz_interpolated(s.T, _rz_cell(p), p)) <= 1e-12 * v
+    end
+end
+
+@testset "probes and profiles on a meridian section, in (r, z): $(energy) form" for energy in
+                                                                                    (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_points(energy)
+end
+
+# A field linear in `(r, z)` written into the last snapshot: the fits in the
+# cells on the axis take no image across it, so the interpolation is exact
+# there as everywhere, and each contour is the straight level line from one
+# side of the section to another, the axis included.
+function _meridian_linear()
+    sol = solve(_rz_heated())
+    k = length(sol.t)
+    a, b = 600.0, SVector(1.2e4, -3.4e4)
+    _linear_T!(sol, k, a, b)
+    exact(p) = a + dot(b, SVector{2,Float64}(p...))
+    for p in (
+        (0.0, 0.0),
+        (0.0, 0.0061),
+        (0.0013, 0.0021),
+        (0.0055, 0.0061),
+        (0.0099, 0.0001),
+        (0.01, 0.01),
+    )
+        v = probe(sol, :T, p; snapshot = k, interpolate = true)
+        @test abs(v - exact(p)) <= 1e-12 * exact(p)
+    end
+    lp = line_profile(
+        sol,
+        :T,
+        (0.0, 0.0061),
+        (0.01, 0.0061);
+        n = 9,
+        snapshot = k,
+        interpolate = true,
+    )
+    @test all(((p, v),) -> abs(v - exact(p)) <= 1e-12 * exact(p), zip(lp.points, lp.values))
+    near(p, q) = maximum(abs, p - q) <= 1e-12 * 0.01
+    for level in (350.0, 500.0, 650.0)
+        lines = contour(sol, :T, level; snapshot = k)
+        @test length(lines) == 1
+        line = only(lines)
+        @test all(p -> abs(exact(p) - level) <= 1e-12 * level, line)
+        ends = _ends(a, b, level, 0.01, 0.01)
+        @test length(ends) == 2
+        @test (near(line[1], ends[1]) && near(line[end], ends[2])) ||
+              (near(line[1], ends[2]) && near(line[end], ends[1]))
+    end
+end
+
+@testset "a field linear in (r, z) on a meridian section: exact on the axis" begin
+    _meridian_linear()
+end
+
+# The contours of the heated cylinder's temperature: polylines in `(r, z)`
+# inside the section, each point on an edge of its mesh where the node
+# values (the cells' interpolations to the node, averaged), linear along the
+# edge, equal the level; an open polyline ends on the section's outline.
+function _meridian_contours(energy)
+    sol = solve(_rz_heated(); energy_state = energy)
+    k = length(sol.t)
+    s = snapshot(sol, k)
+    V = _rz_node_values(s.T)
+    R, H = _RZ_R[end], _RZ_Z[end]
+    lo, hi = extrema(s.T)
+    for level in lo .+ (0.2, 0.5, 0.8) .* (hi - lo)
+        lines = contour(sol, :T, level; snapshot = k)
+        @test !isempty(lines)
+        for line in lines
+            @test all(p -> 0 <= p[1] <= R && 0 <= p[2] <= H, line)
+            on_edge = [_rz_on_edge(V, p) for p in line]
+            @test all(!isnothing, on_edge)
+            @test all(v -> abs(v - level) <= 1e-12 * level, filter(!isnothing, on_edge))
+            line[1] == line[end] && continue
+            @test all(p -> p[1] == 0 || p[1] == R || p[2] == 0 || p[2] == H, line[[1, end]])
+        end
+    end
+end
+
+@testset "contours on a meridian section, in (r, z): $(energy) form" for energy in (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_contours(energy)
+end
+
+# The distributions of the heated cylinder's tags: the axis's faces have no
+# area and read their cells' temperatures under no flux, their plain mean the
+# axis's series; a side's face is the surface its edge sweeps over the wedge
+# `Θ`, of area `Θ r̄ L`: `Θ R Δz` on the outer radius, `Θ (r₁ + r₂)/2 |r₂ − r₁|`
+# on the top; their area-weighted means are the tags' series.
+function _meridian_distributions(energy)
+    sol = solve(_rz_heated(); energy_state = energy)
+    Θ, R, H = 2π, _RZ_R[end], _RZ_Z[end]
+    nr, nz = length(_RZ_R) - 1, length(_RZ_Z) - 1
+    for k in (1, length(sol.t))
+        s = snapshot(sol, k)
+        axis = boundary_distribution(sol, :axis; snapshot = k)
+        @test axis.t == sol.t[k]
+        rows = [searchsortedlast(_RZ_Z, c[2]) for c in axis.center]
+        @test sort(rows) == 1:nz
+        @test axis.center == [SVector(0.0, (_RZ_Z[J] + _RZ_Z[J+1]) / 2) for J in rows]
+        @test all(==(0.0), axis.area)
+        @test axis.T == s.T[_rz_index.(1, rows)]
+        @test all(iszero, axis.heat_flux)
+        @test all(iszero, axis.mass_flux)
+        @test sol.boundary_area[:axis][k] == 0.0
+        @test sum(axis.T) / nz ≈ sol.boundary_T[:axis][k] rtol = 1e-14
+        @test sol.boundary_position[:axis].mean[k] === -0.0
+
+        right = boundary_distribution(sol, :right; snapshot = k)
+        rows = [searchsortedlast(_RZ_Z, c[2]) for c in right.center]
+        @test sort(rows) == 1:nz
+        @test all(c -> c[1] == R, right.center)
+        for (J, area) in zip(rows, right.area)
+            @test area ≈ Θ * R * (_RZ_Z[J+1] - _RZ_Z[J]) rtol = 1e-14
+        end
+        A = sum(right.area)
+        @test A ≈ sol.boundary_area[:right][k] rtol = 1e-14
+        @test A ≈ Θ * R * H rtol = 1e-14
+        @test right.heat_flux == fill(_RZ_Q_SIDE, nz)
+        @test sum(right.T .* right.area) / A ≈ sol.boundary_T[:right][k] rtol = 1e-12
+        @test sum(right.heat_flux .* right.area) / A ≈ sol.boundary_heat_flux[:right].net[k] rtol =
+            1e-12
+        @test sol.boundary_position[:right].mean[k] ≈ R rtol = 1e-14
+
+        top = boundary_distribution(sol, :top; snapshot = k)
+        rings = [searchsortedlast(_RZ_R, c[1]) for c in top.center]
+        @test sort(rings) == 1:nr
+        @test all(c -> c[2] == H, top.center)
+        for (I, area) in zip(rings, top.area)
+            r₁, r₂ = _RZ_R[I], _RZ_R[I+1]
+            @test area ≈ Θ * (r₁ + r₂) / 2 * abs(r₂ - r₁) rtol = 1e-14
+        end
+        A = sum(top.area)
+        @test A ≈ sol.boundary_area[:top][k] rtol = 1e-14
+        @test A ≈ Θ * R^2 / 2 rtol = 1e-14
+        @test top.heat_flux == fill(_RZ_Q_TOP, nr)
+        @test sum(top.T .* top.area) / A ≈ sol.boundary_T[:top][k] rtol = 1e-12
+        @test sol.boundary_position[:top].mean[k] ≈ H rtol = 1e-14
+    end
+end
+
+@testset "the distributions of a meridian section's tags: $(energy) form" for energy in (
+    :temperature,
+    :enthalpy,
+)
+    _meridian_distributions(energy)
+end

@@ -1,7 +1,9 @@
 # The VTK writer, the extension on WriteVTK: a fixed and a moving slab of
-# quadrilaterals and a fixed box of hexahedra are solved, written and read
-# back; a line is refused; without WriteVTK the call names the package to
-# load; JET analyses the extension's methods at the solutions' types.
+# quadrilaterals, a fixed meridian section of a cylinder and a fixed box of
+# hexahedra are solved, written and read back, the field data naming each
+# mesh's coordinate system and measure; a line is refused; without WriteVTK
+# the call names the package to load; JET analyses the extension's methods at
+# the solutions' types.
 #
 # Run:  julia --project=test/vtk test/vtk/runtests.jl [DIR]
 # The files go to DIR when it is given, with `expected.json`, the figures
@@ -74,6 +76,23 @@ _slab() = PyrolysisProblem(
     output_times = [0.0, 0.5, 1.0],
 )
 
+# The meridian section `(r, z)` of a cylinder of radius 1 cm and height 1 cm,
+# 3 × 3 cells from the axis, heated on its side and on top, the full turn.
+const R, H = 0.01, 0.01
+_cylinder() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, R; length = 4),
+        range(0.0, H; length = 4);
+        coordinates = Cylindrical(),
+    ),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), right = _top())),
+    T_initial = x -> 600.0 + 2e4 * x[2],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+    output_times = [0.0, 0.5, 1.0],
+)
+
 # A box of 2 × 2 × 3 hexahedra, sheared (its faces stay planes), heated on
 # top, its sides adiabatic.
 _box() = PyrolysisProblem(
@@ -108,6 +127,7 @@ const CASES = (
         D = 2,
         sol = solve(_slab(); use_ale = true, slip = (:left => 1, :right => 1), dt = 1e-3),
     ),
+    (name = "cylinder", D = 2, sol = solve(_cylinder(); dt = 1e-3)),
     (name = "box", D = 3, sol = solve(_box(); dt = 1e-3)),
 )
 const NAMES = ("wood", "char", "gas")
@@ -143,12 +163,32 @@ function _collection(path)
     [_attribute(m[1], "file") for m in sets]
 end
 
-# The total measure of the cells at snapshot `s`: area [m²] or volume [m³].
+# The total measure of the cells at snapshot `s` as ParaView takes it from the
+# file: their area [m²] in the plane of the file (on a meridian section the
+# section's area, not the volume of revolution) or their volume [m³].
 function _measure(sol, s)
     topo = sol.definition.setup.topology
+    topo.coordinates isa Cylindrical && return sum(c -> _section_area(s.x, c), topo.cells)
     g = MeshGeometry{Float64}(topo)
     geometry!(g, reduce(vcat, s.x), topo.cross_section, topo)
     return sum(g.cell_volume)
+end
+
+# A quadrilateral's area from its corners in tensor order (the shoelace sum
+# over the corners taken counter-clockwise).
+function _section_area(x, cell)
+    p = map(a -> x[cell.nodes[a]], (1, 2, 4, 3))
+    twice = sum(q -> p[q][1] * p[mod1(q + 1, 4)][2] - p[mod1(q + 1, 4)][1] * p[q][2], 1:4)
+    return twice / 2
+end
+
+# The field data of a `.vtu` written as text: the name `coordinates` holds and
+# the value of `cross_section`.
+function _field_data(xml)
+    fd = match(r"<FieldData>(.*)</FieldData>"s, xml)[1]
+    name =
+        match(r"<Array type=\"String\" Name=\"coordinates\"[^>]*>\s*(\S+)\s*</Array>"s, fd)[1]
+    return name, Dict(_arrays(fd))["cross_section"]
 end
 
 _json(x::AbstractString) = "\"" * x * "\""
@@ -170,6 +210,14 @@ _json(nt::NamedTuple) =
     @test EXT._ascii_name((name = :β_char,), 2) == "2"
 end
 
+@testset "the meridian section's area" begin
+    sol = CASES[3].sol
+    @test sol.definition.setup.topology.coordinates isa Cylindrical
+    for k in eachindex(snapshot_times(sol))
+        @test _measure(sol, snapshot(sol, k)) ≈ R * H rtol = 1e-14
+    end
+end
+
 @testset "the solutions move where they should" begin
     for c in CASES
         @test c.sol.retcode === :Success
@@ -188,6 +236,7 @@ const EXPECTED = []
     n, nn = n_cells(topo), n_nodes(topo)
     times = snapshot_times(sol)
     corners = c.D == 2 ? (1, 2, 4, 3) : (1, 2, 4, 3, 5, 6, 8, 7)
+    coordinates = string(nameof(typeof(topo.coordinates)))
 
     # The default files: compressed binary data appended to each file.
     files = write_vtk(sol, joinpath(DIR, c.name))
@@ -205,6 +254,10 @@ const EXPECTED = []
         @test parse(Int, _attribute(xml, "NumberOfCells")) == n
         @test parse(Int, _attribute(xml, "NumberOfPoints")) == nn
         @test _cell_names(xml) == ARRAYS
+        # The field data: the coordinate system's name and the measure.
+        fd = match(r"<FieldData>(.*)</FieldData>"s, xml)[1]
+        @test occursin(r"<Array type=\"String\" Name=\"coordinates\""s, fd)
+        @test occursin(r"<DataArray type=\"Float64\" Name=\"cross_section\""s, fd)
     end
 
     # The same as ASCII, read back value by value against the snapshots.
@@ -229,6 +282,7 @@ const EXPECTED = []
             @test data["m_$name"] == s.m[j, :]
         end
         @test data["active"] == s.active
+        @test _field_data(xml) == (coordinates, [topo.cross_section])
     end
 
     # A subset of the fields, and the path given with its extension.
@@ -244,6 +298,8 @@ const EXPECTED = []
             name = c.name,
             pvd = "$(c.name).pvd",
             dimension = c.D,
+            coordinates = coordinates,
+            cross_section = topo.cross_section,
             cells = n,
             points = nn,
             arrays = sort(ARRAYS),
