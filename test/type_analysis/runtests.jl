@@ -5,16 +5,16 @@ analysis.
 
 JET's `@test_call` analyses `residual!` and the colored `jacobian!` at the
 concrete types `setup` builds, on a fixed mesh with and without a collimated
-heater under radiative transfer, a moving mesh with radiative transfer (an
-open back, and a cone heater) and lumped wall and Darcy transport, a
-moving mesh under the
-equidistribution correction, a moving mesh with a phase change,
-boundary parameters of position on a moving mesh (a gas boundary with a
-resistance) and under radiative transfer on a fixed one, and a planar mesh of
-quadrilaterals, fixed and moving between slip walls, and fixed beside a
-symmetry plane, a meridian section from the axis, fixed and moving between
-slip walls at its ends, and a fixed annulus of planar quadrilaterals, in both
-energy forms.
+heater under radiative transfer, a fixed mesh of two solids whose
+conductivity laws differ in type under the Bruggeman rule, a moving mesh with
+radiative transfer (an open back, and a cone heater) and lumped wall and Darcy
+transport, a moving mesh under the equidistribution correction, a moving mesh
+with a phase change, boundary parameters of position on a moving mesh (a gas
+boundary with a resistance) and under radiative transfer on a fixed one, and a
+planar mesh of quadrilaterals, fixed and moving between slip walls, and fixed
+beside a symmetry plane, a meridian section from the axis, fixed and moving
+between slip walls at its ends, and a fixed annulus of planar quadrilaterals,
+in both energy forms.
 Reports are limited to the package's own modules.
 """
 
@@ -132,6 +132,20 @@ function _char()
     return Material(name = :char, components = (wood, char, gas), reactions = (rxn,))
 end
 
+# Two solids whose conductivity laws differ in type, one of temperature and one
+# constant, mixed by the Bruggeman rule: a derivative pass hands the rule a dual
+# number beside a constant.
+function _two_laws()
+    wood = SolidComponent(:wood, ρ = 500.0, c = 1500.0, k = (0.20, 2.5e-4), ε = 0.9)
+    char = SolidComponent(:char, ρ = 150.0, c = 1100.0, k = 0.10, ε = 0.95)
+    return Material(
+        name = :two_laws,
+        components = (wood, char),
+        reactions = (),
+        mixing = MaterialMixing(k = BRUGGEMAN),
+    )
+end
+
 # A 2 cm × 1 cm slab of 4 × 4 quadrilaterals heated on top.
 _slab() = PyrolysisProblem(
     mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
@@ -197,6 +211,19 @@ _column(mat; top, stretch = nothing) = PyrolysisProblem(
 
 const _configurations = (
     fixed = (problem = () -> _column(_pmma(); top = HeatFluxBC(50e3)), options = (;)),
+    bruggeman_two_laws = (
+        problem = () -> PyrolysisProblem(
+            mesh = uniform_mesh(0.01, 8),
+            material = _two_laws(),
+            bc_set = BoundaryConditionSet(
+                thermal = (top = HeatFluxBC(50e3), bottom = AdiabaticBC()),
+            ),
+            T_initial = z -> 600.0,
+            ξ_initial = [z -> 450.0, z -> 15.0],
+            tspan = (0.0, 100.0),
+        ),
+        options = (;),
+    ),
     moving_radiative_transfer_darcy = (
         problem = () -> PyrolysisProblem(
             mesh = uniform_mesh(0.01, 8),
