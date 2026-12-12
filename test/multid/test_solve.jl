@@ -975,3 +975,138 @@ end
 @testset "a meridian section through solve, fixed, in both energy forms" begin
     _meridian_solve()
 end
+
+# ============================================================================
+# An orientation through setup
+# ============================================================================
+
+# A frame turned by θ about the direction a planar section does not resolve.
+_turned(θ) = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
+
+# `problem` with `orientation`, every other field as it is.
+_oriented(problem, orientation) = PyrolysisProblem(;
+    mesh = problem.mesh,
+    material = problem.material,
+    bc_set = problem.bc_set,
+    T_initial = problem.T_initial,
+    ξ_initial = problem.ξ_initial,
+    tspan = problem.tspan,
+    output_times = problem.output_times,
+    orientation,
+)
+
+# A material without axes runs the kernels it runs without an orientation, so
+# its rows are those of the problem without one at every state. The planar
+# section's mesh is not built pinned: with use_ale = false `setup` pins it.
+@testset "a scalar material with an orientation: the kernels and rows of the problem without one, $(name): $(energy) form" for (
+        name,
+        problem,
+        orientation,
+    ) in (
+        (
+            "a distorted planar section under a turning frame",
+            _example(),
+            x -> _turned(0.3 + 20.0 * x[1]),
+        ),
+        (
+            "a meridian section from its axis, rings about the axis",
+            _rz_cylinder(),
+            rings_about((0.0, 0.0); grain = 2),
+        ),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    plain = setup(problem; energy_state = energy)
+    cp = setup(_oriented(problem, orientation); energy_state = energy)
+    @test cp.def.setup.topology.pinned == plain.def.setup.topology.pinned
+    @test typeof(cp.def.kernels) == typeof(plain.def.kernels)
+    @test cp.u0 == plain.u0
+    for (state, u) in pairs(_states(plain))
+        @testset "$state" begin
+            a = zeros(state_length(plain.def.layout))
+            b = zeros(state_length(cp.def.layout))
+            residual!(a, u, plain.def, 0.5, plain.ws)
+            residual!(b, u, cp.def, 0.5, cp.ws)
+            @test all(isfinite, a)
+            @test b == a
+        end
+    end
+end
+
+@testset "an orientation is refused on a moving mesh" begin
+    problem = _oriented(_example(), grain_along(1; radial = 2))
+    for run in (setup, solve)
+        caught = @test_throws ArgumentError run(problem; use_ale = true)
+        @test occursin(
+            "an orientation needs a fixed mesh (use_ale = false)",
+            _message(caught),
+        )
+        @test occursin(
+            "on a moving mesh the material's frame turns with the solid",
+            _message(caught),
+        )
+    end
+end
+
+@testset "an orientation beside a tensor is refused" begin
+    problem = _oriented(_example(), grain_along(1; radial = 2))
+    caught = @test_throws ArgumentError setup(problem; tensor = x -> _anisotropic(0.4))
+    @test occursin(
+        "by the problem's orientation or by `tensor`, not both",
+        _message(caught),
+    )
+end
+
+# A 2 cm × 1 cm rectangle of 2 × 2 cells of `_wood`, heated on top.
+_quad(orientation) = PyrolysisProblem(;
+    mesh = box_mesh([0.0, 0.01, 0.02], [0.0, 0.005, 0.01]),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(),)),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> f(x[2]) for f in _Ξ],
+    tspan = (0.0, 1.0),
+    orientation,
+)
+
+@testset "setup evaluates the orientation at every face and refuses a frame of the wrong form, naming the face, its tag and the position" begin
+    mesh = _quad(nothing).mesh
+    topo = mesh.topology
+    g = MeshGeometry{Float64}(topo)
+    geometry!(g, reduce(vcat, mesh.positions), topo.cross_section, topo)
+    centre(f) = g.face_center[f]
+    first_face = "face 1, tagged :$(topo.faces[1].tag): "
+    nan = @SMatrix [1.0 0.0 0.0; 0.0 NaN 0.0; 0.0 0.0 1.0]
+    off = @SMatrix [1.0 1e-6 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+    for (orientation, why) in (
+        ([1.0 0.0; 0.0 1.0], "is not a 3 × 3 matrix of material axes"),
+        (x -> [1.0, 0.0, 0.0], "is not a 3 × 3 matrix of material axes"),
+        (nan, "holds a value that is not a finite real number"),
+        (off, "are not orthonormal"),
+    )
+        caught = @test_throws ArgumentError setup(_quad(orientation))
+        @test occursin(first_face, _message(caught))
+        @test occursin("at $(centre(1))", _message(caught))
+        @test occursin(why, _message(caught))
+    end
+    # A frame that is not finite at one face: the top face of the right column.
+    corner = only(f for f in boundary_faces(topo, :top) if centre(f)[1] > 0.01)
+    caught = @test_throws ArgumentError setup(
+        _quad(x -> x[1] > 0.01 && x[2] > 0.0099 ? nan : _turned(0.2)),
+    )
+    @test occursin("face $corner, tagged :top: ", _message(caught))
+    @test occursin("the orientation at $(centre(corner)) holds a value", _message(caught))
+    # A point pith of the section at the centre of an interior face: the
+    # vertical face between the two lower cells.
+    pith = only(
+        f for f in eachindex(topo.faces) if
+        topo.faces[f].cells[2] != 0 && centre(f)[1] ≈ 0.01 && centre(f)[2] < 0.005
+    )
+    caught = @test_throws ArgumentError setup(_quad(rings_about(Tuple(centre(pith)))))
+    @test occursin("face $pith, tagged :interior: ", _message(caught))
+    @test occursin("undefined on the pith's line, at $(centre(pith))", _message(caught))
+    # Off orthonormal by 1e-12, or a function of the position: set up.
+    near = @SMatrix [1.0 1e-12 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+    for orientation in (near, x -> _turned(x[1] / 0.02), rings_about((0.03, -0.01)))
+        @test setup(_quad(orientation)) isa Pyrolysis.Integration.PreparedProblem
+    end
+end

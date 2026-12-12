@@ -41,7 +41,8 @@ grid = [(A = a, E = e) for a in (1e12, 1e13), e in (1.5e5, 2.0e5)]
 	                    gas_transport = m.gas_transport)
 	return PyrolysisProblem(; mesh = problem.mesh, material, bc_set = problem.bc_set,
 	                        T_initial = problem.T_initial, ξ_initial = problem.ξ_initial,
-	                        tspan = problem.tspan, output_times = problem.output_times)
+	                        orientation = problem.orientation, tspan = problem.tspan,
+	                        output_times = problem.output_times)
 end
 @everywhere extract(sol) = (peak_T = maximum(sol.surface_T),)
 

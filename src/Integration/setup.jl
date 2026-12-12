@@ -87,6 +87,20 @@ function _require_supported(
                 ),
             )
     end
+    if problem.orientation !== nothing
+        use_ale && throw(
+            ArgumentError(
+                "an orientation needs a fixed mesh (use_ale = false): on a moving mesh the " *
+                "material's frame turns with the solid",
+            ),
+        )
+        tensor === nothing || throw(
+            ArgumentError(
+                "the anisotropy is given by the problem's orientation or by `tensor`, not " *
+                "both",
+            ),
+        )
+    end
     if radiation_model !== SURFACE_ABSORPTION && !(coordinates isa Planar)
         # The radiation rows carry fluxes per unit face area and the cell
         # sources read the face areas, which agree only where the areas are equal.
@@ -1315,6 +1329,7 @@ function setup(
     x = reduce(vcat, mesh.positions)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
+    _check_orientation(problem.orientation, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
     condensed0 = [
@@ -1502,6 +1517,22 @@ function _report_support(conduction::ConductionKernel, ds, topo)
     s.cells > 0 &&
         @info "setup(): the conduction gradients of $(s.cells) cells are regularized fits " *
               "(smallest normalized determinant $(s.worst))"
+    return nothing
+end
+
+# The problem's orientation evaluated at every face centre of the reference
+# geometry, its form checked there (`Problem.material_frame`); a refusal names
+# the face and its tag beside the position.
+_check_orientation(::Nothing, ::MeshTopology, ::MeshGeometry) = nothing
+function _check_orientation(orientation, topo::MeshTopology, g0::MeshGeometry)
+    for f = 1:n_faces(topo)
+        try
+            Problem.material_frame(orientation, g0.face_center[f])
+        catch e
+            e isa ArgumentError || rethrow()
+            throw(ArgumentError("face $f, tagged :$(topo.faces[f].tag): $(e.msg)"))
+        end
+    end
     return nothing
 end
 

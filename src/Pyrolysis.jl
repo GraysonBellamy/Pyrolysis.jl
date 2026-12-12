@@ -187,6 +187,7 @@ export MeshTopology, MeshGeometry
 
 # Problem & solve
 export PyrolysisProblem, PyrolysisSolution, SolverStatistics, Region, Contact
+export grain_along, rings_about
 export SnapshotStore, snapshot, snapshot_times, open_snapshots
 export probe, line_profile, boundary_distribution, contour
 export validate_problem
