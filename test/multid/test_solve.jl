@@ -10,15 +10,16 @@ using Pyrolysis.Integration: kencarp4_policy, default_policy
 using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel
 using Pyrolysis.Assembly: ResidualWorkspace
 
-# A char-forming solid whose gas does not move, at reaction order `n`.
-function _wood(; n = 1.0)
+# A char-forming solid whose gas does not move, at reaction order `n`; the
+# wood and the char conduct by `k` [W/(m·K)].
+function _wood(; n = 1.0, k = (0.15, 0.08))
     virgin = SolidComponent(
         :wood,
         ρ_intrinsic = 1500.0,
         λ = 0.0,
         ρ = 500.0,
         c = 1500.0,
-        k = 0.15,
+        k = k[1],
         ε = 0.9,
     )
     char = SolidComponent(
@@ -27,7 +28,7 @@ function _wood(; n = 1.0)
         λ = 0.0,
         ρ = 150.0,
         c = 1100.0,
-        k = 0.08,
+        k = k[2],
         ε = 0.95,
     )
     gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
@@ -42,6 +43,11 @@ function _wood(; n = 1.0)
     )
     return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
 end
+
+# `_wood` whose wood and char conduct four times as well along the first
+# material axis as along the other two, which share one law; the gas conducts
+# alike along every axis.
+_grained_wood() = _wood(k = (PerAxis(0.6, 0.15, 0.15), PerAxis(0.32, 0.08, 0.08)))
 
 _top() =
     RadiativeFluxBC(5e4) +
@@ -190,25 +196,25 @@ function _same_rows(cp1, cp2, M)
     end
 end
 
-_rot(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
+# A frame turned by θ about the direction a planar section does not resolve.
+_turned(θ) = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
 
 # The cell temperatures of every kept state.
 _kept_T(sol) = [snapshot(sol, k).T for k in eachindex(snapshot_times(sol))]
-_anisotropic(θ) = _rot(θ) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rot(θ)'
 
 # A 2 cm × 1 cm slab, distorted smoothly inside a fixed outline, heated on top.
 _inside(x::SVector{2}) = SVector(
     x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
     x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
 )
-_example(; mesh_options...) = PyrolysisProblem(
+_example(; material = _wood(), orientation = nothing, mesh_options...) = PyrolysisProblem(;
     mesh = box_mesh(
         range(0.0, 0.02; length = 5),
         range(0.0, 0.01; length = 4);
         transform = _inside,
         mesh_options...,
     ),
-    material = _wood(),
+    material,
     bc_set = BoundaryConditionSet(
         thermal = (
             top = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0),
@@ -220,35 +226,37 @@ _example(; mesh_options...) = PyrolysisProblem(
     T_initial = x -> 600.0 + 2e4 * x[2],
     ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
     tspan = (0.0, 1.0),
+    orientation,
 )
 
-@testset "the 2D example through solve, fixed, with a tensor: $(energy) form" for energy in
-                                                                                  (
-    :temperature,
-    :enthalpy,
-)
-    problem = _example()
-    tensor = x -> _anisotropic(0.4)
-    sol = solve(problem; energy_state = energy, tensor, dt = 1e-3)
+# The 2D example of a wood and char that conduct four times as well along an
+# axis turned by 0.4 rad in the section as across it: `solve` returns what
+# `setup` and `integrate` return, and the axes change the solution.
+function _oriented_example_through_solve(energy)
+    problem = _example(material = _grained_wood(), orientation = _turned(0.4))
+    sol = solve(problem; energy_state = energy, dt = 1e-3)
     @test sol.retcode === :Success
     @test sol.t[end] == problem.tspan[2]
     @test all(k -> all(isfinite, snapshot(sol, k).T), eachindex(snapshot_times(sol)))
-    # `solve` hands the tensor to `setup` as it is.
-    cp = setup(problem; energy_state = energy, tensor, time_scale = 1e-3)
+    cp = setup(problem; energy_state = energy, time_scale = 1e-3)
     @test _kept_T(integrate(cp; dt = 1e-3)) == _kept_T(sol)
-    @test _kept_T(solve(problem; energy_state = energy, dt = 1e-3)) != _kept_T(sol)
+    @test _kept_T(solve(_example(); energy_state = energy, dt = 1e-3)) != _kept_T(sol)
 end
 
-@testset "a line refuses slip and tensor by name and takes only its balance rows" begin
+@testset "the 2D example through solve, fixed, the material's axes turned: $(energy) form" for energy in
+                                                                                               (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_example_through_solve(energy)
+end
+
+@testset "a line refuses slip by name and takes only its balance rows" begin
     line = _line(n = 4, tend = 1.0)
     @test_throws "`slip` applies to meshes of two or three dimensions" solve(
         line;
         use_ale = true,
         slip = (:top => 1,),
-    )
-    @test_throws "`tensor` applies to meshes of two or three dimensions" solve(
-        line;
-        tensor = x -> 1.0,
     )
     @test_throws "a line's mesh moves by its balance rows" solve(
         line;
@@ -741,9 +749,14 @@ end
 # A 2 cm × 1 cm rectangle of 4 × 3 cells heated on top, convective on the
 # right and adiabatic below, its :left a symmetry tag (with `symmetry = ()`
 # unnamed, so adiabatic); the temperature varies along the plane.
-_half_rectangle(; symmetry = (:left,), transform = identity) = PyrolysisProblem(
-    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4); transform),
+_half_rectangle(;
+    symmetry = (:left,),
+    transform = identity,
     material = _wood(),
+    orientation = nothing,
+) = PyrolysisProblem(;
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4); transform),
+    material,
     bc_set = BoundaryConditionSet(;
         thermal = (
             top = _top(),
@@ -755,6 +768,7 @@ _half_rectangle(; symmetry = (:left,), transform = identity) = PyrolysisProblem(
     T_initial = x -> 600.0 + 2e4 * x[2] + 1e4 * x[1] * x[2] / 0.01,
     ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
     tspan = (0.0, 1.0),
+    orientation,
 )
 
 # Every per-tag series of `sol` for `tag`, by name.
@@ -818,17 +832,25 @@ end
     _symmetry_against_unnamed(energy)
 end
 
-# diag(4, 1) in the column of cells on the plane, whose normal is then a
-# principal direction, and turned by 30° elsewhere.
-_plane_tensor(x) = x[1] < 0.005 ? _anisotropic(0.0) : _anisotropic(π / 6)
+# The material's axes along x and z at the faces on the plane x = 0, and
+# turned in the section by an angle that grows with x to 30° at the first
+# column's width: the turn is exactly zero on the plane, whose normal is then
+# a principal direction for the mirror datum.
+_turning_from_plane(x) = _turned(π / 6 * min(1.0, x[1] / 0.005))
 
-function _symmetry_distorted(energy, options)
-    sol = solve(
-        _half_rectangle(transform = _inside);
-        energy_state = energy,
-        tensor = _plane_tensor,
-        options...,
-    )
+# A solve with the symmetry tag on the distorted half domain succeeds with
+# finite series on the plane: on the fixed mesh the wood and char conduct
+# four times as well along an axis turning away from the plane as across it;
+# a moving mesh takes no orientation, so its material is isotropic.
+function _symmetry_distorted(energy, oriented, options)
+    problem =
+        oriented ?
+        _half_rectangle(
+            transform = _inside,
+            material = _grained_wood(),
+            orientation = _turning_from_plane,
+        ) : _half_rectangle(transform = _inside)
+    sol = solve(problem; energy_state = energy, options...)
     @test sol.retcode === :Success
     for (name, v) in _tag_series(sol, :left)
         @test length(v) == length(sol.t)
@@ -836,16 +858,21 @@ function _symmetry_distorted(energy, options)
     end
 end
 
-@testset "a symmetry tag through solve on a distorted half domain with a tensor, $(case): $(energy) form" for (
+@testset "a symmetry tag through solve on a distorted half domain, $(case): $(energy) form" for (
         case,
+        oriented,
         options,
     ) in (
-        ("fixed", (;)),
-        ("moving under the potential closure", (; use_ale = true, slip = (:right => 1,))),
+        ("fixed, the material's axes turning away from the plane", true, (;)),
+        (
+            "moving under the potential closure, isotropic",
+            false,
+            (; use_ale = true, slip = (:right => 1,)),
+        ),
     ),
     energy in (:temperature, :enthalpy)
 
-    _symmetry_distorted(energy, options)
+    _symmetry_distorted(energy, oriented, options)
 end
 
 # ============================================================================
@@ -980,9 +1007,6 @@ end
 # An orientation through setup
 # ============================================================================
 
-# A frame turned by θ about the direction a planar section does not resolve.
-_turned(θ) = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
-
 # `problem` with `orientation`, every other field as it is.
 _oriented(problem, orientation) = PyrolysisProblem(;
     mesh = problem.mesh,
@@ -1046,15 +1070,6 @@ end
             _message(caught),
         )
     end
-end
-
-@testset "an orientation beside a tensor is refused" begin
-    problem = _oriented(_example(), grain_along(1; radial = 2))
-    caught = @test_throws ArgumentError setup(problem; tensor = x -> _anisotropic(0.4))
-    @test occursin(
-        "by the problem's orientation or by `tensor`, not both",
-        _message(caught),
-    )
 end
 
 # A 2 cm × 1 cm rectangle of 2 × 2 cells of `_wood`, heated on top.

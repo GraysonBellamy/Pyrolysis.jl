@@ -18,15 +18,15 @@ using Pyrolysis.Integration: setup, rodas5p_policy, default_linear_solver
 const _rodas5p = rodas5p_policy(default_linear_solver()).alg
 
 # A char-forming solid whose gas does not move: the 2D path carries no gas
-# transport.
-function _wood(; λ = 0.0)
+# transport. The wood and the char conduct by `k` [W/(m·K)].
+function _wood(; λ = 0.0, k = (0.15, 0.08))
     virgin = SolidComponent(
         :wood,
         ρ_intrinsic = 1500.0,
         λ = λ,
         ρ = 500.0,
         c = 1500.0,
-        k = 0.15,
+        k = k[1],
         ε = 0.9,
     )
     char = SolidComponent(
@@ -35,7 +35,7 @@ function _wood(; λ = 0.0)
         λ = λ,
         ρ = 150.0,
         c = 1100.0,
-        k = 0.08,
+        k = k[2],
         ε = 0.95,
     )
     gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
@@ -50,8 +50,13 @@ function _wood(; λ = 0.0)
     return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
 end
 
-_rot(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
-_anisotropic(θ) = _rot(θ) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rot(θ)'
+# `_wood` whose wood and char conduct four times as well along the first
+# material axis as along the other two, which share one law; the gas conducts
+# alike along every axis.
+_grained_wood() = _wood(k = (PerAxis(0.6, 0.15, 0.15), PerAxis(0.32, 0.08, 0.08)))
+
+# A frame turned by θ about the direction a planar section does not resolve.
+_turned(θ) = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
 
 # A 2 cm × 1 cm slab, distorted smoothly inside a fixed outline, heated on top.
 _inside(x::SVector{2}) = SVector(
@@ -157,13 +162,7 @@ end
     :temperature,
     :enthalpy,
 )
-    cp = setup(
-        _example();
-        energy_state = energy,
-        use_ale = true,
-        slip = _slip,
-        tensor = _anisotropic(π / 6),
-    )
+    cp = setup(_example(); energy_state = energy, use_ale = true, slip = _slip)
     layout = cp.def.layout
     @test dimension(layout) == 2
     @test closure_unknowns(layout) === :multipliers
@@ -192,20 +191,14 @@ end
         correction = PrescribedCorrection((x, t) -> 0 * x),
     )
     @test_throws ArgumentError setup(p; use_ale = true, closure = :lagrangian)
-    @test_throws ArgumentError setup(
-        p;
-        use_ale = true,
-        slip = _slip,
-        tensor = -_anisotropic(0.3),
-    )
 end
 
-@testset "containment of the 2D example: $(name), $(energy) form" for (name, options) in (
-        ("potential closure", (use_ale = true, slip = _slip, tensor = _anisotropic(π / 6))),
-        ("fixed mesh", (tensor = _anisotropic(π / 6),)),
-    ),
-    energy in (:temperature, :enthalpy)
-
+# The pattern of the 2D example contains its dense Jacobian, and the colored
+# Jacobian equals it, at every state: under the potential closure with an
+# isotropic material (a moving mesh takes no orientation); on a fixed mesh
+# with a wood and char that conduct four times as well along an axis turned
+# by 30° in the section as across it.
+function _example_containment(name, options, energy)
     problem = _example(; T0 = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1])
     if !get(options, :use_ale, false)
         m = problem.mesh
@@ -217,11 +210,12 @@ end
                 tag = (i, k, s) -> ((:left, :right), (:bottom, :top))[k][s+1],
                 fixed = true,
             ),
-            material = problem.material,
+            material = _grained_wood(),
             bc_set = problem.bc_set,
             T_initial = problem.T_initial,
             ξ_initial = problem.ξ_initial,
             tspan = problem.tspan,
+            orientation = _turned(π / 6),
         )
     end
     cp = setup(problem; energy_state = energy, options...)
@@ -241,6 +235,15 @@ end
             end
         end
     end
+end
+
+@testset "containment of the 2D example: $(name), $(energy) form" for (name, options) in (
+        ("potential closure", (use_ale = true, slip = _slip)),
+        ("fixed mesh, the material's axes turned by 30°", (;)),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _example_containment(name, options, energy)
 end
 
 # The rows of a set-up problem's algebraic unknowns at the accepted states of
@@ -330,16 +333,13 @@ _largest_row(S) = maximum(diff(sparse(transpose(S)).colptr))
 # The colors of the 2D example's Jacobian on meshes too large for every pair of
 # unknowns to interact: the stencil's lower bound, the largest row, is constant
 # in the cell count, and the greedy coloring stays within a fixed factor of it.
-@testset "the 2D example's colors are bounded independently of the cell count" begin
+# The moving mesh holds an isotropic material; the fixed mesh the material of
+# the fixed containment above, its axes turned by 30°.
+function _colors_by_cell_count()
     rows = Dict(:moving => Int[], :fixed => Int[])
     colors = Dict(:moving => Int[], :fixed => Int[])
     for (nx, ny) in ((6, 4), (10, 8), (16, 12), (24, 18))
-        cp = setup(
-            _example(; nx, ny);
-            use_ale = true,
-            slip = _slip,
-            tensor = _anisotropic(π / 6),
-        )
+        cp = setup(_example(; nx, ny); use_ale = true, slip = _slip)
         push!(rows[:moving], _largest_row(cp.jacobian.colored))
         push!(colors[:moving], cp.jacobian.n_colors)
         m = cp.problem.mesh
@@ -351,13 +351,14 @@ _largest_row(S) = maximum(diff(sparse(transpose(S)).colptr))
                 tag = (i, k, s) -> ((:left, :right), (:bottom, :top))[k][s+1],
                 fixed = true,
             ),
-            material = cp.problem.material,
+            material = _grained_wood(),
             bc_set = cp.problem.bc_set,
             T_initial = cp.problem.T_initial,
             ξ_initial = cp.problem.ξ_initial,
             tspan = cp.problem.tspan,
+            orientation = _turned(π / 6),
         )
-        cpf = setup(fixed; tensor = _anisotropic(π / 6))
+        cpf = setup(fixed)
         push!(rows[:fixed], _largest_row(cpf.jacobian.colored))
         push!(colors[:fixed], cpf.jacobian.n_colors)
     end
@@ -366,4 +367,8 @@ _largest_row(S) = maximum(diff(sparse(transpose(S)).colptr))
         @test all(==(rows[kind][end]), rows[kind][2:end])
         @test all(colors[kind] .<= 1.3 .* rows[kind])
     end
+end
+
+@testset "the 2D example's colors are bounded independently of the cell count" begin
+    _colors_by_cell_count()
 end

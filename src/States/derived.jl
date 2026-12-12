@@ -163,8 +163,9 @@ automatic differentiation):
 - `k`: cell thermal conductivities, smoothly floored at `CONDUCTIVITY_FLOOR`
   (the gas transport and the gas-bearing boundary)
 - `k_physical`: the same conductivities unfloored (conduction and the thermal
-  boundary; the factor of the complete tensor `k A` on a mesh of more than
-  one dimension)
+  boundary); under the material's frames on a mesh of more than one dimension
+  both hold the conductivity along the first material axis, which the
+  conduction and thermal boundary kernels do not read there
 - `ε`, `a`: cell surface emissivities and absorptivities (the mixing-weighted
   sums, which stay in `[0, 1]`)
 - `q`, `α`: the radiation rows of every face as stored, row `k` of face `f`

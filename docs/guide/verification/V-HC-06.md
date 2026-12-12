@@ -1,6 +1,6 @@
 # V-HC-06 — rectangle cooled on two sides, isotropic
 
-**Tags:** `heat_conduction`, `convective_bc`, `two_dimensional`, `tensor`
+**Tags:** `heat_conduction`, `convective_bc`, `two_dimensional`
 
 **References:**
 
@@ -12,11 +12,13 @@ A section L_x × L_z = 0.04 m × 0.02 m of a conductor (k = 0.2 W/(m·K),
 ρ = 1000 kg/m³, c = 1000 J/(kg·K)), uniformly at Tᵢ = 473.15 K, convects
 to T∞ = 293.15 K with h = 20 W/(m²·K) on its right (x = L_x) and top
 (z = L_z) sides; the left and bottom sides are adiabatic. The conductivity
-is k A with A the identity (member a) or diag(4, 1) (member b):
+is k a_x along x and k a_z along z: isotropic in member a; in member b
+PerAxis(4k, k, k), the material's first axis along x and its second along z
+(grain_along(1; radial = 2)):
 
-    member   A            Bi_x = hL_x/(k a_x)   Bi_z   Fo_x(600 s)   Fo_z(600 s)
-    a        identity     4                     2      0.075         0.3
-    b        diag(4, 1)   1                     2      0.3           0.3
+    member   (a_x, a_z)   Bi_x = hL_x/(k a_x)   Bi_z   Fo_x(600 s)   Fo_z(600 s)
+    a        (1, 1)       4                     2      0.075         0.3
+    b        (4, 1)       1                     2      0.3           0.3
 
 In member b, L_x/√a_x = L_z: both directions diffuse at the same rate. The
 problem separates, so the exact temperature is the product of two slab
@@ -28,10 +30,10 @@ with 80 roots, machine-accurate from Fo = 1.1e-3 (Fo_x at 60 s is 7.5e-3 in
 member a). A side's mean temperature is the factor at the side times the
 other factor's mean over its slab.
 
-The mesh is 2n × n uniform rectangles, the faces axis-aligned, so with a
-diagonal tensor no face has a tangential part: this case verifies the
-tensor's scaling of the normal conduction along each axis and the
-convective sides; V-MMS-06 verifies the cross terms. Fields are compared
+The mesh is 2n × n uniform rectangles, the faces normal to the material's
+axes, so no face has a tangential part: this case verifies the conduction
+normal to the faces along each material axis and the convective sides;
+V-MMS-06 verifies a frame oblique to the faces. Fields are compared
 at the cell centroids, the L² norm weighted by the cell volumes; the sides'
 means are the area-weighted face temperatures of the solve's per-tag series.
 The expected spatial order is 2, every pair of the ladder within 0.1 of it.
@@ -73,10 +75,10 @@ The expected spatial order is 2, every pair of the ladder within 0.1 of it.
 
 | cells along z (the mesh is 2n × n) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 10 | 0.1 | 0.06396 | 0.08846 | 0.1368 |
-| 20 | 0.05 | 0.2818 | 0.02209 | 0.03417 |
-| 40 | 0.025 | 2.053 | 0.005521 | 0.00854 |
-| 80 | 0.0125 | 13.67 | 0.00138 | 0.002135 |
+| 10 | 0.1 | 0.04804 | 0.08846 | 0.1368 |
+| 20 | 0.05 | 0.2633 | 0.02209 | 0.03417 |
+| 40 | 0.025 | 1.591 | 0.005521 | 0.00854 |
+| 80 | 0.0125 | 11.79 | 0.00138 | 0.002135 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -90,7 +92,7 @@ Observed order 2.001 (L2), expected 2.0.
 | abstol | 1.0e-10 |
 | reltol | 1.0e-8 |
 
-## V-HC-06b — rectangle cooled on two sides, diagonal tensor diag(4.0, 1.0)
+## V-HC-06b — rectangle cooled on two sides, conductivity 4.0k along x and 1.0k along z
 
 ### Quantities of interest (n = 80 cells along z (the mesh is 2n × n))
 
@@ -127,10 +129,10 @@ Observed order 2.001 (L2), expected 2.0.
 
 | cells along z (the mesh is 2n × n) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 10 | 0.1 | 0.05366 | 0.0615 | 0.09222 |
-| 20 | 0.05 | 0.2996 | 0.01535 | 0.02305 |
-| 40 | 0.025 | 2.053 | 0.003836 | 0.005763 |
-| 80 | 0.0125 | 15.16 | 0.0009589 | 0.001441 |
+| 10 | 0.1 | 0.05531 | 0.0615 | 0.09222 |
+| 20 | 0.05 | 0.3012 | 0.01535 | 0.02305 |
+| 40 | 0.025 | 1.777 | 0.003836 | 0.005763 |
+| 80 | 0.0125 | 12.59 | 0.0009589 | 0.001441 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

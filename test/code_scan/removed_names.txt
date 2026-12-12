@@ -144,6 +144,8 @@ volumetric_absorption
 radiation_transmitted
 beer_lambert
 get_radiative_flux_bc
+normal_conductivity
+_tensors
 
 [markers]
 re:Darcy(?:–|—|-|/| )Fick

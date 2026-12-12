@@ -29,7 +29,7 @@ end
 `kernel` forming each face's conductivity tensor from the [`FaceFrames`](@ref)
 `frames`; `kernel` itself where `frames` is `nothing`. The kernel is the
 conduction kernel of a fixed mesh of more than one dimension that holds no
-conductivity table, contact table or mirror table yet (attach a mirror table
+frames, contact table or mirror table yet (attach a mirror table
 after the frames, [`with_mirror`](@ref)); any other is refused.
 """
 with_frames(kernel::ConductionKernel, ::Nothing) = kernel
@@ -38,8 +38,8 @@ with_frames(k::ConductionKernel{Nothing,true,Nothing,Nothing}, frames::FaceFrame
 with_frames(::ConductionKernel, ::FaceFrames) = throw(
     ArgumentError(
         "the material's frames are attached to the conduction kernel of a fixed mesh " *
-        "of more than one dimension that holds no conductivity table, contact table " *
-        "or mirror table yet",
+        "of more than one dimension that holds no frames, contact table or mirror " *
+        "table yet",
     ),
 )
 
@@ -107,7 +107,7 @@ function contribute!(
     t,
 ) where {D}
     g = ds.geometry
-    frames = kernel.tensor
+    frames = kernel.frames
     size(c.axis_conductivity) == (3, n_cells(topo)) || throw(
         DimensionMismatch(
             "the contributions buffer holds no rows for the conductivities along the " *
@@ -146,7 +146,7 @@ end
     d_o,
     d_n,
 ) where {D}
-    P = @inbounds kernel.tensor.frame[f]
+    P = @inbounds kernel.frames.frame[f]
     n = _metric(kernel, g.face_normal[f])
     Kn_o = _oriented_direction(P, axis_conductivities(c, o), n)
     Kn_n = _oriented_direction(P, axis_conductivities(c, nb), n)
@@ -202,7 +202,7 @@ end
 ) where {D,T}
     M = zero(SMatrix{D,D,T})
     b = zero(SVector{D,T})
-    frames = kernel.tensor
+    frames = kernel.frames
     k_i = _conductivities(source, frames, ds, i)
     for f in topo.cells[i].faces
         o, nb = topo.faces[f].cells
@@ -235,7 +235,7 @@ end
 # if neither cell does), the branch chosen on the plain values.
 @inline function _oriented_datum(kernel, ds, f, i, j, k_i, k_j)
     g = ds.geometry
-    P = @inbounds kernel.tensor.frame[f]
+    P = @inbounds kernel.frames.frame[f]
     n = _metric(kernel, g.face_normal[f])
     Kn_i, Kn_j = _oriented_direction(P, k_i, n), _oriented_direction(P, k_j, n)
     a_j = dot(n, Kn_j)

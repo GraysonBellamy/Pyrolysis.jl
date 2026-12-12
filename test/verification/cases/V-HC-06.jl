@@ -1,16 +1,18 @@
 # =============================================================================
-# V-HC-06 — Rectangle cooled on two adjacent sides, isotropic and diagonal tensor
+# V-HC-06 — Rectangle cooled on two adjacent sides, isotropic and orthotropic
 # =============================================================================
 #
 # A section L_x × L_z = 0.04 m × 0.02 m of a conductor (k = 0.2 W/(m·K),
 # ρ = 1000 kg/m³, c = 1000 J/(kg·K)), uniformly at Tᵢ = 473.15 K, convects
 # to T∞ = 293.15 K with h = 20 W/(m²·K) on its right (x = L_x) and top
 # (z = L_z) sides; the left and bottom sides are adiabatic. The conductivity
-# is k A with A the identity (member a) or diag(4, 1) (member b):
+# is k a_x along x and k a_z along z: isotropic in member a; in member b
+# PerAxis(4k, k, k), the material's first axis along x and its second along z
+# (grain_along(1; radial = 2)):
 #
-#     member   A            Bi_x = hL_x/(k a_x)   Bi_z   Fo_x(600 s)   Fo_z(600 s)
-#     a        identity     4                     2      0.075         0.3
-#     b        diag(4, 1)   1                     2      0.3           0.3
+#     member   (a_x, a_z)   Bi_x = hL_x/(k a_x)   Bi_z   Fo_x(600 s)   Fo_z(600 s)
+#     a        (1, 1)       4                     2      0.075         0.3
+#     b        (4, 1)       1                     2      0.3           0.3
 #
 # In member b, L_x/√a_x = L_z: both directions diffuse at the same rate. The
 # problem separates, so the exact temperature is the product of two slab
@@ -22,10 +24,10 @@
 # member a). A side's mean temperature is the factor at the side times the
 # other factor's mean over its slab.
 #
-# The mesh is 2n × n uniform rectangles, the faces axis-aligned, so with a
-# diagonal tensor no face has a tangential part: this case verifies the
-# tensor's scaling of the normal conduction along each axis and the
-# convective sides; V-MMS-06 verifies the cross terms. Fields are compared
+# The mesh is 2n × n uniform rectangles, the faces normal to the material's
+# axes, so no face has a tangential part: this case verifies the conduction
+# normal to the faces along each material axis and the convective sides;
+# V-MMS-06 verifies a frame oblique to the faces. Fields are compared
 # at the cell centroids, the L² norm weighted by the cell volumes; the sides'
 # means are the area-weighted face temperatures of the solve's per-tag series.
 # The expected spatial order is 2, every pair of the ladder within 0.1 of it.
@@ -46,7 +48,7 @@ function _vhc06_case(label::String, a_x::Float64, a_z::Float64; with_convergence
     T_right(t) =
         T_inf + (T_i - T_inf) * θx(1.0, t) * slab_convective_theta_mean(Fo_z(t), λz)
     T_top(t) = T_inf + (T_i - T_inf) * slab_convective_theta_mean(Fo_x(t), λx) * θz(1.0, t)
-    tensor = a_x == a_z == 1.0 ? nothing : SMatrix{2,2}(a_x, 0.0, 0.0, a_z)
+    isotropic = a_x == a_z == 1.0
 
     # Errors at n = 20 [K], the larger of the two energy forms, at 60, 150,
     # 300 and 600 s; each tolerance is three times its entry.
@@ -67,7 +69,12 @@ function _vhc06_case(label::String, a_x::Float64, a_z::Float64; with_convergence
 
     function build(n)
         cool = ConvectiveBC(h = h, T_inf = T_inf)
-        solid = SolidComponent(:solid, ρ = ρ, c = c, k = k)
+        solid = SolidComponent(
+            :solid,
+            ρ = ρ,
+            c = c,
+            k = isotropic ? k : PerAxis(k * a_x, k * a_z, k),
+        )
         return PyrolysisProblem(
             mesh = box_mesh(
                 range(0.0, L_x; length = 2n + 1),
@@ -87,10 +94,9 @@ function _vhc06_case(label::String, a_x::Float64, a_z::Float64; with_convergence
             ξ_initial = [x -> ρ],
             tspan = (0.0, times[end]),
             output_times = vcat(0.0, times),
+            orientation = isotropic ? nothing : grain_along(1; radial = 2),
         )
     end
-
-    solve_fn(problem; kwargs...) = suite_solve(problem; tensor, kwargs...)
 
     function qois(sol)
         out = QoIResult[]
@@ -136,15 +142,21 @@ function _vhc06_case(label::String, a_x::Float64, a_z::Float64; with_convergence
 
     return VerificationCase(
         id = "V-HC-06$(label)",
-        title = a_x == a_z ? "rectangle cooled on two sides, isotropic" :
-                "rectangle cooled on two sides, diagonal tensor diag($(a_x), $(a_z))",
-        tags = [:heat_conduction, :convective_bc, :two_dimensional, :tensor],
+        title = isotropic ? "rectangle cooled on two sides, isotropic" :
+                "rectangle cooled on two sides, conductivity $(a_x)k along x and $(a_z)k along z",
+        tags = isotropic ? [:heat_conduction, :convective_bc, :two_dimensional] :
+               [
+            :heat_conduction,
+            :convective_bc,
+            :two_dimensional,
+            :per_axis,
+            :orientation,
+        ],
         references = [
             "Carslaw & Jaeger (1959) §3.11 (slab eigenfunction series); the rectangle's solution is the product of two of them",
         ],
         build = build,
         solve_kwargs = (abstol = 1e-10, reltol = 1e-8),
-        solve_fn = solve_fn,
         qois = qois,
         ci = CIConfig(
             n_cells = 20,

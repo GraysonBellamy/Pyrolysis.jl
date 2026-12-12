@@ -11,8 +11,8 @@
 	      min_thickness = 1e-6, radiation_model = SURFACE_ABSORPTION,
 	      integrator_policy = default_policy(), sources = NoSources(),
 	      deactivation = false, band = nothing, correction = nothing,
-	      lagrangian = nothing, closure = nothing, slip = (), tensor = nothing,
-	      surface = nothing, back = nothing, outflow = nothing, snapshots = nothing,
+	      lagrangian = nothing, closure = nothing, slip = (), surface = nothing,
+	      back = nothing, outflow = nothing, snapshots = nothing,
 	      snapshot_file = nothing, probes = (;)) -> PyrolysisSolution
 
 Solve `problem`: [`validate_problem`](@ref), [`setup`](@ref), [`integrate`](@ref).
@@ -60,8 +60,8 @@ continuous callback's event raises the flag as any event does. `callback` may
 also be a [`ConservationRecorder`](@ref), or a tuple of recorders and
 callbacks. `progress` draws a progress bar, a read-only observer as well.
 
-`use_ale`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`,
-`slip` and `tensor` are those of [`setup`](@ref). On a mesh of two or three
+`use_ale`, `correction`, `lagrangian`, `deactivation`, `band`, `closure` and
+`slip` are those of [`setup`](@ref). On a mesh of two or three
 dimensions a moving mesh is a slab between slip walls with one free surface
 (the potential closure with `slip`), a single column of cells
 (`closure = :balance`) or a prescribed mesh velocity; the potential closure
@@ -123,7 +123,6 @@ function solve(
     lagrangian::Union{Nothing,AbstractVector{<:Integer}} = nothing,
     closure::Union{Nothing,Symbol} = nothing,
     slip = (),
-    tensor = nothing,
     surface::Union{Nothing,Symbol} = nothing,
     back::Union{Nothing,Symbol} = nothing,
     outflow = nothing,
@@ -156,7 +155,6 @@ function solve(
         lagrangian,
         closure,
         slip,
-        tensor,
     )
     return integrate(
         cp;

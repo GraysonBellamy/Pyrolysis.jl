@@ -1,17 +1,17 @@
 "n_cells","qoi","value","exact","error","tol","within_tol"
-8,"L² cell-temperature error at 1000 s",1.3163027124129894,0.0,1.3163027124129894,0.2655,false
-8,"L∞ cell-temperature error at 1000 s",2.3823921208178263,0.0,2.3823921208178263,0.5991,false
-8,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.437926407936093e-14,0.0,3.437926407936093e-14,0.001,true
-8,"steady state's energy-row residual / largest source row",7.212740299791072e-15,0.0,7.212740299791072e-15,1.0e-8,true
-16,"L² cell-temperature error at 1000 s",0.3457901426047132,0.0,0.3457901426047132,0.2655,false
+8,"L² cell-temperature error at 1000 s",1.3163027124129827,0.0,1.3163027124129827,0.2655,false
+8,"L∞ cell-temperature error at 1000 s",2.3823921208177694,0.0,2.3823921208177694,0.5991,false
+8,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.324019808072352e-14,0.0,3.324019808072352e-14,0.001,true
+8,"steady state's energy-row residual / largest source row",5.825674857523559e-15,0.0,5.825674857523559e-15,1.0e-8,true
+16,"L² cell-temperature error at 1000 s",0.3457901426047171,0.0,0.3457901426047171,0.2655,false
 16,"L∞ cell-temperature error at 1000 s",0.73140852908125,0.0,0.73140852908125,0.5991,false
-16,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",9.939512830731579e-14,0.0,9.939512830731579e-14,0.001,true
+16,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",9.717246367711806e-14,0.0,9.717246367711806e-14,0.001,true
 16,"steady state's energy-row residual / largest source row",2.7099923300732306e-14,0.0,2.7099923300732306e-14,1.0e-8,true
-32,"L² cell-temperature error at 1000 s",0.08848614079270434,0.0,0.08848614079270434,0.2655,true
+32,"L² cell-temperature error at 1000 s",0.08848614079270928,0.0,0.08848614079270928,0.2655,true
 32,"L∞ cell-temperature error at 1000 s",0.19962274790026413,0.0,0.19962274790026413,0.5991,true
-32,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",1.006987342998348e-12,0.0,1.006987342998348e-12,0.001,true
-32,"steady state's energy-row residual / largest source row",1.227895524928297e-13,0.0,1.227895524928297e-13,1.0e-8,true
-64,"L² cell-temperature error at 1000 s",0.022301777668140232,0.0,0.022301777668140232,0.2655,true
+32,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",1.0773460808691508e-12,0.0,1.0773460808691508e-12,0.001,true
+32,"steady state's energy-row residual / largest source row",1.23150167918653e-13,0.0,1.23150167918653e-13,1.0e-8,true
+64,"L² cell-temperature error at 1000 s",0.02230177766814006,0.0,0.02230177766814006,0.2655,true
 64,"L∞ cell-temperature error at 1000 s",0.05111685514327746,0.0,0.05111685514327746,0.5991,true
-64,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.0614568846301376e-12,0.0,3.0614568846301376e-12,0.001,true
-64,"steady state's energy-row residual / largest source row",5.076005943202357e-13,0.0,5.076005943202357e-13,1.0e-8,true
+64,"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.10457182820188e-12,0.0,3.10457182820188e-12,0.001,true
+64,"steady state's energy-row residual / largest source row",5.066102419723247e-13,0.0,5.066102419723247e-13,1.0e-8,true

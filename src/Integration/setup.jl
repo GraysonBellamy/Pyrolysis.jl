@@ -45,7 +45,6 @@ function _require_supported(
     deactivation::Bool;
     closure::Symbol,
     slip,
-    tensor,
     history::Bool,
     deformation::Bool,
 ) where {D}
@@ -54,12 +53,8 @@ function _require_supported(
     if D == 1
         closure === :balance ||
             throw(ArgumentError("a line's mesh moves by its balance rows: give no closure"))
-        for (name, given) in (
-            :slip => !isempty(slip),
-            :tensor => tensor !== nothing,
-            :history => history,
-            :deformation => deformation,
-        )
+        for (name, given) in
+            (:slip => !isempty(slip), :history => history, :deformation => deformation)
             given &&
                 throw(ArgumentError("`$name` applies to meshes of two or three dimensions"))
         end
@@ -92,12 +87,6 @@ function _require_supported(
             ArgumentError(
                 "an orientation needs a fixed mesh (use_ale = false): on a moving mesh the " *
                 "material's frame turns with the solid",
-            ),
-        )
-        tensor === nothing || throw(
-            ArgumentError(
-                "the anisotropy is given by the problem's orientation or by `tensor`, not " *
-                "both",
             ),
         )
     end
@@ -690,10 +679,9 @@ end
 # The kernels in assembler order: reactions, phase changes, gas transport
 # (whose boundary mass fluxes the surface balance reads), in-depth radiation, conduction, the
 # thermal boundary, and under a correction the inventory fluxes relative to
-# the mesh. `tensors` holds every cell's dimensionless conductivity tensor on
-# more than one dimension, `nothing` for the identity (and on a line); `frames`
-# the material's frames at the faces where its conductivity differs between
-# its axes (`FaceFrames`), `nothing` otherwise.
+# the mesh. `frames` holds the material's frames at the faces where its
+# conductivity differs between its axes (`FaceFrames`), `nothing` otherwise
+# (and on a line).
 function _kernels(
     problem,
     topo,
@@ -702,7 +690,6 @@ function _kernels(
     gas::GasTransport,
     radiation_model,
     relative::Tuple,
-    tensors,
     frames,
     pressure_tolerance,
     references::Matrix{Float64},
@@ -736,7 +723,7 @@ function _kernels(
         problem.bc_set;
         radiation_model,
         laws = gas isa NoGasTransport ? nothing : laws,
-        tensor = frames === nothing ? tensors : frames,
+        frames,
         material,
         pressure_tolerance,
         closed = _closed_faces(topo, mask, material),
@@ -747,7 +734,7 @@ function _kernels(
         transport...,
         radiation...,
         with_mirror(
-            with_frames(ConductionKernel(topo, g0; tensor = tensors, contact), frames),
+            with_frames(ConductionKernel(topo, g0; contact), frames),
             _mirror_faces(problem.bc_set, topo),
         ),
         boundary,
@@ -771,36 +758,27 @@ function _mirror_faces(bc_set, topo::MeshTopology{D}) where {D}
     return mirror
 end
 
-# How far `K n` may stray from the normal `n` of a face that takes the mirror
-# datum, relative to `|K n|`: a tensor built from an orientation is symmetric
-# about the face only to round-off. Under the material's frames, the same
-# bound holds the normal principal for each group of axes that share a
-# conductivity law, and the azimuth of a meridian section principal.
+# How far the normal of a face that takes the mirror datum may be from a
+# principal direction: of each group's projector, absolutely; of the tensor at
+# the start, relative to `|K n|`. The same bound holds the azimuth of a
+# meridian section principal.
 const MIRROR_PRINCIPAL_TOLERANCE = 1e-8
 
 # Every face that takes the mirror datum has a normal that is a principal
-# direction of its cell's conductivity tensor at the reference positions, so
-# that the mirror image of the cell has the cell's own tensor. `T0` and `ξ0`
-# are the initial temperatures and concentrations.
+# direction of its cell's conductivity tensor, so that the mirror image of the
+# cell has the cell's own tensor. `T0` and `ξ0` are the initial temperatures
+# and concentrations. Where the conductivity is one per cell every direction
+# is principal.
 _check_mirror_principal(::Nothing, topo, g0, T0, ξ0) = nothing
 _check_mirror_principal(::ConductionKernel{A,F,C,Nothing}, topo, g0, T0, ξ0) where {A,F,C} =
     nothing
-function _check_mirror_principal(kernel::ConductionKernel, topo, g0, T0, ξ0)
-    kernel.tensor === nothing && return nothing
-    for f in eachindex(kernel.mirror)
-        kernel.mirror[f] || continue
-        i = topo.faces[f].cells[1]
-        n = g0.face_normal[f]
-        Kn = kernel.tensor[i] * n
-        norm(Kn - dot(n, Kn) * n) <= MIRROR_PRINCIPAL_TOLERANCE * norm(Kn) || throw(
-            ArgumentError(
-                "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its " *
-                "normal is not a principal direction of cell $i's conductivity tensor",
-            ),
-        )
-    end
-    return nothing
-end
+_check_mirror_principal(
+    ::ConductionKernel{Nothing,F,C,Vector{Bool}},
+    topo,
+    g0,
+    T0,
+    ξ0,
+) where {F,C} = nothing
 
 # Under the material's frames the tensor at a face that takes the mirror datum
 # changes with the state, so the face normal is a principal direction of each
@@ -816,7 +794,7 @@ function _check_mirror_principal(
     T0,
     ξ0,
 ) where {F,C}
-    frames = kernel.tensor
+    frames = kernel.frames
     groups = conductivity_groups(frames.axes)
     for f in eachindex(kernel.mirror)
         kernel.mirror[f] || continue
@@ -1181,8 +1159,8 @@ end
 	      threshold = nothing, pressure_tolerance = 1.0, use_ale = false,
 	      radiation_model = SURFACE_ABSORPTION, correction = nothing, lagrangian = nothing,
 	      deactivation = false, band = nothing, closure = nothing, slip = (),
-	      tensor = nothing, history = false, deformation = false,
-	      time_scale = problem.dt_initial, sources = NoSources()) -> PreparedProblem
+	      history = false, deformation = false, time_scale = problem.dt_initial,
+	      sources = NoSources()) -> PreparedProblem
 
 Set up `problem`, whose mesh is a `Mesh{D}` ([`uniform_mesh`](@ref)
 and its siblings on a line, [`box_mesh`](@ref) and [`cell_mesh`](@ref) in two
@@ -1193,7 +1171,11 @@ conditions need, the kernels, the radiation rows consistent with the rest of
 the state, the tolerance vector and the colored Jacobian. The coordinate system and the cross-section measure are the mesh's;
 the thermal and mass conditions are keyed by its boundary tags. A material with
 properties per material axis ([`PerAxis`](@ref)) is set up along the axis its
-line declares ([`along_axis`](@ref)); the prepared problem keeps `problem`.
+line declares ([`along_axis`](@ref)), and on a mesh of two or three dimensions
+under the problem's `orientation`, evaluated at every face centre: there each
+cell's conductivity is mixed along each material axis and the flux through a
+face is formed in the frame at that face. The prepared problem keeps
+`problem`.
 
 `radiation_model` is `SURFACE_ABSORPTION` (the incident flux enters the surface
 balance at the exposed cell's absorptivity, or the condition's own) or
@@ -1281,20 +1263,18 @@ lumped-volume norm that satisfy every cell's volume balance
 ([`PotentialClosure`](@ref)), the pinned nodes at rest and on each `tag => k`
 of `slip` the component `k` zero; or `:balance`, the balance rows of a single
 column of cells; the potential closure is meant for a slab between slip walls with
-one free surface, not for a body shrinking freely on several sides. `tensor`
-is each cell's dimensionless conductivity tensor,
-an `SMatrix{D,D}` for every cell or a function of the centroid returning one
-(the identity by default): the conductivity is `k` times it. `history`
+one free surface, not for a body shrinking freely on several sides. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
 mass) and `deformation` the deformation gradient (the identity at the
 start) on a moving mesh. Gas transport, in-depth radiation, the variable
 cross section, the equidistribution correction and deactivation are a
-line's, and `closure`, `slip`, `tensor`, `history` and `deformation` are the
-other meshes': a problem that names one where it does not apply is refused.
+line's, and `closure`, `slip`, `history` and `deformation` are the other
+meshes': a problem that names one where it does not apply is refused.
 On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
-cells on the axis take the mirror datum in their gradient fits (their
-conductivity tensors must have the radial direction as a principal one), the
+cells on the axis take the mirror datum in their gradient fits (under an
+orientation the radial direction is a principal direction of the material's
+frame there), the
 axis takes no boundary condition, and `deformation` is refused.
 """
 function setup(
@@ -1312,7 +1292,6 @@ function setup(
     band::Union{Nothing,Real} = nothing,
     closure::Union{Nothing,Symbol} = nothing,
     slip = (),
-    tensor = nothing,
     history::Bool = false,
     deformation::Bool = false,
     time_scale::Real = problem.dt_initial,
@@ -1364,7 +1343,6 @@ function setup(
         deactivation;
         closure,
         slip,
-        tensor,
         history,
         deformation,
     )
@@ -1496,7 +1474,6 @@ function setup(
             lineage = references,
             pore_ratio = _pore_ratios(material, m0, T0, reference.volume),
         ) : nothing
-    tensors = _tensors(tensor, g0, n, Val(D))
     kernels = _kernels(
         problem,
         topo,
@@ -1505,7 +1482,6 @@ function setup(
         gas,
         radiation_model,
         relative,
-        tensors,
         frames,
         pressure_tolerance,
         references,
@@ -1624,11 +1600,3 @@ function _face_frames(
     frame = [SMatrix{D,3,Float64,3 * D}(q[SOneTo(D), :]) for q in Q]
     return FaceFrames(frame, axes)
 end
-
-# Every cell's dimensionless conductivity tensor; none for the identity.
-_tensors(::Nothing, g0, n, ::Val{D}) where {D} = nothing
-_tensors(A::SMatrix, g0, n, ::Val{D}) where {D} = fill(SMatrix{D,D,Float64}(A), n)
-_tensors(A::AbstractVector, g0, n, ::Val{D}) where {D} =
-    [SMatrix{D,D,Float64}(a) for a in A]
-_tensors(A::Function, g0, n, ::Val{D}) where {D} =
-    [SMatrix{D,D,Float64}(A(g0.cell_center[i])) for i = 1:n]

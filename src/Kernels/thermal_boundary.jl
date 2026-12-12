@@ -38,10 +38,12 @@ An LTE thermal film converts its heat to the reservoir control surface using
 `q_r=q_s+H_r-H_s`; adiabatic and prescribed-heat conditions use `H_r` directly.
 The assembled outward energy `H_r-q_r` includes incoming energy exactly once.
 
-The conductivity is the complete tensor `K = k A`, `k` the cell's unfloored
-conductivity and `A` its dimensionless tensor (`tensor`, shared with the
-[`ConductionKernel`](@ref); the identity where it is `nothing`), and the flux
-conducted from the face into its cell is
+The conductivity is the cell's tensor `K`: `k I`, `k` the cell's unfloored
+conductivity, where `frames` is `nothing`; under the material's frames at the
+faces ([`FaceFrames`](@ref), shared with the [`ConductionKernel`](@ref)) the
+in-plane block `Σ_a k_a p_a p_aᵀ` of the frame at the face, `k_a` the cell's
+conductivities along the material axes. The flux conducted from the face into
+its cell is
 `(n·K·n)(T_s − T_cell)/d + t·∇T_cell`, `t = K n − (n·K·n)(x_f − x_cell)/d`
 tangential to the face and `∇T_cell` the conduction kernel's least-squares
 gradient, so a linear field's flux is exact; the surface balance solves for
@@ -64,7 +66,7 @@ struct ThermalBoundaryKernel{P<:Tuple,R,L,A,X,B,F,C} <: Kernel
     states::Vector{BoundaryState}
     radiation_model::R
     laws::L
-    tensor::A
+    frames::A
     exposed::X
     exchange::B
     pressure_tolerance::Float64
@@ -74,17 +76,16 @@ end
 
 """
 	ThermalBoundaryKernel(topology, geometry, bc_set; radiation_model = SURFACE_ABSORPTION,
-	                      laws = nothing, tensor = nothing, exposed = :top, closed = nothing)
+	                      laws = nothing, frames = nothing, exposed = :top, closed = nothing)
 
 One patch per boundary tag of the mesh, holding the thermal condition the
 boundary-condition set assigns to that tag (adiabatic for a tag it does not
 name; a tag it names that the mesh lacks is refused); `laws` are the caloric
-laws when gas crosses the boundary faces; `tensor` the cells' dimensionless
-conductivity tensors on a mesh of more than one dimension, those of the
-[`ConductionKernel`](@ref) (`nothing` for the identity), or its
-[`FaceFrames`](@ref), each face's flux then formed in the frame of the face
-from the conductivities along the material axes the conduction kernel stores;
-`exposed` the tag whose condition the faces element death exposes take there,
+laws when gas crosses the boundary faces; `frames` the material's frames at
+the faces, those of the [`ConductionKernel`](@ref) ([`FaceFrames`](@ref);
+`nothing` where each cell has one conductivity), each face's flux then formed
+in the frame of the face from the conductivities along the material axes the
+conduction kernel stores; `exposed` the tag whose condition the faces element death exposes take there,
 and `closed` the faces that exchange no gas (by face; `nothing` for none).
 """
 function ThermalBoundaryKernel(
@@ -93,15 +94,12 @@ function ThermalBoundaryKernel(
     bc_set::BoundaryConditionSet;
     radiation_model::RadiationModel = SURFACE_ABSORPTION,
     laws::Union{Nothing,CaloricLaws} = nothing,
-    tensor = nothing,
+    frames = nothing,
     exposed::Symbol = :top,
     material = nothing,
     pressure_tolerance::Real = 1.0,
     closed::Union{Nothing,Vector{Bool}} = nothing,
 ) where {D}
-    D == 1 &&
-        tensor !== nothing &&
-        throw(ArgumentError("the cells' tensors are given on more than one dimension only"))
     tags = boundary_tags(topo)
     check_condition_tags(bc_set, tags)
     patches = Tuple(
@@ -123,7 +121,7 @@ function ThermalBoundaryKernel(
         states,
         radiation_model,
         laws,
-        tensor,
+        frames,
         condition,
         material===nothing || !has_gas(material) ? nothing :
         Tuple(GasBoundaryBinding(mass_condition(bc_set, tag), material) for tag in tags),
@@ -146,7 +144,7 @@ with_fresh_states(k::ThermalBoundaryKernel) = ThermalBoundaryKernel(
     [BoundaryState() for _ in k.states],
     k.radiation_model,
     k.laws,
-    k.tensor,
+    k.frames,
     k.exposed,
     k.exchange,
     k.pressure_tolerance,
@@ -249,12 +247,12 @@ end
 
 The conductivity normal to boundary face `f` [W/(m·K)] that the flux conducted
 into its cell uses: the cell's unfloored conductivity on a line, `n·K·n` of its
-complete tensor otherwise; zero where the cell holds no conducting mass, the
+tensor at the face otherwise; zero where the cell holds no conducting mass, the
 face then insulated.
 """
 function boundary_conductivity(kernel::ThermalBoundaryKernel, c::Contributions, ds, topo, f)
     i, d = _boundary_cell(kernel, ds, topo, f)
-    return first(_boundary_conduction(kernel.tensor, c, ds, topo, f, i, d))
+    return first(_boundary_conduction(kernel.frames, c, ds, topo, f, i, d))
 end
 
 """
@@ -277,7 +275,7 @@ The heat flux [W/m²] conducted from boundary face `f` into its cell,
 """
 function conducted_flux(kernel::ThermalBoundaryKernel, c::Contributions, ds, topo, f)
     i, d = _boundary_cell(kernel, ds, topo, f)
-    k, χ = _boundary_conduction(kernel.tensor, c, ds, topo, f, i, d)
+    k, χ = _boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
     return k * (c.T_face[f] - ds.T[i]) / d + χ
 end
 
@@ -312,7 +310,7 @@ end
     t,
 )
     i, d = _boundary_cell(kernel, ds, topo, f)
-    k, χ = _boundary_conduction(kernel.tensor, c, ds, topo, f, i, d)
+    k, χ = _boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
     primal(k) <= 0 && return _insulated(ds, i)
     q_in = evaluate_param(bc.flux, t) + zero(eltype(ds.T))
     return -q_in, ds.T[i] + (q_in - χ) * d / k
@@ -329,7 +327,7 @@ end
     t,
 )
     i, d = _boundary_cell(kernel, ds, topo, f)
-    k, χ = _boundary_conduction(kernel.tensor, c, ds, topo, f, i, d)
+    k, χ = _boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
     T_bc = evaluate_param(bc.T, t) + zero(eltype(ds.T))
     return k * (ds.T[i] - T_bc) / d - χ, T_bc
 end
@@ -345,7 +343,7 @@ end
     t,
 ) where {NC}
     i, d = _boundary_cell(kernel, ds, topo, f)
-    k, χ = _boundary_conduction(kernel.tensor, c, ds, topo, f, i, d)
+    k, χ = _boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
     primal(k) <= 0 && return _insulated(ds, i)
     σ = _outward(topo, f, i)
     J_out = ntuple(j -> σ * c.F_mass[j, f], Val(NC))

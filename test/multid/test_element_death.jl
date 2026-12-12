@@ -43,8 +43,6 @@ function _wood()
     return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
 end
 
-_rot(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
-const _A = _rot(π / 6) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rot(π / 6)'
 const _slip = (:left => 1, :right => 1)
 const _names = ((:left, :right), (:bottom, :top))
 _inside(x) = SVector(x[1] + 0.001sin(π * x[1] / 0.03) * sin(2π * x[2] / 0.03), x[2])
@@ -71,7 +69,7 @@ _problem(mesh) = PyrolysisProblem(
     tspan = (0.0, 1.0),
 )
 
-_options = (use_ale = true, slip = _slip, tensor = _A)
+_options = (use_ale = true, slip = _slip)
 
 # The set-up problem on `mesh`. Its solids fill 0.90 to 0.98 of each cell,
 # varying across the mesh, which `setup` warns of on a moving mesh.

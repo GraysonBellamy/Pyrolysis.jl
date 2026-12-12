@@ -430,9 +430,6 @@ using Pyrolysis.ColoredJacobian: dense_jacobian, jacobian!, jac_prototype, compa
 const _XS = collect(range(0.0, 0.02; length = 5))
 const _ZS = collect(range(0.0, 0.01; length = 5))
 const _X3 = collect(range(0.0, 0.015; length = 4))
-const _ROT30 = let θ = π / 6, R = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
-    R * (@SMatrix [4.0 0.0; 0.0 1.0]) * R'
-end
 
 _heated() =
     RadiativeFluxBC(5e4) +
@@ -478,14 +475,13 @@ const _TRIAL_DECKS = (
         ),
     ),
     (
-        "2D, potential closure between slip walls, a tensor",
+        "2D, potential closure between slip walls",
         :quad,
         e -> setup(
             _trial_problem(box_mesh(_XS, _ZS), _wood());
             energy_state = e,
             use_ale = true,
             slip = (:left => 1, :right => 1),
-            tensor = _ROT30,
         ),
     ),
     (
@@ -765,8 +761,8 @@ function _folded_pair(coordinates, kw, energy)
     kernel = K.find_kernel(K.ConductionKernel, def.kernels)
     g, ds = ws.derived.geometry, ws.derived
     n = g.face_normal[f]
-    Kn_A, Kn_B = K._flux_direction(kernel.tensor, ds, cA, n),
-    K._flux_direction(kernel.tensor, ds, cB, n)
+    Kn_A, Kn_B = K._flux_direction(kernel.frames, ds, cA, n),
+    K._flux_direction(kernel.frames, ds, cB, n)
     s = dot(n, g.cell_center[cB] - g.face_center[f])
     d = g.cell_center[cB] - g.cell_center[cA] + s * (Kn_A - Kn_B) / dot(n, Kn_B)
     ∇A, ∇B = (K.cell_gradient(ws.contributions, Val(2), i) for i in (cA, cB))

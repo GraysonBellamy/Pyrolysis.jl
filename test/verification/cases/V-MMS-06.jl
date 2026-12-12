@@ -1,15 +1,17 @@
 # =============================================================================
-# V-MMS-06 — Rotated conductivity tensor on a distorted mesh, integrated to steady state
+# V-MMS-06 — Per-axis conductivity under a turned frame on a distorted mesh, integrated to steady state
 # =============================================================================
 #
 # The manufactured temperature T = 300 + 100 sin(πx₁) sin(πx₂) K on the unit
 # square (exact/planar_mms.jl), held at 300 K on the four sides, under the
 # conductivity k K with K = R diag(4, 1) Rᵀ, R the rotation by 30°, and
-# ρ = c = k = 1000 in SI units; the source −∇·(kK∇T)/(ρc), evaluated at the
-# cell centroids, makes it steady. The mesh is the n × n box mesh of the
-# square moved by a smooth distortion that keeps the outline, so the faces
-# are neither axis-aligned nor orthogonal to the lines joining the centroids
-# and the tensor's cross terms enter every face.
+# ρ = c = k = 1000 in SI units: the material's conductivity is
+# PerAxis(4k, k, k), its first axis at 30° in the plane, its second across it
+# and its third the unresolved direction. The source −∇·(kK∇T)/(ρc),
+# evaluated at the cell centroids, makes it steady. The mesh is the n × n box
+# mesh of the square moved by a smooth distortion that keeps the outline, so
+# the faces are neither axis-aligned nor orthogonal to the lines joining the
+# centroids, and the cross part of the flux enters every face.
 #
 # The solve starts from the manufactured field at the centroids and runs to
 # 1000 s, so the error grows from zero to the discretization's steady error.
@@ -31,10 +33,19 @@ function _verification_case_vmms06()
     times = [0.0, 500.0, 900.0, 1000.0]
     sources = VolumetricSources(nothing, planar_mms_source)
     exact(x, t) = planar_mms_T(x)
+    # The material's first axis along 30° in the plane, its second across it,
+    # its third the unresolved direction.
+    θ = π / 6
+    frame = SMatrix{3,3}(cos(θ), sin(θ), 0.0, -sin(θ), cos(θ), 0.0, 0.0, 0.0, 1.0)
 
     function build(n)
         held = DirichletThermalBC(300.0)
-        solid = SolidComponent(:s, ρ = PLANAR_MMS_ρ, c = PLANAR_MMS_c, k = PLANAR_MMS_k)
+        solid = SolidComponent(
+            :s,
+            ρ = PLANAR_MMS_ρ,
+            c = PLANAR_MMS_c,
+            k = PerAxis(4000.0, 1000.0, 1000.0),
+        )
         return PyrolysisProblem(
             mesh = box_mesh(
                 range(0.0, 1.0; length = n + 1),
@@ -50,17 +61,13 @@ function _verification_case_vmms06()
             ξ_initial = [x -> PLANAR_MMS_ρ],
             tspan = (0.0, times[end]),
             output_times = times,
+            orientation = frame,
         )
     end
 
     function solve_fn(problem; kwargs...)
-        sol = suite_solve(problem; tensor = PLANAR_MMS_K, sources, kwargs...)
-        prepared = setup(
-            problem;
-            energy_state = VERIFICATION_ENERGY_STATE,
-            tensor = PLANAR_MMS_K,
-            sources,
-        )
+        sol = suite_solve(problem; sources, kwargs...)
+        prepared = setup(problem; energy_state = VERIFICATION_ENERGY_STATE, sources)
         steady = discrete_steady_temperatures(prepared)
         return (; retcode = sol.retcode, sol, steady)
     end
@@ -109,7 +116,7 @@ function _verification_case_vmms06()
                 exact = 0.0,
                 error = m.steadiness,
                 tol = 1e-3,
-                comment = "criterion; observed 1.0e-12 and 4.6e-13 (n = 32, temperature and enthalpy forms)",
+                comment = "criterion; observed 1.1e-12 and 5.1e-13 (n = 32, temperature and enthalpy forms)",
             ),
             QoIResult(
                 name = "steady state's energy-row residual / largest source row",
@@ -117,15 +124,15 @@ function _verification_case_vmms06()
                 exact = 0.0,
                 error = r.steady.residual,
                 tol = 1e-8,
-                comment = "criterion; observed 1.2e-13 and 1.6e-13 (n = 32, temperature and enthalpy forms)",
+                comment = "criterion; observed 1.2e-13 and 1.5e-13 (n = 32, temperature and enthalpy forms)",
             ),
         ]
     end
 
     return VerificationCase(
         id = "V-MMS-06",
-        title = "rotated conductivity tensor on a distorted mesh, integrated to steady state",
-        tags = [:mms, :heat_conduction, :two_dimensional, :tensor],
+        title = "per-axis conductivity under a turned frame on a distorted mesh, integrated to steady state",
+        tags = [:mms, :heat_conduction, :two_dimensional, :per_axis, :orientation],
         references = [
             "Roache, Verification and Validation in Computational Science (MMS methodology)",
             "exact/planar_mms.jl (the field, the source and the distortion, self-tested)",

@@ -190,7 +190,8 @@ end
 
 # A 2 cm × 1 cm planar slab of `nx × nz` cells of reacting wood, or of an inert
 # solid, heated on top, its bottom adiabatic and its sides adiabatic unless
-# `sides` gives their condition.
+# `sides` gives their condition. The wood and the char conduct by `k`
+# [W/(m·K)], along the axes of `orientation` where `k` gives a law per axis.
 function _planar(;
     nx = 4,
     nz = 8,
@@ -200,6 +201,8 @@ function _planar(;
           ConvectiveBC(h = 10.0, T_inf = 300.0),
     sides = AdiabaticBC(),
     inert = false,
+    k = (0.15, 0.08),
+    orientation = nothing,
 )
     material =
         inert ?
@@ -216,7 +219,7 @@ function _planar(;
                     λ = 0.0,
                     ρ = 500.0,
                     c = 1500.0,
-                    k = 0.15,
+                    k = k[1],
                     ε = 0.9,
                 ),
                 SolidComponent(
@@ -225,7 +228,7 @@ function _planar(;
                     λ = 0.0,
                     ρ = 150.0,
                     c = 1100.0,
-                    k = 0.08,
+                    k = k[2],
                     ε = 0.95,
                 ),
                 GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
@@ -241,7 +244,7 @@ function _planar(;
                 ),
             ),
         )
-    return PyrolysisProblem(
+    return PyrolysisProblem(;
         mesh = box_mesh(
             range(0.0, 0.02; length = nx + 1),
             collect(range(0.0, 0.01; length = nz + 1));
@@ -254,6 +257,7 @@ function _planar(;
         T_initial = x -> 600.0 + 2e4 * x[2],
         ξ_initial = inert ? [x -> 800.0] : [x -> 450.0, x -> 15.0, x -> 0.5],
         tspan = (0.0, 2.0),
+        orientation,
     )
 end
 
@@ -262,15 +266,21 @@ _distorted(x) = SVector(
     x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
     x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
 )
-_rotation(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
+# The wood's and the char's conductivities four times as large along the
+# first material axis as along the other two, which share one law; the gas
+# conducts alike along every axis.
+const _GRAINED = (PerAxis(0.6, 0.15, 0.15), PerAxis(0.32, 0.08, 0.08))
+# A frame turned by θ about the direction a section does not resolve: a planar
+# section's depth, a meridian section's azimuth.
+_turned(θ) = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
 # A mesh velocity turning the slab about its centre, its sense alternating.
 _swirl(x, t) = 1e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * sin(2π * t)
 
 # Heat through three tags, a flux that varies along the top; the cross term of
-# a rotated tensor's face flux on distorted cells; a moving metric with the
-# reaction's strain rates under the potential closure and the column's
-# balance rows; a prescribed mesh velocity over a solid at rest, whose faces
-# carry mass and its enthalpy.
+# the face fluxes on distorted cells of a wood and char whose axes are turned
+# by 30° in the section; a moving metric with the reaction's strain rates
+# under the potential closure and the column's balance rows; a prescribed mesh
+# velocity over a solid at rest, whose faces carry mass and its enthalpy.
 const _PLANAR_DECKS = (
     "open sides" => (
         () -> _planar(
@@ -281,9 +291,15 @@ const _PLANAR_DECKS = (
         ),
         (;),
     ),
-    "distorted cells, rotated tensor" => (
-        () -> _planar(nx = 5, nz = 4, transform = _distorted),
-        (; tensor = _rotation(π / 6) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rotation(π / 6)'),
+    "distorted cells, the material's axes turned by 30°" => (
+        () -> _planar(
+            nx = 5,
+            nz = 4,
+            transform = _distorted,
+            k = _GRAINED,
+            orientation = _turned(π / 6),
+        ),
+        (;),
     ),
     "potential closure" =>
         (() -> _planar(), (; use_ale = true, slip = (:left => 1, :right => 1))),
@@ -652,21 +668,32 @@ end
 
 # A meridian section of `nr × nz` cells, `[r0, r0 + 1 cm] × [0, 1 cm]` revolved
 # over the full turn, from the axis where `r0 = 0`: the material of `_planar`
-# under the conditions `thermal`, the bottom adiabatic.
+# (its conductivities `k` along the axes of `orientation`) under the
+# conditions `thermal`, the bottom adiabatic.
 const _R_MERIDIAN = 0.01
-function _meridian(; nr = 4, nz = 8, r0 = 0.0, transform = identity, thermal, inert = false)
-    return PyrolysisProblem(
+function _meridian(;
+    nr = 4,
+    nz = 8,
+    r0 = 0.0,
+    transform = identity,
+    thermal,
+    inert = false,
+    k = (0.15, 0.08),
+    orientation = nothing,
+)
+    return PyrolysisProblem(;
         mesh = box_mesh(
             collect(range(r0, r0 + _R_MERIDIAN; length = nr + 1)),
             collect(range(0.0, 0.01; length = nz + 1));
             transform,
             coordinates = Cylindrical(),
         ),
-        material = _planar(; inert).material,
+        material = _planar(; inert, k).material,
         bc_set = BoundaryConditionSet(; thermal),
         T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
         ξ_initial = inert ? [x -> 800.0] : [x -> 450.0, x -> 15.0, x -> 0.5],
         tspan = (0.0, 2.0),
+        orientation,
     )
 end
 
@@ -682,36 +709,36 @@ _distorted_meridian(x) = SVector(
     x[1] + 0.0015sin(π * x[1] / _R_MERIDIAN) * sin(2π * x[2] / 0.01),
     x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / _R_MERIDIAN),
 )
-# Per cell, diag(4, 1) in the column on the axis, whose radial direction is
-# then principal as the axis's mirror datum requires, and turned by 30°
-# elsewhere.
-function _axis_aligned(nr, nz)
-    aligned = @SMatrix [4.0 0.0; 0.0 1.0]
-    turned = _rotation(π / 6) * aligned * _rotation(π / 6)'
-    return [ir == 1 ? aligned : turned for iz = 1:nz for ir = 1:nr]
-end
+# The material's axes along r and z at the axis faces, and turned about the
+# azimuth by an angle that grows with the radius to 30° at 2 mm, the width of
+# the first column of five: the turn is exactly zero on the axis, whose radial
+# direction is then a principal direction for the axis's mirror datum.
+_turning_from_axis(x) = _turned(π / 6 * min(1.0, x[1] / 0.002))
 # A mesh velocity whose radial component vanishes on the axis, its sense
 # alternating.
 _swirl_meridian(x, t) =
     1e-4 * SVector(-(x[2] - 0.005) * x[1] / _R_MERIDIAN, x[1] - 0.005) * sin(2π * t)
 
 # Heat through two tags whose face areas grow with the radius, and the axis;
-# the cross term of a tensor on distorted cells; an inner face of nonzero
-# area; a moving metric weighted by the radius under the potential closure and
-# the column's balance rows, with the reaction's strain rates; a prescribed
-# mesh velocity over a solid at rest, whose moving faces carry mass and its
-# enthalpy.
+# the cross term of the face fluxes on distorted cells of a wood and char
+# whose axes turn about the azimuth away from the axis; an inner face of
+# nonzero area; a moving metric weighted by the radius under the potential
+# closure and the column's balance rows, with the reaction's strain rates; a
+# prescribed mesh velocity over a solid at rest, whose moving faces carry mass
+# and its enthalpy.
 const _MERIDIAN_DECKS = (
     "from the axis, a flux map on top, the side convective" =>
         (() -> _meridian(thermal = _heated()), (;)),
-    "distorted cells, a tensor aligned in the axis column" => (
+    "distorted cells, the material's axes turning away from the axis" => (
         () -> _meridian(
             nr = 5,
             nz = 4,
             transform = _distorted_meridian,
             thermal = _heated(),
+            k = _GRAINED,
+            orientation = _turning_from_axis,
         ),
-        (; tensor = _axis_aligned(5, 4)),
+        (;),
     ),
     "hollow, both radial faces convective" => (
         () -> _meridian(
