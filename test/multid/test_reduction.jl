@@ -901,6 +901,175 @@ end
     _along_grain(energy)
 end
 
+# The same identity along the material's other two axes and on meridian
+# sections: a box under a frame aligned with its mesh against the line of the
+# same wood along the axis the box's flux runs along. The line takes the wood
+# along the axis its mesh declares and the box the oriented kernels; the
+# mixing fractions are every axis's, so the box's rows are the line's to
+# round-off.
+
+# The residual-level deck's line of that wood on `mesh`, which declares the
+# material axis it runs along, its bottom under `bottom`.
+_axis_line(mesh; bottom = AdiabaticBC()) = PyrolysisProblem(
+    mesh = mesh,
+    material = _grain_wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = bottom)),
+    T_initial = _T,
+    ξ_initial = [_ξ[1], _ξ[2]],
+    tspan = (0.0, 1.0),
+)
+
+# The line's wood and graded start on a box whose axis `k` runs along the line,
+# under the conditions `thermal` and the frame `orientation`.
+_axis_box(mesh, k, thermal, orientation) = PyrolysisProblem(
+    mesh = mesh,
+    material = _grain_wood(),
+    bc_set = BoundaryConditionSet(thermal = thermal),
+    T_initial = x -> _T(x[k]),
+    ξ_initial = [x -> _ξ[1](x[k]), x -> _ξ[2](x[k])],
+    tspan = (0.0, 1.0),
+    orientation = orientation,
+)
+
+_box_sides() =
+    (top = _top(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC())
+
+# The boxes of 1, 2 and 4 unit columns on the line's node heights `z`.
+_axis_columns(z, orientation) = [
+    (M, _axis_box(box_mesh(collect(0.0:1.0:M), z), 2, _box_sides(), orientation)) for
+    M in (1, 2, 4)
+]
+
+# The boxes of 1, 2 and 4 unequal rings about the axis on the line's node
+# heights `z`, heated on top, their side adiabatic.
+_axis_rings(z, orientation) = [
+    (
+        _rings(length(z) - 1, ρ),
+        _axis_box(
+            box_mesh(ρ, z; coordinates = Cylindrical()),
+            2,
+            (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC()),
+            orientation,
+        ),
+    ) for ρ in _RING_RADII
+]
+
+# The box of `M` rows each 1 m high on the line's radii `r`, heated on its
+# side, its ends in `z` adiabatic, a hollow one's inner face under `inner`.
+function _axis_section(r, M, orientation, inner)
+    p = _rows(length(r) - 1, M)
+    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    thermal = r[1] == 0 ? ends : merge(ends, (left = inner,))
+    return p, _axis_box(_section_mesh(r, p), 1, thermal, orientation)
+end
+
+# The line against each box `boxes` builds on the line's node coordinates, at
+# the five states and the trial states (a cell emptied, a cell at 150 K), with
+# the assertions of the box along the grain.
+function _axis_member(energy, member, line, boxes)
+    cp1 = setup(line; energy_state = energy)
+    top = _top_cell(cp1)
+    states = _states(cp1, top)
+    states = merge(states, (; cold = _cold(cp1, states.mixed, n_cells(cp1.def.layout) ÷ 2)))
+    for (copies, box) in boxes(cp1.def.setup.reference.positions)
+        cp2 = setup(box; energy_state = energy)
+        M = n_copies(_copies(copies, n_cells(cp1.def.layout)))
+        @testset "the box forms its tensors from the frames, $member, M = $M, $energy form" begin
+            @test typeof(find_kernel(ConductionKernel, cp2.def.kernels)).parameters[1] <:
+                  FaceFrames
+        end
+        @testset "cell and node maps, $member, M = $M, $energy form" begin
+            _maps(cp1, cp2, copies)
+        end
+        @testset "$member, M = $M, lifted start, $energy form" begin
+            _lifted_start(cp1, cp2, copies)
+        end
+        for (name, u1) in pairs(states)
+            @testset "$member, M = $M, $name, $energy form" begin
+                _grain_state(cp1, cp2, copies, name, u1, top)
+            end
+        end
+    end
+end
+
+# The grain along the columns' width, the second axis along the line.
+_across_grain(energy) = _axis_member(
+    energy,
+    "across the grain",
+    _axis_line(stretched_mesh(0.01, 8, 1.1; material_axis = 2)),
+    z -> _axis_columns(z, grain_along(1; radial = 2)),
+)
+
+# The grain along the section's depth, the radial axis along the columns'
+# width, the third axis along the line.
+_tangential(energy) = _axis_member(
+    energy,
+    "tangential",
+    _axis_line(stretched_mesh(0.01, 8, 1.1; material_axis = 3)),
+    z -> _axis_columns(z, grain_along(3; radial = 1)),
+)
+
+# The grain along the axis of revolution, the line along it: every radial
+# weight cancels in a temperature row, as on the scalar kernel.
+_uniform_in_r(energy) = _axis_member(
+    energy,
+    "rings uniform in r",
+    _axis_line(stretched_mesh(0.01, 8, 1.1; material_axis = 1)),
+    z -> _axis_rings(z, grain_along(2; radial = 1)),
+)
+
+# The grain along the axis of revolution, the radial axis along the
+# cylindrical line, from the axis (1, 2 and 4 rows) and hollow (1 and 2 rows,
+# its inner face under the film of the line's bottom).
+function _uniform_along_z(energy)
+    inner = ConvectiveBC(h = 15.0, T_inf = 300.0)
+    for (shift, Ms) in ((0.0, (1, 2, 4)), (0.004, (1, 2)))
+        r = _radii(shift)
+        solid = iszero(shift)
+        _axis_member(
+            energy,
+            "rows uniform along z, $(solid ? "solid" : "hollow")",
+            _axis_line(
+                line_mesh(r; coordinates = Cylindrical(), material_axis = 2);
+                bottom = solid ? AdiabaticBC() : inner,
+            ),
+            x -> [_axis_section(x, M, grain_along(2; radial = 1), inner) for M in Ms],
+        )
+    end
+end
+
+@testset "a box across the grain reproduces the line along the material's second axis: $(energy) form" for energy in
+                                                                                                           (
+    :temperature,
+    :enthalpy,
+)
+    _across_grain(energy)
+end
+
+@testset "a box along the tangential axis reproduces the line along the material's third axis: $(energy) form" for energy in
+                                                                                                                   (
+    :temperature,
+    :enthalpy,
+)
+    _tangential(energy)
+end
+
+@testset "a meridian section under the frame uniform in r reproduces the line along the material's first axis: $(energy) form" for energy in
+                                                                                                                                   (
+    :temperature,
+    :enthalpy,
+)
+    _uniform_in_r(energy)
+end
+
+@testset "a meridian section under the frame uniform along z reproduces the cylindrical line along the material's second axis: $(energy) form" for energy in
+                                                                                                                                                   (
+    :temperature,
+    :enthalpy,
+)
+    _uniform_along_z(energy)
+end
+
 # After integration, in the full tier only: the pull-request workflow sets
 # `PYROLYSIS_TEST_FAST=1`.
 _fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
@@ -1200,6 +1369,130 @@ if !_fast()
         for reltol in (1e-6, 1e-8), section in (solid, rings)
             _fixed_first_step(energy, reltol; section...)
             _default_first_step(energy, reltol; section...)
+        end
+    end
+end
+
+# The boxes under the material's frame against the line along the axis their
+# flux runs along, after integration: a uniform 1 cm column of twenty cells of
+# the grain wood from 300 K under the same heating and its boxes on the
+# column's node coordinates, both fixed, from a first step of 0.1 s, held to
+# the line's steps and temperatures (`_strict`) at outputs every 5 s. Each run
+# ends once its top cell has charred: 40 s along the first axis, 20 s along
+# the second and the third. Run longer, the two still take the same steps, but
+# round-off is amplified each time the reaction front passes a further cell,
+# on the scalar kernel as on this one, and an output time samples a train of
+# spikes that passes the bound.
+_axis_column(mesh, tend; bottom = AdiabaticBC()) = PyrolysisProblem(
+    mesh = mesh,
+    material = _grain_wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = bottom)),
+    T_initial = z -> 300.0,
+    ξ_initial = [z -> 450.0, z -> 15.0],
+    tspan = (0.0, tend),
+)
+
+_axis_column_box(mesh, thermal, orientation, tend) = PyrolysisProblem(
+    mesh = mesh,
+    material = _grain_wood(),
+    bc_set = BoundaryConditionSet(thermal = thermal),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, tend),
+    orientation = orientation,
+)
+
+# The line and each box `(copies, problem, series)` from the same first step,
+# the box's surface and back series read from the tags `series`.
+function _axis_first_step(energy, reltol, member, line, boxes)
+    saveat = collect(0.0:5.0:line.tspan[2])
+    l = solve(line; energy_state = energy, reltol, dt = 0.1, saveat)
+    for (copies, problem, series) in boxes
+        box = solve(problem; energy_state = energy, reltol, dt = 0.1, saveat, series...)
+        M = n_copies(_copies(copies, _N))
+        @testset "$member, M = $M, after integration, reltol $reltol, $energy form" begin
+            _strict(l, box, copies)
+        end
+    end
+end
+
+# The planar boxes of 1, 2 and 4 columns along the grain, across it and along
+# the tangential axis.
+function _columns_after_integration(energy, reltol)
+    z = [x[1] for x in uniform_mesh(0.01, _N).positions]
+    for (member, axis, orientation, tend) in (
+        ("along the grain", 1, grain_along(2; radial = 1), 40.0),
+        ("across the grain", 2, grain_along(1; radial = 2), 20.0),
+        ("tangential", 3, grain_along(3; radial = 1), 20.0),
+    )
+        box(M) = _axis_column_box(
+            box_mesh(collect(0.0:1.0:M), z),
+            _box_sides(),
+            orientation,
+            tend,
+        )
+        line = _axis_column(line_mesh(z; material_axis = axis), tend)
+        _axis_first_step(
+            energy,
+            reltol,
+            member,
+            line,
+            [(M, box(M), (;)) for M in (1, 2, 4)],
+        )
+    end
+end
+
+# The meridian sections, the grain along the axis of revolution: 1, 2 and 4
+# unequal rings about the axis uniform in `r` against the planar line along
+# the grain; and rows uniform along `z` against the cylindrical line along the
+# radial axis, from the axis (1, 2 and 4 rows, the back series the axis) and
+# hollow (1 and 2 rows, the back series its inner face, under the film of the
+# line's bottom).
+function _sections_after_integration(energy, reltol)
+    o = grain_along(2; radial = 1)
+    z = [x[1] for x in uniform_mesh(0.01, _N).positions]
+    sides = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
+    ring(ρ) = _axis_column_box(box_mesh(ρ, z; coordinates = Cylindrical()), sides, o, 40.0)
+    line = _axis_column(line_mesh(z; material_axis = 1), 40.0)
+    rings = [(_rings(_N, ρ), ring(ρ), (;)) for ρ in _RING_RADII]
+    _axis_first_step(energy, reltol, "rings uniform in r", line, rings)
+    r0 = [x[1] for x in uniform_mesh(0.01, _N; coordinates = Cylindrical()).positions]
+    inner = ConvectiveBC(h = 15.0, T_inf = 300.0)
+    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    for (shift, Ms) in ((0.0, (1, 2, 4)), (0.004, (1, 2)))
+        r = r0 .+ shift
+        solid = iszero(shift)
+        thermal = solid ? ends : merge(ends, (left = inner,))
+        series = solid ? _AXIS_SERIES : (surface = :right, back = :left)
+        row(p) = _axis_column_box(_section_mesh(r, p), thermal, o, 20.0)
+        rows = [(_rows(_N, M), row(_rows(_N, M)), series) for M in Ms]
+        line = _axis_column(
+            line_mesh(r; coordinates = Cylindrical(), material_axis = 2),
+            20.0;
+            bottom = solid ? AdiabaticBC() : inner,
+        )
+        member = "rows uniform along z, $(solid ? "solid" : "hollow")"
+        _axis_first_step(energy, reltol, member, line, rows)
+    end
+end
+
+if !_fast()
+    @testset "a box of columns under the material's frame reproduces the line along the axis of its flux after integration: $(energy) form" for energy in
+                                                                                                                                                (
+        :temperature,
+        :enthalpy,
+    )
+        for reltol in (1e-6, 1e-8)
+            _columns_after_integration(energy, reltol)
+        end
+    end
+    @testset "a meridian section under the material's frame reproduces the line along the axis of its flux after integration: $(energy) form" for energy in
+                                                                                                                                                  (
+        :temperature,
+        :enthalpy,
+    )
+        for reltol in (1e-6, 1e-8)
+            _sections_after_integration(energy, reltol)
         end
     end
 end

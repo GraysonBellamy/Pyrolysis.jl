@@ -14,12 +14,16 @@ boundary with a resistance) and under radiative transfer on a fixed one, and a
 planar mesh of quadrilaterals, fixed and moving between slip walls, and fixed
 beside a symmetry plane, a meridian section from the axis, fixed and moving
 between slip walls at its ends, a fixed annulus of planar quadrilaterals, and
-a fixed box of hexahedra holding a material that conducts per material axis
-under a frame with no axis along a coordinate direction, in both energy forms.
-Reports are limited to the package's own modules.
+a material that conducts per material axis on four fixed meshes: a box of
+hexahedra under a frame with no axis along a coordinate direction, a waved
+planar mesh beside a symmetry plane under a frame whose grain leaves the
+plane, an annulus whose rings lie about a pith off its centre, and a waved
+meridian section from the axis with the grain along the axis; in both energy
+forms. Reports are limited to the package's own modules.
 """
 
 using Test
+using StaticArrays: SVector
 using Pyrolysis
 using Pyrolysis.Materials: RADIATIVE_TRANSFER
 using Pyrolysis.Assembly: residual!
@@ -233,6 +237,12 @@ function _rotated_frame()
     return about_z * about_x
 end
 
+# The heated side of the oriented meshes: a flux, re-radiation and convection.
+_oriented_heating() =
+    RadiativeFluxBC(50e3) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+
 # A 2 cm × 2 cm × 1 cm box of 2 × 2 × 3 hexahedra of that wood under the
 # rotated frame: heated on top, the bottom held, one side convective.
 _oriented_box() = PyrolysisProblem(
@@ -244,9 +254,7 @@ _oriented_box() = PyrolysisProblem(
     material = _axes_wood(),
     bc_set = BoundaryConditionSet(
         thermal = (
-            top = RadiativeFluxBC(50e3) +
-                  RadiativeBC(T_inf = 300.0) +
-                  ConvectiveBC(h = 10.0, T_inf = 300.0),
+            top = _oriented_heating(),
             bottom = DirichletThermalBC(600.0),
             left = ConvectiveBC(h = 15.0, T_inf = 300.0),
         ),
@@ -255,6 +263,87 @@ _oriented_box() = PyrolysisProblem(
     ξ_initial = [x -> 450.0, x -> 15.0],
     tspan = (0.0, 100.0),
     orientation = _rotated_frame(),
+)
+
+# The nodes of a 2 cm × 1 cm rectangle displaced inside it; the sides stay
+# straight, x = 0 a line of nodes.
+_waved(x) = SVector(
+    x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
+    x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
+)
+
+# A uniform frame whose grain leaves the plane of a planar section, in
+# (x, z, depth): a quarter turn about the depth puts the grain on z and the
+# second axis on −x, a turn of 35° about x then tilts the grain and the third
+# axis into the depth. The normal of a symmetry face at x = 0 is the second
+# axis, so its mirror datum holds; the in-plane block is diagonal and the
+# conductivity along z mixes the grain's with the third axis's.
+function _out_of_plane_frame()
+    φ = 35π / 180
+    return [0.0 -1.0 0.0; cos(φ) 0.0 -sin(φ); sin(φ) 0.0 cos(φ)]
+end
+
+# The waved half slab of 5 × 4 quadrilaterals beside a symmetry plane at
+# x = 0 under the frame out of the plane: heated on top, the right side
+# convective, the bottom held.
+_oriented_planar() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 6),
+        range(0.0, 0.01; length = 5);
+        transform = _waved,
+    ),
+    material = _axes_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heating(),
+            right = ConvectiveBC(h = 15.0, T_inf = 300.0),
+            bottom = DirichletThermalBC(600.0),
+        ),
+        symmetry = (:left,),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 100.0),
+    orientation = _out_of_plane_frame(),
+)
+
+# An annulus between the radii 1 and 2 cm of 4 × 24 planar quadrilaterals,
+# its rings about a pith inside the hole off the centre: the outer circle
+# heated, the inner held.
+_oriented_annulus() = PyrolysisProblem(
+    mesh = annulus_mesh(range(0.01, 0.02; length = 5), 24),
+    material = _axes_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (outer = _oriented_heating(), inner = DirichletThermalBC(650.0)),
+    ),
+    T_initial = x -> 600.0 + 5e3 * (x[1] + x[2]),
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 100.0),
+    orientation = rings_about((0.003, -0.002)),
+)
+
+# A cylinder 2 cm in radius and 1 cm high, its waved meridian section of 4 × 8
+# quadrilaterals from the axis, the grain along the axis: heated on top, the
+# outer radius convective, the bottom held.
+_oriented_meridian() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 9);
+        transform = _waved,
+        coordinates = Cylindrical(),
+    ),
+    material = _axes_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heating(),
+            right = ConvectiveBC(h = 15.0, T_inf = 300.0),
+            bottom = DirichletThermalBC(600.0),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 100.0),
+    orientation = grain_along(2; radial = 1),
 )
 
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
@@ -390,6 +479,9 @@ const _configurations = (
     ),
     annulus_fixed = (problem = _annulus, options = (;)),
     oriented_box = (problem = _oriented_box, options = (;)),
+    oriented_planar = (problem = _oriented_planar, options = (;)),
+    oriented_annulus = (problem = _oriented_annulus, options = (;)),
+    oriented_meridian = (problem = _oriented_meridian, options = (;)),
 )
 
 if _load_jet()

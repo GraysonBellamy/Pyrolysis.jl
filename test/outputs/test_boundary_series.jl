@@ -588,3 +588,56 @@ end
 )
     _polar_series(energy)
 end
+
+# A 2 cm × 1 cm box of 4 × 4 cells of one inert solid conducting
+# (k₁, k₂, k₃) W/(m·K) along the axes of `orientation`, heated on top, the
+# other sides adiabatic.
+const _AXIS_K = (1.2, 0.3, 0.75)
+_axes_box(orientation) = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
+    material = Material(
+        name = :solid,
+        components = (
+            SolidComponent(:s, ρ = 800.0, c = 1200.0, k = PerAxis(_AXIS_K...), ε = 0.9),
+        ),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(2e4) + RadiativeBC(T_inf = 300.0),),
+    ),
+    T_initial = x -> 300.0 + 1e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 2.0),
+    output_times = collect(0.0:0.5:2.0),
+    orientation = orientation,
+)
+
+# The surface's conductivity is the conductivity along its normal at every
+# saved time: with the grain along x and the radial axis along y, k₂ on the
+# top and k₁ on the right side; under a frame turned in the plane by θ, the
+# top's n·K n = k₁ sin²θ + k₂ cos²θ.
+function _axes_surface_conductivity(energy)
+    k₁, k₂, _ = _AXIS_K
+    along = _axes_box(grain_along(1; radial = 2))
+    for (surface, k) in ((:top, k₂), (:right, k₁))
+        sol = solve(along; energy_state = energy, surface)
+        @test succeeded(sol)
+        @test length(sol.t) == 5
+        @test sol.extras.surface_conductivity ≈ fill(k, length(sol.t)) rtol = 1e-12
+    end
+    θ = 0.5
+    turned = _axes_box(@SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0])
+    sol = solve(turned; energy_state = energy)
+    @test succeeded(sol)
+    @test length(sol.t) == 5
+    k_n = k₁ * sin(θ)^2 + k₂ * cos(θ)^2
+    @test sol.extras.surface_conductivity ≈ fill(k_n, length(sol.t)) rtol = 1e-12
+end
+
+@testset "an oriented box: the surface conductivity is the conductivity along the surface's normal at every saved time: $(energy) form" for energy in
+                                                                                                                                            (
+    :temperature,
+    :enthalpy,
+)
+    _axes_surface_conductivity(energy)
+end
