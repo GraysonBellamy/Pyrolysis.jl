@@ -1110,3 +1110,302 @@ _quad(orientation) = PyrolysisProblem(;
         @test setup(_quad(orientation)) isa Pyrolysis.Integration.PreparedProblem
     end
 end
+
+# ============================================================================
+# The mirror datum, the axis and the per-axis refusals under the material's frame
+# ============================================================================
+
+using Pyrolysis.Kernels: FaceFrames
+
+# A wood charring to a char, no gas, each conducting per material axis by `kw`
+# and `kc` [W/(m·K)]; `wood` the wood's further properties.
+_axes_wood(kw, kc; wood...) = Material(
+    name = :wood,
+    components = (
+        SolidComponent(:wood; ρ = 500.0, c = 1500.0, k = kw, ε = 0.9, wood...),
+        SolidComponent(:char, ρ = 150.0, c = 1100.0, k = kc, ε = 0.95),
+    ),
+    reactions = (Reaction(:pyrolysis, 1 => 2; A = 1e10, E = 1.5e5, h = -3e5),),
+)
+
+# A law of its own on every axis, the wood's first a law of temperature (0.35
+# at 600 K); `wood` the wood's further properties.
+_distinct_axes(; wood...) =
+    _axes_wood(PerAxis((0.20, 2.5e-4), 0.15, 0.13), PerAxis(0.10, 0.07, 0.07); wood...)
+
+# One law on the two axes `pair` in every component, another on the third.
+function _shared_axes(pair)
+    w, c = fill(0.15, 3), fill(0.07, 3)
+    other = only(setdiff(1:3, pair))
+    w[other], c[other] = 0.40, 0.12
+    return _axes_wood(PerAxis(w...), PerAxis(c...))
+end
+
+# `material` on `mesh` from 600 K under `orientation`, the tag `heated` heated,
+# the tags `symmetry` mirror planes.
+_axes_problem(mesh, material, orientation; heated = :top, symmetry = ()) =
+    PyrolysisProblem(;
+        mesh,
+        material,
+        bc_set = BoundaryConditionSet(;
+            thermal = NamedTuple{(heated,)}((_top(),)),
+            symmetry,
+        ),
+        T_initial = x -> 600.0,
+        ξ_initial = [x -> 450.0, x -> 15.0],
+        tspan = (0.0, 1.0),
+        orientation,
+    )
+
+# A 1 cm square of 2 × 2 cells, planar; a meridian section of 2 × 2 cells off
+# the axis, from 2 mm.
+_square() = box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01])
+_hollow() = box_mesh([0.002, 0.006, 0.01], [0.0, 0.005, 0.01]; coordinates = Cylindrical())
+
+# A 60° sector of 2 × 2 cells between the radii 4 and 12 mm.
+_sector() = sector_mesh([0.004, 0.008, 0.012], collect(range(0.0, π / 3; length = 3)))
+
+# The first axis along r, the second at 30° between z and the azimuth.
+const _ACROSS_AXIS = @SMatrix [
+    1.0 0.0 0.0
+    0.0 cos(π / 6) -sin(π / 6)
+    0.0 sin(π / 6) cos(π / 6)
+]
+
+# Whether the conduction kernel of `cp` forms each face's tensor from the
+# material's frames, and the faces it gives the mirror datum.
+_frames_held(cp) =
+    typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+_mirror_count(cp) = count(find_kernel(ConductionKernel, cp.def.kernels).mirror)
+
+# The refusal of a face `f` of `:tag` taking the mirror datum whose normal is
+# not principal for the frame.
+_not_principal(f, tag) =
+    "the face $f of :$tag takes the mirror datum, but its normal is not a principal " *
+    "direction of the material's frame there"
+
+# The first face of `tag` on `mesh`.
+_first_face(mesh, tag) = minimum(boundary_faces(mesh.topology, tag))
+
+# A symmetry face, or the axis, oblique to an axis whose law differs from the
+# other in-plane axis's is refused by the frame, naming the face and its tag;
+# a material whose in-plane axes share one law takes the same frame.
+function _oblique_mirrors()
+    turned = _turned(π / 6)
+    mesh = _square()
+    problem = _axes_problem(mesh, _distinct_axes(), turned; symmetry = (:left,))
+    caught = @test_throws ArgumentError setup(problem)
+    @test occursin(_not_principal(_first_face(mesh, :left), :left), _message(caught))
+    cp = setup(_axes_problem(mesh, _shared_axes((1, 2)), turned; symmetry = (:left,)))
+    @test _frames_held(cp)
+    @test _mirror_count(cp) == length(boundary_faces(mesh.topology, :left))
+    # A uniform frame on a sector: the normal of the :start ray is the third
+    # axis, the :stop ray at 60° is oblique to the second and third.
+    mesh = _sector()
+    across = grain_along(3; radial = 1)
+    caught = @test_throws ArgumentError setup(
+        _axes_problem(
+            mesh,
+            _distinct_axes(),
+            across;
+            heated = :outer,
+            symmetry = (:start, :stop),
+        ),
+    )
+    @test occursin(_not_principal(_first_face(mesh, :stop), :stop), _message(caught))
+    cp = setup(
+        _axes_problem(
+            mesh,
+            _shared_axes((2, 3)),
+            across;
+            heated = :outer,
+            symmetry = (:start, :stop),
+        ),
+    )
+    @test _frames_held(cp)
+    @test _mirror_count(cp) == 4
+    # The axis of a meridian section, its radial direction oblique to the frame;
+    # with the mid-plane declared a symmetry face too, the axis faces, numbered
+    # first, are refused.
+    mesh = _axis_mesh(Cylindrical())
+    axis = minimum(axis_faces(mesh.topology))
+    for symmetry in ((), (:top,))
+        caught = @test_throws ArgumentError setup(
+            _axes_problem(mesh, _distinct_axes(), turned; heated = :bottom, symmetry),
+        )
+        @test occursin(_not_principal(axis, :axis), _message(caught))
+    end
+    # The mid-plane of a section off the axis.
+    mesh = _hollow()
+    caught = @test_throws ArgumentError setup(
+        _axes_problem(mesh, _distinct_axes(), turned; heated = :bottom, symmetry = (:top,)),
+    )
+    @test occursin(_not_principal(_first_face(mesh, :top), :top), _message(caught))
+end
+
+@testset "a mirror face oblique to axes of different laws is refused by name; axes sharing one law are accepted" begin
+    _oblique_mirrors()
+end
+
+# A solid of the conductivities `k` along its axes on a 1 m square of 5 × 5
+# cells (a meridian section from the axis where `meridian`) under
+# `orientation`, the tags `symmetry` mirror planes.
+function _solid_axes(k, orientation; meridian = false, symmetry = ())
+    solid = SolidComponent(:s; ρ = 1000.0, c = 1000.0, k)
+    return PyrolysisProblem(;
+        mesh = box_mesh(
+            0:0.2:1,
+            0:0.2:1;
+            coordinates = meridian ? Cylindrical() : Planar(),
+        ),
+        material = Material(name = :solid, components = (solid,), reactions = ()),
+        bc_set = BoundaryConditionSet(; symmetry),
+        T_initial = x -> 450.0,
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+        orientation,
+    )
+end
+
+# The cells of the column `x < 0.2` (`near = :left`) or `x > 0.8`
+# (`near = :right`) hold a solid of conductivities `(1, 1e4, 1e4)` along its
+# axes, every other cell an isotropic one, under `orientation`; the side
+# `:right` is a mirror plane.
+function _column_axes(near, orientation)
+    iso = SolidComponent(:iso; ρ = 1000.0, c = 1000.0, k = 1.0)
+    axes = SolidComponent(:axes; ρ = 1000.0, c = 1000.0, k = PerAxis(1.0, 1e4, 1e4))
+    column = near === :right ? (x -> x[1] > 0.8) : (x -> x[1] < 0.2)
+    return PyrolysisProblem(;
+        mesh = box_mesh(0:0.2:1, 0:0.2:1),
+        material = Material(name = :column, components = (iso, axes), reactions = ()),
+        bc_set = BoundaryConditionSet(; symmetry = (:right,)),
+        T_initial = x -> 450.0,
+        ξ_initial = [x -> column(x) ? 0.0 : 1000.0, x -> column(x) ? 1000.0 : 0.0],
+        tspan = (0.0, 1.0),
+        orientation,
+    )
+end
+
+# The tangential part of the flux, relative to the flux, through a face normal
+# to the first axis of a frame tilted by `ε` in the plane, the conductivities
+# `(1, ρ, ρ)` along the axes.
+function _off_normal(ε, ρ)
+    normal = cos(ε)^2 + ρ * sin(ε)^2
+    tangential = (1 - ρ) * sin(ε) * cos(ε)
+    return abs(tangential) / hypot(normal, tangential)
+end
+
+# The refusal of the tensor at the start at the face `f` of `:tag`, and the
+# relative size it gives.
+function _start_refusal(caught, f, tag)
+    m = _message(caught)
+    @test occursin(
+        "the face $f of :$tag takes the mirror datum, but at the start the material's " *
+        "conductivities turn the flux through it off its normal: the tangential part is ",
+        m,
+    )
+    @test occursin("of the flux, above 1.0e-8", m)
+    found = match(r"the tangential part is (\S+) of the flux", m)
+    return found === nothing ? NaN : parse(Float64, found[1])
+end
+
+# A frame within the frame test's tolerance of a mirror face's normal is
+# refused where the conductivities at the start, of the face's own cell, turn
+# the flux off the normal by more than 1e-8 of it.
+function _start_state_mirrors()
+    ε = 5e-9
+    left = _first_face(_solid_axes(1.0, nothing).mesh, :left)
+    for ρ in (1e9, 1e4)
+        caught = @test_throws ArgumentError setup(
+            _solid_axes(PerAxis(1.0, ρ, ρ), _turned(ε); symmetry = (:left,)),
+        )
+        @test isapprox(_start_refusal(caught, left, :left), _off_normal(ε, ρ); rtol = 1e-12)
+    end
+    cp = setup(_solid_axes(PerAxis(1.0, 1e4, 1e4), _turned(1e-13); symmetry = (:left,)))
+    @test _frames_held(cp)
+    # The same tilt into the azimuth of a meridian section from the axis: the
+    # axis faces' normal stays principal for the tensor.
+    azimuth = @SMatrix [cos(ε) 0.0 -sin(ε); 0.0 1.0 0.0; sin(ε) 0.0 cos(ε)]
+    cp = setup(_solid_axes(PerAxis(1.0, 1e9, 1e9), azimuth; meridian = true))
+    @test _frames_held(cp)
+    @test _mirror_count(cp) == 5
+    # The cell beside the mirror face is read: refused where the column of
+    # ratio 1e4 is beside it, accepted where it is across the square.
+    right = _first_face(_column_axes(:right, nothing).mesh, :right)
+    caught = @test_throws ArgumentError setup(_column_axes(:right, _turned(ε)))
+    @test isapprox(_start_refusal(caught, right, :right), _off_normal(ε, 1e4); rtol = 1e-12)
+    cp = setup(_column_axes(:left, _turned(ε)))
+    @test _frames_held(cp)
+end
+
+@testset "a mirror face is refused where the start's conductivities in its cell turn the flux off its normal" begin
+    _start_state_mirrors()
+end
+
+# A meridian section holds a material whose azimuth is a principal direction
+# of every group of axes sharing a law: the grain along the axis or along r
+# sets up; the grain across the axis is refused by name unless the two axes
+# that leave the azimuth share one law.
+function _meridian_axes()
+    mesh = _axis_mesh(Cylindrical())
+    for orientation in (grain_along(2; radial = 1), grain_along(1; radial = 2))
+        cp = setup(_axes_problem(mesh, _distinct_axes(), orientation))
+        @test _frames_held(cp)
+    end
+    caught = @test_throws ArgumentError setup(
+        _axes_problem(mesh, _distinct_axes(), _ACROSS_AXIS),
+    )
+    @test occursin(
+        "the material is not symmetric about the axis at the face 1 of " *
+        ":$(mesh.topology.faces[1].tag): a meridian section holds a material whose " *
+        "frame has the azimuth as a principal direction (a body with the grain across " *
+        "its axis is a planar section)",
+        _message(caught),
+    )
+    cp = setup(_axes_problem(mesh, _shared_axes((2, 3)), _ACROSS_AXIS))
+    @test _frames_held(cp)
+end
+
+@testset "a meridian section refuses a grain across its axis by name and takes a grain along r or z" begin
+    _meridian_axes()
+end
+
+# A per-axis conductivity on a mesh of two dimensions needs an orientation; a
+# per-axis permeability or gas transfer coefficient that is not zero along
+# every axis is refused there, an orientation given; one zero along every axis
+# is not.
+function _per_axis_refusals()
+    plain = _axes_problem(_square(), _distinct_axes(), nothing)
+    for run in (setup, solve, validate_problem)
+        caught = @test_throws ArgumentError run(plain)
+        @test occursin(
+            "component :wood of material wood has a property per material axis, and on a " *
+            "mesh of more than one dimension the problem gives the material's " *
+            "orientation: PyrolysisProblem(...; orientation = ...)",
+            _message(caught),
+        )
+    end
+    oriented = grain_along(1; radial = 2)
+    for (what, wood) in (
+        "permeability" => (; κ = PerAxis(1e-13, 1e-16, 1e-16)),
+        "gas transfer coefficient" => (; λ = PerAxis(1.5e-5, 1.5e-6, 1.2e-6)),
+    )
+        problem = _axes_problem(_square(), _distinct_axes(; wood...), oriented)
+        for run in (setup, solve, validate_problem)
+            caught = @test_throws ArgumentError run(problem)
+            @test occursin(
+                "component :wood of material wood has a $what per material axis, and gas " *
+                "transport is a line's: the mesh has more than one dimension",
+                _message(caught),
+            )
+        end
+    end
+    zero_κ =
+        _axes_problem(_square(), _distinct_axes(; κ = PerAxis(0.0, 0.0, 0.0)), oriented)
+    @test validate_problem(zero_κ)
+    @test _frames_held(setup(zero_κ))
+end
+
+@testset "a per-axis material on a mesh of two dimensions is refused without an orientation and with a gas property per axis" begin
+    _per_axis_refusals()
+end

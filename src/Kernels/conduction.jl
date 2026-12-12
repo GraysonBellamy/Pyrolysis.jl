@@ -37,10 +37,14 @@ with either cell's conductivity.
 On a mesh of more than one dimension every cell has the complete tensor
 `K_i = k_i A_i`, `A_i` its dimensionless conductivity tensor (`tensor`, one
 `SMatrix{D,D}` per cell, or `nothing` for the identity) and `k_i` its
-unfloored effective conductivity. The flux is the transmission flux of the
-face, which carries a common temperature trace and a common normal flux across
-it: with `a_i = n·K_i n`, `b_i = P K_i n`, `P = I − n nᵀ` and `d` the vector
-between the cell centers,
+unfloored effective conductivity; where `tensor` holds the material's frames
+at the faces ([`FaceFrames`](@ref), attached by [`with_frames`](@ref)), the
+cell's tensor at face `f` is the in-plane block `Σ_a k_{i,a} p_a p_aᵀ` of the
+frame there, `k_{i,a}` its conductivities along the material axes, and both
+cells of a face form theirs in that face's frame. The flux is the
+transmission flux of the face, which carries a common temperature trace and a
+common normal flux across it: with `a_i = n·K_i n`, `b_i = P K_i n`,
+`P = I − n nᵀ` and `d` the vector between the cell centers,
 
 	q_f = −a_f (T_nb − T_o) / δ − (b_f − a_f P d / δ)·∇T_f,
 	a_f = δ a_o a_n / (d_o a_n + d_n a_o + η δ),

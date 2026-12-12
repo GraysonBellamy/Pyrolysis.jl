@@ -81,10 +81,11 @@ boundary-condition set assigns to that tag (adiabatic for a tag it does not
 name; a tag it names that the mesh lacks is refused); `laws` are the caloric
 laws when gas crosses the boundary faces; `tensor` the cells' dimensionless
 conductivity tensors on a mesh of more than one dimension, those of the
-[`ConductionKernel`](@ref) (`nothing` for the identity), `exposed` the tag
-whose condition the faces
-element death exposes take there, and `closed` the faces that exchange no gas
-(by face; `nothing` for none).
+[`ConductionKernel`](@ref) (`nothing` for the identity), or its
+[`FaceFrames`](@ref), each face's flux then formed in the frame of the face
+from the conductivities along the material axes the conduction kernel stores;
+`exposed` the tag whose condition the faces element death exposes take there,
+and `closed` the faces that exchange no gas (by face; `nothing` for none).
 """
 function ThermalBoundaryKernel(
     topo::MeshTopology{D},

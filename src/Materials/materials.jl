@@ -295,6 +295,30 @@ _per_axis(c::Union{SolidComponent,LiquidComponent}) =
     any(p -> p isa PerAxis, (c.thermal_conductivity, c.gas_transfer_coeff, c.permeability))
 _per_axis(::GaseousComponent) = false
 
+"""
+	conductivity_groups(axes) -> Vector{Vector{Int}}
+
+The material axes grouped by conductivity law, `axes` the material along each
+of its three axes ([`along_axis`](@ref)): two axes are in one group where
+every component has the same law along both, compared with `===`. Equal
+numbers are the same law (each is a `Float64` constant), as are two tables
+with equal entries and one function on two axes; two functions are two laws,
+whatever they compute, and so are constants of different number types built
+by hand.
+"""
+function conductivity_groups(axes::NTuple{3,Material})
+    same(a, b) = all(
+        ca.thermal_conductivity === cb.thermal_conductivity for
+        (ca, cb) in zip(axes[a].components, axes[b].components)
+    )
+    groups = Vector{Int}[]
+    for a = 1:3
+        k = findfirst(g -> same(first(g), a), groups)
+        k === nothing ? push!(groups, [a]) : push!(groups[k], a)
+    end
+    return groups
+end
+
 _along_axis(p::PerAxis, axis) = p.axes[axis]
 _along_axis(p, axis) = p
 _along_axis(c::GaseousComponent, axis) = c

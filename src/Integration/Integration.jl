@@ -15,7 +15,7 @@ using ..Properties: transport_domain, closed_transport_channel
 
 using LinearAlgebra
 using SparseArrays
-using StaticArrays: SMatrix, SVector
+using StaticArrays: SMatrix, SVector, SOneTo
 using FunctionWrappers: FunctionWrapper
 using SciMLBase: NullParameters, NoInit, FullSpecialize, derivative_discontinuity!
 using SciMLBase: terminate!

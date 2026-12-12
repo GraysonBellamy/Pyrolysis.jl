@@ -4,7 +4,8 @@ axis by axis and only `k`, `κ` and `λ` take them; a line declares the axis it
 runs along and solves with the material along that axis, bit for bit as the
 scalar material of that axis, one per-axis material serving lines along
 different axes; a material without per-axis properties is its own; a material
-holding one is refused where no axis is declared and when evaluated as it is.
+holding one is refused where no axis is declared, on a mesh of two dimensions
+where the problem gives no orientation, and when evaluated as it is.
 """
 
 using Test
@@ -13,6 +14,7 @@ using Pyrolysis.Meshes
 using Pyrolysis.Materials: per_axis, participates_in_transport, identically_zero
 using Pyrolysis.Problem: resolve_axis
 using Pyrolysis.Integration: setup
+using Pyrolysis.Kernels: ConductionKernel, FaceFrames, find_kernel
 
 _message(f) =
     try
@@ -236,23 +238,45 @@ end
     @test layered.mesh.topology.material_axis == 2
 end
 
-@testset "a per-axis material needs a declared axis" begin
+# A plank of one solid conducting per material axis on a 2 cm × 1 cm rectangle
+# of 2 × 2 cells, under `orientation`.
+_quad(orientation) = PyrolysisProblem(;
+    mesh = box_mesh(range(0.0, 0.02; length = 3), range(0.0, 0.01; length = 3)),
+    material = Material(
+        name = :plank,
+        components = (
+            SolidComponent(:s, ρ = 500.0, c = 1000.0, k = PerAxis(0.3, 0.1, 0.1)),
+        ),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(1e4),)),
+    tspan = (0.0, 1.0),
+    orientation,
+)
+
+# A line declares the axis its material runs along; on a mesh of two dimensions
+# the problem gives the material's orientation, and with one the rectangle sets
+# up with the kernels that form each face's tensor from the frames.
+function _declared_axis()
     m = _per_axis_wood()
     p = _deck(m, uniform_mesh(0.01, 10))
     @test occursin("component :wood", _message(() -> setup(p)))
     @test occursin("declares no material axis", _message(() -> validate_problem(p)))
     @test occursin("declares no material axis", _message(() -> solve(p)))
-    quad = PyrolysisProblem(
-        mesh = box_mesh(range(0.0, 0.02; length = 3), range(0.0, 0.01; length = 3)),
-        material = Material(
-            name = :plank,
-            components = (
-                SolidComponent(:s, ρ = 500.0, c = 1000.0, k = PerAxis(0.3, 0.1, 0.1)),
-            ),
-            reactions = (),
-        ),
-        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(1e4),)),
-        tspan = (0.0, 1.0),
+    refusal = _message(() -> setup(_quad(nothing)))
+    @test occursin(
+        "component :s of material plank has a property per material axis",
+        refusal,
     )
-    @test occursin("more than one dimension", _message(() -> setup(quad)))
+    @test occursin(
+        "on a mesh of more than one dimension the problem gives the material's " *
+        "orientation: PyrolysisProblem(...; orientation = ...)",
+        refusal,
+    )
+    cp = setup(_quad(grain_along(1; radial = 2)))
+    @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+end
+
+@testset "a per-axis material needs a declared axis on a line and an orientation on a mesh of two dimensions" begin
+    _declared_axis()
 end

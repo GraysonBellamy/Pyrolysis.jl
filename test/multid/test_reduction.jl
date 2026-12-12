@@ -150,7 +150,9 @@ _moving(problem; kwargs...) = @test_logs (:warn, r"do not fill") match_mode = :a
 # of the mixed ones), so one boundary cell holds no conducting mass and its
 # neighbours do. Collapsed and inverted cells are not states of these
 # identities: the box takes the geometry's floors where the line has nothing
-# to floor, so the two differ there inside the floors' band.
+# to floor, so the two differ there inside the floors' band. Concentrations are
+# given for a wood, a char and a gas; a material of two condensed components
+# takes the first two.
 function _states(@nospecialize(cp), top)
     L = cp.def.layout
     n = n_cells(L)
@@ -159,7 +161,7 @@ function _states(@nospecialize(cp), top)
     cell(T, ξ) = begin
         u = copy(cp.u0)
         for i = 1:n
-            m = Tuple(ξ(i) .* V[i])
+            m = ntuple(j -> ξ(i)[j] * V[i], n_components(L))
             for j in eachindex(m)
                 u[mass_index(L, i, j)] = m[j]
             end
@@ -775,6 +777,128 @@ end
     :enthalpy,
 )
     _radially_uniform(energy)
+end
+
+# A box under the material's frame against the line along one of its axes.
+# The frame is aligned with the mesh (entries 0 and 1), so a face's tensor
+# along its normal is the conductivity along the normal's axis in every bit
+# and its cross part is exactly zero, and the mixing fractions are every
+# axis's: the box's rows are the line's to round-off.
+using Pyrolysis.Kernels: ConductionKernel, FaceFrames, find_kernel
+
+# A wood conducting (0.20 + 2.5e-4 T, 0.15, 0.13) W/(m·K) along its three axes
+# charring at first order to a char conducting (0.10, 0.07, 0.07), the mass
+# kept, exothermic, no gas: the two anisotropies differ, so the mixed value
+# along each axis changes with the conversion.
+_grain_wood() = Material(
+    name = :wood,
+    components = (
+        SolidComponent(
+            :wood,
+            ρ = 500.0,
+            c = 1500.0,
+            k = PerAxis((0.20, 2.5e-4), 0.15, 0.13),
+            ε = 0.9,
+        ),
+        SolidComponent(
+            :char,
+            ρ = 150.0,
+            c = 1100.0,
+            k = PerAxis(0.10, 0.07, 0.07),
+            ε = 0.95,
+        ),
+    ),
+    reactions = (Reaction(:pyrolysis, 1 => 2; A = 1e10, E = 1.5e5, h = -3e5),),
+)
+
+# The residual-level deck's line of that wood along its first axis.
+_grain_line() = PyrolysisProblem(
+    mesh = stretched_mesh(0.01, 8, 1.1; material_axis = 1),
+    material = _grain_wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(), bottom = AdiabaticBC())),
+    T_initial = _T,
+    ξ_initial = [_ξ[1], _ξ[2]],
+    tspan = (0.0, 1.0),
+)
+
+# The line's node heights `z`, to the last bit, as `M` columns, the grain along
+# the columns and the second axis across them.
+_grain_box(M, z) = PyrolysisProblem(
+    mesh = box_mesh(collect(0.0:1.0:M), z),
+    material = _grain_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _top(),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> _T(x[2]),
+    ξ_initial = [x -> _ξ[1](x[2]), x -> _ξ[2](x[2])],
+    tspan = (0.0, 1.0),
+    orientation = grain_along(2; radial = 1),
+)
+
+# The state `mixed` with cell `k` at 150 K, below the properties' trial floor.
+function _cold(@nospecialize(cp), mixed, k)
+    L = cp.def.layout
+    u = copy(mixed)
+    m = ntuple(j -> mixed[mass_index(L, k, j)], n_components(L))
+    u[energy_index(L, k)] = energy_state_value(energy_state(L), cp.def.setup, 150.0, m, k)
+    return u
+end
+
+# Every row exactly zero on the line is exactly zero on the box.
+function _zeros_kept(d1, d2, L1, L2, copies)
+    for (kind, pairs) in _cell_kinds(d1, d2, L1, L2, copies)
+        @test all(((a, b),) -> !iszero(a) || iszero(b), pairs)
+    end
+end
+
+function _grain_state(@nospecialize(cp1), @nospecialize(cp2), M, name, u1, top)
+    L1, L2 = cp1.def.layout, cp2.def.layout
+    d1 = _residual(cp1, u1)
+    d2 = _residual(cp2, _lift(u1, cp1, cp2, M))
+    @test all(isfinite, d1) && all(isfinite, d2)
+    _cells_agree(d1, d2, L1, L2, M)
+    _zeros_kept(d1, d2, L1, L2, M)
+    _empty_cells(name, d1, d2, L1, L2, M, top)
+    return nothing
+end
+
+function _along_grain(energy)
+    cp1 = setup(_grain_line(); energy_state = energy)
+    z = cp1.def.setup.reference.positions
+    top = _top_cell(cp1)
+    states = _states(cp1, top)
+    states = merge(states, (; cold = _cold(cp1, states.mixed, n_cells(cp1.def.layout) ÷ 2)))
+    for M in (1, 2, 4)
+        cp2 = setup(_grain_box(M, z); energy_state = energy)
+        @testset "the box forms its tensors from the frames, M = $M, $energy form" begin
+            @test typeof(find_kernel(ConductionKernel, cp2.def.kernels)).parameters[1] <:
+                  FaceFrames
+        end
+        @testset "cell and node maps, along the grain, M = $M, $energy form" begin
+            _maps(cp1, cp2, M)
+        end
+        @testset "along the grain, M = $M, lifted start, $energy form" begin
+            _lifted_start(cp1, cp2, M)
+        end
+        for (name, u1) in pairs(states)
+            @testset "along the grain, M = $M, $name, $energy form" begin
+                _grain_state(cp1, cp2, M, name, u1, top)
+            end
+        end
+    end
+end
+
+@testset "a box along the material's grain reproduces the line along its first axis: $(energy) form" for energy in
+                                                                                                         (
+    :temperature,
+    :enthalpy,
+)
+    _along_grain(energy)
 end
 
 # After integration, in the full tier only: the pull-request workflow sets

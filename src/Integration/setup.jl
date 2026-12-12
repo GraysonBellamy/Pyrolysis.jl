@@ -691,7 +691,9 @@ end
 # (whose boundary mass fluxes the surface balance reads), in-depth radiation, conduction, the
 # thermal boundary, and under a correction the inventory fluxes relative to
 # the mesh. `tensors` holds every cell's dimensionless conductivity tensor on
-# more than one dimension, `nothing` for the identity (and on a line).
+# more than one dimension, `nothing` for the identity (and on a line); `frames`
+# the material's frames at the faces where its conductivity differs between
+# its axes (`FaceFrames`), `nothing` otherwise.
 function _kernels(
     problem,
     topo,
@@ -701,6 +703,7 @@ function _kernels(
     radiation_model,
     relative::Tuple,
     tensors,
+    frames,
     pressure_tolerance,
     references::Matrix{Float64},
     mask,
@@ -733,7 +736,7 @@ function _kernels(
         problem.bc_set;
         radiation_model,
         laws = gas isa NoGasTransport ? nothing : laws,
-        tensor = tensors,
+        tensor = frames === nothing ? tensors : frames,
         material,
         pressure_tolerance,
         closed = _closed_faces(topo, mask, material),
@@ -744,7 +747,7 @@ function _kernels(
         transport...,
         radiation...,
         with_mirror(
-            ConductionKernel(topo, g0; tensor = tensors, contact),
+            with_frames(ConductionKernel(topo, g0; tensor = tensors, contact), frames),
             _mirror_faces(problem.bc_set, topo),
         ),
         boundary,
@@ -770,15 +773,19 @@ end
 
 # How far `K n` may stray from the normal `n` of a face that takes the mirror
 # datum, relative to `|K n|`: a tensor built from an orientation is symmetric
-# about the face only to round-off.
+# about the face only to round-off. Under the material's frames, the same
+# bound holds the normal principal for each group of axes that share a
+# conductivity law, and the azimuth of a meridian section principal.
 const MIRROR_PRINCIPAL_TOLERANCE = 1e-8
 
 # Every face that takes the mirror datum has a normal that is a principal
 # direction of its cell's conductivity tensor at the reference positions, so
-# that the mirror image of the cell has the cell's own tensor.
-_check_mirror_principal(::Nothing, topo, g0) = nothing
-_check_mirror_principal(::ConductionKernel{A,F,C,Nothing}, topo, g0) where {A,F,C} = nothing
-function _check_mirror_principal(kernel::ConductionKernel, topo, g0)
+# that the mirror image of the cell has the cell's own tensor. `T0` and `ξ0`
+# are the initial temperatures and concentrations.
+_check_mirror_principal(::Nothing, topo, g0, T0, ξ0) = nothing
+_check_mirror_principal(::ConductionKernel{A,F,C,Nothing}, topo, g0, T0, ξ0) where {A,F,C} =
+    nothing
+function _check_mirror_principal(kernel::ConductionKernel, topo, g0, T0, ξ0)
     kernel.tensor === nothing && return nothing
     for f in eachindex(kernel.mirror)
         kernel.mirror[f] || continue
@@ -794,6 +801,58 @@ function _check_mirror_principal(kernel::ConductionKernel, topo, g0)
     end
     return nothing
 end
+
+# Under the material's frames the tensor at a face that takes the mirror datum
+# changes with the state, so the face normal is a principal direction of each
+# group of axes that share a conductivity law: of the in-plane block
+# `B = Σ_a p_a p_aᵀ` of the group's projector, whatever the state. And at the
+# start, with the conductivities of the face's cell at the initial temperature
+# and concentrations, the flux through the face is along its normal:
+# `K n = P (k ⊙ (Pᵀ n))` has no tangential part beyond the tolerance of `|K n|`.
+function _check_mirror_principal(
+    kernel::ConductionKernel{<:FaceFrames,F,C,Vector{Bool}},
+    topo,
+    g0,
+    T0,
+    ξ0,
+) where {F,C}
+    frames = kernel.tensor
+    groups = conductivity_groups(frames.axes)
+    for f in eachindex(kernel.mirror)
+        kernel.mirror[f] || continue
+        P = frames.frame[f]
+        n = g0.face_normal[f]
+        for g in groups
+            v = sum(P[:, a] * dot(P[:, a], n) for a in g)
+            norm(v - dot(n, v) * n) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
+                ArgumentError(
+                    "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its " *
+                    "normal is not a principal direction of the material's frame there",
+                ),
+            )
+        end
+        i = topo.faces[f].cells[1]
+        k = axis_conductivities(
+            frames,
+            _cell_concentrations(ξ0, i, first(frames.axes)),
+            T0[i],
+        )
+        Kn = P * (k .* (P' * n))
+        off = norm(Kn - dot(n, Kn) * n)
+        off <= MIRROR_PRINCIPAL_TOLERANCE * norm(Kn) || throw(
+            ArgumentError(
+                "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but at the " *
+                "start the material's conductivities turn the flux through it off its " *
+                "normal: the tangential part is $(off / norm(Kn)) of the flux, above " *
+                "$MIRROR_PRINCIPAL_TOLERANCE",
+            ),
+        )
+    end
+    return nothing
+end
+
+# The concentrations of cell `i` in `ξ` (`NC × n`), as a tuple.
+_cell_concentrations(ξ, i, ::Material{NC}) where {NC} = ntuple(j -> ξ[j, i], Val(NC))
 
 # The tags of the axis faces take no declaration: no condition (their faces
 # have no area) and no symmetry (the axis is a symmetry line already).
@@ -1329,7 +1388,7 @@ function setup(
     x = reduce(vcat, mesh.positions)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
-    _check_orientation(problem.orientation, topo, g0)
+    frames = _face_frames(problem.orientation, given.material, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
     condensed0 = [
@@ -1447,12 +1506,13 @@ function setup(
         radiation_model,
         relative,
         tensors,
+        frames,
         pressure_tolerance,
         references,
         mask,
     )
     _check_transfer_entry(kernels, topo, deactivation)
-    _check_mirror_principal(find_kernel(ConductionKernel, kernels), topo, g0)
+    _check_mirror_principal(find_kernel(ConductionKernel, kernels), topo, g0, T0, ξ0)
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)
     ws = ResidualWorkspace(def, T0)
 
@@ -1520,12 +1580,24 @@ function _report_support(conduction::ConductionKernel, ds, topo)
     return nothing
 end
 
-# The problem's orientation evaluated at every face centre of the reference
-# geometry, its form checked there (`Problem.material_frame`); a refusal names
-# the face and its tag beside the position.
-_check_orientation(::Nothing, ::MeshTopology, ::MeshGeometry) = nothing
-function _check_orientation(orientation, topo::MeshTopology, g0::MeshGeometry)
-    for f = 1:n_faces(topo)
+# The material's frames at the faces: the problem's orientation evaluated at
+# every face centre of the reference geometry, its form checked there
+# (`Problem.material_frame`; a refusal names the face and its tag beside the
+# position). `nothing` without an orientation, and where `material` (the
+# problem's, before it is resolved along an axis) has one conductivity law
+# along every axis in every component: the kernels then read one conductivity
+# per cell. Otherwise the table of the frames' in-plane rows and the material
+# along each axis; on a mesh with a revolved direction the azimuth is a
+# principal direction of every group of axes that share a conductivity law, or
+# the material is not symmetric about the axis.
+_face_frames(::Nothing, ::Material, ::MeshTopology, ::MeshGeometry) = nothing
+function _face_frames(
+    orientation,
+    material::Material,
+    topo::MeshTopology{D},
+    g0::MeshGeometry,
+) where {D}
+    Q = map(1:n_faces(topo)) do f
         try
             Problem.material_frame(orientation, g0.face_center[f])
         catch e
@@ -1533,7 +1605,24 @@ function _check_orientation(orientation, topo::MeshTopology, g0::MeshGeometry)
             throw(ArgumentError("face $f, tagged :$(topo.faces[f].tag): $(e.msg)"))
         end
     end
-    return nothing
+    axes = ntuple(a -> along_axis(material, a), 3)
+    groups = conductivity_groups(axes)
+    length(groups) == 1 && return nothing
+    if geometric_dimension(topo) > D
+        for f in eachindex(Q), g in groups
+            u = sum(Q[f][SOneTo(D), a] * Q[f][3, a] for a in g)
+            norm(u) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
+                ArgumentError(
+                    "the material is not symmetric about the axis at the face $f of " *
+                    ":$(topo.faces[f].tag): a meridian section holds a material whose " *
+                    "frame has the azimuth as a principal direction (a body with the " *
+                    "grain across its axis is a planar section)",
+                ),
+            )
+        end
+    end
+    frame = [SMatrix{D,3,Float64,3 * D}(q[SOneTo(D), :]) for q in Q]
+    return FaceFrames(frame, axes)
 end
 
 # Every cell's dimensionless conductivity tensor; none for the identity.

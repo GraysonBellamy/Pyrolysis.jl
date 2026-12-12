@@ -19,6 +19,7 @@ import ..BoundaryConditions
 using ..BoundaryConditions: BoundaryState, solve_boundary_temperature!
 using ..Properties:
     guarded_harmonic_mean, FACE_MEAN_GUARD, transport_coefficients, closed_transport_channel
+using ..Properties: conductivity_of_fractions, mixing_volume_fractions
 using ..Physics:
     interface_flux,
     lumped_interface_flux,
@@ -40,6 +41,7 @@ include("conduction.jl")
 include("gas_transport.jl")
 include("radiative_transfer.jl")
 include("thermal_boundary.jl")
+include("orientation.jl")
 include("gas_boundary.jl")
 include("relative_flux.jl")
 
@@ -48,6 +50,7 @@ export ReactionKernel
 export PhaseChangeKernel, phase_change_exchange
 export ConductionKernel, with_mirror, normal_conductivity, cell_gradient, gradient_support
 export face_conductivity
+export FaceFrames, with_frames, axis_rows, axis_conductivities
 export GasTransportKernel, face_peclet
 export RadiativeTransferKernel, MirrorBack, OpenBack, consistent_radiation!
 export radiative_transfer_rows, radiation_reach, incoming_radiation, arriving_radiation

@@ -69,23 +69,30 @@ end
 """
 	resolve_axis(problem) -> PyrolysisProblem
 
-`problem` with its material along the material axis its line declares
-([`along_axis`](@ref)), every other field as it is: the problem `setup` and
-`validate_problem` work on. `problem` itself when the material has no
-[`PerAxis`](@ref) property; refused when it has one and the mesh is not a line
-that declares its axis.
+`problem` with its material along a material axis ([`along_axis`](@ref)),
+every other field as it is: the problem `setup` and `validate_problem` work
+on. On a line, the axis the line declares. On a mesh of more than one
+dimension, the first axis of the problem's orientation: there the conduction
+and thermal boundary kernels mix the conductivity along each axis themselves,
+and the material's scalar conductivity, which the derived state holds, is the
+one along the first axis. `problem` itself when the material has no
+[`PerAxis`](@ref) property. Refused when it has one and the line declares no
+axis or the problem gives no orientation, and on a mesh of more than one
+dimension where a permeability or gas transfer coefficient per axis is not
+identically zero.
 """
 function resolve_axis(problem::PyrolysisProblem)
     material = problem.material
     per_axis(material) || return problem
     topo = problem.mesh.topology
-    axis = topo isa Meshes.MeshTopology{1} ? topo.material_axis : nothing
+    axis = topo isa Meshes.MeshTopology{1} ? topo.material_axis : _oriented_axis(problem)
     if axis === nothing
         c = first(c for c in material.components if Materials._per_axis(c))
         where_ =
             topo isa Meshes.MeshTopology{1} ?
             "the line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)" :
-            "a mesh of more than one dimension takes none"
+            "on a mesh of more than one dimension the problem gives the material's " *
+            "orientation: PyrolysisProblem(...; orientation = ...)"
         throw(
             ArgumentError(
                 "component :$(c.name) of material $(material.name) has a property per " *
@@ -106,6 +113,31 @@ function resolve_axis(problem::PyrolysisProblem)
         problem.interfaces,
         problem.orientation,
     )
+end
+
+# The axis a problem on a mesh of more than one dimension is set up along: the
+# first, where it gives an orientation; `nothing` without one. A permeability
+# or gas transfer coefficient per axis is refused unless it vanishes along
+# every axis: such a material moves gas, and gas transport is a line's.
+function _oriented_axis(problem::PyrolysisProblem)
+    for c in problem.material.components
+        Materials._per_axis(c) || continue
+        for (what, p) in (
+            "permeability" => c.permeability,
+            "gas transfer coefficient" => c.gas_transfer_coeff,
+        )
+            p isa PerAxis &&
+                !identically_zero(p) &&
+                throw(
+                    ArgumentError(
+                        "component :$(c.name) of material $(problem.material.name) has a " *
+                        "$what per material axis, and gas transport is a line's: the mesh " *
+                        "has more than one dimension",
+                    ),
+                )
+        end
+    end
+    return problem.orientation === nothing ? nothing : 1
 end
 
 # ============================================================================

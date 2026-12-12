@@ -13,8 +13,9 @@ with a phase change, boundary parameters of position on a moving mesh (a gas
 boundary with a resistance) and under radiative transfer on a fixed one, and a
 planar mesh of quadrilaterals, fixed and moving between slip walls, and fixed
 beside a symmetry plane, a meridian section from the axis, fixed and moving
-between slip walls at its ends, and a fixed annulus of planar quadrilaterals,
-in both energy forms.
+between slip walls at its ends, a fixed annulus of planar quadrilaterals, and
+a fixed box of hexahedra holding a material that conducts per material axis
+under a frame with no axis along a coordinate direction, in both energy forms.
 Reports are limited to the package's own modules.
 """
 
@@ -202,6 +203,60 @@ _annulus() = PyrolysisProblem(
     tspan = (0.0, 100.0),
 )
 
+# A wood conducting (0.20 + 2.5e-4 T, 0.15, 0.13) W/(m·K) along its three axes
+# charring to a char conducting (0.10, 0.07, 0.07), the mass kept; no gas.
+function _axes_wood()
+    wood = SolidComponent(
+        :wood,
+        ρ = 500.0,
+        c = 1500.0,
+        k = PerAxis((0.20, 2.5e-4), 0.15, 0.13),
+        ε = 0.9,
+    )
+    char = SolidComponent(
+        :char,
+        ρ = 150.0,
+        c = 1100.0,
+        k = PerAxis(0.10, 0.07, 0.07),
+        ε = 0.95,
+    )
+    rxn = Reaction(:pyrolysis, 1 => 2, A = 1e10, E = 150e3, h = -300e3)
+    return Material(name = :wood, components = (wood, char), reactions = (rxn,))
+end
+
+# A frame turned by 0.7 about x, then by 0.4 about z: no axis along a
+# coordinate direction.
+function _rotated_frame()
+    θ, ϕ = 0.4, 0.7
+    about_z = [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
+    about_x = [1.0 0.0 0.0; 0.0 cos(ϕ) -sin(ϕ); 0.0 sin(ϕ) cos(ϕ)]
+    return about_z * about_x
+end
+
+# A 2 cm × 2 cm × 1 cm box of 2 × 2 × 3 hexahedra of that wood under the
+# rotated frame: heated on top, the bottom held, one side convective.
+_oriented_box() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.01; length = 4),
+    ),
+    material = _axes_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = RadiativeFluxBC(50e3) +
+                  RadiativeBC(T_inf = 300.0) +
+                  ConvectiveBC(h = 10.0, T_inf = 300.0),
+            bottom = DirichletThermalBC(600.0),
+            left = ConvectiveBC(h = 15.0, T_inf = 300.0),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[3] + 3e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 100.0),
+    orientation = _rotated_frame(),
+)
+
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
     mesh = stretch === nothing ? uniform_mesh(0.01, 8) : stretched_mesh(0.01, 8, stretch),
     material = mat,
@@ -334,6 +389,7 @@ const _configurations = (
         options = (use_ale = true, slip = (:bottom => 2, :top => 2)),
     ),
     annulus_fixed = (problem = _annulus, options = (;)),
+    oriented_box = (problem = _oriented_box, options = (;)),
 )
 
 if _load_jet()

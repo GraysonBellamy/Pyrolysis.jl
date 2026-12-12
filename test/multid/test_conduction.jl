@@ -2593,3 +2593,1343 @@ end
 
     _moving_meridian_allocations(closure, energy)
 end
+
+# ============================================================================
+# The material's frame at the faces
+# ============================================================================
+
+using Random: MersenneTwister
+
+# One solid of per-axis conductivity `k` on `mesh` (built `fixed = true`) at
+# the cell temperatures `T(center)` under `orientation`, assembled by hand as
+# `setup` assembles it: the derived state on the material along its first
+# axis; the table of the frames' in-plane rows at the face centres of the
+# reference geometry beside the material along each axis; the conduction
+# kernel holding the table after one pass into a buffer with the rows of the
+# conductivities along the axes; and the thermal boundary kernel, adiabatic on
+# every tag, sharing the table.
+function _frame_conduction(mesh, T, k::PerAxis, orientation)
+    s = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = k)
+    given = Material(name = :solid, components = (s,), reactions = ())
+    material = along_axis(given, 1)
+    topo = mesh.topology
+    D = length(first(mesh.positions))
+    g0 = MeshGeometry{Float64}(topo)
+    geometry!(g0, reduce(vcat, mesh.positions), 1.0, topo)
+    n = n_cells(topo)
+    m0 = reshape(1000.0 .* g0.cell_volume, 1, n)
+    reference = CellReference(mesh, m0, material; reltol = 1e-6, threshold = 1e-2)
+    state_setup = StateSetup(topo, material, reference, nothing)
+    layout = StateLayout(1, topo, TemperatureState())
+    T0 = [T(g0.cell_center[i]) for i = 1:n]
+    ds = DerivedState{Float64}(layout, state_setup, copy(T0))
+    u = zeros(state_length(layout))
+    for i = 1:n
+        u[mass_index(layout, i, 1)] = m0[1, i]
+        u[energy_index(layout, i)] = T0[i]
+    end
+    derive!(ds, u, layout, state_setup)
+    frame = [
+        SMatrix{D,3,Float64,3 * D}(
+            Pyrolysis.Problem.material_frame(orientation, g0.face_center[f])[SOneTo(D), :],
+        ) for f = 1:n_faces(topo)
+    ]
+    table = FaceFrames(frame, ntuple(a -> along_axis(given, a), 3))
+    kernel = with_frames(ConductionKernel(topo, g0), table)
+    c = Contributions{Float64}(1, 0, n, n_faces(topo), n_nodes(topo), D; axis_rows = 3)
+    reset!(c)
+    contribute!(c, kernel, ds, topo, material, 0.0)
+    tags = boundary_tags(topo)
+    bc_set = BoundaryConditionSet(
+        thermal = NamedTuple{Tuple(tags)}(Tuple(AdiabaticBC() for _ in tags)),
+    )
+    boundary = ThermalBoundaryKernel(topo, g0, bc_set; tensor = table)
+    return (; material, topo, ds, c, kernel, boundary, g = ds.geometry)
+end
+
+# The field T = 600 + g·x under the uniform frame `Q` with the conductivities
+# `k` along its axes, `K` the in-plane tensor they make: the largest
+# difference of every interior face flux, and of every boundary face's flux
+# under a temperature held at the field's value there, from −n·K g, relative
+# to the largest of these fluxes; and of every cell's gradient from g,
+# relative to |g|.
+function _frame_linear_errors(mesh, k, Q, K, g)
+    T(x) = 600.0 + dot(g, x)
+    r = _frame_conduction(mesh, T, PerAxis(k...), Q)
+    (; topo, ds, c) = r
+    geometry = r.g
+    exact(f) = -dot(geometry.face_normal[f], K * g)
+    scale = maximum(f -> abs(exact(f)), 1:n_faces(topo))
+    interior, held, gradient = 0.0, 0.0, 0.0
+    for f = 1:n_faces(topo)
+        if topo.faces[f].cells[2] == 0
+            bc = DirichletThermalBC(T(geometry.face_center[f]))
+            q, _ = boundary_energy_flux(bc, f, r.boundary, c, ds, topo, r.material, 0.0)
+            held = max(held, abs(q - exact(f)))
+        else
+            interior = max(interior, abs(c.F_energy[f] - exact(f)))
+        end
+    end
+    for i = 1:n_cells(topo)
+        gradient = max(gradient, norm(cell_gradient(c, Val(length(g)), i) - g))
+    end
+    return (interior = interior / scale, held = held / scale, gradient = gradient / norm(g))
+end
+
+# The sheared and the distorted quadrilateral meshes of the linear-field
+# testsets, fixed.
+_frame_quadrilaterals() = (
+    (
+        "a sheared quadrilateral mesh",
+        box_mesh(0:0.25:1.0, 0:0.2:1.0; transform = _shear, fixed = true),
+    ),
+    (
+        "a distorted quadrilateral mesh",
+        box_mesh(0:0.2:1.0, 0:0.25:1.0; transform = _wave, fixed = true),
+    ),
+)
+
+# A linear field's differences at round-off.
+function _frame_round_off(e)
+    @test e.interior <= 1e-12
+    @test e.held <= 1e-12
+    @test e.gradient <= 1e-12
+end
+
+const _frame_gradient = SVector(300.0, -200.0)
+
+# The frame turned by a quarter turn about the unresolved direction: the
+# conductivities (4k, k, k) are k diag(1, 4) in the plane.
+function _frame_quarter_turn(mesh)
+    k = 2.0
+    Q = @SMatrix [0.0 -1.0 0.0; 1.0 0.0 0.0; 0.0 0.0 1.0]
+    K = k * SMatrix{2,2}(Diagonal(SVector(1.0, 4.0)))
+    e = _frame_linear_errors(mesh, (4k, k, k), Q, K, _frame_gradient)
+    _frame_round_off(e)
+    return e
+end
+
+# The reference fibre at 45° convected by the stretch F = diag(2, 1, 1): the
+# fibre turns to atan(1/2), and the conductivities (4k, k, k) along the
+# convected frame are k [3.4 1.2; 1.2 1.6] in the plane, of principal values
+# 4k and k.
+function _frame_stretched(mesh)
+    k = 2.0
+    reference = [1 -1 0; 1 1 0; 0 0 sqrt(2)] / sqrt(2)
+    Q = material_axes(Matrix(Diagonal([2.0, 1.0, 1.0])), reference)
+    @test atan(Q[2, 1], Q[1, 1]) ≈ atan(1 / 2) atol = 1e-14
+    K = k * @SMatrix [3.4 1.2; 1.2 1.6]
+    @test eigvals(Symmetric(Matrix(K))) ≈ [k, 4k] atol = 1e-14
+    e = _frame_linear_errors(mesh, (4k, k, k), Q, K, _frame_gradient)
+    _frame_round_off(e)
+    return e
+end
+
+# The reference axes at 135° and 45°, the priority swapped, convected by the
+# same stretch: the first axis is (−2, 1)/√5, the second (1, 2)/√5, and the
+# conductivities (k, 4k, k) are k [1.6 1.2; 1.2 3.4] in the plane.
+function _frame_perpendicular_pair(mesh)
+    k = 2.0
+    reference = [1 -1 0; 1 1 0; 0 0 sqrt(2)] / sqrt(2)
+    Q = material_axes(Matrix(Diagonal([2.0, 1.0, 1.0])), reference[:, [2, 1, 3]])
+    @test Q[:, 1] ≈ [-2, 1, 0] / sqrt(5) atol = 1e-14
+    @test Q[:, 2] ≈ [1, 2, 0] / sqrt(5) atol = 1e-14
+    K = k * @SMatrix [1.6 1.2; 1.2 3.4]
+    e = _frame_linear_errors(mesh, (k, 4k, k), Q, K, _frame_gradient)
+    _frame_round_off(e)
+    return e
+end
+
+# Twenty seeded rotations in three dimensions, the grain leaving the plane,
+# with three distinct conductivities (4k, k, 2.5k), so that no exchange of two
+# axes passes: the oracle is the in-plane block of `physical_tensor`.
+function _frame_rotations(mesh)
+    k = 2.0
+    rng = MersenneTwister(20261211)
+    worst = (interior = 0.0, held = 0.0, gradient = 0.0)
+    for _ = 1:20
+        Q = Matrix(qr(randn(rng, 3, 3)).Q)
+        K = physical_tensor([4k, k, 2.5k], Q)[SOneTo(2), SOneTo(2)]
+        e = _frame_linear_errors(mesh, (4k, k, 2.5k), Q, K, _frame_gradient)
+        worst = map(max, worst, e)
+    end
+    _frame_round_off(worst)
+    return worst
+end
+
+@testset "linear fields under a frame: exact fluxes and gradients with $(label) on $(name)" for (
+        label,
+        check,
+    ) in (
+        ("the frame turned by a quarter turn", _frame_quarter_turn),
+        ("a fibre convected by a stretch", _frame_stretched),
+        ("the perpendicular pair, the priority swapped", _frame_perpendicular_pair),
+        ("twenty rotations in three dimensions", _frame_rotations),
+    ),
+    (name, mesh) in _frame_quadrilaterals()
+
+    e = check(mesh)
+    @info "linear field under $(label) on $(name)" e.interior e.held e.gradient
+end
+
+# The problem of one solid of per-axis conductivity `k` on `mesh` under
+# `orientation`, every side held at the field `T`, prepared in the form
+# `energy` (its kernels holding the table of frames) and its residual
+# evaluated once at the start.
+function _frame_prepared(mesh, k::PerAxis, orientation, T, energy)
+    tags = Tuple(boundary_tags(mesh.topology))
+    held = DirichletThermalBC(AtFace((x, t) -> T(x)))
+    s = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = k)
+    problem = PyrolysisProblem(;
+        mesh,
+        material = Material(name = :solid, components = (s,), reactions = ()),
+        orientation,
+        bc_set = BoundaryConditionSet(thermal = NamedTuple{tags}(map(_ -> held, tags))),
+        T_initial = T,
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(problem; energy_state = energy)
+    @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+    residual!(similar(cp.u0), cp.u0, cp.def, 0.0, cp.ws)
+    return cp
+end
+
+# The largest difference of every interior face flux, and of every boundary
+# face's conducted flux, of the prepared problem `cp` from −n·K(x_f) g, the
+# flux of the field of gradient `g` under the tensor `K` at the face centre,
+# relative to the largest of these fluxes.
+function _frame_face_errors(cp, K, g)
+    ds, c = cp.ws.derived, cp.ws.contributions
+    topo = cp.def.setup.topology
+    boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    geometry = ds.geometry
+    interior, held, scale = 0.0, 0.0, 0.0
+    for f = 1:n_faces(topo)
+        exact = -dot(geometry.face_normal[f], K(geometry.face_center[f]) * g)
+        scale = max(scale, abs(exact))
+        if topo.faces[f].cells[2] == 0
+            held = max(held, abs(exact + conducted_flux(boundary, c, ds, topo, f)))
+        else
+            interior = max(interior, abs(c.F_energy[f] - exact))
+        end
+    end
+    return (interior = interior / scale, held = held / scale)
+end
+
+_frame_hexahedral_shear(x) = SVector(x[1] + 0.2x[3], x[2] - 0.1x[1], x[3] + 0.15x[2])
+
+# A box of hexahedra sheared in every direction under the frame R_y R_z, no
+# axis along a coordinate direction, with three distinct conductivities and a
+# gradient with no zero component; K = Q diag(k) Qᵀ.
+function _frame_hexahedra(energy)
+    Q =
+        (@SMatrix [0.6 0.0 -0.8; 0.0 1.0 0.0; 0.8 0.0 0.6]) *
+        (@SMatrix [0.8 -0.6 0.0; 0.6 0.8 0.0; 0.0 0.0 1.0])
+    k = SVector(0.3, 0.8, 1.6)
+    K = Q * Diagonal(k) * Q'
+    g = SVector(30.0, -20.0, 45.0)
+    mesh = box_mesh(0:0.25:1.0, 0:0.2:1.0, 0:0.2:1.0; transform = _frame_hexahedral_shear)
+    cp = _frame_prepared(mesh, PerAxis(k...), Q, x -> 450.0 + dot(g, x), energy)
+    e = _frame_face_errors(cp, x -> K, g)
+    @test e.interior <= 1e-12
+    @test e.held <= 1e-12
+    return e
+end
+
+@testset "a linear field on sheared hexahedra under a frame off every coordinate direction: exact fluxes through setup, $(energy) form" for energy in
+                                                                                                                                            (
+    :temperature,
+    :enthalpy,
+)
+    e = _frame_hexahedra(energy)
+    @info "sheared hexahedra under R_y R_z, $(energy) form" e.interior e.held
+end
+
+# Rings about a pith outside the meshes of the test, the grain across the
+# plane, the conductivities (k, 4k, k/2): in the plane 4k along the direction
+# away from the pith and k/2 along the rings, which turn from face to face.
+const _frame_pith = SVector(-0.4, -0.3)
+function _frame_ring_tensor(x)
+    r = normalize(x - _frame_pith)
+    t = SVector(-r[2], r[1])
+    return 4.0 * (r * r') + 0.5 * (t * t')
+end
+
+# A linear field under the rings, through `setup`: the table, the kernels and
+# the buffer are the prepared problem's after one residual, so the fluxes read
+# the frame where `setup` samples it.
+function _frame_at_faces(mesh, energy)
+    g = SVector(300.0, -200.0)
+    rings = rings_about(Tuple(_frame_pith))
+    cp =
+        _frame_prepared(mesh, PerAxis(1.0, 4.0, 0.5), rings, x -> 600.0 + dot(g, x), energy)
+    e = _frame_face_errors(cp, _frame_ring_tensor, g)
+    @test e.interior <= 1e-12
+    @test e.held <= 1e-12
+    return e
+end
+
+@testset "each face flux reads the frame at the face centre: $(name), $(energy) form" for (
+        name,
+        mesh,
+    ) in (
+        (
+            "a distorted quadrilateral mesh",
+            box_mesh(0:0.2:1.0, 0:0.25:1.0; transform = _wave),
+        ),
+        (
+            "a sector",
+            sector_mesh(range(0.2, 1.0; length = 6), range(0.0, π / 2; length = 6)),
+        ),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    e = _frame_at_faces(mesh, energy)
+    @info "rings about a pith outside $(name), $(energy) form" e.interior e.held
+end
+
+# An annulus of 8 rings of 48 cells under rings about its centre with the
+# conductivities (k, 4k, k), and the field r² cos 2θ = x² − y² at the cell
+# centres: on a uniform angular grid the line joining the two centres of every
+# interior face is along its normal and the normal is principal, so the flux
+# is the two-point flux −a_f (T_nb − T_o)/δ, a_f the harmonic mean of the
+# conductivity along the normal (4k across a chord, k across a radial edge).
+# The largest difference relative to the largest two-point flux.
+function _frame_ring_aligned(radii)
+    k = 1.0
+    T(x) = 600.0 + 4e4 * (x[1]^2 - x[2]^2)
+    mesh = annulus_mesh(radii, 48; fixed = true)
+    r = _frame_conduction(mesh, T, PerAxis(k, 4k, k), rings_about((0.0, 0.0)))
+    (; topo, ds, c) = r
+    geometry = r.g
+    scale, worst = 0.0, 0.0
+    for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        nb == 0 && continue
+        n, x = geometry.face_normal[f], geometry.face_center[f]
+        a = abs(dot(n, x)) > norm(x) / 2 ? 4k : k
+        d_o = center_to_face_distance(geometry, topo, f, o)
+        d_n = center_to_face_distance(geometry, topo, f, nb)
+        two_point =
+            -guarded_harmonic_mean(a, a, d_o, d_n) * (ds.T[nb] - ds.T[o]) / (d_o + d_n)
+        scale = max(scale, abs(two_point))
+        worst = max(worst, abs(c.F_energy[f] - two_point))
+    end
+    @test worst <= 1e-12 * scale
+    return worst / scale
+end
+
+@testset "a ring-aligned annulus is K-orthogonal: the two-point flux at every interior face, $(name) radii" for (
+    name,
+    radii,
+) in (
+    ("uniform", collect(range(0.01, 0.05; length = 9))),
+    ("stretched", 0.01 .+ 0.04 .* collect(range(0.0, 1.0; length = 9)) .^ 2),
+)
+    cross = _frame_ring_aligned(radii)
+    @info "ring-aligned annulus, $(name) radii: the flux off the two-point flux" cross
+end
+
+# One solid with the conductivities (1.2, 0.3, 0.75) along
+# `grain_along(1; radial = 2)` on the box of 4 × 5 cells under `transform`:
+# convective top and right sides, a held bottom, an adiabatic left side, a
+# temperature that varies in both directions.
+const _frame_axis_k = (1.2, 0.3, 0.75)
+function _frame_boundary_problem(transform; tspan = (0.0, 1.0))
+    s = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = PerAxis(_frame_axis_k...))
+    return PyrolysisProblem(;
+        mesh = box_mesh(0:0.25:1.0, 0:0.2:1.0; transform),
+        material = Material(name = :solid, components = (s,), reactions = ()),
+        orientation = grain_along(1; radial = 2),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = ConvectiveBC(h = 10.0, T_inf = 300.0),
+                right = ConvectiveBC(h = 25.0, T_inf = 900.0),
+                bottom = DirichletThermalBC(600.0),
+                left = AdiabaticBC(),
+            ),
+        ),
+        T_initial = x -> 600.0 + 300.0 * x[1] - 200.0 * x[2] + 80.0 * x[1] * x[2],
+        ξ_initial = [x -> 1000.0],
+        tspan,
+    )
+end
+
+# The problem under `transform` prepared in the form `energy`, its residual
+# evaluated once: the derived state, the contributions, the topology and the
+# thermal boundary kernel.
+function _frame_boundary_prepared(transform, energy)
+    cp = setup(_frame_boundary_problem(transform); energy_state = energy)
+    @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+    residual!(similar(cp.u0), cp.u0, cp.def, 0.0, cp.ws)
+    return (
+        ds = cp.ws.derived,
+        c = cp.ws.contributions,
+        topo = cp.def.setup.topology,
+        boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels),
+    )
+end
+
+# Every convective face's surface temperature T_s solves its balance with the
+# boundary conductivity k_n: h (T_∞ − T_s) = k_n (T_s − T_cell)/d + t·∇T_cell,
+# t = K n − k_n (x_f − x_cell)/d the cross part, K = diag(k₁, k₂) in the
+# plane, relative to the larger of the two sides (within the balance's own
+# tolerance, 1e-10). Read with the conductivity along the first axis, which
+# the derived state holds, the balance of a face normal to the second axis
+# misses by more than a tenth.
+function _frame_surface_balance(b)
+    (; ds, c, topo, boundary) = b
+    geometry = ds.geometry
+    K = SMatrix{2,2}(Diagonal(SVector(_frame_axis_k[1], _frame_axis_k[2])))
+    worst, first_axis = 0.0, Inf
+    for tag in (:top, :right)
+        bc = boundary_condition(boundary, tag)
+        for f in boundary_faces(topo, tag)
+            i = topo.faces[f].cells[1]
+            n = geometry.face_normal[f]
+            d = center_to_face_distance(geometry, topo, f, i)
+            k_n = boundary_conductivity(boundary, c, ds, topo, f)
+            t = K * n - k_n * (geometry.face_center[f] - geometry.cell_center[i]) / d
+            cross = dot(t, cell_gradient(c, Val(2), i))
+            T_s = c.T_face[f]
+            applied = bc.h * (bc.T_inf - T_s)
+            conducted = k_n * (T_s - ds.T[i]) / d + cross
+            worst = max(worst, abs(applied - conducted) / max(abs(applied), abs(conducted)))
+            if tag === :top
+                along_first = ds.k_physical[i] * (T_s - ds.T[i]) / d + cross
+                first_axis = min(first_axis, abs(applied - along_first) / abs(applied))
+            end
+        end
+    end
+    @test worst <= 1e-10
+    @test first_axis > 0.1
+    return worst
+end
+
+# On a rectangle the boundary conductivity is k₁ on the faces normal to the
+# first direction and k₂ on those normal to the second, in every bit.
+function _frame_boundary_rectangle(energy)
+    b = _frame_boundary_prepared(identity, energy)
+    k₁, k₂, _ = _frame_axis_k
+    for (tag, k) in ((:left, k₁), (:right, k₁), (:bottom, k₂), (:top, k₂))
+        @test all(
+            f -> boundary_conductivity(b.boundary, b.c, b.ds, b.topo, f) == k,
+            boundary_faces(b.topo, tag),
+        )
+    end
+    return _frame_surface_balance(b)
+end
+
+# On a sheared mesh it is n·K n, to round-off of k₁.
+function _frame_boundary_sheared(energy)
+    b = _frame_boundary_prepared(_shear, energy)
+    k₁, k₂, _ = _frame_axis_k
+    worst = 0.0
+    for f = 1:n_faces(b.topo)
+        b.topo.faces[f].cells[2] == 0 || continue
+        n = b.ds.geometry.face_normal[f]
+        k_n = boundary_conductivity(b.boundary, b.c, b.ds, b.topo, f)
+        worst = max(worst, abs(k_n - (k₁ * n[1]^2 + k₂ * n[2]^2)) / k₁)
+    end
+    @test worst <= 1e-12
+    return worst, _frame_surface_balance(b)
+end
+
+@testset "the boundary conductivity under grain_along(1; radial = 2) on a rectangle is k₁ or k₂ in every bit, and the surface balance reads it: $(energy) form" for energy in
+                                                                                                                                                                    (
+    :temperature,
+    :enthalpy,
+)
+    balance = _frame_boundary_rectangle(energy)
+    @info "rectangle, $(energy) form: the convective faces' balance" balance
+end
+
+@testset "the boundary conductivity on a sheared mesh is n·K n, and the surface balance reads it: $(energy) form" for energy in
+                                                                                                                      (
+    :temperature,
+    :enthalpy,
+)
+    nKn, balance = _frame_boundary_sheared(energy)
+    @info "sheared mesh, $(energy) form" nKn balance
+end
+
+# A short solve on the distorted mesh, whose top faces turn: the surface
+# conductivity is the area mean of n·K n over the top faces at every saved
+# time.
+function _frame_surface_conductivity(energy)
+    sol = solve(_frame_boundary_problem(_wave; tspan = (0.0, 5.0)); energy_state = energy)
+    x = sol.extras
+    topo = sol.problem.mesh.topology
+    geometry = MeshGeometry{Float64}(topo)
+    geometry!(geometry, reduce(vcat, sol.problem.mesh.positions), 1.0, topo)
+    k₁, k₂, _ = _frame_axis_k
+    top = boundary_faces(topo, :top)
+    area = sum(geometry.face_area[f] for f in top)
+    n(f) = geometry.face_normal[f]
+    mean =
+        sum((k₁ * n(f)[1]^2 + k₂ * n(f)[2]^2) * geometry.face_area[f] for f in top) / area
+    @test length(x.surface_conductivity) >= 2
+    @test x.surface_conductivity ≈ fill(mean, length(x.surface_conductivity)) rtol = 1e-12
+    return mean
+end
+
+@testset "the surface conductivity of a solve is the boundary conductivity's mean over the surface: $(energy) form" for energy in
+                                                                                                                        (
+    :temperature,
+    :enthalpy,
+)
+    mean = _frame_surface_conductivity(energy)
+    @info "surface conductivity, $(energy) form" mean
+end
+
+# The unit square of 32 × 32 cells, one inert solid of conductivities
+# (4k, k, k) under a frame turned in the plane by `θ`, every boundary face
+# held: 400 K on the middle half of the left side, 300 K elsewhere.
+function _frame_square(θ)
+    Q = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
+    low = DirichletThermalBC(300.0)
+    segment = DirichletThermalBC(AtFace((x, t) -> 0.25 < x[2] < 0.75 ? 400.0 : 300.0))
+    s = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = PerAxis(4.0, 1.0, 1.0))
+    return PyrolysisProblem(
+        mesh = box_mesh(range(0.0, 1.0; length = 33), range(0.0, 1.0; length = 33)),
+        material = Material(name = :solid, components = (s,), reactions = ()),
+        orientation = Q,
+        bc_set = BoundaryConditionSet(
+            thermal = (left = segment, right = low, bottom = low, top = low),
+        ),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+    )
+end
+
+# The steady state of the square under the frame turned by `θ` (Newton on the
+# energy rows, which are linear in the temperatures), and the largest
+# distance by which a cell temperature leaves [300, 400] K, as a fraction of
+# the range.
+function _frame_excursion(θ)
+    cp = setup(_frame_square(θ); energy_state = :temperature)
+    layout = cp.def.layout
+    rows = [energy_index(layout, i) for i = 1:n_cells(layout)]
+    u = copy(cp.u0)
+    du = zeros(length(u))
+    J = jac_prototype(cp.jacobian)
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    scale = maximum(abs, du[rows])
+    for _ = 1:3
+        jacobian!(J, cp.jacobian, u, 0.0)
+        u[rows] .-= J[rows, rows] \ du[rows]
+        residual!(du, u, cp.def, 0.0, cp.ws)
+    end
+    @test maximum(abs, du[rows]) <= 1e-10 * scale
+    T = u[rows]
+    return max(0.0, 300.0 - minimum(T), maximum(T) - 400.0) / 100.0
+end
+
+# The discrete maximum principle at the anisotropy ratio 4, over the frame's
+# angles 0°, 5°, …, 45°: the steady temperatures leave the held range by at
+# most 0.5 % of it.
+function _frame_maximum_principle()
+    angles = 0:5:45
+    excursions = [_frame_excursion(deg2rad(a)) for a in angles]
+    @info "the steady temperatures' excursion from [300, 400] K, % of the range, at $(join(angles, ", "))°" percent =
+        join(100 .* excursions, ", ")
+    @test all(<=(0.005), excursions)
+end
+
+@testset "the steady temperatures under a frame turned in the plane stay within the held range to 0.5 % of it" begin
+    _frame_maximum_principle()
+end
+
+# ============================================================================
+# The material's frames: the mirror datum, which kernel, containment
+# ============================================================================
+
+# Wood reacting to char, the conductivities `kw` and `kc` [W/(m·K)] (each a
+# law per material axis or one law).
+_oriented_material(kw, kc) = Material(
+    name = :wood,
+    components = (
+        SolidComponent(:wood, ρ = 500.0, c = 1500.0, k = kw, ε = 0.9),
+        SolidComponent(:char, ρ = 150.0, c = 1100.0, k = kc, ε = 0.95),
+    ),
+    reactions = (Reaction(:pyrolysis, 1 => 2; A = 1e10, E = 1.5e5, h = -3e5),),
+)
+
+# Distinct laws on every axis in both components, of different anisotropy,
+# the first axis of the wood a law of temperature: (0.35, 0.15, 0.13) and
+# (0.10, 0.07, 0.07) at 600 K.
+_oriented_wood() =
+    _oriented_material(PerAxis((0.20, 2.5e-4), 0.15, 0.13), PerAxis(0.10, 0.07, 0.07))
+
+# Rings whose radial conductivity is four times the tangential one.
+_oriented_ringed() =
+    _oriented_material(PerAxis(0.35, 0.60, 0.15), PerAxis(0.10, 0.28, 0.07))
+
+# The conduction kernel of a set-up deck, and whether it holds the material's
+# frames.
+_oriented_kernel(cp) = find_kernel(ConductionKernel, cp.def.kernels)
+_oriented_holds_frames(cp) = typeof(_oriented_kernel(cp)).parameters[1] <: FaceFrames
+
+# States of a set-up deck of the wood: its start, a mixed reacting profile
+# whose temperature varies from cell to cell, a hot state, negative masses and
+# temperatures, and every unknown perturbed (the physical states); then trial
+# states on the mixed profile: a non-positive mass in the first cell, a cell
+# without conducting mass (its masses a thousandth of the mixed ones, negative)
+# beside conducting cells, and a cell at 150 K, below the trial temperature
+# floor.
+function _oriented_states(cp)
+    layout = cp.def.layout
+    u0 = cp.u0
+    n = n_cells(layout)
+    s = cp.def.setup
+    V = s.reference.volume
+    value(T, m, i) = energy_state_value(energy_state(layout), s, T, m, i)
+    cell(T, ξ) = begin
+        u = copy(u0)
+        for i = 1:n
+            m = Tuple(ξ(i) .* V[i])
+            for j in eachindex(m)
+                u[mass_index(layout, i, j)] = m[j]
+            end
+            u[energy_index(layout, i)] = value(T(i), m, i)
+        end
+        u
+    end
+    mixed = cell(
+        i -> 450.0 + 300.0 * i / n + 40.0 * sin(1.7i),
+        i -> (450.0 * (0.4 + 0.5i / n), 20.0 + 60.0i / n),
+    )
+    nonpositive = copy(mixed)
+    nonpositive[mass_index(layout, 1, 1)] *= -1e-3
+    emptied = copy(mixed)
+    e = max(1, n ÷ 2)
+    for j = 1:n_components(layout)
+        emptied[mass_index(layout, e, j)] *= -1e-3
+    end
+    cold = copy(mixed)
+    k = max(1, n ÷ 3)
+    masses = Tuple(cold[mass_index(layout, k, j)] for j = 1:n_components(layout))
+    cold[energy_index(layout, k)] = value(150.0, masses, k)
+    return (;
+        start = copy(u0),
+        mixed,
+        hot = cell(i -> 950.0, i -> (300.0, 40.0)),
+        negative = cell(i -> -300.0 - i, i -> (-450.0, -15.0i)),
+        perturbed = u0 .* (1 .+ 0.2 .* sin.(1:length(u0))),
+        nonpositive_mass = nonpositive,
+        emptied_cell = emptied,
+        below_trial_floor = cold,
+    )
+end
+
+# The physical states of `_oriented_states`.
+const _oriented_physical = (:start, :mixed, :hot, :negative, :perturbed)
+
+# At each physical state of the half domain, the half domain's rows and the
+# full domain's at the state lifted to every image of each half cell in the
+# full domain (`images`, the direct image first).
+function _oriented_rows(half, full, images)
+    states = _oriented_states(half)
+    return [
+        (
+            name,
+            _rows_at(half, states[name]),
+            _rows_at(full, _lift_mirrored(states[name], half, full; cells = images)),
+        ) for name in _oriented_physical
+    ]
+end
+
+# Per state of `rows` and row kind of the layouts `Lh` and `Lf`: the half
+# domain's rows against the full domain's at the direct images, and the full
+# domain's rows there against those at every other image, each to 1e-12 of
+# the kind's scale. Returns the largest of each. (The tests sit in a function
+# of the rows and layouts alone: one compiled for every deck.)
+function _oriented_mirror_checks(rows, Lh, Lf, images)
+    worst = (0.0, 0.0)
+    for (name, dh, df) in rows
+        @testset "$name" begin
+            @test all(isfinite, dh)
+            @test all(isfinite, df)
+            for m = 2:length(first(images))
+                cells = [(c[1], c[m]) for c in images]
+                kinds = _mirror_kinds(dh, df, Lh, Lf; cells)
+                worst = max.(worst, _mirror_check("$name, image $(m - 1)", kinds))
+            end
+        end
+    end
+    return worst
+end
+_oriented_mirrored_rows(half, full, images) = _oriented_mirror_checks(
+    _oriented_rows(half, full, images),
+    half.def.layout,
+    full.def.layout,
+    images,
+)
+
+# The negative control: with its symmetry faces merely adiabatic the half
+# domain's cells beside them fit their gradients without the mirror datum,
+# and at the start and at the mixed state some row kind of the half domain
+# differs from the full domain's by more than 1e-6 of its scale.
+function _oriented_control_checks(label, rows, Lh, Lf, images)
+    cells = [(c[1], c[2]) for c in images]
+    for (name, dh, df) in rows
+        name in (:start, :mixed) || continue
+        kinds = _mirror_kinds(dh, df, Lh, Lf; cells)
+        gap = maximum(_relative_gap(a, b) for (_, (a, b, _)) in kinds)
+        @info "$label, $(name)" gap
+        @test gap > 1e-6
+    end
+end
+_oriented_control(label, plain, full, images) = _oriented_control_checks(
+    label,
+    _oriented_rows(plain, full, images),
+    plain.def.layout,
+    full.def.layout,
+    images,
+)
+
+# The waved planar half x > 0 and full domain of the half-domain comparison
+# above, holding the wood under `orientation`: the top under the flux even in
+# x, the outer sides convective, the bottom adiabatic, the temperature even in
+# x; the half's :left a symmetry tag unless `symmetry` says otherwise.
+_oriented_planar(xs, thermal, orientation; symmetry = ()) = PyrolysisProblem(
+    mesh = box_mesh(xs, _MIRROR_Z; transform = _mirrored, fixed = true),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(; thermal, symmetry),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1]^2 / _MW,
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 1.0),
+    orientation = orientation,
+)
+_oriented_planar_half(orientation, energy; symmetry = (:left,)) = setup(
+    _oriented_planar(
+        _HALF_X,
+        (top = _mirror_flux(), right = _mirror_side()),
+        orientation;
+        symmetry,
+    );
+    energy_state = energy,
+)
+_oriented_planar_full(orientation, energy) = setup(
+    _oriented_planar(
+        _FULL_X,
+        (top = _mirror_flux(), left = _mirror_side(), right = _mirror_side()),
+        orientation,
+    );
+    energy_state = energy,
+)
+
+# A frame turned in the plane by an angle odd in x and zero on the plane
+# x = 0: the full domain's frames are mirror images across the plane, and
+# its in-plane tensors carry cross terms off it.
+_oriented_turning(x) = _rot3(0.5 * sin(π * x[1] / _MW), 0.0)
+
+function _oriented_planar_half_against_full(name, orientation, energy)
+    half = _oriented_planar_half(orientation, energy)
+    full = _oriented_planar_full(orientation, energy)
+    @test _oriented_holds_frames(half)
+    @test _oriented_holds_frames(full)
+    @test findall(_oriented_kernel(half).mirror) ==
+          sort(boundary_faces(half.def.setup.topology, :left))
+    @test _oriented_kernel(full).mirror === nothing
+    worst = _oriented_mirrored_rows(half, full, _CELL_IMAGES)
+    @info "a half domain against the full one under $(name), $(energy) form" half_against_full =
+        worst[1] full_against_its_mirror = worst[2]
+end
+
+function _oriented_planar_control(name, orientation, energy)
+    plain = _oriented_planar_half(orientation, energy; symmetry = ())
+    full = _oriented_planar_full(orientation, energy)
+    @test _oriented_holds_frames(plain)
+    @test _oriented_kernel(plain).mirror === nothing
+    _oriented_control(
+        "the half domain under $(name) without its symmetry tag against the full one, $(energy) form",
+        plain,
+        full,
+        _CELL_IMAGES,
+    )
+end
+
+@testset "a half domain beside its symmetry plane has the full domain's rows under the material's frames, $(name): $(energy) form" for (
+        name,
+        orientation,
+    ) in (
+        ("the grain along x", grain_along(1; radial = 2)),
+        ("a frame turning in the plane", _oriented_turning),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _oriented_planar_half_against_full(name, orientation, energy)
+end
+
+@testset "under the material's frames the half domain with its plane merely adiabatic differs from the full domain, $(name): $(energy) form" for (
+        name,
+        orientation,
+    ) in (
+        ("the grain along x", grain_along(1; radial = 2)),
+        ("a frame turning in the plane", _oriented_turning),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _oriented_planar_control(name, orientation, energy)
+end
+
+# The 60° sector and full annulus of the sector comparison above, holding the
+# ringed wood under `orientation`: the outer circle under a flux of six-fold
+# symmetry, the inner circle convective, the temperature radial; the sector's
+# rays symmetry tags unless `symmetry` says otherwise.
+_oriented_polar(mesh, orientation; symmetry = ()) = PyrolysisProblem(
+    mesh = mesh,
+    material = _oriented_ringed(),
+    bc_set = BoundaryConditionSet(;
+        thermal = (
+            outer = RadiativeFluxBC(
+                AtFace((x, t) -> 5e4 * (1 + 0.3 * cos(6 * _angle(x)))),
+            ) + RadiativeBC(T_inf = 300.0),
+            inner = _mirror_side(),
+        ),
+        symmetry,
+    ),
+    T_initial = x -> 600.0 + 2e4 * norm(x),
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 1.0),
+    orientation = orientation,
+)
+_oriented_sector(orientation, energy; symmetry = (:start, :stop)) = setup(
+    _oriented_polar(
+        sector_mesh(_POLAR_R, range(0.0, π / 3; length = _PNS + 1); fixed = true),
+        orientation;
+        symmetry,
+    );
+    energy_state = energy,
+)
+_oriented_annulus(orientation, energy) = setup(
+    _oriented_polar(annulus_mesh(_POLAR_R, 6 * _PNS; fixed = true), orientation);
+    energy_state = energy,
+)
+
+# The rings about the centre turned about the grain by 0.3 sin 6θ: mirror
+# symmetric about every ray of the hexagon's group and not turned on them, so
+# that the sector's rays keep their normals principal while the faces between
+# carry cross terms (rings about the centre alone keep every face of the ring
+# aligned mesh K-orthogonal: no flux would read a gradient).
+function _oriented_turned_rings(x)
+    Q = rings_about((0.0, 0.0))(x)
+    α = 0.3 * sin(6 * _angle(x))
+    r, θ = Q[:, 2], Q[:, 3]
+    return hcat(Q[:, 1], cos(α) * r + sin(α) * θ, -sin(α) * r + cos(α) * θ)
+end
+
+function _oriented_sector_against_annulus(energy)
+    sector = _oriented_sector(_oriented_turned_rings, energy)
+    annulus = _oriented_annulus(_oriented_turned_rings, energy)
+    ts = sector.def.setup.topology
+    @test _oriented_holds_frames(sector)
+    @test _oriented_holds_frames(annulus)
+    @test findall(_oriented_kernel(sector).mirror) ==
+          sort([boundary_faces(ts, :start); boundary_faces(ts, :stop)])
+    @test _oriented_kernel(annulus).mirror === nothing
+    worst = _oriented_mirrored_rows(sector, annulus, _SECTOR_IMAGES)
+    @info "a 60° sector against the annulus under turned rings, $(energy) form" sector_against_annulus =
+        worst[1] annulus_against_its_images = worst[2]
+end
+
+function _oriented_sector_control(energy)
+    plain = _oriented_sector(_oriented_turned_rings, energy; symmetry = ())
+    annulus = _oriented_annulus(_oriented_turned_rings, energy)
+    @test _oriented_holds_frames(plain)
+    @test _oriented_kernel(plain).mirror === nothing
+    _oriented_control(
+        "the sector without its symmetry tags against the annulus, $(energy) form",
+        plain,
+        annulus,
+        _SECTOR_IMAGES,
+    )
+end
+
+@testset "a 60° sector between symmetry rays has the full annulus's rows under turned rings: $(energy) form" for energy in
+                                                                                                                 (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_sector_against_annulus(energy)
+end
+
+@testset "under turned rings the sector with its rays merely adiabatic differs from the annulus: $(energy) form" for energy in
+                                                                                                                     (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_sector_control(energy)
+end
+
+# The waved half meridian section z < 0 from the axis and the full section of
+# the meridian comparison above, holding the wood with the grain along the
+# axis: the ends under a flux that varies with r, the outer side convective,
+# the temperature even in z; the half's mid-plane :top a symmetry tag unless
+# `symmetry` says otherwise.
+_oriented_meridian(zs, thermal; symmetry = ()) = PyrolysisProblem(
+    mesh = box_mesh(
+        _RADII,
+        zs;
+        transform = _meridian_mirrored,
+        coordinates = Cylindrical(),
+        fixed = true,
+    ),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(; thermal, symmetry),
+    T_initial = x -> 600.0 + 3e6 * x[2]^2 + 2e4 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 1.0),
+    orientation = grain_along(2; radial = 1),
+)
+_oriented_meridian_half(energy; symmetry = (:top,)) = setup(
+    _oriented_meridian(
+        _HALF_Z,
+        (bottom = _meridian_flux(), right = _mirror_side());
+        symmetry,
+    );
+    energy_state = energy,
+)
+_oriented_meridian_full(energy) = setup(
+    _oriented_meridian(
+        _FULL_Z,
+        (bottom = _meridian_flux(), top = _meridian_flux(), right = _mirror_side()),
+    );
+    energy_state = energy,
+)
+
+function _oriented_meridian_half_against_full(energy)
+    half, full = _oriented_meridian_half(energy), _oriented_meridian_full(energy)
+    th, tf = half.def.setup.topology, full.def.setup.topology
+    @test _oriented_holds_frames(half)
+    @test _oriented_holds_frames(full)
+    @test findall(_oriented_kernel(half).mirror) ==
+          sort([boundary_faces(th, :top); axis_faces(th)])
+    @test findall(_oriented_kernel(full).mirror) == sort(axis_faces(tf))
+    worst = _oriented_mirrored_rows(half, full, _RZ_CELL_IMAGES)
+    @info "a half meridian section against the full one with the grain along the axis, $(energy) form" half_against_full =
+        worst[1] full_against_its_mirror = worst[2]
+end
+
+function _oriented_meridian_control(energy)
+    plain = _oriented_meridian_half(energy; symmetry = ())
+    full = _oriented_meridian_full(energy)
+    @test _oriented_holds_frames(plain)
+    @test findall(_oriented_kernel(plain).mirror) ==
+          sort(axis_faces(plain.def.setup.topology))
+    _oriented_control(
+        "the half meridian section without its symmetry tag against the full one, $(energy) form",
+        plain,
+        full,
+        _RZ_CELL_IMAGES,
+    )
+end
+
+@testset "a half meridian section beside its symmetry plane has the full section's rows with the grain along the axis: $(energy) form" for energy in
+                                                                                                                                           (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_meridian_half_against_full(energy)
+end
+
+@testset "with the grain along the axis the half meridian section with its plane merely adiabatic differs from the full section: $(energy) form" for energy in
+                                                                                                                                                     (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_meridian_control(energy)
+end
+
+# ============================================================================
+# The material's frames: which kernel a problem takes
+# ============================================================================
+
+# A distorted 4 × 3 rectangle 2 cm × 1 cm of `material` under `orientation`:
+# heated on top, the right side convective, the bottom held, the left
+# adiabatic; the temperature varying in both directions.
+_oriented_inside(x) = SVector(
+    x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
+    x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
+)
+_oriented_heated() =
+    RadiativeFluxBC(5e4) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+_oriented_quad(material, orientation) = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 4);
+        transform = _oriented_inside,
+    ),
+    material = material,
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heated(),
+            right = _mirror_side(),
+            bottom = DirichletThermalBC(600.0),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1] + 4e5 * x[1] * x[2],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 1.0),
+    orientation = orientation,
+)
+
+# A frame turning across the rectangle, its second and third axes tilted out
+# of the plane.
+_oriented_tilted(x) = _rot3(0.3 + 40.0 * x[1], 0.4)
+
+# One law of temperature, as two function objects.
+_oriented_law(T) = 0.20 + 2.5e-4 * T
+_oriented_same_law(T) = 0.20 + 2.5e-4 * T
+
+# A table of two columns, built at each call.
+_oriented_table() = TableProperty((300.0, 600.0, 1200.0), (0.30, 0.42, 0.60))
+
+# Per row kind of the layout `L`, the largest difference of `b` from `a` over
+# the kind's largest entry of `a`.
+function _oriented_kind_gap(L, a, b)
+    n = n_cells(L)
+    kinds = [[mass_index(L, i, j) for i = 1:n] for j = 1:n_components(L)]
+    push!(kinds, [energy_index(L, i) for i = 1:n])
+    return maximum(_relative_gap(a[r], b[r]) for r in kinds)
+end
+
+# The wood with the law `scalar` and the char with 0.1 W/(m·K), with no
+# orientation: the isotropic kernel. Its rows at the physical states.
+function _oriented_isotropic(scalar, energy)
+    reference = setup(
+        _oriented_quad(_oriented_material(scalar, 0.1), nothing);
+        energy_state = energy,
+    )
+    @test _oriented_kernel(reference) isa ConductionKernel{Nothing}
+    @test axis_rows(reference.def.kernels) == 0
+    states = _oriented_states(reference)
+    return reference, map(name -> _rows_at(reference, states[name]), _oriented_physical)
+end
+
+# A per-axis material whose three laws are the same in every component under
+# a turning frame takes the isotropic kernel on the material along its first
+# axis, no axis rows in its buffer, and the scalar material's rows in every
+# bit at the physical states.
+function _oriented_one_law(per_axis, scalar, energy)
+    reference, rows = _oriented_isotropic(scalar, energy)
+    cp = setup(
+        _oriented_quad(
+            _oriented_material(per_axis, PerAxis(0.1, 0.1, 0.1)),
+            _oriented_tilted,
+        );
+        energy_state = energy,
+    )
+    @test _oriented_kernel(cp) isa ConductionKernel{Nothing}
+    @test axis_rows(cp.def.kernels) == 0
+    @test size(cp.ws.contributions.axis_conductivity, 1) == 0
+    @test cp.u0 == reference.u0
+    states = _oriented_states(reference)
+    _oriented_same_rows(rows, map(name -> _rows_at(cp, states[name]), _oriented_physical))
+end
+
+# Per physical state, the rows `got` are `expected` in every bit.
+function _oriented_same_rows(expected, got)
+    for (state, a, b) in zip(_oriented_physical, expected, got)
+        @testset "$state" begin
+            @test b == a
+        end
+    end
+end
+
+# Laws that compute one value but are distinct objects (two functions, or an
+# `Int` constant beside `Float64` ones) take the oriented kernel; the
+# conductivities along the axes being equal, its rows are the isotropic
+# kernel's to 1e-12 of each row kind's scale.
+function _oriented_equal_values(name, per_axis, scalar, energy)
+    reference, rows = _oriented_isotropic(scalar, energy)
+    cp = setup(
+        _oriented_quad(
+            _oriented_material(per_axis, PerAxis(0.1, 0.1, 0.1)),
+            _oriented_tilted,
+        );
+        energy_state = energy,
+    )
+    @test _oriented_holds_frames(cp)
+    @test axis_rows(cp.def.kernels) == 3
+    @test size(cp.ws.contributions.axis_conductivity) == (3, n_cells(cp.def.layout))
+    states = _oriented_states(reference)
+    got = map(name -> _rows_at(cp, states[name]), _oriented_physical)
+    worst = _oriented_close_rows(cp.def.layout, rows, got)
+    @info "$(name) against the isotropic kernel, $(energy) form" worst
+end
+
+# Per physical state, the rows `got` against `expected` to 1e-12 of each row
+# kind's scale in the layout `L`; returns the largest gap.
+function _oriented_close_rows(L, expected, got)
+    worst = 0.0
+    for (state, a, b) in zip(_oriented_physical, expected, got)
+        @testset "$state" begin
+            gap = _oriented_kind_gap(L, a, b)
+            @test gap <= 1e-12
+            worst = max(worst, gap)
+        end
+    end
+    return worst
+end
+
+# Distinct laws take the oriented kernel with three axis rows.
+function _oriented_distinct_laws(energy)
+    cp = setup(
+        _oriented_quad(
+            _oriented_material(PerAxis(1.2, 0.3, 0.75), PerAxis(0.1, 0.1, 0.1)),
+            _oriented_tilted,
+        );
+        energy_state = energy,
+    )
+    @test _oriented_holds_frames(cp)
+    @test axis_rows(cp.def.kernels) == 3
+    @test size(cp.ws.contributions.axis_conductivity) == (3, n_cells(cp.def.layout))
+    @test all(isfinite, _rows_at(cp, cp.u0))
+end
+
+@testset "a per-axis material with one law on every axis takes the isotropic kernel with the scalar material's rows, $(name): $(energy) form" for (
+        name,
+        per_axis,
+        scalar,
+    ) in (
+        ("equal numbers", PerAxis(0.4, 0.4, 0.4), 0.4),
+        (
+            "one table built three times",
+            PerAxis(_oriented_table(), _oriented_table(), _oriented_table()),
+            _oriented_table(),
+        ),
+        (
+            "one function object",
+            PerAxis(_oriented_law, _oriented_law, _oriented_law),
+            _oriented_law,
+        ),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _oriented_one_law(per_axis, scalar, energy)
+end
+
+@testset "a per-axis material of equal values under distinct law objects takes the oriented kernel with the isotropic kernel's rows, $(name): $(energy) form" for (
+        name,
+        per_axis,
+        scalar,
+    ) in (
+        (
+            "two function objects of one law",
+            PerAxis(_oriented_law, _oriented_same_law, _oriented_law),
+            _oriented_law,
+        ),
+        (
+            "an Int constant beside Float64 ones",
+            PerAxis(ConstantProperty(1), ConstantProperty(1.0), ConstantProperty(1.0)),
+            1.0,
+        ),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _oriented_equal_values(name, per_axis, scalar, energy)
+end
+
+@testset "a per-axis material with distinct laws takes the oriented kernel: $(energy) form" for energy in
+                                                                                                (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_distinct_laws(energy)
+end
+
+# ============================================================================
+# The material's frames: containment, allocations, types
+# ============================================================================
+
+# A uniform frame whose grain leaves the plane of a planar section and which
+# is mirror-symmetric about the plane x = 0: a quarter turn about the depth
+# (the grain onto z, the second axis onto −x) followed by a turn of 35° about
+# x. In (x, z, depth): axis 1 (0, cos φ, sin φ), axis 2 (−1, 0, 0), axis 3
+# (0, −sin φ, cos φ). The symmetry face's normal ±x is the second axis; with
+# three distinct conductivities a uniform frame that keeps it principal has a
+# diagonal in-plane block, so this deck carries the mixing along an axis out
+# of the plane and the mirror datum, the other decks the cross terms.
+function _oriented_out_of_plane(φ = 35π / 180)
+    c, s = cos(φ), sin(φ)
+    return SMatrix{3,3,Float64,9}(0.0, c, s, -1.0, 0.0, 0.0, 0.0, -s, c)
+end
+
+# A distorted 5 × 4 half slab 2 cm × 1 cm: :left (x = 0) a symmetry face,
+# heated on top, the right side convective, the bottom held.
+_oriented_half_slab() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 6),
+        range(0.0, 0.01; length = 5);
+        transform = _oriented_inside,
+    ),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heated(),
+            right = _mirror_side(),
+            bottom = DirichletThermalBC(600.0),
+        ),
+        symmetry = (:left,),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 2.0),
+    orientation = _oriented_out_of_plane(),
+)
+
+# An annulus of 4 rings of 24 cells from 1 cm to 2 cm, the rings about a pith
+# inside the hole off the centre: the outer circle heated, the inner held.
+_oriented_ring_deck() = PyrolysisProblem(
+    mesh = annulus_mesh(range(0.01, 0.02; length = 5), 24),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (outer = _oriented_heated(), inner = DirichletThermalBC(650.0)),
+    ),
+    T_initial = x -> 600.0 + 5e3 * (x[1] + x[2]),
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 2.0),
+    orientation = rings_about((0.003, -0.002)),
+)
+
+# A distorted meridian section of 4 × 8 cells from the axis, the grain along
+# the axis: heated on top, the outer side convective, the bottom held.
+_oriented_meridian_deck() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 9);
+        transform = _oriented_inside,
+        coordinates = Cylindrical(),
+    ),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heated(),
+            right = _mirror_side(),
+            bottom = DirichletThermalBC(600.0),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 2.0),
+    orientation = grain_along(2; radial = 1),
+)
+
+# A 2 × 2 × 3 box of hexahedra under a frame turned about z by 0.4 after
+# about x by 0.7: heated on top, the bottom held, :left convective, the rest
+# adiabatic.
+_oriented_hexahedra() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.01; length = 4),
+    ),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heated(),
+            bottom = DirichletThermalBC(600.0),
+            left = _mirror_side(),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[3] + 3e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 2.0),
+    orientation = _rot3(0.4, 0.7),
+)
+
+# The decks with the faces whose cells take the mirror datum (`nothing`: none).
+const _oriented_decks = (
+    (
+        "a half slab under a frame out of the plane",
+        _oriented_half_slab,
+        topo -> sort(boundary_faces(topo, :left)),
+    ),
+    (
+        "an annulus with rings about an off-centre pith",
+        _oriented_ring_deck,
+        topo -> nothing,
+    ),
+    (
+        "a meridian section with the grain along the axis",
+        _oriented_meridian_deck,
+        topo -> sort(axis_faces(topo)),
+    ),
+    ("a box of hexahedra under a rotated frame", _oriented_hexahedra, topo -> nothing),
+)
+
+# At `u`: the residual, the dense Jacobian by AD, the colored Jacobian, and
+# the dense Jacobian's entries outside the pattern.
+function _oriented_jacobians(cp, u; t = 0.3)
+    du = _rows_at(cp, u; t)
+    Jd = dense_jacobian(cp.def, cp.ws, u, t)
+    J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, t))
+    return du, Jd, J, missing_entries(Jd, cp.jacobian.pattern)
+end
+
+# Per state of `results`: the residual, the dense Jacobian and the colored
+# one finite, no entry of the dense Jacobian outside the pattern, and the
+# colored Jacobian equal to it in every bit, the sign of a zero included.
+function _oriented_contained(results)
+    for (name, du, Jd, J, outside) in results
+        @testset "$name" begin
+            @test all(isfinite, du)
+            @test all(isfinite, Jd)
+            @test all(isfinite, J)
+            @test isempty(outside)
+            @test isequal(J, Jd)
+        end
+    end
+end
+
+function _oriented_containment(build, energy)
+    cp = setup(build(); energy_state = energy)
+    states = _oriented_states(cp)
+    _oriented_contained([
+        (name, _oriented_jacobians(cp, states[name])...) for name in keys(states)
+    ])
+end
+
+# The deck takes the oriented kernel with three axis rows in its buffer and
+# the mirror faces `mirror`; at the start no gradient fit is regularized; one
+# residual and one colored Jacobian allocate nothing.
+function _oriented_deck_kernel(name, build, mirror, energy)
+    cp = setup(build(); energy_state = energy)
+    kernel = _oriented_kernel(cp)
+    topo = cp.def.setup.topology
+    @test _oriented_holds_frames(cp)
+    @test axis_rows(cp.def.kernels) == 3
+    @test size(cp.ws.contributions.axis_conductivity) == (3, n_cells(topo))
+    @test (kernel.mirror === nothing ? nothing : findall(kernel.mirror)) == mirror(topo)
+    _rows_at(cp, cp.u0; t = 0.0)
+    support = gradient_support(kernel, cp.ws.derived, topo)
+    @info "gradient fits of $(name) at the start, $(energy) form" support
+    @test support.cells == 0
+    @test _allocations(cp) == (0, 0)
+end
+
+@testset "under the material's frames the colored Jacobian equals the dense one in every bit at physical and trial states, $(name): $(energy) form" for (
+        name,
+        build,
+        _,
+    ) in _oriented_decks,
+    energy in (:temperature, :enthalpy)
+
+    _oriented_containment(build, energy)
+end
+
+@testset "$(name) takes the oriented kernel with three axis rows, fits no gradient regularized and allocates nothing: $(energy) form" for (
+        name,
+        build,
+        mirror,
+    ) in _oriented_decks,
+    energy in (:temperature, :enthalpy)
+
+    _oriented_deck_kernel(name, build, mirror, energy)
+end
