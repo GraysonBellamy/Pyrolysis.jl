@@ -439,9 +439,11 @@ NamedTuple of `tag = BC` entries. The set holds exactly the tags it names.
 half domain's mid-plane for one: such a tag is adiabatic and impermeable and
 takes no condition of either kind, and on a mesh of two or three dimensions
 each of its cells' gradient fits takes its mirror neighbour's datum across
-it, so the half domain's rows are the full domain's. Its faces' normals must
-be principal directions of their cells' conductivity tensors (`setup` refuses
-the problem otherwise). On a moving mesh the normal component of its nodes'
+it, so the half domain's rows are the full domain's. Under a material's
+orientation its faces' normals must be principal directions of the frame
+there, for every group of axes that share a conductivity law, and of the
+cells' conductivity tensors at the start (`setup` refuses the problem
+otherwise). On a moving mesh the normal component of its nodes'
 velocity is held at zero under every closure, a prescribed mesh velocity
 included, so the plane stays in place: its faces must be normal to one
 coordinate axis. On a line a symmetry tag is an adiabatic, impermeable tag,

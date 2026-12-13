@@ -98,7 +98,9 @@ mirror image of the cell across the face, at `x_i + 2 d n` (`d` the
 centre-to-face distance) with the cell's temperature, has `d′ = 2 d n` and a
 zero right-hand side, and its weighted dyad `d′ d′ᵀ/|d′|²` is `n nᵀ`. That is
 the zero-flux row `(K_i n)·∇T = 0` at unit weight wherever `n` is a principal
-direction of `K_i`, which `setup` requires of every flagged face.
+direction of `K_i`, which `setup` requires of every flagged face: under frames,
+of the frame there for every group of axes that share a conductivity law, and
+of the tensor at the start, both to `MIRROR_PRINCIPAL_TOLERANCE`.
 """
 struct ConductionKernel{A,F,C,M} <: Kernel
     d_floor::Vector{Float64}
@@ -356,7 +358,9 @@ exact for piecewise-affine fields: `cells` counts those whose normal matrix
 has a normalized determinant `det M / (tr M / D)^D` below `GRADIENT_SUPPORT`,
 where the Tikhonov term starts, and `worst` is the smallest normalized
 determinant over the live cells (`NaN` on a line or without live cells),
-at the plain derived state `ds`.
+at the plain derived state `ds`. The fit counted is the linear one; under
+frames a cell beside a face held at a prescribed temperature is fitted to
+second order where its data determine a quadratic field ([`FaceFrames`](@ref)).
 """
 gradient_support(::ConductionKernel, ds, ::MeshTopology{1}) = (cells = 0, worst = NaN)
 function gradient_support(kernel::ConductionKernel, ds, topo::MeshTopology)

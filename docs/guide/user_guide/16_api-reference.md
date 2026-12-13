@@ -29,7 +29,7 @@ The whole API assumes four conventions (Technical Reference §2 and §3):
 
 ## 16.1 What `using Pyrolysis` gives you, and what it does not
 
-The top-level `Pyrolysis` module exports a curated surface of 140 names. The
+The top-level `Pyrolysis` module exports a curated surface of 144 names. The
 package is organized in submodules, and most of their names are not
 re-exported at the top level. There are three ways to reach a name:
 
@@ -50,7 +50,7 @@ re-exported at the top level. There are three ways to reach a name:
    `Internal` are not part of the stable API and may move or change between
    minor releases (Chapter 11, §11.9).
 
-The 140 top-level exports, by group:
+The 144 top-level exports, by group:
 
 | Group | Exports | Section |
 |---|---|---|
@@ -67,7 +67,7 @@ The 140 top-level exports, by group:
 | Condition set, face parameters and pore air | `BoundaryConditionSet`, `thermal_condition`, `mass_condition`, `AtFace`, `background_gas_concentration` | 16.4.5, 16.4.1, 16.4.6 |
 | Blowing models and gas data | `AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`, `PoolingFilm`, `FunctionBlowing`, `GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`, `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`, `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`, `blowing_factor` | 16.4.7 |
 | Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
-| Problem and solve | `PyrolysisProblem`, `Region`, `Contact`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
+| Problem and solve | `PyrolysisProblem`, `Region`, `Contact`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
 | Correction | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` | 16.11 |
 | Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU` | 16.8 |
 | Solution and accessors | `PyrolysisSolution`, `SolverStatistics`, `succeeded`, `completed`, `get_profile`, `interior_events`, `displaced_residue`, `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange` | 16.5 |
@@ -82,7 +82,7 @@ them by name, for example `using Pyrolysis.Problem: initial_fields`.
 |---|---|
 | `initial_fields`, `step_profile`, `linear_profile`, `gaussian_profile`, `tanh_profile`, `held_components` | `Pyrolysis.Problem` |
 | `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `is_fixed`, `geometry!` | `Pyrolysis.Meshes` |
-| `n_components`, `n_reactions`, `n_phase_changes`, `per_axis`, `activity`, `sorption_heat`, `R_GAS`, `STEFAN_BOLTZMANN`, `T_REF`, `P_REF`, `T_PROPERTY_MIN`, `T_PROPERTY_MAX`, `RHO_CP_FLOOR`, `Phase` (`SOLID`, `LIQUID`, `GAS`) | `Pyrolysis.Materials` |
+| `n_components`, `n_reactions`, `n_phase_changes`, `per_axis`, `conductivity_groups`, `activity`, `sorption_heat`, `R_GAS`, `STEFAN_BOLTZMANN`, `T_REF`, `P_REF`, `T_PROPERTY_MIN`, `T_PROPERTY_MAX`, `RHO_CP_FLOOR`, `Phase` (`SOLID`, `LIQUID`, `GAS`) | `Pyrolysis.Materials` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories`, `series_tags` | `Pyrolysis.Outputs` |
 | `DeactivationEvent`, `CellDeactivation`, `replay_events!`, `top_live_cell`, `threshold_margin` | `Pyrolysis.Deactivation` |
 | `residual!`, `ResidualDefinition`, `ResidualWorkspace`, `NoSources`, `VolumetricSources` | `Pyrolysis.Assembly` |
@@ -214,7 +214,7 @@ only.
 | `CallableProperty` | `CallableProperty(f)` | `f(T)` |
 | `SutherlandProperty` | `SutherlandProperty(μ_ref, T_ref, S)`; `SutherlandProperty()` is air (`1.716e-5` Pa·s at `273.15` K, `S = 110.4` K) | `μ_ref (T/T_ref)^1.5 (T_ref + S)/(T + S)` |
 | `StateDependentProperty` | `StateDependentProperty(f)` | `f(T, ξ)`, `ξ` the concentration tuple (calling it as `p(T)` is an error) |
-| `PerAxis` | `PerAxis(a₁, a₂, a₃)`, each entry a number, `(a, b)`, a function or a property object (not a `PerAxis`) | none of its own (calling it is an error): a line along material axis `a` reads entry `a` (`k`, `κ` and `λ` of a solid or liquid only; Chapter 3, §3.3.4) |
+| `PerAxis` | `PerAxis(a₁, a₂, a₃)`, each entry a number, `(a, b)`, a function or a property object (not a `PerAxis`) | none of its own (calling it is an error): a line along material axis `a` reads entry `a`; on a fixed mesh of two or three dimensions the conduction reads the three entries of `k` in the frame of the problem's orientation, and `κ` and `λ` must be zero along every axis there (`k`, `κ` and `λ` of a solid or liquid only; Chapter 3, §3.3.4, §6.8.5) |
 
 Every type except `ConstantProperty` evaluates its law at `T` clamped to the
 property bracket `[200, 3000]` K (`T_PROPERTY_MIN`, `T_PROPERTY_MAX` in
@@ -367,8 +367,16 @@ returns `material` along the material axis `axis` (`1`, `2` or `3`): every `PerA
 property replaced by its entry along it, every other part as it is; a material without
 per-axis properties is returned itself (`Pyrolysis.Materials.per_axis(material)` says
 whether it has one). `setup`, `validate_problem` and `solve` use the material along
-the axis the problem's line declares (`material_axis`, §16.3.1) and refuse a material
-with a per-axis property on a line that declares none or on a mesh of more dimensions.
+the axis the problem's line declares (`material_axis`, §16.3.1), and on a mesh of two
+or three dimensions the material along the first axis of the problem's `orientation`,
+the conduction kernels reading the conductivity along each axis (§6.8.5). They refuse a
+material with a per-axis property on a line that declares none and on a mesh of more
+dimensions whose problem gives no orientation, and there a per-axis permeability or
+gas transfer coefficient that is not zero along every axis.
+`Pyrolysis.Materials.conductivity_groups(axes)`, `axes` the material along each of its
+three axes (`ntuple(a -> along_axis(material, a), 3)`), groups the axes by
+conductivity law: two axes share a group where every component has the same law along
+both, compared with `===` (§6.8.5).
 
 ```julia
 pmma = Material(
@@ -591,13 +599,14 @@ the depth of a planar mesh of quadrilaterals (1 m by default), the wedge angle o
 a meridian section (`coordinates = Cylindrical()`, the full turn by default, its
 faces on `r = 0` tagged `:axis` and listed by `Pyrolysis.Meshes.axis_faces`) and 1
 for hexahedra, and their extensive outputs are those of the measure (§6.4.2).
-`solve` runs a thermal subset on them: conduction (with `tensor`) and
-reactions, on a fixed mesh, between slip walls under the potential closure, as a
-single column (`closure = :balance`) or under a prescribed mesh velocity; gas
-transport, in-depth radiation, the variable cross section, the equidistribution
-correction and deactivation are refused there, and hexahedral meshes run without
-verification cases (Chapter 6, §6.8). The component count of a material is
-`n_components(material)` (`Pyrolysis.Materials`).
+`solve` runs a thermal subset on them: conduction (on a fixed mesh along the axes of a
+material whose conductivity is given per axis, in the frame of the problem's
+`orientation`) and reactions, on a fixed mesh, between slip walls under the potential
+closure, as a single column (`closure = :balance`) or under a prescribed mesh velocity;
+gas transport, in-depth radiation, the variable cross section, the equidistribution
+correction and deactivation are refused there, and hexahedral meshes run with one
+verification case, the steady conduction of V-HC-13 (Chapter 6, §6.8). The component
+count of a material is `n_components(material)` (`Pyrolysis.Materials`).
 
 ### 16.3.3 The state vector
 
@@ -863,6 +872,7 @@ PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
                    ξ_initial = nothing,
                    regions = nothing,
                    interfaces = nothing,
+                   orientation = nothing,
                    tspan::Tuple{Real,Real},
                    dt_initial::Real = 1e-4,
                    output_times::Vector{<:Real} = Float64[])
@@ -877,16 +887,18 @@ PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
 | `ξ_initial` | initial concentrations: a vector of functions `z -> ξ_j` [kg·m⁻³], one per component, or one function for every component | `nothing`: the first component, if a solid, at its density at 300 K, the others zero |
 | `regions` | a named tuple of `Region`s, which give the initial concentrations in place of `ξ_initial` | `nothing` |
 | `interfaces` | a named tuple of `Contact`s between regions, by interface name | `nothing` |
+| `orientation` | on a mesh of two or three dimensions, the frame of the material's axes at each reference position: a 3 × 3 matrix whose columns are the axes in priority order (wood: grain, radial, tangential) in the mesh's directions followed by the one it does not resolve, the same everywhere; a function of the position (an `SVector`) returning one; `grain_along(d; radial)` or `rings_about(pith; grain)`. `setup` evaluates and checks it at every face centre and needs a fixed mesh; refused on a line (§6.8.5) | `nothing` |
 | `tspan` | `(t_start, t_end)` [s] | required |
 | `dt_initial` | the first step `solve` takes by default (its `dt`), and the step behind the automatic output count | `1e-4` s |
 | `output_times` | the saved times `solve` uses by default | `Float64[]`: `min(101, max(11, round((t_end − t_start)/dt_initial/100)))` evenly spaced times over `tspan`, both ends included |
 
 The fields are `mesh`, `material`, `bc_set`, `T_initial`, `ξ_initial` (always a
 vector of functions, composed from the regions when there are regions), `tspan`
-(a `Float64` tuple), `dt_initial`, `output_times`, `regions` and `interfaces`.
-With interfaces, `mesh` is the given mesh with each interface's interior faces
-tagged with its name. A problem rebuilt from the fields of another passes
-`regions = p.regions` and `interfaces = p.interfaces` in place of `ξ_initial`;
+(a `Float64` tuple), `dt_initial`, `output_times`, `regions`, `interfaces` and
+`orientation`. With interfaces, `mesh` is the given mesh with each interface's interior
+faces tagged with its name. A problem rebuilt from the fields of another passes
+`regions = p.regions` and `interfaces = p.interfaces` in place of `ξ_initial`, and
+`orientation = p.orientation`;
 `setup` refuses a mesh whose interior faces name an interface the problem does
 not hold.
 
@@ -927,7 +939,25 @@ and reaction indices, the boundary tags and conditions, the time span, the numbe
 of initial-concentration functions and, under gas transport, the initial porosity
 of every cell that holds gas;
 it returns `true`, or collects every error and throws them in one message (an
-`ErrorException`). `solve` always runs it (Chapter 7, §7.9).
+`ErrorException`); a material with a per-axis property that cannot be set up along an
+axis (§16.2.5) is refused before, with an `ArgumentError`. `solve` always runs it
+(Chapter 7, §7.9).
+
+```julia
+grain_along(d; radial)          # -> GrainAlong, a uniform orientation
+rings_about(pith; grain = 3)    # -> RingsAbout, growth rings about a pith
+```
+
+| Name | Argument | Meaning |
+|---|---|---|
+| `grain_along` | `d`, `radial` | the coordinate directions (1 to 3, different) of the grain and of the radial axis; the tangential axis is the remaining one. Directions 1 and 2 are the mesh's first two, direction 3 its third, or on a mesh of two dimensions the one it does not resolve: a planar section's depth, a meridian section's azimuth, a polar cross-section's depth |
+| `rings_about` | `pith` | a point of the pith's line, a tuple of two or three finite coordinates in the mesh's directions (on a mesh of two dimensions a third is the coordinate along the unresolved direction) |
+| | `grain` | the coordinate direction of the grain and of the pith's line, 1 to 3; the radial axis points away from the line, the tangential axis is tangent to the rings. On the line the frame is defined where the grain lies in the plane of a mesh of two dimensions (the radial axis then the section's other direction), and refused elsewhere |
+
+Each returns an object that, called at a position, gives the frame there as a 3 × 3
+matrix, its columns the grain, the radial and the tangential axis; a problem displays it
+as written (`Orientation: rings_about((0.0, 0.0); grain = 3)`). Both are top-level
+exports (Chapter 6, §6.8.5).
 
 ### 16.5.2 `PyrolysisSolution`
 
@@ -1048,7 +1078,7 @@ mesh's cross-section measure (§6.4.2), and per-area quantities do not depend on
 | `surface_heat_flux_conduction` | W·m⁻² | flux conducted from the surface faces into their cells, `k (T_s − T_cell)/d` |
 | `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`, `surface_face_buoyancy` | – | blowing diagnostics of the surface balance, area-weighted over the surface faces (1, 1, 0 and 1 without outflow or without a blowing model) |
 | `radiation_absorbed`, `radiation_emitted`, `radiation_back` | W·m⁻² | radiation crossing the exposed face inward and outward, and the net radiation leaving through the back face (zero at a mirror), per unit face area; their balance is what the cells take in (zero without `RADIATIVE_TRANSFER`) |
-| `surface_emissivity`, `surface_conductivity` | –, W·m⁻¹·K⁻¹ | emissivity of the cell under each surface face and its conductivity normal to the face (on a mesh of more dimensions `n·K·n` of the complete tensor), area-weighted over the surface faces |
+| `surface_emissivity`, `surface_conductivity` | –, W·m⁻¹·K⁻¹ | emissivity of the cell under each surface face and its conductivity normal to the face (on a mesh of more dimensions `n·K·n` of the cell's tensor at the face), area-weighted over the surface faces |
 | `back_heat_flux` | W·m⁻² | heat flux the back condition applies, positive into the domain |
 | `MLR_gauge` | kg·m⁻²·s⁻¹ | mass-loss rate per unit initial surface area, `mass_loss_rate · A(t)/A₀` |
 | `cross_section_area_history` | m², m, sr or rad | the cross-section measure `A(t)`: a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad] |
@@ -1101,9 +1131,9 @@ match.
 | Layer interfaces | `lagrangian`, or by rule | node ids moving with the solid; under the equidistribution correction the interior nodes between cells that start with different condensed components, and under any correction the nodes of an interface with a finite contact conductance or a seal and between regions that hold different components | by rule |
 | Held components | the problem's `regions` | every cell holds every component; or, where the regions name their `components`, a mask whose rows of the components a cell does not hold are identity rows | every component |
 | Contact and seals | the problem's `interfaces` | perfect, open contact; a finite contact conductance in series with the half cells; a seal against gas | perfect, open |
-| Material axis | the line's `material_axis` | `along_axis(material, axis)` where a component has a `PerAxis` property; refused without a declared axis and on a mesh of more dimensions | none declared |
+| Material axis | the line's `material_axis`; on a mesh of more dimensions the first axis of the problem's `orientation` | `along_axis(material, axis)` where a component has a `PerAxis` property; refused on a line without a declared axis and on a mesh of more dimensions without an orientation | none declared |
 | Mesh closure (two or three dimensions) | `closure`, `slip` | `:potential`, one multiplier per cell, the node velocities of least lumped-volume norm with the pinned nodes at rest and the `slip` components zero; `:balance`, the balance rows of a single column of cells; a `PrescribedCorrection` replaces either; under each the symmetry tags' normal components and, on a meridian section, the axis nodes' radial components held at zero | `:potential` |
-| Conductivity tensor (two or three dimensions) | `tensor` | a dimensionless `SMatrix{D,D}` per cell, or a function of the centroid returning one; the conductivity is `k` times it | the identity |
+| Orientation (two or three dimensions, fixed mesh) | the problem's `orientation` | a 3 × 3 frame, a function of the position returning one, `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated and checked at every face centre; where the material's conductivity laws differ between its axes, each cell's conductivity along each axis and each face's tensor formed in the frame there, isotropic conduction otherwise | `nothing`: isotropic conduction |
 
 The coordinate system and the cross-section measure are the mesh's.
 
@@ -1143,12 +1173,19 @@ faces name an interface the problem does not hold; with deactivation, a
 on a mesh of two or three dimensions gas transport (a gas that can move), in-depth
 radiation, the variable cross section, deactivation and the equidistribution
 correction, a `closure` other than `:potential` or `:balance`, and `:balance` on more
-than one column, a symmetry face whose normal is not a principal direction of its
-cell's `tensor`, a symmetry tag of a moving mesh not normal to a coordinate axis, and
-under `:balance` one on an end of the column whose nodes move; on a meridian section
-a condition or a symmetry declaration on `:axis`, a cell on the axis whose `tensor`
-does not have the radial direction as a principal one, and `deformation`; on a line
-`slip`, `tensor` and a `closure` other than `:balance` (Chapter 15, §15.2).
+than one column, a symmetry tag of a moving mesh not normal to a coordinate axis, and
+under `:balance` one on an end of the column whose nodes move, a `PerAxis` property
+without an orientation, a per-axis permeability or gas transfer coefficient that is not
+zero along every axis, an orientation on a moving mesh, a frame that is not a 3 × 3
+matrix of finite real numbers with columns orthonormal to `1e-8` at some face centre (a
+ring orientation at a face centred on its pith's line among them), and under an
+orientation a face of a symmetry tag or of the axis whose normal is not a principal
+direction of the material's frame there, or across which the conductivities at the
+start turn the flux off the normal by more than `1e-8` of it; on a meridian section a
+condition or a symmetry declaration on `:axis`, a frame that does not keep the azimuth a
+principal direction, and `deformation`; on a line `slip`, `setup`'s `history` and
+`deformation`, and a `closure` other than `:balance`, and `PyrolysisProblem` refuses an
+orientation there (Chapter 15, §15.2).
 
 ---
 
@@ -1278,14 +1315,14 @@ setup(problem; kwargs...) -> PreparedProblem
 
 | `setup` keyword | Default | Meaning |
 |---|---|---|
-| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `tensor`, `sources` | as in §16.7 | as in §16.7 |
+| `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `sources` | as in §16.7 | as in §16.7 |
 | `time_scale` | `problem.dt_initial` | time scale of the node-velocity tolerances [s]; `solve` passes its `dt` |
 | `history` | `false` | carry the conversion-history pair (two or three dimensions; on a line a lateral shrinkage law adds it) |
 | `deformation` | `false` | carry the deformation gradient (two or three dimensions; refused on a meridian section) |
 
 `history` and `deformation` apply to the meshes of two and three dimensions
 only and are `setup`'s alone, which `solve` does not take (§16.3.2); on a line
-they are refused, as are `slip` and `tensor`. `setup` returns a `PreparedProblem` with the fields `problem`, `def`
+they are refused, as is `slip`. `setup` returns a `PreparedProblem` with the fields `problem`, `def`
 (the definition the residual reads: `layout`, `setup`, `kernels`, `closure`,
 `sources`), `ws` (its buffers), `u0` (the consistent initial state), `reltol`,
 `abstol` (the per-row vector), `jacobian` (the colored Jacobian cache), `T0`
@@ -1465,7 +1502,8 @@ results = parameter_sweep(problem, grid; modify, extract)
 
 A problem with regions is rebuilt with `regions = problem.regions` and
 `interfaces = problem.interfaces` in place of `ξ_initial` (§16.5.1): its mesh
-carries the interfaces' tags, and `setup` refuses it without them.
+carries the interfaces' tags, and `setup` refuses it without them. A problem with
+an orientation is rebuilt with `orientation = problem.orientation`.
 
 ---
 
@@ -1679,7 +1717,6 @@ Technical Reference chapter.
 | `outflow` | `nothing`: every boundary tag |
 | `closure` | `:balance` on a line, `:potential` on a mesh of two or three dimensions |
 | `slip` | `()` |
-| `tensor` | `nothing`: the identity |
 | `snapshots` | `nothing`: the output times |
 | `snapshot_file` | `nothing`: in memory |
 | `probes` | `(;)`: none |
@@ -1730,6 +1767,8 @@ Technical Reference chapter.
 | `PyrolysisProblem` `T_initial` | `z -> 300.0` |
 | `PyrolysisProblem` `ξ_initial` | the first component, if a solid, at its density at 300 K; the others zero |
 | `PyrolysisProblem` `regions`, `interfaces` | `nothing`, `nothing` |
+| `PyrolysisProblem` `orientation` | `nothing`: isotropic conduction on a mesh of two or three dimensions |
+| `rings_about` `grain` | `3`: the third direction, on a mesh of two dimensions the one it does not resolve |
 | `Region` `ξ_initial`, `components` | `(;)` (every component zero), `:all` |
 | `Contact` `conductance`, `gas` | `Inf` (perfect contact), `:open` |
 | `PyrolysisProblem` `dt_initial` | `1e-4` s |
@@ -1769,7 +1808,8 @@ Technical Reference chapter.
 | cell-volume floor | `1e-8 · Vᵢ(0)` | `VOLUME_FLOOR_FRACTION` (`States`) | §13 |
 | floors of a collapsed face or cell on a mesh of two or three dimensions, `ℓ = 1e-8 · h` with `h` the mesh's `reference_length` | an area vector per unit measure shorter than `√2 ℓ^(D−1)` (on a meridian section the edge, shorter than `√2 ℓ`) floored smoothly at `ℓ^(D−1)`; a cell's centre guarded within `2 · 1e-8 · h^D` of a zero volume per unit measure (the section's area on a meridian section) | `LENGTH_FLOOR_FRACTION` (`Meshes`) | §13 |
 | face-area floor of the relative fluxes on a meridian section | `1e-8` of each face's reference area; a face of zero reference area (on the axis) carries none | `AREA_FLOOR_FRACTION` (`Kernels`) | §11 |
-| principal-direction test of a face that takes the mirror datum | `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|` at the reference positions | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
+| a material's frame at a face centre | every entry of `QᵀQ − I` at most `1e-8`; the frame used as given | `FRAME_TOLERANCE` (`Problem`) | §7 |
+| principal-direction tests under an orientation, at a face that takes the mirror datum and, on a meridian section, at every face | the face's normal, and on a meridian section the azimuth, a principal direction of each group of axes that share a conductivity law, in the frame at the face, within an absolute `1e-8`; at a mirror face at the start `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|`, with the conductivities of the face's cell at the initial temperature and composition | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
 | a moving symmetry tag normal to coordinate axis `k` | `\|n_k\| ≥ 1 − 1e-12` on every face at the reference positions | — | §11 |
 | radius test of a moving meridian section | a node's radius below minus its radial position tolerance is rejected | — | §15 |
 | gas-viscosity floor | `1e-12` Pa·s | `MU_FLOOR` (`Properties`) | §5 |
@@ -1793,14 +1833,14 @@ Technical Reference chapter.
 | `PhaseChange`, the activity laws, `WATER_SATURATION`, `equilibrium_vapour_pressure`, `equilibrium_vapour_concentration` | top level |
 | condition types, `BoundaryConditionSet`, `thermal_condition`, `mass_condition`, `AtFace`, blowing models, `GasSpecies`, `background_gas_concentration` | top level |
 | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical` | top level |
-| `PyrolysisProblem`, `Region`, `Contact`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | top level |
+| `PyrolysisProblem`, `Region`, `Contact`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | top level |
 | `PyrolysisSolution`, `SolverStatistics`, the accessors, `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | top level |
 | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` (its method with `using WriteVTK`) | top level |
 | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU` | top level |
 | `UMFPACKFactorization`, `KLUFactorization` | `LinearSolve` (`using LinearSolve: …`) |
 | `initial_fields`, the profile helpers, `held_components` | `Pyrolysis.Problem` |
 | `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `geometry!` | `Pyrolysis.Meshes` |
-| `n_components`, `n_phase_changes`, `per_axis`, `activity`, `sorption_heat`, the physical constants, `T_PROPERTY_MIN`, `T_PROPERTY_MAX` | `Pyrolysis.Materials` |
+| `n_components`, `n_phase_changes`, `per_axis`, `conductivity_groups`, `activity`, `sorption_heat`, the physical constants, `T_PROPERTY_MIN`, `T_PROPERTY_MAX` | `Pyrolysis.Materials` |
 | `moisture_content`, `phase_change_rate`, `phase_change_heat` | `Pyrolysis.Physics` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories` | `Pyrolysis.Outputs` |
 | `DeactivationEvent`, `replay_events!`, `top_live_cell` | `Pyrolysis.Deactivation` |

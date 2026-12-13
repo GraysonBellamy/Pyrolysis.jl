@@ -78,6 +78,7 @@ Conventions:
 | $a(X,T)$ | Activity of the liquid of a phase change, $p_{\text{eq}}/p_{\text{sat}}$, always written with its arguments (§6.7.2; overload A9) | – |
 | $B$ | Spalding blowing number $\dot m''c_{p,g}/h$ of the convective blowing models (§12.3.3) | – |
 | $B_{\lambda}$, $B_{\Gamma}$ | Film parameters of the blowing models: $B_{\lambda} = 2\lambda \sum_j N_j c_{p,j}(T_s)/h$ (`CouetteFilm`, $\lambda$ its film constant, overload A6); $B_{\Gamma} = (\dot m'' c_{p,\infty}/h)(\Gamma_{\infty}/\Gamma_g)^{n_{\Gamma}}$ (`PropertyRatioFilm`, `PoolingFilm`) (§12.3.3; overload B1) | – |
+| $\mathbf B_g$ | In-plane block $\sum_{a\in g}\mathbf p_a\mathbf p_a^{\mathsf T}$ of the projector of a group *g* of material axes that share one conductivity law in every component (§7.1.3) | – |
 | $\mathcal B_i$ | Emissive power of cell *i*, $\sigma\tilde T_i^4$ at its trial temperature (§8.3.2) | W·m⁻² |
 | $b_1,\dots,b_6$ | Coefficients of the saturation curve of water, (6.12) | – |
 | $C_i$ | Heat-capacity sum of cell *i*, $\sum_j m_{j,i} c_{p,j}(\tilde T_i)$ at the trial temperature, smoothly floored at $C_{\text{floor},i}$ | J·K⁻¹ |
@@ -106,6 +107,7 @@ Conventions:
 | $\mathcal{F}_{\text{live}}$ | Set of live boundary faces: for each boundary face of the mesh, the face that bounds the live cells on its side (§16.3.2) | – |
 | $f$ | Generic field, or Newton-residual function $f(T_s)$ ($\Phi$ where the face index $f$ is in the same formula) | varies |
 | $G_i$ | Cumulative dry pyrolysis gas produced by cell *i*: first member of the conversion-history pair (variable cross section) | kg |
+| $\mathbf G_s$ | Derivative of a prescribed temperature along a held face at its centre: the part tangential to the face of the gradient of the prescribed field there (§7.1.3) | K·m⁻¹ |
 | $\mathcal{G}$ | Gas-exchange conductance of the pooling film without outflow, for a gas with the free stream's molar mass that diffuses as fast as heat (`PoolingFilm` keyword `g`, default 0.0109; the heat–mass analogy gives $h/\bar c_{p,\infty}$) (§12.3.3) | kg·m⁻²·s⁻¹ |
 | $g_{\psi}$ | Mass-film conductance of a face under the pooling model, $\psi\,\mathcal{G}\,s_v^{n_D}$ (§9.4.2) | kg·m⁻²·s⁻¹ |
 | $g$ | Gravitational acceleration (Darcy buoyancy, comparison only) | m·s⁻² |
@@ -133,8 +135,10 @@ Conventions:
 | $\kappa$ | Effective condensed-matrix permeability | m² |
 | $K_j$ | Species wall diffusivity in the gas-friction equations | m²·s⁻¹ |
 | $K_{\text{pc}}$ | Exchange rate of a phase change, the inverse relaxation time of its pore vapour (`exchange_rate`, default $10^3$; §6.7.3; overload A4) | s⁻¹ |
+| $\mathbf K_{i,f}$ | Conductivity tensor of cell *i* at face *f* on a mesh of more dimensions: $k_i\mathbf I$ where the cell has one conductivity, $\sum_a k_{i,a}\mathbf p_a\mathbf p_a^{\mathsf T}$ under the material's frames (§7.1.3); $\mathbf K$ without indices that of a uniform material | W·m⁻¹·K⁻¹ |
 | $k$, $k_j$ | Thermal conductivity (of component *j*) | W·m⁻¹·K⁻¹ |
 | $k_{\text{eff}}$, $k_f$ | Effective (mixture) / face-averaged thermal conductivity | W·m⁻¹·K⁻¹ |
+| $k_a$, $k_{i,a}$ | Thermal conductivity along material axis $a\in\{1,2,3\}$: a component's per-axis entry (`PerAxis`, §4.4.11); of cell *i*, its components' entries along $a$ mixed by the material's rule (§5, §7.1.3) | W·m⁻¹·K⁻¹ |
 | $k_B$ | Boltzmann constant (reduced temperature $T^* = k_B T/\varepsilon$) | J·K⁻¹ |
 | $L$ | Domain thickness (total material length); also characteristic length in convection correlations | m |
 | $L_{\text{ref}}$ | Reference length of a mesh (`reference_length`): its shortest edge at the positions it is built with (on a line the smallest node distance, on hexahedra the square root of the smallest face area); it sizes the floors of a collapsed face or cell (§13.2.4) | m |
@@ -173,7 +177,9 @@ Conventions:
 | $P_{\text{ref}}$ | Reference pressure (= 101325) | Pa |
 | $p_j$, $p_v$ | Partial pressure of gas component *j* in the pores, $P = \sum_j p_j$; $p_v$ that of the vapour of a phase change | Pa |
 | $p_{\text{sat}}(T)$, $p_{\text{eq}}(X,T)$ | Saturation pressure of a liquid / partial pressure of its vapour in sorption equilibrium, $a\,p_{\text{sat}}$, (6.11)–(6.12) | Pa |
+| $\mathbf p_a$ | In-plane part of material axis $a$ at a face centre: the first $D$ components of $\hat{\mathbf e}_a$ there (§7.1.3) | – |
 | $p_c$, $T_c$ | Critical pressure and temperature of water (22.064 MPa, 647.096 K), (6.12) | Pa; K |
+| $\mathbf Q$, $\hat{\mathbf e}_a$ | Frame of the material's axes at a reference position (the problem's `orientation`): a 3 × 3 matrix whose columns $\hat{\mathbf e}_1$, $\hat{\mathbf e}_2$, $\hat{\mathbf e}_3$ are the axes in priority order, written in the mesh's directions followed by the one it does not resolve (§7.1.3) | – |
 | $Q_{\text{rxn}}$ | Volumetric reaction heat source, $-\sum h_r r_r$ | W·m⁻³ |
 | $Q_{\text{pc}}$ | Volumetric heat source of the phase changes, $-\sum h_{\text{pc}} r_{\text{pc}}$, (6.17) | W·m⁻³ |
 | $Q_{\text{rad}}$ | Volumetric radiative source, absorption less emission, (8.2) | W·m⁻³ |
@@ -447,7 +453,8 @@ Conventions:
 | Conditioning of the gradient fit at and below which the regularization is full | — | 10⁻⁶ | – | `GRADIENT_SPAN` |
 | Conditioning of the gradient fit at and above which the regularization vanishes | — | 10⁻⁴ | – | `GRADIENT_SUPPORT` |
 | Relative normal conductivity of an insulating neighbour in the gradient fit | — | 10⁻¹² | – | `INSULATING_NEIGHBOUR` |
-| Tolerance of the principal-direction test of a mirror face, relative to $\lvert\mathbf K_i\hat{\mathbf n}\rvert$ | — | 10⁻⁸ | – | `MIRROR_PRINCIPAL_TOLERANCE` |
+| Tolerance of the principal-direction tests under the material's frames: of a mirror face's normal for each group's projector $\mathbf B_g$ (absolute) and for the tensor at the start (relative to $\lvert\mathbf K\hat{\mathbf n}\rvert$), and of the azimuth of a meridian section for each group's projector (absolute) | — | 10⁻⁸ | – | `MIRROR_PRINCIPAL_TOLERANCE` |
+| Tolerance of a frame's orthonormality, on every entry of $\mathbf Q^{\mathsf T}\mathbf Q-\mathbf I$ | — | 10⁻⁸ | – | `FRAME_TOLERANCE` |
 | Floor of a centre-to-face distance, fraction of its reference value | — | 10⁻⁸ | – | `DISTANCE_FLOOR_FRACTION` |
 | Floor of a cell volume, fraction of its initial value | — | 10⁻⁸ | – | `VOLUME_FLOOR_FRACTION` |
 | Length floor of a collapsed face or cell, fraction of the reference length $L_{\text{ref}}$ | — | 10⁻⁸ | – | `LENGTH_FLOOR_FRACTION` |
@@ -503,7 +510,8 @@ below is authoritative; writers must use the disambiguating subscript/context.
 - **κ vs. K — A4 [permeability].** Use **$\kappa$** for permeability throughout.
   $K$ (Gpyro V2 permeability) appears only in comparison text and is mapped to $\kappa$.
   $K_{\text{pc}}$ (label pc) is the exchange rate of a phase change (§6.7.3) and $K_j$ a
-  species wall diffusivity; neither is a permeability.
+  species wall diffusivity; neither is a permeability. The bold $\mathbf K$
+  ($\mathbf K_{i,f}$) is the conductivity tensor of a cell at a face (§7.1.3).
 
 - **α — A5 [absorption vs. conversion vs. absorptivity].** $\alpha$ (or $\alpha_{\text{eff}}$) =
   **volumetric absorption coefficient** (m⁻¹); $\alpha_j$ = mass-basis absorption

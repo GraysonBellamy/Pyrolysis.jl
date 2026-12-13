@@ -330,11 +330,13 @@ the measure's plain value, a constant of the mesh: the depth of a mesh of quadri
 1 m by default, and 1 for hexahedra (§13.2.1); normals and centres do not depend on it.
 On a planar mesh of two dimensions every area, volume, mass, energy and flow, and every
 extensive output, is therefore that of the mesh's depth. `solve` runs the thermal subset of
-§1.2.2 on these meshes and on meridian sections (§13.2.6): the reactions, conduction with
-conductivity tensors (§13.6.4, §13.7.1), the thermal boundary, and on a moving mesh the
-closures of §11.3.5 or a prescribed mesh velocity. In-depth radiation, gas transport, the
-variable cross section, deactivation and the equidistribution correction are a
-line's: `setup` refuses them on a mesh of more dimensions, and element death (§14.5)
+§1.2.2 on these meshes and on meridian sections (§13.2.6): the reactions, conduction,
+isotropic or, on a fixed mesh, with a tensor at each face from the frame of the material's
+axes there and the cells' conductivities along them (§7.1.3, §13.6.4, §13.7.1), the
+thermal boundary, and on a moving mesh the closures of §11.3.5 or a prescribed mesh
+velocity. In-depth radiation, gas transport, the variable cross section, deactivation and
+the equidistribution correction are a line's: `setup` refuses them on a mesh of more
+dimensions, as it refuses an orientation on a moving mesh, and element death (§14.5)
 is a building block `solve` does not call.
 
 ### 13.2.6 Meridian sections
@@ -378,9 +380,9 @@ every one of these against closed forms and $12\times12$ Gauss quadrature on gen
 skewed and axis cells, and $\partial V_i/\partial\mathbf x_q$ by automatic differentiation
 against the sweep operator, to $10^{-13}$ (`test/multid/test_meshes.jl`).
 
-**A cell's value is its value at the centre.** Initial conditions, sources, `AtFace`
-parameters and tensors given as functions of position are sampled at the cell and face
-centres, as on a radial line. For a field that varies with $r$ the value at the section's
+**A cell's value is its value at the centre.** Initial conditions and sources given as
+functions of position are sampled at the cell centres, `AtFace` parameters and the
+material's frame at the face centres, as on a radial line. For a field that varies with $r$ the value at the section's
 centroid differs from the cell's volume mean at second order, $O(\Delta r^2/r)$, and the
 initial inventories are those of the sampled values. The kernels' statements of exactness
 for constant and affine fields are statements about these point values: the fluxes read
@@ -403,12 +405,17 @@ generators, by name, and on a moving mesh it makes a state inadmissible beyond i
 tolerance (§11.8). The axis faces take no condition and the cells on them the mirror datum
 (§12.7.6).
 
-**What a meridian section holds.** A body of revolution: a material, a load or a
-conductivity tensor that varies with the angle about the axis is outside it, and on the
-axis the radial direction is a principal direction of every cell's tensor (§7.1.3). The
-thermal subset of §1.2.2 runs on it, fixed or moving (§11.3.5), the deformation gradient
-excepted; phase changes and regions that hold different components run on the same code
-without a verification case.
+**What a meridian section holds.** A body of revolution: a material or a load that varies
+with the angle about the axis is outside it. A material conducting per axis under an
+orientation has its frame's components in $(r,z,\theta)$ at each face, and `setup` requires
+the azimuth to be a principal direction of every group of axes that share a conductivity
+law, at every face centre, within $10^{-8}$, and the radial direction one at the axis faces
+(§7.1.3): the grain along the axis or along $r$ passes, and a body with its grain across
+the axis, whose axes turn out of the section into the azimuth, is a planar section and is
+refused by name, unless the axes that turn out share one law. The thermal subset of
+§1.2.2 runs on it, fixed or moving (§11.3.5), the deformation gradient and an orientation
+on a moving mesh excepted; phase changes and regions that hold different components run
+on the same code without a verification case.
 
 ---
 
@@ -773,21 +780,23 @@ v ≥ 0 side").
 
 On a mesh of quadrilaterals or hexahedra, the conduction kernel computes for every
 live cell the least-squares temperature gradient over its live face neighbours $k$,
-each taken at its transmission image $\mathbf d_k$ through the shared face (§7.1.3)
-and weighted by its inverse squared length,
+each taken at its transmission image $\mathbf d_k$ through the shared face (§7.1.3),
+both cells' tensors in the frame of that face, and weighted by its inverse squared
+length,
 
 $$
 \bigl(\mathsf N_i+\lambda_i I\bigr)\nabla T_i=\sum_k w_k\,(T_k-T_i)\,\mathbf d_k,
 \qquad \mathsf N_i=\sum_k w_k\,\mathbf d_k\mathbf d_k^{\mathsf T},\quad w_k=|\mathbf d_k|^{-2}.
 $$
 
-The image is the vector between the cell centres where the two cells' complete
-tensors are equal, so the gradients of one uniform tensor are the plain
-least-squares ones; across a material interface it moves the neighbour to where
-the field, continuous in temperature and normal flux, is affine as seen from cell
-$i$. A neighbour that conducts at most $10^{-12}$ of the cell's normal conductivity
-(`INSULATING_NEIGHBOUR`) contributes the limit of its image instead, the
-unit-weight row $(\mathbf K_i\hat{\mathbf n}/|\mathbf K_i\hat{\mathbf n}|)\cdot\nabla T_i=0$
+The image is the vector between the cell centres where the two cells' tensors at the
+face are equal, so the gradients of a material of uniform conductivities are the plain
+least-squares ones, whatever its frame does from face to face; across a material
+interface it moves the neighbour to where the field, continuous in temperature and
+normal flux, is affine as seen from cell $i$. A neighbour that conducts at most
+$10^{-12}$ of the cell's normal conductivity (`INSULATING_NEIGHBOUR`) contributes the
+limit of its image instead, the unit-weight row
+$(\mathbf K_{i,f}\hat{\mathbf n}/|\mathbf K_{i,f}\hat{\mathbf n}|)\cdot\nabla T_i=0$
 with a zero right-hand side. A boundary face of a symmetry tag, or on the axis of a
 meridian section, contributes its mirror neighbour's datum (§7.1.3): the image
 $\mathbf d=2d\,\hat{\mathbf n}$, so $w\,\mathbf d\mathbf d^{\mathsf T}=\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
@@ -808,48 +817,90 @@ $x\ge10^{-4}$ (`GRADIENT_SUPPORT`), evaluated on $\mathsf N_i$ with its
 derivatives, so the gradient is continuous in the conductivities and the Jacobian
 carries the switch. The normalized determinant $x_i$ is 1 for neighbours spread
 evenly over every direction and 0 where they miss one: a column one cell wide, a
-cell beside dead ones, or neighbour tensors that turn the images collinear. A column
-one cell wide beside a symmetry face, or on the axis, has the mirror datum along the
-face's normal and spans both directions. An
-interior unit square under $\mathbf I$, with its two neighbours along the first axis
-under $[1\ c;\ c\ 1+c^2]$ and its two along the second under $[1+c^2\ c;\ c\ 1]$,
-has collinear images at $c=2$, where an exact transmission field determines no
-gradient component along the common normal of the images; there the fit is the
-regularized one and its unresolved component zero. Mild anisotropy on regular
-grids keeps $x_i$ far above the switch; strongly anisotropic layers can reach it.
-`gradient_support(kernel, ds, topology)` returns the number of live cells with
-$x_i<10^{-4}$, whose gradient is a regularized fit rather than an exact one, and
-the smallest $x_i$; `setup` reports them at the initial state, and the solution
-saves both at every saved time (`regularized_gradients`, `gradient_support`).
+cell beside dead ones, or neighbours' tensors at the faces that turn the images
+collinear. A column one cell wide beside a symmetry face, or on the axis, has the mirror
+datum along the face's normal and spans both directions. An interior unit square
+conducting 1 along every axis, its two neighbours along the first axis with the tensor
+$[1\ c;\ c\ 1+c^2]$ at their shared faces and its two along the second with
+$[1+c^2\ c;\ c\ 1]$ (the conductivities $\lambda_\pm=1+c^2/2\pm c\sqrt{1+c^2/4}$ along
+axes turned to those tensors' principal directions), has collinear images at $c=2$, where
+an exact transmission field determines no gradient component along the common normal of
+the images; there the fit is the regularized one and its unresolved component zero.
+Between neighbours of equal conductivities along the axes the images are the plain
+displacements, so the anisotropy of a uniform material does not enter $x_i$; it enters
+where the conductivities change from cell to cell, and strongly anisotropic layers can
+reach the switch. `gradient_support(kernel, ds, topology)` returns the number of live
+cells whose fit over their neighbours has $x_i<10^{-4}$, a regularized fit rather than an
+exact one, and the smallest $x_i$; `setup` reports them at the initial state, and the
+solution saves both at every saved time (`regularized_gradients`, `gradient_support`).
+
+**A cell beside a held face, under the frames.** Under the material's frames (§7.1.3) a
+live cell with a face under a prescribed temperature fits its gradient to second order: by
+least squares on a field quadratic about its centre, the gradient and the Hessian, five
+unknowns in two dimensions and nine in three, in the basis
+$(\mathbf d,\ \tfrac12 d_ad_b)$ with $\mathbf d$ in units of the distance from the cell's
+centre to that of its first held face. Its data are each live face neighbour at its transmission image as the
+fit over the neighbours takes it (an insulating neighbour as its unit-weight row on the gradient), a face
+that takes the mirror datum as the mirror image of the centre, and, for every held face of
+the cell, the prescribed temperature at the face's centre and at each of its nodes, these
+points weighted by $1/|\mathbf d|^2$. The fit is exact for a quadratic field and so second
+order at the centre; the fit over the neighbours, its data on one side of such a cell, is
+first order there. Where these
+data do not determine a quadratic field (a column one cell wide, a box of hexahedra two
+cells wide, a neighbour dead) the cell keeps the fit over its neighbours: by the normalized
+determinant of the quadratic fit's normal matrix, $\det\mathsf M/(\mathrm{tr}\,\mathsf M/m)^m$
+with $m$ its unknowns, at or below $10^{-6}$ the fit over the neighbours, at or above
+$10^{-4}$ the quadratic fit, and between them the same cubic smooth step from one to the
+other, so the gradient stays continuous in the conductivities. The prescribed temperatures
+are data, not state: the quadratic fit reads the same cells as the fit over the neighbours.
+The tests assert its second order on straight held sides (the sides of a quarter sector
+under rings about a pith outside it, and of a distorted box of hexahedra under a frame off
+every coordinate direction); it is not claimed on a curved held side. With one conductivity
+per cell every cell, a held one included, keeps the fit over its neighbours.
 
 The gradients feed the cross-diffusion part of the face flux (§13.7.1) and the
-tangential correction of the thermal boundary kernel.
-`test/multid/test_conduction.jl` asserts exact fluxes for linear fields with
-rotated anisotropic tensors on distorted meshes; exact fluxes and gradients for
-piecewise-affine fields across planar interfaces (a 100× scalar jump under one
-rotated tensor, a jump between rotated tensors, $\mathbf I$ against
-$\operatorname{diag}(100,1)$, on orthogonal and sheared quadrilaterals and sheared
-hexahedra) and at a ridge and a junction of four materials; continuity of the
-gradient through the regularization's switch and through the insulating limit,
-with the Jacobian equal to central differences in both; and second-order
-convergence of steady manufactured solutions: one with a rotated tensor on a
-distorted mesh, and seven with a planar interface (a 100× scalar jump and a
-rotated-tensor jump on sheared and on distorted quadrilaterals and on sheared
-hexahedra, and $\mathbf I$ against $\operatorname{diag}(1,100)$ aligned with an
-orthogonal grid), whose temperature errors fall at $L^2$ orders between 1.99 and
-2.18 from 8 to 64 cells a side (4 to 32 on hexahedra) in every one of the seven.
-The rotated-tensor field is shared with the verification suite
-(`test/verification/exact/planar_mms.jl`), whose V-MMS-06 integrates it to its steady
-state through `solve` (§18.2). With the mirror datum the same file asserts that the
-datum adds $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$ to the normal matrix of a cell on a
+tangential correction of the thermal boundary kernel. `test/multid/test_conduction.jl`
+asserts, of the material's frames, exact fluxes, gradients and surface temperatures for
+linear fields under frames turned in the plane and off every coordinate direction on
+sheared and distorted quadrilaterals and sheared and bent hexahedra, and under a quarter
+turn, a convected fibre, a swapped pair of axes and twenty seeded rotations in three
+dimensions; exact fluxes for a linear field under rings about a pith outside a distorted mesh and a sector, every face
+reading the frame at its centre, held faces included; the two-point flux at every interior
+face of an annulus under rings about its centre, on uniform and stretched radii; the
+series-resistance flux of two cells of $(1,1,1)$ and $(100,1,1)$ along the first axis;
+exact fluxes and gradients for piecewise-affine fields across planar interfaces under one
+frame, on orthogonal and sheared quadrilaterals and hexahedra; continuity of the
+gradient through the regularization's switch and through the insulating limit, with the
+Jacobian equal to central differences in both; the boundary conductivity $k_n$ and the
+surface balance that reads it, and the surface conductivity of a solve as its mean over
+the surface; the steady temperatures under a frame turned in the plane within the held
+range to 0.5 % of it; the gradient beside held faces of second order, the fit over the
+neighbours where the data do not determine a quadratic field, and the held faces' flux
+with the derivative of the prescribed temperature along them beside the exposed faces'
+with the cell's gradient; which kernels a material takes (one law on every axis, equal
+values under distinct law objects, distinct laws); and second-order convergence of steady
+manufactured solutions, at $L^2$ orders of at least 1.9: one under a frame turned by 30°,
+the conductivities $(4k,k,k)$, on a distorted mesh (asserted from 16 → 32 cells a side on,
+with the maximum norm's on its finest pair; the pair 8 → 16 is reported), seven layered
+ones under one frame with a jump of the conductivities along the axes (sheared and
+distorted quadrilaterals, sheared hexahedra, and $(1,1,1)$ against $(1,100,1)$ aligned with
+an orthogonal grid), at every pair and in the maximum norm on the finest, one even in $r$
+on a distorted meridian section with axis cells, isotropic and under $(4000,1000,1000)$
+along `grain_along(1; radial = 2)`, in $L^2$ and the maximum norm from 8 to 64 cells a
+side, and one on an annulus, isotropic and under rings about its centre with the
+conductivities $(1000,10000,1000)$, both norms' orders between 1.9 and 2.1 from 8 to 64
+rings. The planar field, its source and its tensor are shared with the verification suite
+(`test/verification/exact/planar_mms.jl`), whose V-MMS-06 integrates the same problem to
+its steady state through `solve` (§18.2). With the mirror datum the same file asserts
+that the datum adds $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$ to the normal matrix of a cell on a
 symmetry face and $\mathbf e_r\mathbf e_r^{\mathsf T}$ to an axis cell's; that a half domain
 beside its symmetry plane has the full domain's rows to $10^{-12}$, on a distorted planar
-mesh under a tensor (fixed and under the potential closure), on a meridian section, and on a
-60° sector between symmetry rays against the full annulus, while the same half domain with
-its plane merely adiabatic does not; exact fluxes for linear fields on a waved meridian
-section with axis cells; and second order in $L^2$ and in the maximum norm for a steady
-manufactured field even in $r$ on a distorted meridian section with axis cells (8 to 64
-cells a side) and for one on an annulus.
+mesh with the grain along the plane's normal and under a frame turning in the plane, on a
+meridian section under a frame turned about the azimuth and with the grain along the axis, on a 60° sector between
+symmetry rays under turned rings against the full annulus, and isotropic under the
+potential closure, while the same half domain with its plane merely adiabatic does not;
+that axis cells refuse a frame whose radial direction is not principal at the axis faces;
+and exact fluxes for linear fields on a waved meridian section with axis cells.
 
 ---
 
@@ -888,7 +939,9 @@ table when no interface has a finite conductance. The contact is supported on a 
 only.
 
 On a mesh of more than one dimension the flux is the transmission flux (7.2a) of
-the two cells' complete tensors $\mathbf K_i=k_i\mathbf A_i$, with the unfloored
+the two cells' tensors at the face, $\mathbf K_{i,f}=k_i\mathbf I$ with one conductivity
+per cell and $\sum_a k_{i,a}\mathbf p_a\mathbf p_a^{\mathsf T}$ under the material's
+frames, both formed with the frame of the face (§7.1.3), from the unfloored
 conductivities:
 
 $$
@@ -896,13 +949,15 @@ q_f=-a_f\,\frac{T_n-T_o}{d_o+d_n}-\Bigl(\mathbf b_f-a_f\,\frac{\mathbf P\mathbf 
 $$
 
 $a_f$ the guarded series mean of the normal conductivities
-$a_i=\mathbf n\cdot\mathbf K_i\mathbf n$, $\mathbf b_f$ the mean of the tangential
-couplings $\mathbf b_i=\mathbf P\mathbf K_i\mathbf n$ over the same denominator,
+$a_i=\mathbf n\cdot\mathbf K_{i,f}\mathbf n$, $\mathbf b_f$ the mean of the tangential
+couplings $\mathbf b_i=\mathbf P\mathbf K_{i,f}\mathbf n$ over the same denominator,
 $\mathbf P=\mathbf I-\mathbf n\mathbf n^{\mathsf T}$, and $\nabla T_o$, $\nabla T_n$
-the cells' least-squares gradients over their neighbours' transmission images
-(§13.6.4). It is exact for piecewise-affine fields across grid-fitted planar
-interfaces wherever no cell's fit is regularized (§13.6.4), the linear fields of
-one tensor among them. On a line $\mathbf d$ is along the normal, the cross part
+the cells' least-squares gradients over their neighbours' transmission images, under the
+frames those of cells beside a held face fitted to second order (§13.6.4). Wherever no
+cell's fit is regularized (§13.6.4) it is exact for piecewise-affine fields across
+grid-fitted planar interfaces under one conductivity per cell or one uniform frame, and
+for the linear fields of a material of uniform conductivities under any frame field. On a
+line $\mathbf d$ is along the normal, the cross part
 vanishes identically and is not evaluated.
 
 ### 13.7.2 Gas wall and molecular flux
@@ -1021,7 +1076,8 @@ Lagrangian nodes. `material_axis` (1, 2 or 3, or
 `nothing`, the default) declares the material axis the line runs along: a component
 law given per axis takes its entry along it (§4.4.11), and a line that declares none
 takes no per-axis law; `uniform_mesh` and `stretched_mesh` pass it through, and
-`cell_mesh` and `box_mesh` declare none. The cross section must be finite
+`cell_mesh` and `box_mesh` declare none: on a mesh of two or three dimensions the
+material's axes are the problem's `orientation` (§7.1.3). The cross section must be finite
 and positive and defaults to 1, 1 and $4\pi$ in planar, cylindrical and spherical
 coordinates. The three user constructors below build on it; each returns a
 `Mesh{1}`.
@@ -1168,6 +1224,23 @@ where the cylindrical line takes its cell's midpoint, so an annulus is not the l
 scheme at any $n_\theta$; both are second order for one problem, and under joint
 refinement of the rings and the cells around them their difference falls at order 2
 (V-HC-09f, §18.2.1).
+
+**Rings about the centre.** The cross-section of a log, its grain along the log's axis and
+its rings about the mesh's centre (`rings_about((0, 0))`, §7.1.3), has at every face of a
+polar mesh a material axis along the face's normal: a chord's midpoint lies on the ray at
+the chord's mid-angle, along which its normal points, and a radial edge lies on a ray, its
+normal along the ring. The tangential coupling $\mathbf b_i$ of (7.2a) vanishes at every
+face. On a uniform angular grid, as every `annulus_mesh` is, the two centres across a chord
+lie on the ray at its mid-angle and the two across a radial edge are mirror images in its
+ray, so $\mathbf P\mathbf d=0$ as well: the flux through every interior face is the
+two-point flux along the normal with the conductivity along it, the radial one across a
+chord and the tangential one across a radial edge, and the mesh is K-orthogonal
+(`test/multid/test_conduction.jl` asserts it to $10^{-12}$ of the flux, on uniform and on
+stretched radii). Where two neighbouring cells span unequal angles, as a `sector_mesh` on
+unequal angles allows, their centres are not mirror images in the ray between them, and the
+flux through that edge keeps the correction $a_f\,\mathbf P\mathbf d/\delta$ for the skew
+of the centres. With the pith off the centre, or outside the mesh, the frame turns against
+the mesh and the faces carry the tensor's cross part (V-HC-11, §18.2.1).
 
 **The pith hole.** A solid disc is not a mesh of quadrilaterals about its centre: it is
 run as an annulus with a small insulated hole, the inner circle taking no condition.
@@ -1542,12 +1615,18 @@ describes resolution studies; time-integration differences follow in §15.14.
    and meridian sections, run conduction and reactions through `solve` (§13.2.5,
    §13.2.6, §13.6.4); gas transport, in-depth radiation, the variable cross section,
    deactivation and the equidistribution correction are a line's, and the relative
-   fluxes are first-order there (§11.6.5). A meridian section holds a body of
-   revolution only and refuses the deformation gradient; its axis cells' values are
-   those at their centres, off the axis, and their inventories carry the radius, so
-   their mass tolerances are small (§15.5.6). A solid disc in planar coordinates
+   fluxes are first-order there (§11.6.5). Anisotropic conduction, per-axis
+   conductivities under the problem's orientation, runs on fixed meshes only, its frame
+   evaluated at the faces of the reference geometry; a frame must be continuous, so
+   layers whose axes differ are not represented, and the flux is not monotone where the
+   face tensors have cross terms (§7.1.3, §7.9). A meridian section holds a body of
+   revolution only, its material's azimuth a principal direction, and refuses the
+   deformation gradient; its axis cells' values are those at their centres, off the
+   axis, and their inventories carry the radius, so their mass tolerances are small
+   (§15.5.6). A solid disc in planar coordinates
    is an annulus with a small insulated hole, whose error V-HC-09 gives (§13.9.7).
-   Hexahedral meshes run on the same code without verification cases (§1.2.2).
+   Hexahedral meshes run on the same code, verified by one case of steady conduction
+   under a turned frame on a fixed mesh (V-HC-13, §1.2.2).
 
 6. **Interfaces and masks on a line, without deactivation.** A finite contact
    conductance and a gas seal between regions are supported on a line only, where

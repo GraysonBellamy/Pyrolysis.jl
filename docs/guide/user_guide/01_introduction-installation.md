@@ -87,9 +87,14 @@ To set expectations up front, the model does **not** support:
   three dimensions — a mesh of more than one dimension runs a thermal subset
   only: conduction and reactions, on a fixed mesh or in three moving
   configurations, planar and axisymmetric (r–z) 2D verified and 3D running on
-  the same code without verification cases (§6.8). An axisymmetric solve
-  holds a body, a material and loads that are symmetric about the axis:
-  nothing that varies around it.
+  the same code, its steady conduction alone verified (V-HC-13; §6.8). An
+  axisymmetric solve holds a body, a material and loads that are symmetric
+  about the axis: nothing that varies around it, and a material conducting
+  along its axes only in a frame that keeps the azimuth a principal direction
+  (§6.8.5).
+- Conduction along a material's axes on a moving mesh of two or three
+  dimensions (an orientation needs a fixed mesh), and on any such mesh a
+  layered material whose axes change from one layer to the next (§6.8.5).
 - A full two-temperature gas phase (the pore gas shares the matrix temperature
   and stores sensible heat at it — see Technical Reference §3).
 - Multi-reactant reactions — each reaction has one reactant by construction;
@@ -113,7 +118,7 @@ To set expectations up front, the model does **not** support:
 | 1D condensed-phase heat conduction | Always on | TR §7 |
 | Multi-component materials (solid / liquid / gas) | `SolidComponent`, `LiquidComponent`, `GaseousComponent` | TR §4 |
 | Temperature-dependent properties | `LinearProperty`, `PolynomialProperty`, `TableProperty`, … | TR §4 |
-| Conductivity, permeability and transfer per material axis (one wood along or across the grain) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)` | UG 3.3.4, TR §4.4.11 |
+| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, conduction along the material's axes in a frame that may turn from face to face (growth rings about a pith) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
 | Multi-step Arrhenius kinetics | A tuple of `Reaction`s on the `Material` | TR §6 |
 | Moisture: two-way evaporation, condensation and sorption toward equilibrium | A tuple of `PhaseChange`s on the `Material`, with `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid` or `ActivityFunction` | UG 4.14, TR §6.7 |
 | Effective (mixture) properties, mixing rules | `MixingSpec`, `MaterialMixing` | TR §5 |
@@ -123,7 +128,7 @@ To set expectations up front, the model does **not** support:
 | Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
 | Planar, cylindrical, or spherical geometry on a line; planar or axisymmetric (r–z) on a mesh of two dimensions | `coordinates` and `cross_section` keywords of the mesh constructors | UG 6.4, UG 6.8 |
-| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, with a conductivity tensor per cell; polar cross-sections; symmetry planes | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `solve(...; tensor, closure, slip)` | UG 6.8, UG 5.1.1, TR §1.2.2 |
+| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, isotropic or, on a fixed mesh, along a material's axes under an orientation; polar cross-sections; symmetry planes | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, TR §1.2.2 |
 | Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
 | Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
@@ -515,7 +520,9 @@ stable, user-facing API. The top-level exports cover:
   `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`,
   `blowing_factor`); and `background_gas_concentration` for pore-air
   initialization in lumped gas transport problems.
-- **Properties per material axis:** `PerAxis` and `along_axis` (§3.3.4).
+- **Properties per material axis:** `PerAxis` and `along_axis` (§3.3.4), and
+  the orientations of a material's axes on a mesh of two or three dimensions,
+  `grain_along` and `rings_about` (§6.8.5).
 - **Radiation models:** `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`; the
   heater distributions `AngularDistribution`, `Diffuse`, `Collimated`, `Cone`.
 - **The mesh:** `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`,
@@ -568,9 +575,10 @@ A couple of practical notes you will encounter later in the guide:
   dusty-gas transport, the energy state, the variable cross-section — are
   not types you pick. `setup` decides them from the material (a permeable
   component selects gas transport, a `lateral_shrinkage_law` the
-  cross-section rows) and from the `solve` keywords (`use_ale`,
+  cross-section rows), from the problem (on a mesh of two or three dimensions
+  its `orientation`) and from the `solve` keywords (`use_ale`,
   `radiation_model`, `energy_state`, `deactivation`, and on a mesh of two or
-  three dimensions `closure`, `slip` and `tensor`) (UG 7).
+  three dimensions `closure` and `slip`) (UG 7).
 - Symbols reached through `Internal` or a submodule are **not** part of the stable
   public API and may change between minor releases. Prefer the top-level exports
   in production code; treat `Internal` as an escape hatch.

@@ -62,6 +62,20 @@ positive-part concentrations and trial temperature, and keeps it both as it is a
 floored at $10^{-6}$ W·m⁻¹·K⁻¹: conduction reads the unfloored value on every mesh, the
 gas transport the floored one (§5.5). Only its *face value* enters here.
 
+On a mesh of two or three dimensions a material whose conductivity is given per material
+axis (§4.4.11) conducts anisotropically under the problem's orientation,
+
+$$
+\mathbf{q}_{\text{cond}} = -\mathbf K\,\nabla T,
+\qquad
+\mathbf K=\sum_{a=1}^{3}k_a\,\hat{\mathbf e}_a\hat{\mathbf e}_a^{\mathsf T},
+$$
+
+$k_a$ the mixture's conductivity along material axis $a$, mixed from the components'
+entries along that axis by the same rule, and $\hat{\mathbf e}_a$ that axis at the
+position; the mesh's plane sees the block of $\mathbf K$ in its own directions. An
+isotropic material has $\mathbf K=k\,\mathbf I$. §7.1.3 gives the tensor a face uses.
+
 ### 7.1.2 Discrete face flux: distance-weighted harmonic mean
 
 In the cell-centered finite-volume layout (§13, Finite-Volume Discretization) the
@@ -192,29 +206,125 @@ overwrites another's, and a face beyond the live cells carries nothing. The inte
 conduction and the boundary conditions are thus separated by face, and the colored Jacobian
 (§15) differentiates both with the rest of the residual.
 
-On a mesh of more than one dimension (the thermal subset of §1.2.2; §13) each cell carries
-the complete conductivity tensor
-$\mathbf K_i=k_i\mathbf A_i$: $\mathbf A_i$ is the cell's dimensionless symmetric
-positive-definite tensor (the `tensor` keyword of `solve` and `setup`) and $k_i$ its effective conductivity,
-unfloored. Only the product is physical, so the operator reads nothing else: the residual is
-the same for $(k_i,\mathbf A_i)$ and $(s\,k_i,\mathbf A_i/s)$, whatever the size of $k_i$.
-On a meridian section (§13.2.6) the tensor's components are in $(r,z)$ and the body is one of
-revolution: a material, a tensor or a load that varies with the angle about the axis is outside
-what the section represents. The normal of every face that takes the mirror datum below, a
-face of a symmetry tag or on the axis, must be a principal direction of its cell's tensor at
-the reference positions,
-$\lvert\mathbf A_i\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf A_i\hat{\mathbf n})\hat{\mathbf n}\rvert\le10^{-8}\lvert\mathbf A_i\hat{\mathbf n}\rvert$
-(`MIRROR_PRINCIPAL_TOLERANCE`), or `setup` refuses the problem; on the axis this is
-$A_{rz}=0$ in the cells there, the statement that the axis is a line of symmetry of the
-tensor field.
+On a mesh of more than one dimension (the thermal subset of §1.2.2; §13) a cell's
+conductivity at a face is a tensor $\mathbf K_{i,f}$. Where the material has one
+conductivity law along every axis in every component, a scalar material among them, it is
+$k_i\mathbf I$, $k_i$ the cell's effective conductivity, unfloored, the same at every face.
+Where the law differs between two of its axes in some component (`PerAxis`, §4.4.11), the
+problem's `orientation` gives the frame $\mathbf Q$ of the material's axes: a 3 × 3 matrix
+whose columns $\hat{\mathbf e}_1$, $\hat{\mathbf e}_2$, $\hat{\mathbf e}_3$ are the axes in
+priority order (for wood the grain, the radial and the tangential axis), written in the
+mesh's directions followed by the direction it does not resolve (the depth of a planar
+section, the azimuth of a meridian section, the log's axis on a polar cross-section). It is
+a matrix, the same everywhere; a function of the reference position returning one;
+`grain_along(d; radial)`, the first axis along coordinate direction $d$, the second along
+`radial` and the third along the remaining one; or `rings_about(pith; grain = 3)`, the
+first axis along direction `grain`, the second pointing away from the line through `pith`
+along the grain, the third along the rings. `setup` evaluates it once per face, at the face
+centre $\mathbf x_f$ of the reference geometry, and the tensor of cell $i$ at face $f$ is
+the block of $\mathbf Q\,\operatorname{diag}(k_{i,1},k_{i,2},k_{i,3})\,\mathbf Q^{\mathsf T}$
+in the mesh's directions there,
+
+$$
+\mathbf K_{i,f}=\sum_{a=1}^{3}k_{i,a}\,\mathbf p_a\mathbf p_a^{\mathsf T},
+\qquad
+\mathbf K_{i,f}\hat{\mathbf n}=\sum_{a=1}^{3}k_{i,a}\,(\mathbf p_a\cdot\hat{\mathbf n})\,\mathbf p_a,
+$$
+
+with $\mathbf p_a$ the first $D$ components of $\hat{\mathbf e}_a(\mathbf x_f)$ and $k_{i,a}$
+the cell's conductivities along the axes, each mixed from its components' entries along
+axis $a$ by the material's own rule at the cell's mixing fractions and trial temperature
+(§5), unfloored, in every residual evaluation (`axis_conductivity`, §5.13.2). The tensor is
+symmetric by construction, and its normal conductivity
+$\hat{\mathbf n}\cdot\mathbf K_{i,f}\hat{\mathbf n}=\sum_a k_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$
+lies, to the frame's tolerance, between the smallest and the largest $k_{i,a}$, so it
+vanishes only with the cell's conducting mass. Both cells of a face form their tensors in
+the frame of that face: where their conductivities along the axes are equal, so are their
+tensors at the face, whatever the frame does between the two cells. The kernels hold the
+frames' rows in the mesh's directions face by face, with the material along each axis
+(`FaceFrames`, attached to the conduction kernel by `with_frames` and shared with the
+thermal boundary kernel).
+
+`setup` checks the frame at every face, whatever the material: a 3 × 3 matrix of finite
+real numbers with every entry of $\mathbf Q^{\mathsf T}\mathbf Q-\mathbf I$ at most
+$10^{-8}$ (`FRAME_TOLERANCE`), used as given, not orthonormalized; a refusal names the face,
+its tag and the position ("face …, tagged :…: the material axes at … are not orthonormal:
+an entry of QᵀQ − I reaches …, above 1.0e-8"). `rings_about` is defined on the pith's line
+itself only where the grain lies in the plane of a mesh of two dimensions, the radial axis
+being then the section's other direction (so `rings_about((0, 0); grain = 2)` serves a
+meridian section from its axis); a face centred on the line elsewhere is refused. An
+orientation needs a fixed mesh: `setup` and `solve` refuse it with `use_ale = true` ("an
+orientation needs a fixed mesh (use_ale = false): on a moving mesh the material's frame
+turns with the solid"), and `PyrolysisProblem` refuses one on a line ("a line takes no
+orientation: its material runs along the axis its mesh declares, line_mesh(x;
+material_axis)").
+
+Which materials take the frames is decided by law, not by value. The axes are grouped by
+conductivity law, two axes in one group where every component has the same law along
+both, compared with `===` (`conductivity_groups`): equal numbers are one law (each becomes
+a `Float64` constant), as are two tables with equal entries and one function object given
+on two axes; two function objects are two laws whatever they compute, and so are constants
+of different number types built by hand, `ConstantProperty(1)` beside
+`ConstantProperty(1.0)`. A material of one group conducts with one conductivity per cell,
+that of the material along its first axis, with or without an orientation, and its rows
+are those of the same problem with the scalar material and no orientation. A material
+whose axes have equal values under distinct law objects takes the frames: its rows are
+those of one conductivity per cell to round-off, except beside a held face, whose cells'
+gradients the frames fit to second order, and the tests of a mirror face treat its axes
+as distinct, so a symmetry plane oblique to them is refused.
+
+A frame is evaluated at faces and shared by a face's two cells, so an orientation
+describes a continuous field of axes. Two layers whose axes differ meeting at a face both
+conduct through it in the one frame evaluated there: a layered material whose axes change
+between layers is not represented on a mesh of two or three dimensions.
+
+On a meridian section (§13.2.6) the frame's components are in $(r,z,\theta)$ at each face
+and the body is one of revolution: a material or a load that varies with the angle about
+the axis is outside what the section represents. Under the frames `setup` requires the
+azimuth to be a principal direction of every group $g$ of axes that share a law, at every
+face: the coupling of the section to the azimuth,
+$\bigl\lvert\sum_{a\in g}\mathbf p_a\,(\hat{\mathbf e}_a)_3\bigr\rvert$, is at most $10^{-8}$
+(`MIRROR_PRINCIPAL_TOLERANCE`), or the problem is refused ("the material is not symmetric
+about the axis at the face … of :…: a meridian section holds a material whose frame has the
+azimuth as a principal direction (a body with the grain across its axis is a planar
+section)"). A frame with an axis along the azimuth passes, `grain_along(2; radial = 1)`
+(the grain along the axis) and `grain_along(1; radial = 2)` among them; a frame whose axes
+turn out of the section into the azimuth passes only where the axes that do share one law.
+A material of one group is not checked.
+
+The normal of every face that takes the mirror datum below, a face of a symmetry tag or on
+the axis, must be a principal direction of the cell's tensor at that face, so that the
+cell's mirror image has the cell's own tensor. With one conductivity per cell every
+direction is. Under the frames the tensor changes with the state, and `setup` makes two
+tests at every such face, each refusing the problem by the face and its tag. For every
+state: the normal is a principal direction of each group's in-plane projector
+$\mathbf B_g=\sum_{a\in g}\mathbf p_a\mathbf p_a^{\mathsf T}$,
+$\lvert\mathbf B_g\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf B_g\hat{\mathbf n})\hat{\mathbf n}\rvert\le10^{-8}$,
+an absolute bound ("the face … of :… takes the mirror datum, but its normal is not a
+principal direction of the material's frame there"); then
+$\mathbf K_{i,f}\hat{\mathbf n}=\sum_g k_{i,g}\mathbf B_g\hat{\mathbf n}$, $k_{i,g}$ the
+group's conductivity, whatever the conductivities. At the start: with the conductivities of
+the face's cell at the initial temperature and composition,
+$\lvert\mathbf K_{i,f}\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf K_{i,f}\hat{\mathbf n})\hat{\mathbf n}\rvert\le10^{-8}\lvert\mathbf K_{i,f}\hat{\mathbf n}\rvert$
+("the face … of :… takes the mirror datum, but at the start the material's conductivities
+turn the flux through it off its normal: the tangential part is … of the flux, above
+1.0e-8"). The mirror datum is thus exact to $10^{-8}$ of the flux at the start; at a later
+state the tangential part of $\mathbf K_{i,f}\hat{\mathbf n}$ is at most
+$10^{-8}\sum_g k_{i,g}$, of the order of $10^{-8}$ times that state's ratio of the cell's
+largest to its smallest axis conductivity. A symmetry plane normal to an axis of the
+material passes; one oblique to two axes of different laws is refused. On the axis of a
+meridian section the first test is that the radial direction is a principal direction of
+each group's projector at the axis faces, the statement that the axis is a line of
+symmetry of the material.
 
 **Transmission flux.** Across a planar material interface at the face, in perfect contact and
 without a surface source, the temperature trace and the normal heat flux are common to both
 sides; the normal slope jumps and the tangential flux need not be continuous. Write each
 side's gradient at the face as $\alpha_i\hat{\mathbf n}+\mathbf g_\tau$ with the common
-tangential part $\mathbf g_\tau$, and let $a_i=\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n}$,
-$\mathbf b_i=\mathbf P\mathbf K_i\hat{\mathbf n}$ with $\mathbf P=\mathbf I-\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
-$\mathbf d$ the vector between the cell centres and $\delta=d_o+d_n$. Flux continuity,
+tangential part $\mathbf g_\tau$, and let $a_i=\hat{\mathbf n}\cdot\mathbf K_{i,f}\hat{\mathbf n}$,
+$\mathbf b_i=\mathbf P\mathbf K_{i,f}\hat{\mathbf n}$ with $\mathbf P=\mathbf I-\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
+both cells' tensors in the frame of the face, $\mathbf d$ the vector between the cell
+centres and $\delta=d_o+d_n$. Flux continuity,
 $q_f=-a_o\alpha_o-\mathbf b_o\cdot\mathbf g_\tau=-a_n\alpha_n-\mathbf b_n\cdot\mathbf g_\tau$,
 and the temperature difference $T_n-T_o=d_o\alpha_o+d_n\alpha_n+\mathbf P\mathbf d\cdot\mathbf g_\tau$
 eliminate the two normal slopes:
@@ -239,14 +349,18 @@ $$
 
 with $\mathbf g_\tau=\mathbf P\,(d_n\nabla T_o+d_o\nabla T_n)/\delta$ from the two cells'
 gradients. $a_f$ is the series resistance (7.2) of the normal conductivities: with no
-tangential gradient, two unit squares under $\mathbf I$ and $\operatorname{diag}(100,1)$, their
-shared face normal to the first axis and its half-distances $d_o=d_n=0.5$ m, conduct
-$-198.0198$ W m⁻² at 100 K, where a mean of the two tensors would give $-5050$. Under one tensor on both sides, (7.2a) is the
+tangential gradient, two unit squares under `grain_along(1; radial = 2)`, of the
+conductivities $(1,1,1)$ and $(100,1,1)$ along the axes, their shared face normal to the
+first axis and its half-distances $d_o=d_n=0.5$ m, conduct $-198.0198$ W m⁻² at 100 K,
+where a mean of the two tensors would give $-5050$. Where the two cells' tensors at the
+face are proportional, $\mathbf K_{i,f}=c_i\mathbf M$ (one conductivity per cell, with
+$\mathbf M=\mathbf I$; or conductivities along the axes in one ratio), (7.2a) is the
 two-point part $-(\hat{\mathbf n}\cdot\mathbf K_f\hat{\mathbf n})(T_n-T_o)/\delta$ and the
 cross-diffusion part $-\mathbf t\cdot\nabla T_f$,
 $\mathbf t=\mathbf K_f\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf K_f\hat{\mathbf n})\,\mathbf d/\delta$,
-of the harmonic face tensor $\mathbf K_f=k_f\mathbf A$. As either side's normal conductivity
-vanishes, $a_f$ and $\mathbf b_f$ vanish with it: no floor gives an insulating cell a heat leak.
+of the harmonic face tensor $\mathbf K_f=c_f\mathbf M$, $c_f$ the series mean (7.2) of
+$c_o$ and $c_n$. As either side's normal conductivity vanishes, $a_f$ and $\mathbf b_f$
+vanish with it: no floor gives an insulating cell a heat leak.
 
 **Gradients.** The cell gradients are least-squares fits over the live face neighbours
 (§13.6.4), each neighbour $j$ of cell $i$ taken at its *transmission image* through the shared
@@ -255,26 +369,30 @@ face $f$,
 $$
 \mathbf d'_{ij}=(\mathbf x_j-\mathbf x_i)
 +\bigl(\hat{\mathbf n}\cdot(\mathbf x_j-\mathbf x_f)\bigr)\,
-\frac{(\mathbf K_i-\mathbf K_j)\,\hat{\mathbf n}}{\hat{\mathbf n}\cdot\mathbf K_j\hat{\mathbf n}},
+\frac{(\mathbf K_{i,f}-\mathbf K_{j,f})\,\hat{\mathbf n}}{\hat{\mathbf n}\cdot\mathbf K_{j,f}\hat{\mathbf n}},
 $$
 
-the displacement at which a field affine on either side of the face, with common trace and
-normal flux, is affine as seen from cell $i$: $T_j-T_i=\nabla T_i\cdot\mathbf d'_{ij}$ exactly.
-At its physical position a neighbour across an interface would blend two normal slopes into
-one fit, and the cross part would carry that error into the faces parallel to the interface,
-on orthogonal grids as well as skewed ones. The image is the plain displacement between equal
-complete tensors. A neighbour that conducts at most $10^{-12}$ of the cell's normal
-conductivity (`INSULATING_NEIGHBOUR`) enters as the limit of its image, the unit-weight row
-$(\mathbf K_i\hat{\mathbf n}/|\mathbf K_i\hat{\mathbf n}|)\cdot\nabla T_i=0$ of an insulated face.
+both tensors in the frame of the shared face: the displacement at which a field affine on
+either side of the face, with common trace and normal flux, is affine as seen from cell
+$i$, $T_j-T_i=\nabla T_i\cdot\mathbf d'_{ij}$ exactly. At its physical position a neighbour
+across an interface would blend two normal slopes into one fit, and the cross part would
+carry that error into the faces parallel to the interface, on orthogonal grids as well as
+skewed ones. The image is the plain displacement between cells whose tensors at the face
+are equal, whatever the frame does between them. A neighbour that conducts at most
+$10^{-12}$ of the cell's normal conductivity (`INSULATING_NEIGHBOUR`) enters as the limit of
+its image, the unit-weight row
+$(\mathbf K_{i,f}\hat{\mathbf n}/|\mathbf K_{i,f}\hat{\mathbf n}|)\cdot\nabla T_i=0$ of an
+insulated face. Under the frames a cell with a held face fits its gradient to second order,
+the prescribed temperatures among its data (§13.6.4).
 
 **The mirror datum.** A boundary face of a symmetry tag of the condition set (§12.7.6), or a
 face on the axis of a meridian section, adds to its cell's fit the datum of the cell's mirror
 image across the face. The image sits at $\mathbf x_i+2d\,\hat{\mathbf n}$, $d$ the
 centre-to-face distance, with the cell's temperature and, the normal being a principal
-direction of $\mathbf K_i$, the cell's own tensor, so its transmission image is
+direction of $\mathbf K_{i,f}$, the cell's own tensor, so its transmission image is
 $\mathbf d'=2d\,\hat{\mathbf n}$ and its weighted dyad $\mathbf d'\mathbf d'^{\mathsf T}/\lvert\mathbf d'\rvert^2$
 is $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$, with a zero right-hand side. That is the
-zero-flux row $(\mathbf K_i\hat{\mathbf n}/\lvert\mathbf K_i\hat{\mathbf n}\rvert)\cdot\nabla T_i=0$
+zero-flux row $(\mathbf K_{i,f}\hat{\mathbf n}/\lvert\mathbf K_{i,f}\hat{\mathbf n}\rvert)\cdot\nabla T_i=0$
 at unit weight, written from $\hat{\mathbf n}$ alone: it reads no state and has no branch at a
 cell without conducting mass. A cell of a half domain beside its symmetry plane thus has the
 fit of the full domain's cell, to round-off. On the axis the row states $\partial T/\partial r=0$
@@ -288,37 +406,67 @@ The faces that take it are the conduction kernel's `mirror` table (`with_mirror`
 and runs the fit as stated above.
 
 **Properties.** The operator is conservative, exact for constants, and exact for
-piecewise-affine fields across grid-fitted planar interfaces wherever no cell's fit is
-regularized, that is, wherever the neighbours' images of every cell spread over every
-direction with a normalized determinant of at least $10^{-4}$ (§13.6.4): a scalar jump under
-one rotated tensor, a jump between rotated tensors, and two interfaces meeting at a ridge or a
-junction of four materials, on orthogonal and sheared quadrilaterals and sheared hexahedra, as
-well as the linear fields of one tensor on distorted meshes. On layered coefficients the cell
-temperatures converge at second order (§13.6.4). It is not monotone where the tensors have
-cross terms: on unit squares at unit volumetric heat capacity under a uniform rotated tensor
-with $K_{12}>0$, an interior cell's coefficients are $+K_{12}/2$ on its two diagonal neighbours along
-$(1,1)$ and $-K_{12}/2$ on the two along $(1,-1)$ (the signs swap with $K_{12}$), so a cell can
-heat above every neighbour (§7.9). Where the images miss a direction or barely span it, a
-smoothly switched Tikhonov term makes the unresolved component of the gradient small or zero,
-and the fit is then not exact (§13.6.4). On a meridian section the statements hold for the
-values at the cell centres, the centroids of the cells' sections: the fluxes read centres and
-normals and no weight, so a field affine in $(r,z)$ has the exact gradient and normal flux at
-every face, the face areas weighting the fluxes in the divergence (7.3). A centre's value
-differs from the cell's volume mean by $O(\Delta r^2/r)$ where the field varies with $r$
-(§13.2.6).
+piecewise-affine fields across grid-fitted planar interfaces under one conductivity per cell
+or one uniform frame, wherever no cell's fit is regularized, that is, wherever the
+neighbours' images of every cell spread over every direction with a normalized determinant
+of at least $10^{-4}$ (§13.6.4): a jump of the conductivities along the axes by one factor,
+or by unequal factors that turn the image correction off the normal, on orthogonal and
+sheared quadrilaterals and hexahedra. For a field linear in position in a material
+of uniform conductivities, under any frame field and on distorted meshes, every face flux,
+those of held faces included, is, wherever no fit is regularized, the exact
+$-\hat{\mathbf n}\cdot\mathbf K(\mathbf x_f)\nabla T$ with the frame at the face. On layered
+coefficients the cell temperatures converge at second order (§13.6.4). It is not monotone
+where the face tensors have cross terms, which a frame turned in the plane of the mesh or
+rings about a pith give: on unit squares at unit volumetric heat capacity under a uniform
+frame turned in the plane, whose tensor has $K_{12}>0$, an interior cell's coefficients are
+$+K_{12}/2$ on its two diagonal neighbours along $(1,1)$ and $-K_{12}/2$ on the two along
+$(1,-1)$ (the signs swap with $K_{12}$), so a cell can heat above every neighbour (§7.9).
+Where the images miss a direction or barely span it, a smoothly switched Tikhonov term makes
+the unresolved component of the gradient small or zero, and the fit is then not exact
+(§13.6.4). On a meridian section the statements hold for the values at the cell centres, the
+centroids of the cells' sections: the fluxes read centres and normals and no weight, so a
+field affine in $(r,z)$ has the exact gradient and normal flux at every face, the face areas
+weighting the fluxes in the divergence (7.3). A centre's value differs from the cell's volume
+mean by $O(\Delta r^2/r)$ where the field varies with $r$ (§13.2.6).
 
-The boundary kernel conducts $(\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n})(T_s-T_i)/d+\mathbf t\cdot\nabla T_i$,
-$\mathbf t=\mathbf K_i\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n})(\mathbf x_f-\mathbf x_i)/d$,
-into a boundary cell from its own complete tensor and gradient (§12); where
-$\hat{\mathbf n}\cdot\mathbf K_i\hat{\mathbf n}$ vanishes the face conducts nothing and its
-temperature is the cell's (a prescribed temperature stays prescribed). On a line $\mathbf d$
-is along the normal and the cross part vanishes identically. The faces on the axis of a
-meridian section, of zero area, and the faces of a symmetry tag take no condition: they are
-adiabatic, the boundary kernel writing zero flux and the cell's temperature as the face's
-(§12.7.6), and they differ from an adiabatic face of a tag the set does not name only by the
-mirror datum in the fit. Element death on a mesh of more
+The boundary kernel conducts $k_n(T_s-T_i)/d+\mathbf t\cdot\nabla T_i$,
+$k_n=\hat{\mathbf n}\cdot\mathbf K_{i,f}\hat{\mathbf n}$ and
+$\mathbf t=\mathbf K_{i,f}\hat{\mathbf n}-k_n(\mathbf x_f-\mathbf x_i)/d$, tangential to the
+face, into a boundary cell from its own tensor at the face, under the frames in the frame of
+the boundary face, and its fitted gradient (§12); where $k_n$ vanishes the face conducts
+nothing and its temperature is the cell's (a prescribed temperature stays prescribed). On a
+line $\mathbf d$ is along the normal and the cross part vanishes identically. The faces on
+the axis of a meridian section, of zero area, and the faces of a symmetry tag take no
+condition: they are adiabatic, the boundary kernel writing zero flux and the cell's
+temperature as the face's (§12.7.6), and they differ from an adiabatic face of a tag the set
+does not name only by the mirror datum in the fit. Element death on a mesh of more
 dimensions exposes the faces between live and dead cells, which take the condition of the
 exposed tag (§14.5).
+
+**Held faces under the frames.** A boundary face of a tag whose condition is a prescribed
+temperature, a bare `DirichletThermalBC` (not a member of a combined condition, §12.3.6)
+uniform over its tag or an `AtFace` function of position and time (§12.7.5), conducts
+under the frames
+
+$$
+k_n\,\frac{T_b-T_i}{d}+\mathbf t\cdot\mathbf G_s
+$$
+
+into its cell, $T_b$ the prescribed temperature at the face centre and $\mathbf G_s$ its
+derivative along the face there: zero for a temperature uniform over its tag, and for an
+`AtFace` function of position the tangential part of its gradient by forward-mode
+differentiation, so such a function must accept dual numbers. Since $\mathbf t$ is
+tangential, only that derivative enters: the flux depends on the state through the cell's
+temperature alone and is exact for a field linear in position, and locally it is the
+two-point secant along the normal, first order, as on the isotropic path. The cell's
+gradient, which the cross parts of its interior faces read, is fitted to second order with
+the prescribed temperatures among its data (§13.6.4). A face that element death exposes
+keeps the cross part read with the cell's gradient whatever its condition; a flux,
+convective or radiative face, whose temperature is an unknown of its balance, keeps the
+boundary kernel's conduction with the cell's gradient; and a cell without a held face
+keeps the fit over its neighbours. The conducted flux the outputs report at a held face
+is the residual's (§12.9.1). With one conductivity per cell a held face conducts as every
+other boundary face, with the cell's gradient from the fit over its neighbours.
 
 ---
 
@@ -1024,13 +1172,17 @@ and discussed where relevant above:
    use (§6.6.3). No pressure–volume work enters the energy row: the pore-gas pressure drives
    the Darcy flux (§9) and does no work on the matrix in the model.
 
-4. **No bound preservation under rotated anisotropy (more dimensions).** The tensor flux
-   (7.2a) with its least-squares gradients is linear and consistent but not monotone where
-   the tensors have cross terms: on unit squares at unit volumetric heat capacity under a
-   uniform rotated tensor, an interior cell's coefficients on the two diagonal neighbours across the
-   cross coupling are $-K_{12}/2$ (along $(1,-1)$ for $K_{12}>0$), so a cell can heat above
-   every neighbour. A cell whose fit has a normalized determinant below $10^{-4}$ has a
-   regularized gradient, not an exact one (§13.6.4).
+4. **No bound preservation under turned anisotropy (more dimensions).** The flux (7.2a)
+   with its least-squares gradients is linear and consistent but not monotone where the
+   face tensors have cross terms, which a frame turned in the plane of the mesh or rings
+   about a pith give (§7.1.3): on unit squares at unit volumetric heat capacity under a
+   uniform frame turned in the plane, an interior cell's coefficients on the two diagonal
+   neighbours across the cross coupling are $-K_{12}/2$ (along $(1,-1)$ for $K_{12}>0$), so
+   a cell can heat above every neighbour. No limiter bounds the excursion; on a square held at
+   two temperatures under the conductivities $(4,1,1)$ turned by 0° to 45°, the tests hold
+   the steady temperatures within the held range to 0.5 % of it
+   (`test/multid/test_conduction.jl`). A cell whose fit has a normalized determinant below
+   $10^{-4}$ has a regularized gradient, not an exact one (§13.6.4).
 
 These do not affect the correctness of the discrete update (7.9)–(7.12): the energy ledger of
 §16 closes the discrete balance of either energy form, whatever the composition — to

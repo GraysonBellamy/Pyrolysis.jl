@@ -127,7 +127,7 @@ you rebuild the pieces you want to change and reuse the rest by reading the
 struct's fields. The relevant fields:
 
 - `PyrolysisProblem`: `mesh`, `material`, `bc_set`, `T_initial`, `ξ_initial`,
-  `tspan`, `dt_initial`, `output_times`, `regions`, `interfaces`.
+  `tspan`, `dt_initial`, `output_times`, `regions`, `interfaces`, `orientation`.
 - `Material`: `name`, `components` (a tuple), `reactions` (a tuple), `mixing`,
   `lateral_shrinkage_law`, `depletion_limiter`, `gas_viscosity`, `gas_transport`.
 - `Reaction`: `name`, `reactant`, `order`, `products`, `A`, `E`, `heat`, `T_min`,
@@ -140,7 +140,8 @@ The constructors you rebuild with are the standard keyword constructors (Chapter
   dt_initial, output_times)`; a problem with regions passes `regions =
   prob.regions` and `interfaces = prob.interfaces` in place of `ξ_initial`
   (§7.1.4). Its mesh carries the interfaces' tags, and `setup` refuses it
-  without the interfaces that name them.
+  without the interfaces that name them. A problem with an orientation passes
+  `orientation = prob.orientation` (§6.8.5).
 - `Material(; name, components, reactions, mixing, lateral_shrinkage_law,
   depletion_limiter, gas_viscosity, gas_transport)`. Pass every field you do not
   change explicitly: a field left out takes its default (for example the air

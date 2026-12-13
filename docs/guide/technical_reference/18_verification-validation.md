@@ -72,9 +72,10 @@ validation:
 
 1. **Kernel-level and exact-solution checks** (§18.2): the kernels tested in
    isolation (`test/kernels/`, `test/physics/`), and the cases of the verification
-   suite compared against closed-form or manufactured solutions — conduction,
-   on a line, on a planar mesh with a conductivity tensor, on the meridian section
-   of a body of revolution and on a polar mesh, kinetics, radiative
+   suite compared against closed-form or manufactured solutions — conduction
+   (on a line; on a planar mesh, on the meridian section of a body of revolution
+   and on a polar mesh, isotropic and per material axis under an orientation; per
+   material axis on a mesh of hexahedra), kinetics, radiative
    transfer, gas transport, coupled fronts, the geometric conservation law,
    burnout through a deactivation event.
 2. **Jacobian verification** (§18.3): the colored Jacobian compared per entry with
@@ -150,7 +151,9 @@ environment should not carry.
   timing warm-up, wall-clock measurements, timing columns and timing comparisons.
   Report mode does not assert the QoIs (a failed solve still aborts the run): coarse
   ladder rungs may exceed the pinned tolerances, and the tables record
-  within-tolerance yes/no instead. The default output directory is the committed
+  within-tolerance yes/no instead. Nor does it assert the ladder's rates: the pairs of
+  rungs a case holds within a band of its expected order, and those it reports, are
+  named in its statement and read from the ladder's errors. The default output directory is the committed
   `docs/guide/verification/`; the documentation build publishes it, and the manual
   `verification-report` workflow regenerates it and opens a pull request with the
   diff.
@@ -163,14 +166,18 @@ defines a `VerificationCase` with
 - identity and provenance: `id`, `title`, physics `tags`, `references`;
 - `build(n) -> PyrolysisProblem`, `n` the resolution: the cell count of a line, or
   on a mesh of more dimensions the cell count along one axis (the rectangle of
-  V-HC-06 has $2n\times n$ cells, the square of V-MMS-06 and the meridian section of
-  V-HC-08 $n\times n$, the annulus of V-HC-09 $n$ rings of $6n$ cells, the sections
-  of V-HC-10 $n$ rings by two rows or two rings by $n$ rows); optional
+  V-HC-06 has $2n\times n$ cells, the square of V-MMS-06 and the meridian sections of
+  V-HC-08 and V-HC-12 $n\times n$, the annuli of V-HC-09 and of V-HC-11a, b, e and f
+  $n$ rings of $6n$ cells, the sectors of V-HC-11c and d $n$ rings of $n$ cells, the
+  sections of V-HC-10 $n$ rings by two rows or two rings by $n$ rows, the box of
+  V-HC-13 $n\times n\times n$ hexahedra); optional
   `solve_kwargs`; a `solve_fn` when the case solves through its own path (the
-  manufactured-solution cases on a line use `solve_mms`, V-MMS-06 passes its tensor
-  and its source to `suite_solve`, V-HC-07 and V-HC-10 solve the box and then its
-  line, V-HC-09f the annulus and then the cylindrical line, the
-  burnout cases a solve with their step recorder); and `expected_retcode`
+  manufactured-solution cases on a line use `solve_mms`, V-MMS-06 passes its source
+  to `suite_solve` and sets the problem up again for its discrete steady state,
+  V-HC-12 the same without a source, V-HC-13 only sets its problem up for the
+  discrete steady state and integrates nothing, V-HC-07 and V-HC-10 solve the box
+  and then its line, V-HC-09f and V-HC-11f the annulus and then the cylindrical line,
+  the burnout cases a solve with their step recorder); and `expected_retcode`
   (`:Success` by default, `:Terminated` when the stop is the answer);
 - `qois(sol) -> Vector{QoIResult}`: each QoI's value, exact value, error and
   tolerance, with a `comment` recording the tolerance's provenance;
@@ -194,30 +201,33 @@ prints, so the published chapter cannot drift from what the test runs. Reference
 solutions are computed in the run at high precision (series summed to machine
 tolerance, transcendental roots by bisection), never hard-coded; they live in the
 shared library `test/verification/exact/` (series, roots, the manufactured-solution
-driver), which carries its own self-tests. `casedefs.jl` also holds the two
+driver), which carries its own self-tests. `casedefs.jl` also holds the three
 helpers of the cases on meshes of more dimensions: `field_error(sol, k, exact)`,
 the error of snapshot `k`'s cell temperatures at the reference centroids, its $L^2$
 norm weighted by the cell volumes (on a meridian section the volumes of revolution)
-and its $L^\infty$ norm; and `discrete_steady_temperatures(cp)`, the
+and its $L^\infty$ norm; `discrete_steady_temperatures(cp)`, the
 steady state of a set-up problem's discretization by two Newton steps on its
-energy rows, with the residual left relative to the largest source term.
+energy rows, with the residual left relative to the largest source term; and
+`discrete_steady_temperatures_from_start(cp)`, the same two steps for a problem
+without volumetric sources, the residual left relative to the residual at the start.
 
 **Case catalogue.** Each case family has one file in `test/verification/cases/`;
-lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-HC-08a/b, V-HC-09a–f, V-HC-10a/b, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
+lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-HC-08a/b, V-HC-09a–f, V-HC-10a/b, V-HC-11a–e, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
 V-RX-06a–c, V-GT-03b–d, V-GT-07a/b, V-GT-08a/b, V-CPL-01b, V-CPL-02b) share the family's
-file and its report chapter. Most families compare
+file and its report chapter; V-HC-11f has a file of its own (`V-HC-11f.jl`) and shares
+the family's chapter. Most families compare
 against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
 05 to 08 check mass budgets, ledgers and a pinned reference run instead.
 
 | Family | Cases | Reference solution | What it verifies |
 |---|---|---|---|
-| Heat conduction | V-HC-01 – V-HC-10 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07, V-HC-10), the product of a slab and a cylinder series (V-HC-08), the harmonic fields of an annulus (V-HC-09a–e), the package's cylindrical line (V-HC-09f) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides with an isotropic and a diagonal tensor (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07), a finite cylinder cooled on its side and its convective or held ends on a meridian section with its axis and a symmetry mid-plane (V-HC-08a/b), steady fields on an annulus of chords, the error an insulated pith hole leaves at two radii and two modes, and the annulus against the cylindrical line under joint refinement (V-HC-09a–f), meridian sections uniform along one axis against the cylindrical and the planar line (V-HC-10a/b) |
+| Heat conduction | V-HC-01 – V-HC-13 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07, V-HC-10), the product of a slab and a cylinder series (V-HC-08), the harmonic fields of an annulus (V-HC-09a–e), the package's cylindrical line (V-HC-09f, V-HC-11f), the steady fields of ring orthotropy about a pith (V-HC-11a–e), a slab mode times modified Bessel functions in $r$ (V-HC-12), a $\mathbf K$-harmonic cubic (V-HC-13) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides, isotropic and conducting four times as well along $x$ as along $z$ (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07), a finite cylinder cooled on its side and its convective or held ends on a meridian section with its axis and a symmetry mid-plane (V-HC-08a/b), steady fields on an annulus of chords, the error an insulated pith hole leaves at two radii and two modes, and the annulus against the cylindrical line under joint refinement (V-HC-09a–f), meridian sections uniform along one axis against the cylindrical and the planar line (V-HC-10a/b), steady ring orthotropy on an annulus and on quarter sectors, the pith at the centre, beside the sector or off the centre in the hole (V-HC-11a–e), a charring material of two per-axis components on a ring-oriented annulus against the cylindrical line along the radial axis (V-HC-11f), a hollow cylinder conducting four times as well along its axis as radially, on a meridian section (V-HC-12), a per-axis material under a frame off every coordinate direction on distorted hexahedra (V-HC-13) |
 | Kinetics and surface radiation | V-RX-01 – V-RX-08 | Bateman chain, Khawam–Flanagan isothermal integrals, parallel-reaction splits, implicit radiative-cooling law, insulated-reaction logarithmic temperature history, conversion-basis burnout on fixed and moving meshes (V-RX-06), a series scheme on conversions with an order other than one on the intermediate (V-RX-07), a graded conversion in the closed form cell by cell (V-RX-08) | multi-step coupling, reaction order and the depletion limiter (V-RX-02d keeps it on as a guard), two-product yields and heat superposition, `RadiativeBC` through the surface Newton, reaction heat and sensible-enthalpy formation with unequal species heat capacities |
 | Radiative transfer | V-RAD-01 – V-RAD-07 | closed forms of the two-stream rows, exact gray transfer, an independent method-of-lines solution of the same rows | equilibrium in an enclosure at the slab's temperature (V-RAD-01), a diffuse, collimated or cone heater through a slab (V-RAD-02), an isothermal slab's emission (V-RAD-03), a linear emissive power (V-RAD-04), the two-stream closure against exact transfer on burning profiles (V-RAD-05), the radiative energy ledger through burnout (V-RAD-06), in-depth heating with emission and a sub-surface temperature peak (V-RAD-07) |
 | Gas transport | V-GT-01 – V-GT-09 | Gaussian plane source, integrated wall/Darcy resistance, binary dusty-gas exchange, coupled thermal-film solution, Robin diffusion, prescribed-inflow Darcy $P^2$ profile, linear trace friction equation | wall transport and conservation, pressure closure and upwinding, interfaces and flow reversal, binary exchange, nonisothermal transport, transient mass-film uptake, imposed gas inflow and pressure outflow, multicomponent exchange with trace and absent species |
 | Coupled physics | V-CPL-01 – V-CPL-05 | Neumann two-phase Stefan solution, Landau ablation wave, exact shrink/swell endpoints, Frank-Kamenetskii slab, 0D TGA curve | a latent-heat front (apparent heat capacity, V-CPL-01; gated reaction, V-CPL-01b), surface regression on a moving mesh (V-CPL-02, 02b), volume change and the lateral-shrinkage law, the reaction–conduction bifurcation, the boundary and volume coupling of the kinetics |
 | Phase change | V-PC-01 – V-PC-05 | quadrature and Runge–Kutta integration of the uniform sealed cell, the total enthalpy of a closed cycle, the Neumann drying front with Kirchhoff's latent heat, Crank's uptake by a plane sheet | relaxation to the isotherm without (V-PC-01) and with its heat (V-PC-02), the energy of a heating and cooling cycle on free and bound water (V-PC-03a, b), a drying front of free water against the exchange rate and from the boiling point (V-PC-04a–c), sorption from a humid reservoir under lumped and dusty-gas transfer (V-PC-05) |
-| Manufactured solutions | V-MMS-01 – V-MMS-06 | the manufactured-solution driver of §18.2; a steady planar field (V-MMS-06) | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05), order of a rotated conductivity tensor's flux on a distorted planar mesh at its steady state (V-MMS-06) |
+| Manufactured solutions | V-MMS-01 – V-MMS-06 | the manufactured-solution driver of §18.2; a steady planar field (V-MMS-06) | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05), order of a per-axis conductivity under a frame turned in the plane, on a distorted planar mesh at its steady state (V-MMS-06) |
 | Burnout | V-BO-01 – V-BO-12 | exact exponential thickness (V-BO-04); otherwise exact mass and thickness budgets, conservation ledgers and termination constraints | deactivation through complete burnout on a moving mesh under radiative transfer (V-BO-01) and on a fixed mesh under surface absorption (V-BO-02); the radiation leaving through a transparent substrate (V-BO-03); the interior-void stop (V-BO-05, `expected_retcode = :Terminated`); a graded mesh (V-BO-06), a layer of mixed composition (V-BO-07) and a thin layer on a deep substrate (V-BO-08); burnout through the event path on the exact conversion at orders 0.5 and 1.2 (V-BO-09a, b); heated burnout without a residue at orders 0, 0.5 and 1.2 with its threshold and mesh pairs (V-BO-10a–c); a cell that dies under a live one at order one against the corrected default (V-BO-11) |
 
 **Gpyro guide adaptations.** V-GT-07a/b, V-GT-08a/b and V-RX-05a–c cite
@@ -372,7 +382,8 @@ Jacobian stays exact with the sources active (§13.5.4). The cases are V-MMS-01
 (the coupled system on a fixed mesh), V-MMS-02 (free-stream preservation under
 prescribed motion), V-MMS-03 (order under prescribed motion) and V-MMS-04 (order
 under reaction-driven motion); V-MMS-05 adds radiative transfer (§18.2.3), and
-V-MMS-06 a rotated conductivity tensor on a planar mesh, below.
+V-MMS-06 a material that conducts per material axis under a frame turned in the
+plane of a planar mesh.
 
 Mesh motion enters in two ways. Under **prescribed motion**, `solve_mms` passes the
 mesh velocity to `solve` as `correction = PrescribedCorrection(w)`: the mesh moves over a
@@ -395,24 +406,34 @@ fluxes rather than face temperatures, so the boundary does not cap the observed 
 $T=300+100\sin(\pi x_1)\sin(\pi x_2)$ K on the unit square is held at 300 K on the
 four sides, under the conductivity $k\mathbf K$ with
 $\mathbf K=\mathbf R\operatorname{diag}(4,1)\mathbf R^{\mathsf T}$, $\mathbf R$ the
-rotation by $30^\circ$, and $\rho=c=k=1000$ in SI units; the temperature-rate source
-$-\nabla\cdot(k\mathbf K\nabla T)/\rho c$, evaluated at the cell centroids and passed
-to `solve` as `VolumetricSources` with the tensor (`test/verification/exact/planar_mms.jl`),
-makes it steady. The mesh is the $n\times n$ box mesh of the square moved by a smooth
-distortion that keeps its outline, so no face is axis-aligned or orthogonal to the
-line joining its centroids and the tensor's cross terms enter every face flux
-(§7.1.3). The solve starts from the manufactured field and runs to 1000 s, past the
-slowest mode's decay time of at most 51 s, and is compared with the discrete steady
-state $T_{ss}$ of two Newton steps on the energy rows (`discrete_steady_temperatures`):
-the steadiness $s=\lVert T(1000\,\mathrm s)-T_{ss}\rVert/\lVert T_{ss}-T^*\rVert$
-(volume-weighted $L^2$ at the centroids) must stay below $10^{-3}$, so the transient
-does not enter the measured order. It is at most $3.1\times10^{-12}$ on 8 to 64 cells
-a side in both energy forms. The $L^2$ error falls at orders 1.929, 1.966 and 1.988,
-each within 0.1 of two as the case requires (assert mode checks the pair from 16 to 32
-cells a side), and the $L^\infty$ error at 1.70, 1.87 and 1.965, reaching order two once
-the mesh resolves the distortion; the case requires 1.9 of its finest pair. The sides
-hold the field's own boundary value of 300 K, through the half-cell difference of
-§13.12.
+rotation by $30^\circ$, and $\rho=c=k=1000$ in SI units. The material conducts per
+material axis, $4k$ along its first axis and $k$ along the other two
+(`PerAxis(4000.0, 1000.0, 1000.0)`), under the uniform frame whose first axis lies at
+$30^\circ$ in the plane, its second across it in the plane and its third along the
+direction the mesh does not resolve, so the in-plane block of its conductivity is
+$k\mathbf K$. The temperature-rate source $-\nabla\cdot(k\mathbf K\nabla T)/\rho c$,
+evaluated at the cell centroids and passed to `solve` as `VolumetricSources`
+(`test/verification/exact/planar_mms.jl`), makes it steady. The mesh is the
+$n\times n$ box mesh of the square moved by a smooth distortion that keeps its
+outline, so no face is axis-aligned or orthogonal to the line joining its centroids
+and the cross part of the flux enters every face (§7.1.3). The solve starts from the
+manufactured field and runs to 1000 s, past the slowest mode's decay time of at most
+51 s, and is compared with the discrete steady state $T_{ss}$ of two Newton steps on
+the energy rows (`discrete_steady_temperatures`): the steadiness
+$s=\lVert T(1000\,\mathrm s)-T_{ss}\rVert/\lVert T_{ss}-T^*\rVert$ (volume-weighted
+$L^2$ at the centroids) must stay below $10^{-3}$, so the transient does not enter the
+measured order. It is at most $3.4\times10^{-12}$ on the report ladder of 8 to 64 cells
+a side, and $1.4\times10^{-12}$ and $7.8\times10^{-13}$ at 32 cells a side in the
+temperature and enthalpy forms. From 8 to 64 cells a side the $L^2$ error falls at
+orders 1.738, 1.913 and 1.978, and the $L^\infty$ error at 1.358, 1.815 and 1.949,
+reaching order two once the mesh resolves the distortion. Assert mode checks the
+$L^2$ pair from 16 to 32 cells a side within $[1.9, 2.1]$; the pair from 8 to 16 is
+reported, not held: on 8 cells a side nearly half the cells lie beside the held sides,
+whose gradients are fitted with the held temperatures among their data (§13.6.4), and
+the fit lowers that rung's error the most. The module test of the same field
+(`test/multid/test_conduction.jl`, §13.6.4) requires the $L^2$ rates from 16 cells a
+side on, and the finest $L^\infty$ rate, to be at least 1.9. The sides hold the
+field's own boundary value of 300 K, through the half-cell difference of §13.12.
 
 > **What MMS cannot see: wrong-equation defects.** MMS verifies that the
 > discretization solves the code's *own* target equations at the designed order —
@@ -484,11 +505,16 @@ coincide. Both c and d report the two error measures separately and use the
 same physical native-solver comparisons. V-HC-05 measures the discretization error of a $k(T)$ slab against
 the Kirchhoff-transform solution, with a convergence check.
 
-**On a planar mesh** the conduction carries each cell's tensor $\mathbf K_i=k_i\mathbf A_i$
-(§7.1.3). V-HC-06 cools a rectangle $L_x\times L_z=0.04\times0.02$ m ($k=0.2$
-W m⁻¹ K⁻¹, $\rho c=10^6$ J m⁻³ K⁻¹), uniformly at 473.15 K, by convection to 293.15 K
-with $h=20$ W m⁻² K⁻¹ on its right and top sides, the left and bottom adiabatic, with
-$\mathbf A$ the identity (V-HC-06a) or $\operatorname{diag}(4,1)$ (V-HC-06b). The
+**On a planar mesh** the operator of §7.1.3 conducts heat isotropically or, in a
+material whose conductivity is given per material axis, along the axes of its
+orientation, each face forming its conductivity tensor from the frame at its centre.
+V-HC-06 cools a rectangle $L_x\times L_z=0.04\times0.02$ m
+($\rho c=10^6$ J m⁻³ K⁻¹), uniformly at 473.15 K, by convection to 293.15 K
+with $h=20$ W m⁻² K⁻¹ on its right and top sides, the left and bottom adiabatic. Its
+conductivity is $ka_x$ along $x$ and $ka_z$ along $z$, $k=0.2$ W m⁻¹ K⁻¹: isotropic in
+V-HC-06a ($a_x=a_z=1$); in V-HC-06b $a_x=4$ and $a_z=1$, a material of conductivities
+$(4k,k,k)$ along its axes (`PerAxis(0.8, 0.2, 0.2)`) under `grain_along(1; radial = 2)`,
+its first axis along $x$, its second along $z$ and its third along the depth. The
 problem separates,
 
 $$
@@ -501,12 +527,14 @@ each factor the convective slab series of V-HC-02 with its own Biot number
 $hL_\bullet/ka_\bullet$ (4 and 2 in member a, 1 and 2 in member b), and a side's mean
 temperature is the factor at the side times the other factor's mean over its slab
 (`slab_convective_theta_mean`), against which the side's area-weighted series
-`sol.boundary_T` is checked. On the uniform $2n\times n$ mesh no face has a tangential
-part, so the case verifies the tensor's scaling of the normal conduction along each axis
-and the convective sides; V-MMS-06 (§18.2) verifies the cross terms. The volume-weighted
+`sol.boundary_T` is checked. On the uniform $2n\times n$ mesh every face is normal to a
+material axis and no face has a cross part, so the case verifies the conduction normal
+to the faces along each material axis and the convective sides; V-MMS-06 (§18.2)
+verifies a frame oblique to the faces. The volume-weighted
 $L^2$ error of the cell temperatures at 600 s falls at orders 2.0015, 2.0004 and 2.0001
 (a) and 2.0023, 2.0006 and 2.0001 (b) from 10 to 80 cells along $z$, each within 0.1 of
-two (assert mode checks V-HC-06a from 10 to 20).
+two, as the case holds for every pair (assert mode checks V-HC-06a from 10 to 20;
+V-HC-06b has no spot check).
 
 V-HC-07 is an identity with no closed form. A 10 mm conductor whose $c$ and $k$ rise
 linearly with the temperature, heated on its top by 30 kW m⁻² while it reradiates and
@@ -575,6 +603,43 @@ reradiation and the temperature-dependent properties make the rows nonlinear, so
 identity is not one of a linear system. The test suite holds the same identities row by
 row, on fixed and moving sections (`test/multid/test_reduction.jl`).
 
+V-HC-12 runs a material that conducts per material axis on a meridian section. A solid
+of $\rho=500$ kg m⁻³ and $c=1500$ J kg⁻¹ K⁻¹, conducting 0.8, 0.2 and 0.15 W m⁻¹ K⁻¹
+along its longitudinal, radial and tangential axes, fills the hollow cylinder
+$a=0.01\le r\le b=0.03$ m, $0\le z\le H=0.02$ m, its grain along the axis and its radial
+axis along $r$ (`grain_along(2; radial = 1)`): $k_z=0.8$ and $k_r=0.2$ W m⁻¹ K⁻¹, and the
+azimuth is the tangential axis. The section is $n\times n$ uniform rectangles over the
+full turn, fixed. The inner wall is held at $T_\infty+\Delta T\cos\lambda_1z$,
+$T_\infty=300$ K and $\Delta T=200$ K, given at each face centre; the outer wall
+convects to $T_\infty$ with $h_r=40$ W m⁻² K⁻¹ and the end $z=H$ with
+$h_z=60$ W m⁻² K⁻¹; the end $z=0$ is a symmetry tag. With $\zeta_1$ the first root of
+$\zeta\tan\zeta=h_zH/k_z=1.5$, $\lambda_1=\zeta_1/H$ and $\mu_1=\lambda_1\sqrt{k_z/k_r}$,
+the steady field of $k_r(\partial_{rr}T+\partial_rT/r)+k_z\partial_{zz}T=0$ is
+
+$$
+T=T_\infty+\Delta T\,R_1(r)\cos\lambda_1z,\qquad
+R_1=\alpha_1I_0(\mu_1r)+\beta_1K_0(\mu_1r),\quad R_1(a)=1,\quad -k_rR_1'(b)=h_rR_1(b),
+$$
+
+the first term of the series of `test/verification/exact/hollow_cylinder_series.jl`,
+which carries its own self-tests; the inner wall's profile is that one mode, so the
+field is analytic and every corner compatible. The solve starts from the exact field at
+the centroids and runs to 3000 s, past the slowest mode's decay in about 140 s; beside
+it, two Newton steps on the energy rows from the start give the discrete steady state
+(`discrete_steady_temperatures_from_start`), and the steadiness, defined as in V-MMS-06
+(§18.2), must stay below $10^{-3}$ on every rung (at most $1.2\times10^{-9}$ on the
+report ladder). The cell temperatures are compared with the exact field at the
+centroids, the $L^2$ norm weighted by the volumes of revolution, and the heat flowing
+out through the outer wall and the end and in through the inner wall at 3000 s, each the
+mean net flux times the area of revolution, with their closed forms: relative errors
+$4.3\times10^{-3}$, $1.7\times10^{-2}$ and $1.4\times10^{-2}$ at 8 cells a side, and
+$6.9\times10^{-5}$, $2.7\times10^{-4}$ and $2.2\times10^{-4}$ at 64. From 8 to 64 cells
+a side the $L^2$ error falls at orders 1.966, 1.991 and 1.998 and the $L^\infty$ error
+at 1.813, 1.912 and 1.957: the case holds order two in both norms from 16 cells a side
+on and reports the pair from 8. Assert mode checks the $L^2$ pair from 16 to 32 within
+$[1.9, 2.1]$, and the errors and heat flows at 8 cells a side within three times their
+recorded values.
+
 **On a polar mesh** (V-HC-09) the annulus $r_{\text{in}}\le r\le r_{\text{out}}=0.05$ m
 of the conductor of V-HC-08, in planar coordinates 1 m deep, is meshed by
 `annulus_mesh` with $n$ rings of $6n$ cells, the radial nodes of every member by one
@@ -607,6 +672,114 @@ $6n$ cells against $n$ line cells, the largest difference of a ring's mean tempe
 from its line cell falls at orders 1.98, 1.99 and 2.00 from 8 to 64 rings, while the
 full ring keeps the solution axisymmetric (the spread within a ring below
 $10^{-10}$ K) and the two solves take the same steps.
+
+V-HC-11 runs a material that conducts per material axis on polar meshes: the
+cross-section of a log in planar coordinates, 1 m deep. A wood-like solid
+($\rho=c=1000$ in SI units) conducts $k_L=0.5$ W m⁻¹ K⁻¹ along its grain, $k_R$ along
+its radial axis and $k_T=0.2$ W m⁻¹ K⁻¹ along its tangential axis, its growth rings
+about a pith $\mathbf c$ (`rings_about(c)`) and its grain normal to the section, so that
+in the section
+$\mathbf K=k_R\hat{\mathbf r}\hat{\mathbf r}^{\mathsf T}+k_T\hat{\boldsymbol\theta}\hat{\boldsymbol\theta}^{\mathsf T}$,
+$\hat{\mathbf r}$ pointing away from $\mathbf c$ and $\hat{\boldsymbol\theta}$ along the
+ring. With $(\varrho,\varphi)$ polar about $\mathbf c$,
+
+$$
+T=T_0+\Delta T\Big(\frac{\varrho}{r_{\text{out}}}\Big)^m\cos n\varphi,\qquad m=n\sqrt{k_T/k_R},
+$$
+
+$T_0=400$ K, $\Delta T=100$ K, $n=2$, is steady wherever $\varrho>0$ and has no mean
+over $\varphi$. Members a and b take the annulus
+$0.2r_{\text{out}}\le r\le r_{\text{out}}=0.05$ m, $n$ uniform rings of $6n$ cells,
+the pith at its centre, with $k_R/k_T=4$ ($m=1$) and $1/4$ ($m=4$): every face's normal
+is a principal direction of $\mathbf K$ at its centre. Members c and d take the quarter
+sector $0.2r_{\text{out}}\le r\le r_{\text{out}}$, $0\le\theta\le\pi/2$, $n$ rings of
+$n$ cells, with $k_R/k_T=4$ and the pith outside it, at
+$-0.1r_{\text{out}}(1,1)/\sqrt2$ and $-0.3r_{\text{out}}(1,1)/\sqrt2$, so the frame
+turns across every cell and every face carries a cross part. Member e takes the annulus
+of member a with the pith in the hole, $0.1r_{\text{out}}$ off the centre, the frame
+turning against the mesh by up to $30^\circ$ on the inner circle. Every side is held at
+the exact field at its face centres (`AtFace`); each member runs from a uniform $T_0$ to
+$5(0.8r_{\text{out}})^2/\alpha_\mathrm{th}$, the diffusivity taken from the smaller of
+$k_R$ and $k_T$, and is steady there within $10^{-6}$ K (at most
+$9.1\times10^{-13}$ K on every rung). The $L^2$ and $L^\infty$ errors of the cell
+temperatures at the centroids are taken against the exact field, the expected order
+two in both norms and the rate of a held pair within $[1.9, 2.1]$:
+
+- V-HC-11a: both norms fall at order two from 8 to 64 rings (rates 2.001 to 2.031),
+  held from 16 rings on;
+- V-HC-11b: the $L^2$ rates are 1.941, 1.985 and 1.996, held from 16 rings on; the
+  $m=4$ field curves most in the outer ring, where the largest error sits, and the
+  $L^\infty$ rates 1.771, 1.897 and 1.952 are held on the finest pair only;
+- V-HC-11c and d: the largest error sits in the first column of cells beside a held
+  straight side, where the face carries a cross part and the held value enters the flux
+  with its derivative along the face, and decays inward over a few columns. From 8 to 256
+  rings the $L^2$ rates are 1.861, 1.947, 1.986, 1.999 and 2.002 (c) and 1.861, 1.957,
+  1.997, 2.008 and 2.008 (d), held on 32 → 64 and 64 → 128; the $L^\infty$ rates rise
+  from 1.577 to 1.912 (c) and from 1.541 to 1.902 (d), held on 128 → 256 only;
+- V-HC-11e: the largest error sits beside the hole, where the frame turns most against
+  the mesh; the $L^2$ rates are 1.820, 1.908 and 1.957, held from 16 rings on, and the
+  $L^\infty$ rates 1.715, 1.834 and 1.910, held on the finest pair only.
+
+The pairs not held are reported. Assert mode checks the $L^2$ pair from 16 to 32 rings
+within $[1.9, 2.1]$ in members a, b and e; c and d have no spot check, their held pairs
+lying on the report's rungs from 32 to 256 rings. At 8 rings assert mode holds every
+member's errors within three times their recorded values and its steadiness within
+$10^{-6}$ K.
+
+V-HC-11f runs a reacting material of two per-axis components on the annulus
+$0.2r_{\text{out}}\le r\le r_{\text{out}}=0.02$ m, $n$ uniform rings of $6n$ cells,
+its rings about the centre. A wood ($\rho=500$ kg m⁻³, $c=1500$ J kg⁻¹ K⁻¹,
+conducting 0.35, 0.15 and 0.13 W m⁻¹ K⁻¹ along its longitudinal, radial and tangential
+axes) chars by one first-order reaction without gas ($A=10^4$ s⁻¹, $E=80$ kJ mol⁻¹,
+$h=300$ kJ kg⁻¹, endothermic) to a char ($\rho=150$ kg m⁻³, $c=1100$ J kg⁻¹ K⁻¹,
+conducting 0.10, 0.07 and 0.05 W m⁻¹ K⁻¹), $k_R\neq k_T$ in both, so a tangential
+conductance taken where a radial one is due would show. The outer circle is heated by a
+gas at 700 K ($h=25$ W m⁻² K⁻¹), the inner circle adiabatic, from 300 K to 800 s; the
+outer ring chars partly (its conversion, a quantity held inside $(0.2, 0.9)$, is 0.49 to
+0.63 on the report ladder), so the kernels mix two components of different anisotropy
+along a turning frame through a reaction. The reference is the package's cylindrical
+line on the same $n+1$ radial nodes along the material's radial axis
+(`line_mesh(r; coordinates = Cylindrical(), material_axis = 2)`). As in V-HC-09f the
+two are different second-order schemes for one problem: under joint refinement the
+largest difference of a ring's mean temperature from the line's cell at 200, 400 and
+800 s falls at orders 1.985, 1.996 and 1.999 from 8 to 64 rings, every pair held within
+0.1 of two (assert mode checks the pair from 16 to 32); the spread within a ring stays
+below $10^{-10}$ K (at most $1.4\times10^{-11}$ K) and the two solves take the same
+accepted and rejected steps. Under the uniform frame `grain_along(3; radial = 1)`, whose
+axes do not follow the rings, the difference does not fall with refinement (7.29, 8.19
+and 8.41 K on 8, 16 and 32 rings).
+
+**On a mesh of hexahedra** (V-HC-13) a solid of $\rho=c=1000$ in SI units, conducting
+$\mathbf k=(0.8, 0.2, 0.5)$ W m⁻¹ K⁻¹ along its three axes, fills the box $[0,L]^3$,
+$L=0.05$ m, under the uniform frame $\mathbf Q=\mathbf R_y\mathbf R_z$ whose axes
+$(0.48, 0.6, 0.64)$, $(-0.36, 0.8, -0.48)$ and $(-0.8, 0, 0.6)$ lie along no coordinate
+direction, so $\mathbf K=\mathbf Q\operatorname{diag}(\mathbf k)\mathbf Q^{\mathsf T}$ is
+full. With $\mathbf S=\operatorname{diag}(\mathbf k)^{-1/2}\mathbf Q^{\mathsf T}$ and
+$\boldsymbol\xi=\mathbf S\mathbf x/L$, $\mathbf S\mathbf K\mathbf S^{\mathsf T}=\mathbf I$
+and
+
+$$
+T=T_0+\Delta T\,u(\boldsymbol\xi),\qquad
+u=\xi_1\xi_2\xi_3+\xi_1^3-3\xi_1\xi_2^2+\xi_1^2-\xi_3^2,
+$$
+
+$T_0=400$ K, $\Delta T=5$ K, satisfies $\nabla\cdot(\mathbf K\nabla T)=(\Delta T/L^2)\,\Delta_\xi u=0$,
+spanning 354.3 to 453.7 K over the box. The mesh is the $n\times n\times n$ box mesh,
+every node moved by $0.05L\sin(\pi x/L)\sin(\pi y/L)\sin(\pi z/L)\,(1,-0.5,0.75)$, which
+vanishes on the sides, so they stay planar while the cells inside are neither
+parallelepipeds nor orthogonal to the lines joining their centroids; the mesh is fixed
+and its six sides are held at the exact field at their face centres. The answer is the
+discretization's steady state, found without integrating in time by two Newton steps on
+the energy rows from the exact field at the centroids
+(`discrete_steady_temperatures_from_start`), the residual left at most $10^{-10}$ of the
+start's on every rung (at most $6.4\times10^{-12}$). From 4 to 32 cells a side the
+$L^2$ error falls at orders 1.838, 1.940 and 1.986 and the $L^\infty$ error at 1.556,
+1.803 and 1.915, the largest error in a cell beside a held side. The case holds the
+$L^2$ rates of 8 → 16 and 16 → 32 and the $L^\infty$ rate of 16 → 32 within
+$[1.9, 2.1]$, and reports the pairs from 4 and the $L^\infty$ pair from 8 to 16, where an
+isotropic solid on the same mesh is as slow. Assert mode has no spot check for it: it
+holds the errors at 4 cells a side within three times their recorded values and the
+residual within $10^{-10}$ of the start's.
 
 > **Implementation note.** `ConductionKernel` (`src/Kernels/conduction.jl`) writes
 > the flux on the interior faces between two live cells and skips every other face;
@@ -1085,17 +1258,26 @@ mean above 1.8) for V-HC-01, 02c, 03 and 05, V-GT-01, V-CPL-04 and V-MMS-01 and 
 above 1.7 with a mean above 1.9 for V-MMS-04, and above 1.8 for the radiative transfer
 of V-RAD-07 and V-MMS-05, with means above 1.8 and 1.85; V-HC-01 observes 1.991 and
 1.998. On a planar mesh the cases bound the order from both sides (`max_order`):
-V-HC-06a and V-MMS-06 assert each $L^2$ order within $[1.9, 2.1]$, and their report
+V-HC-06a and V-MMS-06 assert their $L^2$ pair (10 to 20 cells along $z$; 16 to 32
+cells a side) within $[1.9, 2.1]$, and their report
 ladders observe 2.0015, 2.0004 and 2.0001 (V-HC-06a, 10 to 80 cells along $z$), 2.0023,
-2.0006 and 2.0001 (V-HC-06b) and 1.929, 1.966 and 1.988 (V-MMS-06, 8 to 64 cells a
-side; §18.2). On a meridian section and on a polar mesh V-HC-08 and V-HC-09 do the same
+2.0006 and 2.0001 (V-HC-06b) and 1.738, 1.913 and 1.978 (V-MMS-06, 8 to 64 cells a
+side, the first pair reported; §18.2). On a meridian section and on a polar mesh V-HC-08 and V-HC-09 do the same
 (V-HC-09f on the difference of the annulus from the line), their report ladders
 observing rates between 1.96 and 2.04 (V-HC-08, both norms, three times) and, from 16
 to 64 rings, between 1.92 and 2.00 (V-HC-09), the maximum norm beside the small hole of
-V-HC-09b excepted (§18.2.1); V-HC-10 is an identity, not an order. V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
+V-HC-09b excepted (§18.2.1); V-HC-10 is an identity, not an order. Under an
+orientation V-HC-11a, b and e, V-HC-11f and V-HC-12 assert their pair from 16 to 32
+(the $L^2$ error; the ring–line difference in V-HC-11f) within $[1.9, 2.1]$, while
+V-HC-11c, d and V-HC-13 assert their quantities at the CI rung alone. On the pairs
+these cases hold, their report ladders observe $L^2$ rates between 1.908 and 2.009
+and the ring–line difference of V-HC-11f 1.985, 1.996 and 1.999; the maximum norm,
+whose largest error sits beside held faces that carry a cross part (V-HC-11c, d and
+e, V-HC-13) or in the outer ring of a strongly curved field (V-HC-11b), reaches the
+band on each of these cases' finest pair only (§18.2.1). V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
 first-order upwind Darcy advection (§13.7.3, §18.7.3). The boundary faces are first-order
-(§13.12); the manufactured-solution cases impose fluxes there so that they do not cap
-the observed order.
+(§13.12); the manufactured-solution cases on a line impose fluxes there so that they do
+not cap the observed order.
 
 With an exact solution unavailable, the finest mesh is the reference
 (Richardson-style self-convergence): `examples/convergence_douglas_fir.jl` solves the
@@ -1630,7 +1812,11 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   moving mesh under the equidistribution correction; a planar mesh of quadrilaterals,
   fixed and moving between slip walls, and fixed beside a symmetry plane; a meridian
   section from the axis, fixed and moving between slip walls at its ends; a fixed
-  annulus; both energy forms). A type
+  annulus; a material that conducts per material axis under an orientation on four
+  fixed meshes: a box of hexahedra under a frame with no axis along a coordinate
+  direction, a waved planar mesh beside a symmetry plane under a frame whose grain
+  leaves the plane, an annulus whose rings lie about a pith off its centre and a waved
+  meridian section from the axis with the grain along the axis; both energy forms). A type
   instability or a dynamic dispatch in the hot paths would slow the solve and threaten the
   dual-number evaluation the colored Jacobian relies on.
 - **The VTK extension** — `julia --project=test/vtk test/vtk/runtests.jl` tests
@@ -1672,11 +1858,13 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   balance for a prescribed-heat condition), plus `test/kernels/test_gas_exchange.jl`
   for donor enthalpy and thermal-film conversion. On planar meshes,
   `test_energy_ledger.jl` holds each cell's rows against its faces and sources and their
-  sum against the ledger's rates (fixed, distorted with a rotated tensor, moving under
+  sum against the ledger's rates (fixed, on distorted cells of a wood and char whose
+  axes are turned by 30° in the section, moving under
   either closure, and under a prescribed mesh velocity, at physical and trial states),
   and `test_conservation.jl` runs the recorder on planar decks and across the thickness
   stop. On meridian sections `test_energy_ledger.jl` holds each cell's rows against its
-  faces and the ledger as on planar meshes, and `test_conservation.jl` runs the recorder
+  faces and the ledger as on planar meshes (on distorted cells whose axes turn about the
+  azimuth away from the axis among them), and `test_conservation.jl` runs the recorder
   on a reacting fixed section heated through its top and its side, and on inert sections
   moved by a prescribed velocity, the inventory form's energy closing within $10^{-6}$ and
   the temperature form's defect falling tenfold with the tolerance.
@@ -1688,17 +1876,44 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   counts within a few steps and temperatures within a stated multiple of the tolerance,
   and on a moving mesh a difference that falls with the tolerance. It holds meridian
   sections uniform along $z$ and of unequal rings uniform in $r$ to the cylindrical and
-  the planar line the same way, fixed and moving.
+  the planar line the same way, fixed and moving, and under an orientation, on fixed
+  meshes, a box along, across and tangential to the grain to the line along the
+  material's first, second and third axis, and meridian sections under a frame to the
+  line along the axis of their flux, row by row and after integration.
 - Meridian sections, polar meshes and symmetry: `test/multid/test_meshes.jl` (the metric
   against closed forms and Gauss quadrature, the axis faces, the measure, the generators
   and their refusals), `test_conduction.jl` (the mirror datum, half domains against full
-  ones, the axis cells' tensors, the manufactured fields of §13.6.4), `test_checks.jl`
+  ones, the axis cells' frames, the manufactured fields of §13.6.4), `test_checks.jl`
   (the guards of §13.2.4 at collapsed states, the radius in the domain test, a solve
   carried to `:invalid_cell`, the axis radius through a moving solve), `test_closure.jl`
   (the held components of the axis and of symmetry tags), `test/states/test_extents.jl`
   (the extents and tolerances of §15.5.6), and the output tests of
   `test/outputs/` (the series of the axis and of surfaces of revolution, probes, contours
   and distributions in $(r,z)$, the snapshot file).
+- The orientation and per-axis conductivities: `test/problem/test_orientation.jl`
+  (`grain_along` and `rings_about`, the latter on and off the pith's line and its
+  refusals, the check of a frame's form at a position, the problem's orientation kept as
+  given and refused on a line), `test/materials/test_per_axis.jl` (per-axis entries, a
+  material along an axis, one per-axis material on lines along two axes, a declared axis
+  on a line and an orientation on a mesh of two dimensions required),
+  `test/multid/test_solve.jl` (a scalar material under an orientation running the
+  kernels and rows of the problem without one; the refusals of an orientation on a
+  moving mesh, of a frame of the wrong form at a face, of a mirror face oblique to axes
+  of different laws or whose cell's starting conductivities turn the flux off its
+  normal, of a grain across a meridian section's axis, and of a per-axis material
+  without an orientation or with a gas property per axis), `test/multid/test_conduction.jl`
+  (linear fields under frames exact on distorted quadrilaterals and hexahedra, each face
+  flux read with the frame at its centre, a ring-aligned annulus $\mathbf K$-orthogonal,
+  piecewise-affine fields across interfaces, steady manufactured fields under frames on
+  a distorted planar mesh, a meridian section and an annulus, the fitted gradients of
+  the cells beside held faces on a sector and on distorted hexahedra and the linear fit
+  where the data do not determine a quadratic field, the held faces' cross part, half
+  domains and sectors against the full domain under frames, which kernel a per-axis
+  material takes, the colored Jacobian against the dense one at physical and trial
+  states, and no allocations), `test/multid/test_reduction.jl` (the oriented boxes and
+  meridian sections against the line) and
+  `test/outputs/test_boundary_series.jl` (an oriented box's surface conductivity along
+  each surface's normal, and the conducted flux of its held side the residual's).
 - The verification suite: `test/verification/runcases.jl` runs every case of
   `test/verification/cases/` in assert mode (§18.1.3).
 - Radiation: `test/kernels/test_radiative_transfer.jl` (the rows against the exact
@@ -1739,48 +1954,63 @@ The V&V coverage above has gaps that a user should weigh:
    with reaction heat, lumped wall gas transport), the moving mesh under prescribed and
    reaction-driven motion, and radiative transfer with a smooth, uniform absorption
    coefficient and no beam (V-MMS-05). On a planar mesh one manufactured case covers
-   steady conduction with a rotated tensor on a fixed, distorted mesh (V-MMS-06); the
-   moving planar mesh, the reactions on a planar mesh and the hexahedra have no
-   manufactured order study (the reduction identities of `test/multid/test_reduction.jl`
-   compare a box of columns with its line on fixed and moving meshes). Meridian sections
+   steady conduction of a per-axis material under a frame turned in the plane, on a
+   fixed, distorted mesh with held sides (V-MMS-06); the moving planar mesh and the
+   reactions on a planar mesh have no manufactured order study (the reduction identities
+   of `test/multid/test_reduction.jl` compare a box of columns with its line on fixed and
+   moving meshes), and on hexahedra the one order study is the exact steady field of
+   V-HC-13. Meridian sections
    and polar meshes have no manufactured case in the suite: their conduction is verified
-   by exact series (V-HC-08, V-HC-09) and identities with the line (V-HC-09f, V-HC-10),
+   by exact series and fields (V-HC-08, V-HC-09, and per material axis V-HC-11a–e and
+   V-HC-12) and identities with the line (V-HC-09f, V-HC-10, V-HC-11f),
    steady manufactured fields being order-tested in the module tests only (§13.6.4); a
    moving meridian section is verified by its free stream and the reduction identities,
    and its reactions, phase changes and regions by no case. Gas transport, the variable cross section and
    deactivation are verified by exact solutions and ledgers (V-GT-02, V-CPL-03, V-BO-04)
    rather than by a manufactured order study, and the boundary faces enter the
-   manufactured cases as imposed fluxes only.
+   manufactured cases on a line as imposed fluxes only.
 
-2. **Convergence reference is self-consistent, not exact, for the full cases.** The
+2. **Orientation coverage.** The cases verify conduction per material axis under
+   uniform frames (V-HC-06b, V-MMS-06, V-HC-12, V-HC-13) and under rings about a pith on
+   polar meshes (V-HC-11), all on fixed meshes, an orientation being refused on a moving
+   one; other frame fields are verified by the module tests of §18.9.2. The largest ratio
+   of axis conductivities in a case is 4. Where the largest error sits beside held faces
+   that carry a cross part (V-HC-11c, d and e, V-HC-13) or in the outer ring of a
+   strongly curved field (V-HC-11b), the maximum norm reaches order two on the finest
+   pair of the report ladder only, and its coarser pairs are reported. One case varies
+   the composition, and with it the anisotropy, through a solve (V-HC-11f, against the
+   line); no case runs a per-axis material with a phase change or with regions on a mesh
+   of two or three dimensions.
+
+3. **Convergence reference is self-consistent, not exact, for the full cases.** The
    convergence studies of the validation cases use the finest mesh as the reference
    (Richardson self-convergence); they confirm *grid convergence* and its *rate*, but not
    the absolute error against a true solution. For QoIs with a known exact value (the
    verification suite) the absolute error is bounded; for the full nonlinear cone case it
    is not.
 
-3. **The burnout envelope is bounded by its decks** (§18.5.3, §18.8.2): the deactivation
+4. **The burnout envelope is bounded by its decks** (§18.5.3, §18.8.2): the deactivation
    numerics are verified under joint refinement on five PMMA-on-Kaowool decks and the
    V-BO-01 flux and kinetics ladder; other materials, thicker or charring layers and
    higher heating are outside it by that study, and outside the envelope the end-of-layer
    burst need not converge.
 
-4. **Sensitivities across events** (§18.8.3): finite differences remain valid across a
+5. **Sensitivities across events** (§18.8.3): finite differences remain valid across a
    located deactivation, but objectives sampled at fixed times are rough at small steps,
    and a perturbation that changes an event's decision measures a jump.
 
-5. **Validation is parameter-entangled.** Several cone and inverse-analysis cases were
+6. **Validation is parameter-entangled.** Several cone and inverse-analysis cases were
    calibrated against the data they are compared to, and those calibrations need
    re-fitting under the surface convention of §18.8.1. Re-fitting against held-out data
    (calibration and validation data disjoint) is the outstanding validation task, and is
    the discipline §18.1.1 requires for a comparison to count as validation rather than
    calibration.
 
-6. **Heuristic closures carry validation debt** (§18.8.4): the Lennard-Jones diffusivity
+7. **Heuristic closures carry validation debt** (§18.8.4): the Lennard-Jones diffusivity
    estimates and the empirical shrinkage laws are unvalidated or simplified, and cases that
    lean on them inherit that uncertainty.
 
-7. **Moisture transport is not validated** (§18.6.3): the phase change matches the
+8. **Moisture transport is not validated** (§18.6.3): the phase change matches the
    temperatures of the LEMTA drying tests, the water lost along the grain, the cold-side
    plateau of Bilbao et al. and the bottom-face shoulder of Lee et al. at 29 kW·m⁻² (with a
    permeability ten times the deck's), but no constant transfer coefficient matches the
@@ -1791,7 +2021,7 @@ The V&V coverage above has gaps that a user should weigh:
    (1.18–1.22); and the early heating of the bottom face of the Lee disks at 63 kW·m⁻² is
    open.
 
-8. **Cross-code coverage.** ThermaKin2Ds cannot express V-CPL-01,
+9. **Cross-code coverage.** ThermaKin2Ds cannot express V-CPL-01,
    V-RX-02a/c or the pressure-driven gas cases, and its runs can be reproduced
    only where its non-redistributable source is available. FDS has no
    gas-transport comparison. The MaCFP-2 PMMA community submissions, committed under

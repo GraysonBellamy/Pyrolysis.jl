@@ -116,11 +116,24 @@ cell a least-squares temperature gradient to its neighbours' centres, which the 
 fluxes read (Technical Reference §13.6.4); across a symmetry face the fit also takes the
 datum of the cell's mirror image, which lies twice the centre-to-face distance away along
 the normal at the cell's own temperature, so a half domain's cells have the full domain's
-rows. An `AdiabaticBC` face adds nothing to the fit. The mirror image has the cell's conductivity tensor only where
-the face's normal is a principal direction of it, and `setup` refuses a symmetry face
-whose normal is not a principal direction of its cell's `tensor` (`the face … of :left
-takes the mirror datum, but its normal is not a principal direction of cell …'s
-conductivity tensor`); the identity, the default, passes everywhere.
+rows. An `AdiabaticBC` face adds nothing to the fit. The datum holds the gradient along
+the normal at zero, which states that no heat crosses the face where the conductivity
+turns a gradient along the normal into a flux along it: everywhere for an isotropic
+material, and for a material conducting along its axes under an orientation (§6.8.5)
+where the face's normal is a principal direction of its conductivity tensor `K` at the
+face. `setup` checks this at every face that takes the mirror datum, with the frame at
+the face's centre. The normal must be a principal direction of each group of the
+material's axes that share one conductivity law, to an absolute `1e-8`, so that it is
+one whatever the conductivities along the axes (`the face … of :left takes the mirror
+datum, but its normal is not a principal direction of the material's frame there`); and
+at the start, with the conductivities of the face's cell at the initial temperature and
+composition, the part of `K n` along the face must be within `1e-8` of `|K n|` (`the
+face … of :left takes the mirror datum, but at the start the material's conductivities
+turn the flux through it off its normal: the tangential part is … of the flux, above
+1.0e-8`). The mirror datum is then exact to `1e-8` of the flux at the start, and at a
+later state to `1e-8` times that state's ratio of the largest to the smallest
+conductivity along the axes. A frame with an axis along the plane's normal passes, as
+does any orientation of a material with one law along every axis.
 
 On a moving mesh the velocity component of the tag's nodes along its normal is held at
 zero under every closure, a prescribed mesh velocity included, so the plane stays in
@@ -136,10 +149,11 @@ and takes no condition and no declaration. `setup` refuses a set that names it u
 `thermal` or `mass` (`the axis :axis takes no boundary condition: its faces have no
 area`) or under `symmetry` (`the axis :axis is a symmetry line of the mesh: it is not
 declared one`). The cells on the axis take the mirror datum in their gradient fits, as a
-symmetry face's cells do, which there states `∂T/∂r = 0` at `r = 0`; their tensors must
-have the radial direction as a principal one; and on a moving mesh the radial velocity
-component of every node on the axis is held at zero, so those nodes stay at `r = 0`. The
-solution still reports the axis as a tag (§9.2): `boundary_area[:axis]` is zero,
+symmetry face's cells do, which there states `∂T/∂r = 0` at `r = 0`; under an
+orientation the axis faces are checked as a symmetry face is, the radial direction being
+their normal, with the same messages naming `:axis`; and on a moving mesh the radial
+velocity component of every node on the axis is held at zero, so those nodes stay at
+`r = 0`. The solution still reports the axis as a tag (§9.2): `boundary_area[:axis]` is zero,
 `boundary_T[:axis]` is the plain mean of the temperatures of the cells on the axis, each
 at its centre (half a cell from the axis, not at `r = 0`), and
 `boundary_position[:axis]` reads `-0.0`. `surface = :axis` is refused, the surface
@@ -780,7 +794,11 @@ reservoir = GasReservoir(P = 101325.0, T = 300.0,
 Each face of a tag reads its own value. On a fixed mesh the face centre is
 that of the mesh you built; on a moving mesh it is the centre the state gives,
 so the value follows the face as it moves, and the Jacobian carries its
-derivative with respect to the node positions. An emissivity, a film
+derivative with respect to the node positions. Under the frames of a material
+that conducts along its axes (§6.8.5), a `DirichletThermalBC` temperature given
+as `AtFace` is differentiated in `x` at each face of its tag, by forward-mode
+automatic differentiation, so its function must accept dual numbers (branch only
+on `ForwardDiff.value`). An emissivity, a film
 conductance or a hydraulic resistance given as `AtFace` depends on the face and
 the time in place of the surface temperature, which their plain functions read.
 `validate_problem` and `setup` check a mass condition with `AtFace` parameters

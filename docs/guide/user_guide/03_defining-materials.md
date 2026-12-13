@@ -96,8 +96,9 @@ Darcy flow. Neither coefficient is inferred from gas loading.
 
 `k`, `κ` and `λ` may take one value per material axis, `PerAxis(a₁, a₂, a₃)`, for
 a material whose conductivity and permeability depend on the direction, as wood's do
-along and across the grain; the line then declares the axis it runs along (§3.3.4).
-Every other property takes one value.
+along and across the grain; a line then declares the axis it runs along, and on a
+mesh of two or three dimensions the problem gives the frame of the material's axes,
+its `orientation` (§3.3.4, §6.8.5). Every other property takes one value.
 
 `ε` accepts a temperature law; `absorptivity` sets a constant incident-radiation
 absorptivity, with `nothing` applying Kirchhoff's relation. `α` is the mass-based
@@ -447,6 +448,16 @@ the solution of the same line with that scalar material, and the mixing rules (�
 apply to the entries along the line's axis as to any scalar property. The solution keeps
 the problem as you built it (`along.problem.material` is the per-axis material).
 
+On a mesh of two or three dimensions the problem gives the frame of the material's axes
+at every position, `PyrolysisProblem(...; orientation)` (§6.8.5), and the conductivity
+keeps its three entries: each cell's conductivity along each axis is mixed from its
+components' by the material's rule (§3.5), axis by axis, a component with one value
+giving it to every axis, and the flux through a face is formed from the three in the
+frame at that face. `setup` works on the material along its first axis for everything
+else (`along_axis(material, 1)`). No gas moves on such a mesh (§6.8.4), so a per-axis
+`κ` or `λ` must be zero along every axis there; the deck above, whose wood has a
+positive permeability, runs on a line only.
+
 What is refused, with an `ArgumentError`:
 
 - a `PerAxis` for `ρ`, `ρ_intrinsic`, `c` or `ε`, or for any property of a gas
@@ -456,8 +467,17 @@ What is refused, with an `ArgumentError`:
   (`component :w: thermal conductivity along axis 2 is -0.1 W/(m·K) at T = 200.0 K`);
 - a material with a per-axis property on a line that declares no axis
   (`component :wood of material wood has a property per material axis, and the line
-  declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`) or on a mesh of
-  more than one dimension, by `validate_problem`, `setup` and `solve`;
+  declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`), on a mesh of
+  more than one dimension whose problem gives no orientation (`component :wood of
+  material wood has a property per material axis, and on a mesh of more than one
+  dimension the problem gives the material's orientation: PyrolysisProblem(...;
+  orientation = ...)`), even where the entries are one law, and on such a mesh a
+  per-axis permeability or transfer coefficient that is not zero along every axis
+  (`component :wood of material wood has a permeability per material axis, and gas
+  transport is a line's: the mesh has more than one dimension`, and the same of the
+  `gas transfer coefficient`), by `validate_problem`, `setup` and `solve`;
+- an orientation on a line (`a line takes no orientation: its material runs along the
+  axis its mesh declares, line_mesh(x; material_axis)`), by `PyrolysisProblem`;
 - evaluating a per-axis property itself: `wood.thermal_conductivity(300.0)` throws, so
   read a value through `along_axis` first.
 

@@ -323,7 +323,11 @@ permeability `κ` and gas transfer coefficient `λ` may be given per axis. A lin
 declares the material axis it runs along (`line_mesh(x; material_axis)`), and
 its problem is solved with each per-axis property replaced by its entry along
 that axis ([`along_axis`](@ref)), so one material serves a line along each
-axis. A per-axis property is not evaluated as it is: calling it throws.
+axis. On a fixed mesh of two or three dimensions the problem's `orientation`
+gives the axes at every face, and the conductivity is mixed along each axis
+separately; a per-axis permeability or transfer coefficient there must be
+zero along every axis, gas transport being a line's. A per-axis property is
+not evaluated as it is: calling it throws.
 
 ```julia
 wood = SolidComponent(:wood; ρ = 450.0, c = 1500.0, k = PerAxis(0.35, 0.15, 0.13),
@@ -342,8 +346,9 @@ PerAxis(a₁, a₂, a₃) = PerAxis((to_property(a₁), to_property(a₂), to_pr
 
 (::PerAxis)(T) = throw(
     ArgumentError(
-        "a property with one value per material axis is evaluated along an axis: the " *
-        "line declares the axis it runs along, line_mesh(x; material_axis = 1, 2 or 3)",
+        "a property with one value per material axis is evaluated along an axis: a " *
+        "line declares the axis it runs along, line_mesh(x; material_axis = 1, 2 or 3), " *
+        "and on a mesh of two or three dimensions the problem's orientation gives the axes",
     ),
 )
 identically_zero(p::PerAxis) = all(identically_zero, p.axes)

@@ -66,7 +66,6 @@ The full keyword set, with defaults, is:
 | `lagrangian` | `nothing` → the layer interfaces (and the interface and mask nodes of §7.1.4 under a correction) | Node ids that always move with the solid; §8.7 |
 | `closure` | `nothing` → `:balance` on a line, `:potential` on more dimensions | The closure of a moving mesh of two or three dimensions; §8.7 |
 | `slip` | `()` | `tag => k` pairs holding velocity component `k` at zero on a tag's nodes (two or three dimensions; the axis of a meridian section and the symmetry tags hold theirs without an entry); §8.7 |
-| `tensor` | `nothing` → the identity | Each cell's dimensionless conductivity tensor (two or three dimensions); §6.8 |
 | `radiation_model` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER`; §8.8 |
 | `deactivation` | `false` | Deactivate burned-out cells during the solve; §8.9 |
 | `band` | `nothing` → 0.1 under a moving correction, else `threshold` | `ε_band`, the near-threshold band; §8.9 |
@@ -802,7 +801,7 @@ sol2 = integrate(cp; saveat = collect(0.0:1.0:300.0))   # bit-identical to sol1
 
 `setup` takes the keywords that define the problem the integrator runs
 (`energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`,
-`correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `tensor`, `sources`,
+`correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `sources`,
 and `time_scale`, the time scale of the velocity tolerances that `solve` sets
 from `dt`); `integrate` takes those of the integration (`maxiters`, `dt`,
 `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`,

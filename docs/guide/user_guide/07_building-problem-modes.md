@@ -34,6 +34,7 @@ PyrolysisProblem(;
     ξ_initial = nothing,        # initial concentrations; defaulted when nothing
     regions = nothing,          # Regions in place of ξ_initial (§7.1.4)
     interfaces = nothing,       # Contacts between the regions (§7.1.4)
+    orientation = nothing,      # the frame of the material's axes, two or three dimensions (§6.8.5)
     tspan,                      # (t_start, t_end) [s], required
     dt_initial = 1e-4,          # the first step [s]
     output_times = Float64[],   # saved times [s]; generated when empty
@@ -86,6 +87,15 @@ The mesh knows nothing about the material: the component count comes from the ma
 alone, and the validator (§7.9) checks that `ξ_initial` has one closure per component. The
 declared coefficient `λ = 1e-6` specifies superficial wall transport through
 the illustrative porous solid (§7.5).
+
+`orientation` is the frame of the material's three axes on a mesh of two or three
+dimensions, which a material whose conductivity is given per axis (`PerAxis`, §3.3.4)
+needs there: a 3 × 3 matrix, a function of the position returning one,
+`grain_along(d; radial)` or `rings_about(pith; grain = 3)` (§6.8.5). A line takes none,
+its material running along the axis its mesh declares, and the constructor refuses one
+(`a line takes no orientation: its material runs along the axis its mesh declares,
+line_mesh(x; material_axis)`). The problem's display names it (`Orientation:
+grain_along(2; radial = 1)`).
 
 ### 7.1.2 Initial conditions
 
@@ -269,13 +279,14 @@ hold it.
 
 **Rebuilding a problem.** A problem rebuilt from the fields of another, as a parameter sweep's
 `modify` does (Chapter 12), passes `regions = problem.regions` and `interfaces =
-problem.interfaces` in place of `ξ_initial`:
+problem.interfaces` in place of `ξ_initial`, and `orientation = problem.orientation`:
 
 ```julia
 rebuilt = PyrolysisProblem(
     mesh = problem.mesh, material = problem.material, bc_set = problem.bc_set,
     T_initial = problem.T_initial,
     regions = problem.regions, interfaces = problem.interfaces,
+    orientation = problem.orientation,
     tspan = problem.tspan, dt_initial = problem.dt_initial,
     output_times = problem.output_times,
 )
@@ -305,11 +316,11 @@ nothing is dispatched on during the integration. The choices:
 | Mesh correction | `correction` keyword, or installed | none, equidistribution | from the problem |
 | Material axis | the line's `material_axis` | the material along that axis, where a property is given per axis (`PerAxis`, §3.3.4) | none declared |
 | Mesh closure (two or three dimensions) | `closure` and `slip` keywords | `:potential`, one multiplier per cell, with slip walls; `:balance`, a single column of cells | `:potential` |
-| Conductivity tensor (two or three dimensions) | `tensor` keyword | a dimensionless tensor per cell, the conductivity `k` times it | the identity |
+| Orientation (two or three dimensions, fixed mesh) | the problem's `orientation` | the frame of the material's axes at every face; conduction along the axes where the material's conductivity laws differ between them, isotropic otherwise (§6.8.5) | none: isotropic conduction |
 
 Three choices are made at solve time (mesh motion, radiation, energy state), with the closure
-and the tensor of a mesh of two or three dimensions (§6.8), three follow from
-the problem (gas transport, cross section, material axis), and deactivation and the correction combine
+of a mesh of two or three dimensions (§6.8), four follow from
+the problem (gas transport, cross section, material axis, orientation), and deactivation and the correction combine
 both: you turn deactivation on, and `setup` installs the correction where the mesh moves and a
 layer can burn out (§7.3.3). The coordinate system and the cross-section measure are the
 mesh's (§6.4). A combination the implementation does not support is refused with an
@@ -740,7 +751,7 @@ length(cp.u0)                               # 502 for the problem of §7.1.1
 
 `setup` takes the keywords of `solve` that shape the problem (`energy_state`, `reltol`,
 `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `deactivation`,
-`band`, `correction`, `lagrangian`, `closure`, `slip`, `tensor`, `sources`);
+`band`, `correction`, `lagrangian`, `closure`, `slip`, `sources`);
 `integrate(cp; ...)` then runs it with the integrator's keywords. Chapter 11 covers this custom-loop path, and Technical Reference §13
 and §15 the assembly and the integration.
 
@@ -769,10 +780,20 @@ span and, for a condition with `AtFace` parameters, at each face of its tag
 (§5.9). Incoming prescribed species fluxes require their temperatures.
 
 A material with a property per material axis (`PerAxis`, §3.3.4) is validated
-along the axis the problem's line declares, and refused on a line that declares
+along the axis the problem's line declares, and on a mesh of two or three
+dimensions along the first axis of the problem's orientation (the conduction
+reads all three, §6.8.5); the component constructors have checked every axis's
+entries already (§3.3.4). It is refused on a line that declares
 none (`component :wood of material wood has a property per material axis, and the
-line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`) and on a
-mesh of more than one dimension.
+line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`), on a
+mesh of more dimensions whose problem gives no orientation (`component :wood of
+material wood has a property per material axis, and on a mesh of more than one
+dimension the problem gives the material's orientation: PyrolysisProblem(...;
+orientation = ...)`), and there where a permeability or gas transfer coefficient
+per axis is not zero along every axis (`component :wood of material wood has a
+permeability per material axis, and gas transport is a line's: the mesh has more
+than one dimension`). The orientation itself is evaluated and checked by `setup`,
+at every face (§6.8.5).
 
 The regions and interfaces of a problem (§7.1.4) are checked when the problem
 is built, before validation: the constructor refuses a cell in no region (`cell

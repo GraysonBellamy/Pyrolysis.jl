@@ -10,8 +10,6 @@
 
 ## Problem statement
 
-heat over a closed cycle
-
 A slab 2 mm thick of ten cells of wood, 400 kg/m³ oven-dry with a skeletal
 density of 1500 kg/m³, holding water at a moisture content of 0.10 at
 300 K, its pore vapour in equilibrium with the water and air making up

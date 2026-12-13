@@ -1005,11 +1005,13 @@ regimes. The most important, with the section that quantifies or discusses each:
   dependence, and no distributed-activation-energy tooling.
 - **Scalar lateral shrinkage.** Radial deformation is captured only through the single
   scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4), a law of the line. A meridian
-  section resolves the radial coordinate of conduction, the cylindrical Laplacian
-  $(1/r)\,\partial_r(r\,k\,\partial_rT)$ included, on a fixed mesh or one that moves in
-  the configurations of §11.3.5 (§13.2.6); a shrinking axisymmetric sample with gas
-  transport, deactivation or a variable cross section is not represented, those being
-  a line's (§1.2.2). The functional form of
+  section resolves the radial coordinate of conduction, the cylindrical operator
+  $(1/r)\,\partial_r(r\,k_r\,\partial_rT)+\partial_z(k_z\,\partial_zT)$ included
+  ($k_r=k_z=k$ for an isotropic material; distinct for a material conducting per axis
+  under an orientation whose axes lie along $r$ and $z$, §7.1.3), on a fixed mesh or,
+  isotropic, one that moves in the configurations of §11.3.5 (§13.2.6); a shrinking
+  axisymmetric sample with gas transport, deactivation or a variable cross section is
+  not represented, those being a line's (§1.2.2). The functional form of
   $\mathrm{law}(\chi)$ is user-supplied and largely empirical; a first-principles
   closure (e.g. percolation-based) is an open question (§10). Cross-section collapse is
   excluded only by requiring the law to be positive on $[-10^{-3}, 1+10^{-3}]$.

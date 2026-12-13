@@ -531,16 +531,37 @@ along-grain and an across-grain sample of one wood among them. A `PerAxis` is no
 of temperature: calling it throws, so a material-level utility evaluated on the per-axis
 material itself, rather than along an axis, is refused.
 
-`setup` and `validate_problem` work on the problem with its material along its line's
-axis (`resolve_axis`); the prepared problem and the solution keep the problem as given,
-with its per-axis material. A material with a per-axis law is refused on a line that
-declares no axis and on a mesh of more than one dimension, the message naming the
-component ("component :wood of material wood has a property per material axis, and the
-line declares no material axis").
+`setup` and `validate_problem` work on the problem with its material along an axis
+(`resolve_axis`): on a line the axis the line declares; on a mesh of two or three
+dimensions the first axis of the problem's `orientation`, the frame of the material's
+axes, its columns in the order of the per-axis entries (§7.1.3). There, where the conductivity law differs between two axes in some
+component, the conduction and thermal boundary kernels hold the material along each of
+its three axes as well, and mix each cell's conductivity along every axis separately, by
+the material's own rule (Chapter 5), into the conductivities $k_{i,1}$, $k_{i,2}$,
+$k_{i,3}$ from which they form each face's tensor; the conductivity the derived state
+holds, that of the material along the first axis, is the one along that axis, and those
+kernels do not read it (§5.5). A material with one law along every axis conducts with
+one conductivity per cell, as a scalar material does (§7.1.3). The prepared problem and
+the solution keep the problem as given, with its per-axis material. A box of columns
+along one material axis under a frame aligned with its mesh, and a meridian section
+uniform along one coordinate, reproduce to round-off the line along the axis their flux
+runs along (`test/multid/test_reduction.jl`). A material with a per-axis law is refused,
+the message naming the component, on a line that declares no axis ("component :wood of
+material wood has a property per material axis, and the line declares no material axis:
+line_mesh(x; material_axis = 1, 2 or 3)"), on a mesh of more than one dimension without
+an orientation ("…, and on a mesh of more than one dimension the problem gives the
+material's orientation: PyrolysisProblem(...; orientation = ...)"), and there with a
+permeability or a gas transfer coefficient per axis that is not identically zero, since
+gas transport is a line's ("component :wood of material wood has a permeability per
+material axis, and gas transport is a line's: the mesh has more than one dimension").
+A conductivity that is not positive along some axis is refused by the component's
+constructor as a scalar one is (§4.4).
 
 > **Implementation note.** `PerAxis` is in `src/Materials/property_functions.jl`,
-> `along_axis` and `per_axis` in `src/Materials/materials.jl`, `resolve_axis` in
-> `src/Problem/pyrolysis_problem.jl`.
+> `along_axis`, `per_axis` and `conductivity_groups` in `src/Materials/materials.jl`,
+> `resolve_axis` in `src/Problem/pyrolysis_problem.jl`, `grain_along`, `rings_about` and
+> `material_frame` in `src/Problem/orientation.jl`, and the kernels' table of frames
+> (`FaceFrames`) in `src/Kernels/orientation.jl`.
 
 ---
 
@@ -674,7 +695,10 @@ and $\kappa$, and the Newton solve for BRUGGEMAN, are all developed in Chapter 5
 A material whose components hold per-axis laws (§4.4.11) is the material of every
 axis at once: `along_axis(material, a)` returns it along axis $a$, with the same
 parameters and component order and scalar laws only, and `per_axis(material)` says
-whether it has a per-axis law. The solve uses the material along its line's axis.
+whether it has a per-axis law. A line's solve uses the material along the line's axis;
+on a mesh of two or three dimensions under an orientation the solve uses the material
+along the first axis, and where its conductivity law differs between two axes the
+conduction kernels use the material along each of the three (§4.4.11, §7.1.3).
 
 The `depletion_limiter` field carries the material's own `DepletionLimiter`
 (defaults `threshold = 1.0` kg·m⁻³, `join = 1.0`, `base_scale = 1e-8` kg·m⁻³,

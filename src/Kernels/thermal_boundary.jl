@@ -50,7 +50,11 @@ gradient, so a linear field's flux is exact; the surface balance solves for
 `T_s` with the cross part folded into the cell temperature. Where `n·K·n`
 vanishes the face is insulated: it conducts nothing, and its temperature is
 the cell's (a prescribed temperature stays prescribed). On a line there is no
-cross part and `n·K·n` is the cell's unfloored conductivity.
+cross part and `n·K·n` is the cell's unfloored conductivity. Under frames a
+face held at a prescribed temperature reads, in place of `t·∇T_cell`, the
+derivative of the prescribed temperature along the face ([`HeldValue`](@ref)),
+and its cell's gradient is fitted to second order ([`FaceFrames`](@ref)); a
+face that element death exposes keeps the cell's gradient.
 
 A condition with [`AtFace`](@ref) parameters is bound at each face it applies
 on, at the face's centre and the time: on a fixed mesh (`fixed`, `Val(true)`)

@@ -463,7 +463,10 @@ constraint:
    held at 600 K over a 490 K cell, $k = 0.2$ W·m⁻¹·K⁻¹, $d = 0.5$ mm, conducts
    $44\,000$ W·m⁻² inward: outward flux $-44\,000$ W·m⁻².) The saved solution reports
    $T_{\text{bc}}$ as the surface temperature and the conducted flux as the net
-   surface flux.
+   surface flux. On a mesh of more dimensions the conducted flux carries the cross part
+   of §7.1.3, read with the cell's gradient; under the material's frames it reads the
+   derivative of the prescribed temperature along the face in its place, and the cell's
+   gradient is fitted to second order (§7.1.3, §13.6.4).
 2. **Nested inside a `CombinedThermalBC`**, in the Newton solve
    (`surface_balance.jl`): a penalty "flux" with a very large conductance,
    $$q_{\text{BC}} = h_{\text{large}}\,(T_{\text{bc}} - T_s),\qquad
@@ -724,7 +727,10 @@ The local surface solves (§12.2) find their primal root with the condition's
 plain values (`primal_face`) and differentiate the converged equations with the
 dual ones, so the implicit derivative of §12.2.3 holds this term too. The
 diagnostic heat-flux decomposition of the solution binds each face the same way
-(§12.9.1).
+(§12.9.1). Under the material's frames (§7.1.3), on the fixed mesh they need, the prescribed
+temperature of a `DirichletThermalBC` given as `AtFace` is also differentiated in position
+at the face centre, by forward-mode differentiation of $g$, for its derivative along the
+face, so its function must accept dual numbers in $\mathbf x$.
 
 Under radiative transfer the entry's condition and its beam sources are bound
 at the exposed face, and an open back's condition at the back face (§8.4); the
@@ -754,12 +760,16 @@ it adds is in the gradient fits: on a mesh of two or three dimensions every cell
 of the tag takes its mirror neighbour's datum $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
 with no right-hand side (§7.1.3, §13.6.4). The mirror image of the cell across the plane has
 the cell's temperature and, where $\hat{\mathbf n}$ is a principal direction of the cell's
-tensor, the cell's tensor, so the datum is the one the full domain's neighbour across the
-plane would give, and the half domain's rows are the full domain's. `setup` therefore
-requires each face's normal to be a principal direction of its cell's tensor at the
-reference positions, within the relative tolerance $10^{-8}$ (§7.1.3), and refuses the
-problem otherwise. On a moving mesh the tag keeps its plane: its faces must be normal to
-one coordinate axis, and the velocity component along that axis is held at zero at each of
+tensor at the face, the cell's tensor, so the datum is the one the full domain's neighbour
+across the plane would give, and the half domain's rows are the full domain's. With one
+conductivity per cell every direction is principal. Under the material's frames `setup`
+therefore requires each face's normal to be a principal direction of the frame there,
+of the in-plane projector of every group of axes that share a conductivity law within
+the absolute tolerance $10^{-8}$, and of the tensor at the start within $10^{-8}$ of
+$\lvert\mathbf K_{i,f}\hat{\mathbf n}\rvert$, and refuses the problem otherwise, naming the
+face and its tag (§7.1.3): a plane normal to an axis of the material passes, one oblique
+to two axes of different laws does not. On a moving mesh the tag keeps its plane: its
+faces must be normal to one coordinate axis, and the velocity component along that axis is held at zero at each of
 its nodes under every closure, a prescribed mesh velocity included (§11.3.5, §11.7.7). On
 a line, where no gradient is fitted, a symmetry tag is an adiabatic, impermeable tag like
 one the set does not name, on the same code path.
@@ -775,8 +785,10 @@ tag under `thermal` or `mass`, or as a symmetry tag, the axis being a symmetry l
 mesh already. The thermal boundary kernel keeps the axis faces under the adiabatic closed
 form, zero flux and the cell's temperature as the face's, so no surface balance is solved
 there and every flux times the zero area is exactly zero. The cells on the axis take the
-mirror datum in their fits, and their tensors must have the radial direction as a
-principal one ($A_{rz}=0$ there). The relative fluxes of a moving meridian section carry
+mirror datum in their fits; under the material's frames the radial direction must be a
+principal direction at the axis faces, of every group's projector and of the tensor at
+the start, by the tests and tolerances of a symmetry face, and the azimuth one at every
+face of the section (§7.1.3). The relative fluxes of a moving meridian section carry
 nothing through an axis face (§11.6.5), and the radial component of every axis node is
 held at zero (§11.3.5).
 
@@ -997,7 +1009,10 @@ absorptivity and the face's outward mass fluxes, area-weighted over the faces, i
 `sol.extras.surface_heat_flux_net`, `surface_heat_flux_absorbed`,
 `surface_heat_flux_reradiation` and `surface_heat_flux_convection`, and the
 conducted flux $k(T_s - T_{\text{cell}})/d$ (`conducted_flux`) into
-`surface_heat_flux_conduction`. The face temperatures are `sol.surface_T` (the
+`surface_heat_flux_conduction`; on a mesh of more dimensions the conducted flux is the
+boundary kernel's of §7.1.3, its cross part included, and at a held face under the
+material's frames, read under the condition bound at the face, the flux the residual
+conducts there. The face temperatures are `sol.surface_T` (the
 surface faces) and `sol.boundary_T[tag]` per tag (after deactivation, of the live
 face), with `sol.extras.back_temperature` and `sol.extras.back_heat_flux` for the
 back condition.

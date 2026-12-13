@@ -8,8 +8,6 @@
 
 ## Problem statement
 
-hexahedra (steady)
-
 One inert solid (ρ = c = 1000 in SI units) whose conductivity is given per
 material axis, k = (0.8, 0.2, 0.5) W/(m·K), fills the box [0, L]³,
 L = 0.05 m, under the uniform frame Q = R_y R_z with

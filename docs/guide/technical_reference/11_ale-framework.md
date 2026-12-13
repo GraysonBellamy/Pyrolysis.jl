@@ -483,7 +483,9 @@ round-off whatever the mesh does.
 The mesh closure is defined on meshes of quadrilaterals and hexahedra as well, and
 `solve` reaches it through `use_ale`, `closure` and `slip` in the thermal subset of
 §1.2.2 (`setup` refuses gas transport, in-depth radiation, the variable cross section,
-the equidistribution correction and deactivation on them). Two closures exist there:
+the equidistribution correction and deactivation on them, and an orientation on a moving
+mesh, whose material frame would turn with the solid: conduction on a moving mesh is
+isotropic, §7.1.3). Two closures exist there:
 
 - **`PotentialClosure`**, one multiplier $\phi_i$ per cell: the node velocities of
   minimum discrete norm $\sum_n W_n|\mathbf w_n|^2$, with $W_n$ the node's lumped
@@ -1227,7 +1229,10 @@ The principal limitations and open issues are:
    closure without walls is not a model of free shrinkage on several sides, and a moving
    hexahedral mesh is checked at its corners only (§11.8). Gas transport, in-depth
    radiation, the variable cross section, the equidistribution correction and
-   deactivation are a line's, and `setup` refuses them elsewhere.
+   deactivation are a line's, and `setup` refuses them elsewhere. Anisotropic conduction
+   is a fixed mesh's: the material's frame is evaluated once, at the faces of the
+   reference geometry, and does not turn with a moving solid, so `setup` refuses an
+   orientation with `use_ale = true` (§7.1.3).
 
 2. **Separation of axial and lateral motion.** A variable cross section is a
    column-global area following an empirical law of the column's conversion, closed by

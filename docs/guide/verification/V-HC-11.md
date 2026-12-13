@@ -249,6 +249,43 @@ Observed order 1.896 (L2), expected 2.0.
 
 ## V-HC-11f — ring-oriented annulus of a reacting per-axis material against the cylindrical line (transient, radial)
 
+A wood (ρ = 500 kg/m³, c = 1500 J/(kg·K), k = (0.35, 0.15, 0.13) W/(m·K)
+along its longitudinal, radial and tangential axes) chars to a char
+(ρ = 150, c = 1100, k = (0.10, 0.07, 0.05)) by one first-order reaction
+with no gas (A = 10⁴ 1/s, E = 80 kJ/mol, h = 300 kJ/kg, endothermic). It
+fills the annulus r_i = 0.2 r_o ≤ r ≤ r_o = 0.02 m, 1 m deep, on the polar
+mesh annulus_mesh(r, 6n): n rings of 6n quadrilaterals, the radial nodes by
+V-HC-09's rule, which at r_i = 0.2 r_o makes them uniform. Its grain runs
+along the cylinder's axis and its rings about the centre
+(rings_about((0, 0))): the conductivity is k_R r̂r̂ᵀ + k_T θ̂θ̂ᵀ in the plane,
+with k_R ≠ k_T in both components, so a tangential conductance taken where
+a radial one is due would show. The outer circle is heated by a hot gas
+(ConvectiveBC, h = 25 W/(m²·K), T∞ = 700 K), the inner circle adiabatic
+(no condition), from a uniform 300 K of wood to t_end = 800 s: the wood
+chars inward from the outer circle (on the line of 64 cells the outer
+cell's conversion is 0.634, the cell at r_o/2's 0.075 and the inner's
+0.032 at t_end), and the outer ring's conversion is partial (a QoI holds it
+inside (0.2, 0.9)), so the oriented kernels mix two components of different
+anisotropy along a turning frame through a reaction.
+
+The reference is the package's cylindrical line on the same n + 1 radial
+nodes (line_mesh(r; coordinates = Cylindrical(), material_axis = 2)): the
+line conducts along the material's second axis, the radial one, which is
+what the rings conduct along r. Compared at 200, 400 and 800 s: the largest
+difference of a ring's mean temperature from the line's cell, the largest
+spread within a ring (below 10⁻¹⁰ K: the full ring under rings about its
+centre keeps the solution axisymmetric) and the step counts (equal). As in
+V-HC-09f, a polar cell's centre is its planar centroid, where the line takes
+the cell's midpoint, so the annulus is not the line's scheme at any n_θ;
+under joint refinement (n rings of 6n cells, n line cells) their difference
+falls at order 2, every pair of rungs within 0.1 of it. Under the uniform
+frame grain_along(3; radial = 1), whose axes do not follow the rings, the
+difference does not fall with refinement (7.29, 8.19 and 8.41 K on 8, 16
+and 32 rings).
+
+8 rings is the CI rung, held to tolerances; the CI spot check is the rate
+from 16 to 32 rings.
+
 _The reference is the package's cylindrical line on the same radial nodes, along the material's radial axis. A polar cell's centre is the planar centroid of its trapezoid, where the line takes the cell's midpoint: the annulus is not the line's scheme at any n_θ, and under joint refinement (n rings of 6n cells against n line cells) their difference falls at order 2._
 
 ### Quantities of interest (n = 64 rings (the annulus has n rings of 6n cells))

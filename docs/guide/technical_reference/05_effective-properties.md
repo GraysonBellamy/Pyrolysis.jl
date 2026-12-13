@@ -28,12 +28,17 @@ equal $\xi_{j,i}$ and $T_i$ on every physical state the tolerances can
 distinguish.
 
 A component law given per material axis (`PerAxis`, §4.4.11) enters this chapter
-along the axis its line runs along: the solve works with the material along that axis,
-whose conductivity, permeability and transfer coefficient are the scalar entries of
-the axis, and every rule below applies to those entries exactly as to any scalar law.
-The mixing is therefore along the line: a column along the grain of a wood mixes the
-along-grain conductivities of its components, a column across it the across-grain
-ones.
+along a material axis: the material along an axis has the scalar entries of that axis
+as its conductivity, permeability and transfer coefficient, and every rule below applies
+to those entries exactly as to any scalar law. On a line the axis is the one the line
+runs along, so the mixing is along the line: a column along the grain of a wood mixes
+the along-grain conductivities of its components, a column across it the across-grain
+ones. On a mesh of two or three dimensions under the problem's orientation, where the
+conductivity law differs between two axes, every axis's conductivity is mixed
+separately, by the material's own rule at the cell's mixing fractions and trial
+temperature, into the cell's conductivities $k_{i,1}$, $k_{i,2}$, $k_{i,3}$ along the
+three axes, from which the conduction kernels form a tensor at each face (§7.1.3); the
+derived state's conductivity is then the one along the first axis (§5.5).
 
 ---
 
@@ -299,11 +304,13 @@ material)` and keeps it twice: smoothly floored at
 `CONDUCTIVITY_FLOOR = 1e-6` W·m⁻¹·K⁻¹ ($k$, `src/States/derived.jl`), far below
 any material's conductivity, and unfloored (`k_physical`). Conduction and the
 thermal boundary conditions read the unfloored value on every mesh, on a mesh of
-more dimensions as the factor of the complete tensor $k_i\mathbf A_i$: a floor on
-the factor alone would make the fluxes depend on how a conductivity is split
-between $k_i$ and $\mathbf A_i$, and the insulating limit is the operator's own
-(§7.1.2, §7.1.3). A cell with no mass left, which only a trial state has,
-conducts nothing, and a boundary face of it is insulated (§12). The gas
+more dimensions as the factor of the tensor $k_i\mathbf I$, so that the insulating
+limit is the operator's own (§7.1.2, §7.1.3): a cell with no mass left, which only a
+trial state has, conducts nothing, and a boundary face of it is insulated (§12).
+Under the material's frames on a mesh of more dimensions (§7.1.3) they read in its place
+the cell's unfloored conductivities along the three material axes, each mixed by the same
+rule at the same point from the material along its axis; both stored values then hold
+the conductivity along the first axis, which no kernel that runs there reads. The gas
 transport's face conductivity and the gas-bearing boundary, whose
 surface-temperature solve divides by the cell conductivity, read the floored
 value. The parallel, series and weighted rules
@@ -913,7 +920,11 @@ partial and total pressures, and fractions. The declared transport model
 supplies gas-only wall coefficients, molecular resistance and Darcy mobility.
 A sealed gas material retains its EOS. Gas-free materials use the internal
 `NoGasTransport` specialization. Properties and derivatives use the same
-state and constitutive branches.
+state and constitutive branches. Under the material's frames on a mesh of more
+dimensions (§7.1.3) the conduction kernel also mixes each cell's conductivities along
+the three material axes, once per cell per residual evaluation at the same evaluation
+point, into the contributions buffer (`axis_conductivity`, three rows per cell, none
+otherwise), from which the conduction and thermal boundary kernels read them.
 
 ---
 

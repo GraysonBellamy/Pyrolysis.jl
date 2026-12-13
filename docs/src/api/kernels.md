@@ -34,6 +34,7 @@ Kernels.DIFFUSIVITY
 Kernels.INTERFACE_FLOOR
 Kernels.ThermalBoundaryKernel
 Kernels.boundary_conductivity
+Kernels.HeldValue
 Kernels.RelativeFluxKernel
 Kernels.BoundaryPatch
 Kernels.exposed_face

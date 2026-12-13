@@ -818,9 +818,12 @@ of each cell, their nodes, and the nodes' cells. It is not traced from the code;
 §15.13 tests that it contains the dense reference. The reach of a cell row is two
 faces where a kernel reads a neighbour's neighbour (the inventory fluxes relative
 to the mesh, whose face states are reconstructed from two cells upwind; the
-cross-diffusion part of tensor conduction in more dimensions, which reads the
+cross-diffusion part of conduction in more dimensions, which reads the
 neighbours' least-squares gradients and, through their transmission images, the
-conductivities of the neighbours' neighbours), one otherwise.
+conductivities of the neighbours' neighbours), one otherwise. The material's frames
+change no reach: a frame is a fixed function of the reference position, evaluated once
+per face, and the quadratic fit of a cell beside a held face reads the cells its fit over
+the neighbours reads, the prescribed temperatures being data, not state (§13.6.4).
 
 - **A cell row** (a mass, the energy state, the history pair) reaches the
   masses, energy states and history pairs of the cells within the reach and, on
@@ -1113,8 +1116,8 @@ checked against the dense forward-mode reference.
   meshes, planar and, on quadrilaterals, meridian sections, fixed or moving in the
   configurations of §1.2.2, but gas transport,
   in-depth radiation, the variable cross section, the equidistribution correction
-  and deactivation are a line's, and hexahedral meshes run without verification
-  cases. `setup` checks the potential closure's rank on the dense sweep
+  and deactivation are a line's, anisotropic conduction is a fixed mesh's, and one
+  verification case covers hexahedral meshes, fixed (V-HC-13). `setup` checks the potential closure's rank on the dense sweep
   operator (`rank_check`), whose cost grows with the cube of the cell count and
   bounds the size of a moving mesh it builds in reasonable time.
 - **The time derivative.** No policy differentiates the residual in time

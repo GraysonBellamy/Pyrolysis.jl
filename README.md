@@ -29,6 +29,10 @@ and conservative lumped or dusty-gas transport.
   walls, a single column, a prescribed mesh velocity), with symmetry planes,
   polar cross-sections (annuli and sectors), and snapshots, probes, profiles
   and contours
+- Conduction along a material's axes on fixed meshes of two and three
+  dimensions: one conductivity per axis (`PerAxis`), mixed axis by axis, in a
+  frame the problem gives, uniform, a function of position or growth rings
+  about a pith (`grain_along`, `rings_about`)
 - Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Quick start
@@ -92,13 +96,13 @@ advanced users. Highlights:
 | Group | Names |
 |-------|-------|
 | Materials | `Material`, `SolidComponent`, `GaseousComponent`, `LiquidComponent`, `Reaction`, `MaterialMixing`, `MixingSpec`, `PARALLEL`, `SERIES`, `WEIGHTED`, `BRUGGEMAN` |
-| Properties | `ConstantProperty`, `LinearProperty`, `PolynomialProperty`, `ArrheniusProperty`, `TableProperty`, `CallableProperty`, `SutherlandProperty`, `StateDependentProperty` |
+| Properties | `ConstantProperty`, `LinearProperty`, `PolynomialProperty`, `ArrheniusProperty`, `TableProperty`, `CallableProperty`, `SutherlandProperty`, `StateDependentProperty`, `PerAxis`, `along_axis` |
 | Boundary conditions | `HeatFluxBC`, `ConvectiveBC`, `RadiativeBC`, `RadiativeFluxBC`, `CombinedThermalBC`, `DirichletThermalBC`, `AdiabaticBC`, `ImpermeableBC`, `MassFluxBC`, `GasReservoir`, `AmbientGasBC`, `MassTransferFilm`, `NeumannPressureBC`, `ConvectivePressureBC`, `BoundaryConditionSet` |
 | Phase changes | `PhaseChange`, `CASTIsotherm`, `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid`, `ActivityFunction`, `WATER_SATURATION`, `equilibrium_vapour_pressure`, `equilibrium_vapour_concentration` |
 | Gas model | `LumpedTransfer`, `DustyGas`, `LumpedEndpoint`, `DustyEndpoint` |
 | Radiation | `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`, `Diffuse`, `Collimated`, `Cone` |
 | Mesh | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical` |
-| Problem & solve | `PyrolysisProblem`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` |
+| Problem & solve | `PyrolysisProblem`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` |
 | Solver configuration | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `EquidistributionCorrection`, `ActivationTime`, `NoCorrection`, `PrescribedCorrection` |
 | Solution | `PyrolysisSolution`, `get_gas_composition`, `get_boundary_exchange`, `get_profile`, `succeeded`, `completed`, `interior_events`, `ConservationRecorder`, `conservation_audit` |
 | Fields in two or three dimensions | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` |

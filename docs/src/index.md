@@ -27,6 +27,10 @@ solid, and lumped or dusty-gas transport through a shared pore state.
   walls, a single column, a prescribed mesh velocity), with symmetry planes,
   polar cross-sections (annuli and sectors), and snapshots, probes, profiles
   and contours
+- Conduction along a material's axes on fixed meshes of two and three
+  dimensions: one conductivity per axis (`PerAxis`), mixed axis by axis, in a
+  frame the problem gives, uniform, a function of position or growth rings
+  about a pith (`grain_along`, `rings_about`)
 - Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Installation
