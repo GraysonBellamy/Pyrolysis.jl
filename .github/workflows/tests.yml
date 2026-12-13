@@ -2,17 +2,17 @@
 #
 # fast, on pull requests to main, on pushes to main and by dispatch: every
 # suite at its CI resolution in the temperature form, without the convergence
-# spot checks (PYROLYSIS_TEST_FAST), in five jobs side by side: the module
-# suites in their four groups (test/runtests.jl) and the verification cases.
+# spot checks (PYROLYSIS_TEST_FAST), in six jobs side by side: the module
+# suites in their five groups (test/runtests.jl) and the verification cases.
 # The package is built without its precompile workloads, whose test runs them
 # in the test process. The run on main leaves a cache each pull request's first
 # run restores (a pull request cannot read another's).
 #
-# full, weekly and by dispatch with `matrix: full`: `Pkg.test()` as a user runs
-# it (every suite, the verification cases with their spot checks, both energy
-# forms in the module suites), and the verification cases in the enthalpy
-# form with their spot checks. The package is built with its precompile
-# workloads, as for a user.
+# full, weekly and by dispatch with `matrix: full`: every suite as `Pkg.test()`
+# runs it for a user (the verification cases with their spot checks, both
+# energy forms in the module suites), in the fast matrix's six parts side by
+# side, and the verification cases in the enthalpy form with their spot
+# checks. The package is built with its precompile workloads, as for a user.
 #
 # Package images are built for a fixed CPU target rather than the runner's own
 # CPU, which varies between runs: a cache built natively on one CPU model is
@@ -53,6 +53,8 @@ jobs:
         include:
           - name: Module suites (Jacobian, multi-D, type analysis)
             group: jacobian
+          - name: Module suites (multi-D solves and checks)
+            group: multid
           - name: Module suites (burnout)
             group: burnout
           - name: Module suites (outputs, kernels)
@@ -93,9 +95,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Pkg.test()
+          - name: Module suites (Jacobian, multi-D, type analysis)
             energy: temperature
-            group: all
+            group: jacobian
+          - name: Module suites (multi-D solves and checks)
+            energy: temperature
+            group: multid
+          - name: Module suites (burnout)
+            energy: temperature
+            group: burnout
+          - name: Module suites (outputs, kernels)
+            energy: temperature
+            group: outputs
+          - name: Module suites (other)
+            energy: temperature
+            group: other
+          - name: Verification cases
+            energy: temperature
+            group: domains
           - name: Verification cases, enthalpy form
             energy: enthalpy
             group: domains
