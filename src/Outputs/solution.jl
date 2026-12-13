@@ -350,8 +350,9 @@ function _face_heat_flux(thermal, bc, tag, f, c, ds, topo, material, t)
     i = _live_owner(topo, ds.active, f)
     T_s = c.T_face[f]
     J = _face_mass_fluxes(c, f, topo, ds.active)
+    bound = bound_condition(thermal, bc, ds, f, t)
     q = compute_boundary_heat_fluxes(
-        bound_condition(thermal, bc, ds, f, t),
+        bound,
         T_s,
         Float64(t),
         ds.ε[i],
@@ -364,7 +365,7 @@ function _face_heat_flux(thermal, bc, tag, f, c, ds, topo, material, t)
         );
         a_eff = ds.a[i],
     )
-    q_cond = conducted_flux(thermal, c, ds, topo, f)
+    q_cond = conducted_flux(thermal, bound, c, ds, topo, f)
     return (;
         net = bc isa DirichletThermalBC ? q_cond : q.net,
         absorbed = q.absorbed,

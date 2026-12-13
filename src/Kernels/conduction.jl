@@ -15,7 +15,9 @@ const DISTANCE_FLOOR_FRACTION = 1e-8
 # M times a cubic smooth step of the normalized determinant
 # x = det M / (tr M / D)^D, full at and below GRADIENT_SPAN and zero at and
 # above GRADIENT_SUPPORT, so the gradient is continuous in the
-# conductivities.
+# conductivities. Over the same window of its own normalized determinant the
+# quadratic fit of a cell beside a held face gives way to the linear fit
+# (`_held_fit`).
 const GRADIENT_REGULARIZATION = 1e-8
 const GRADIENT_SPAN = 1e-6
 const GRADIENT_SUPPORT = 1e-4

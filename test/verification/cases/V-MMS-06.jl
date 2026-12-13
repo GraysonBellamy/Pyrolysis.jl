@@ -25,9 +25,12 @@
 #
 # (the volume-weighted L² norm at the centroids) must stay below 10⁻³ on
 # every resolution, which keeps the transient out of the measured order. The
-# expected spatial order of the L² error is 2, every pair of the ladder within
-# 0.1 of it; the largest error reaches order 2 once the mesh resolves the
-# distortion, and is asserted at the finest pair of the ladder only.
+# expected spatial order of the L² error is 2, asserted on 16 → 32 (1.91; 1.98
+# on 32 → 64). The pair 8 → 16 is reported, not asserted (1.74): on 8 cells a
+# side nearly half the cells lie beside the held sides, where the fitted
+# gradients, second order with the held temperatures among their data, lower
+# that rung's error the most. The largest error reaches order 2 once the mesh
+# resolves the distortion (1.36, 1.82, 1.95 on the ladder's pairs).
 
 function _verification_case_vmms06()
     times = [0.0, 500.0, 900.0, 1000.0]
@@ -99,16 +102,16 @@ function _verification_case_vmms06()
                 value = m.L2,
                 exact = 0.0,
                 error = m.L2,
-                tol = 0.2655,
-                comment = "3× observed 8.849e-2 K (n = 32, both energy forms)",
+                tol = 0.1444,
+                comment = "3× observed 4.810e-2 K (n = 32, both energy forms)",
             ),
             QoIResult(
                 name = "L∞ cell-temperature error at 1000 s",
                 value = m.Linf,
                 exact = 0.0,
                 error = m.Linf,
-                tol = 0.5991,
-                comment = "3× observed 0.1997 K (n = 32, both energy forms)",
+                tol = 0.4524,
+                comment = "3× observed 0.1508 K (n = 32, both energy forms)",
             ),
             QoIResult(
                 name = "steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",
@@ -116,7 +119,7 @@ function _verification_case_vmms06()
                 exact = 0.0,
                 error = m.steadiness,
                 tol = 1e-3,
-                comment = "criterion; observed 1.1e-12 and 5.1e-13 (n = 32, temperature and enthalpy forms)",
+                comment = "criterion; observed 1.4e-12 and 7.8e-13 (n = 32, temperature and enthalpy forms)",
             ),
             QoIResult(
                 name = "steady state's energy-row residual / largest source row",
@@ -124,7 +127,7 @@ function _verification_case_vmms06()
                 exact = 0.0,
                 error = r.steady.residual,
                 tol = 1e-8,
-                comment = "criterion; observed 1.2e-13 and 1.5e-13 (n = 32, temperature and enthalpy forms)",
+                comment = "criterion; observed 1.4e-13 and 1.6e-13 (n = 32, temperature and enthalpy forms)",
             ),
         ]
     end
@@ -147,7 +150,7 @@ function _verification_case_vmms06()
             # 10.6 s, its first rung compiling
             budget_s = 10.0,
             convergence = ConvergenceSpec(
-                # observed rate 1.966 (16 → 32)
+                # observed rate 1.913 (16 → 32)
                 n_cells = [16, 32],
                 error_fn = r -> norms(r).L2,
                 expected_order = 2.0,

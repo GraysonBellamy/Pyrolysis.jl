@@ -591,9 +591,12 @@ end
 
 # A 2 cm × 1 cm box of 4 × 4 cells of one inert solid conducting
 # (k₁, k₂, k₃) W/(m·K) along the axes of `orientation`, heated on top, the
-# other sides adiabatic.
+# other sides adiabatic (or under `thermal`).
 const _AXIS_K = (1.2, 0.3, 0.75)
-_axes_box(orientation) = PyrolysisProblem(
+_axes_box(
+    orientation;
+    thermal = (top = RadiativeFluxBC(2e4) + RadiativeBC(T_inf = 300.0),),
+) = PyrolysisProblem(
     mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
     material = Material(
         name = :solid,
@@ -602,9 +605,7 @@ _axes_box(orientation) = PyrolysisProblem(
         ),
         reactions = (),
     ),
-    bc_set = BoundaryConditionSet(
-        thermal = (top = RadiativeFluxBC(2e4) + RadiativeBC(T_inf = 300.0),),
-    ),
+    bc_set = BoundaryConditionSet(; thermal),
     T_initial = x -> 300.0 + 1e4 * x[2] + 5e3 * x[1],
     ξ_initial = [x -> 800.0],
     tspan = (0.0, 2.0),
@@ -640,4 +641,54 @@ end
     :enthalpy,
 )
     _axes_surface_conductivity(energy)
+end
+
+using Pyrolysis.Assembly: residual!
+using Pyrolysis.Integration: setup
+using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel, conducted_flux
+
+# The box under a frame turned in the plane by 0.5 rad, its right side held at
+# a temperature rising along it: at every saved time the conducted flux the
+# outputs give for that side is the area-weighted mean of the flux the
+# residual conducts through its faces at the saved state, whose cross part
+# reads the held temperature's derivative along the side; the cross part read
+# with the cells' fitted gradients gives another flux.
+function _axes_held_conduction(energy)
+    θ = 0.5
+    held = DirichletThermalBC(AtFace((x, t) -> 400.0 + 4e3 * x[2]))
+    problem = _axes_box(
+        (@SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]);
+        thermal = (top = RadiativeFluxBC(2e4) + RadiativeBC(T_inf = 300.0), right = held),
+    )
+    sol = solve(problem; energy_state = energy)
+    @test succeeded(sol)
+    @test length(sol.t) == 5
+    cp = setup(problem; energy_state = energy)
+    topo = cp.def.setup.topology
+    boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    faces = boundary_faces(topo, :right)
+    du = similar(cp.u0)
+    apart = 0.0
+    # The states at the saved times: the solve's snapshots.
+    store = sol.snapshots
+    @test store.times == sol.t
+    for (k, t) in enumerate(sol.t)
+        residual!(du, store.states[k], cp.def, t, cp.ws)
+        c, ds = cp.ws.contributions, cp.ws.derived
+        A = ds.geometry.face_area
+        mean(q) = sum(q(f) * A[f] for f in faces) / sum(A[f] for f in faces)
+        residual = mean(f -> c.boundary_heat[f])
+        @test sol.boundary_heat_flux[:right].conduction[k] ≈ residual rtol = 1e-12
+        with_gradient = mean(f -> conducted_flux(boundary, c, ds, topo, f))
+        apart = max(apart, abs(with_gradient - residual) / abs(residual))
+    end
+    @test apart > 1e-3
+end
+
+@testset "an oriented box held on one side: the outputs' conducted flux there is the residual's at every saved time: $(energy) form" for energy in
+                                                                                                                                         (
+    :temperature,
+    :enthalpy,
+)
+    _axes_held_conduction(energy)
 end

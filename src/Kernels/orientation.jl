@@ -3,25 +3,69 @@
 # ============================================================================
 
 """
-	FaceFrames{D,L,Mats}
+	FaceFrames{D,L,Mats,H}
+	FaceFrames(frame, axes[, held])
 
 The orientation of a material whose conductivity differs between its axes, as
 the conduction and thermal boundary kernels read it on a fixed mesh of `D > 1`
 dimensions: `frame[f]` holds, column by column, the parts `p_a` of the three
 material axes that lie in the mesh's `D` directions at the centre of face `f`
 (the first `D` rows of the frame there); `axes` holds the material along each
-of its three axes ([`along_axis`](@ref)).
+of its three axes ([`along_axis`](@ref)); `held` the boundary faces under a
+prescribed temperature ([`HeldFaces`](@ref)), or `nothing` (the default).
 
 The conductivity tensor of cell `i` at face `f` is the in-plane block
 `K = Σ_a k_a p_a p_aᵀ` of `Q diag(k) Qᵀ`, `k_a` the cell's conductivity along
 axis `a`, mixed from its components' by the material's own rule at the cell's
 mixing fractions and trial temperature. It is symmetric by construction, and
 both cells of a face form it with the frame of that face.
+
+The gradient of a live cell with a face in `held` is fitted to second order,
+the prescribed temperatures on those faces among its data, and the flux
+conducted through such a face reads, in its part tangential to the face, the
+derivative of the prescribed temperature along it ([`HeldValue`](@ref)).
 """
-struct FaceFrames{D,L,Mats<:Tuple}
+struct FaceFrames{D,L,Mats<:Tuple,H}
     frame::Vector{SMatrix{D,3,Float64,L}}
     axes::Mats
+    held::H
 end
+
+FaceFrames(frame, axes) = FaceFrames(frame, axes, nothing)
+
+"""
+	HeldFaces(conditions, index)
+
+The boundary faces under a prescribed temperature: `conditions` the
+`DirichletThermalBC` of each tag that holds one, `index[f]` the place of face
+`f`'s condition in `conditions`, zero where face `f` is not one of them.
+"""
+struct HeldFaces{C<:Tuple}
+    conditions::C
+    index::Vector{Int}
+end
+
+"""
+	held_faces(bc_set, topology) -> Union{HeldFaces,Nothing}
+
+The faces of the boundary tags of `topology` under a prescribed temperature in
+`bc_set` ([`HeldFaces`](@ref)); `nothing` where no tag is.
+"""
+function held_faces(bc_set, topo::MeshTopology)
+    tags = [
+        tag for tag in boundary_tags(topo) if
+        thermal_condition(bc_set, tag) isa DirichletThermalBC
+    ]
+    isempty(tags) && return nothing
+    index = zeros(Int, n_faces(topo))
+    for (k, tag) in enumerate(tags), f in boundary_faces(topo, tag)
+        index[f] = k
+    end
+    return HeldFaces(Tuple(thermal_condition(bc_set, tag) for tag in tags), index)
+end
+
+# A table of frames that holds faces under a prescribed temperature.
+const HeldFrames = FaceFrames{D,L,M,<:HeldFaces} where {D,L,M}
 
 """
 	with_frames(kernel::ConductionKernel, frames) -> ConductionKernel
@@ -120,7 +164,7 @@ function contribute!(
             c.axis_conductivity[a, i] = k[a]
         end
     end
-    _oriented_gradients!(c, kernel, ds, topo)
+    _oriented_gradients!(c, kernel, ds, topo, t)
     @inbounds for f = 1:n_faces(topo)
         o, nb = topo.faces[f].cells
         (nb == 0 || !(ds.active[o] && ds.active[nb])) && continue
@@ -165,8 +209,9 @@ end
 
 # The least-squares gradient of every live cell, each face neighbour at its
 # transmission image in the frame of the shared face, the conductivities along
-# the axes read from the buffer.
-function _oriented_gradients!(c, kernel, ds, topo::MeshTopology{D}) where {D}
+# the axes read from the buffer; a cell with a held face fitted to second
+# order at the time `t` (`_held_fit`).
+function _oriented_gradients!(c, kernel, ds, topo::MeshTopology{D}, t) where {D}
     T = eltype(c.gradient)
     @inbounds for i = 1:n_cells(topo)
         M = zero(SMatrix{D,D,T})
@@ -176,12 +221,173 @@ function _oriented_gradients!(c, kernel, ds, topo::MeshTopology{D}) where {D}
             M += _regularization(M)
         end
         ∇T = abs(primal(det(M))) > 0 ? M \ b : zero(SVector{D,T})
+        ∇T = _held_fit(kernel.frames.held, ∇T, kernel, c, ds, topo, i, t)
         for k = 1:D
             c.gradient[k, i] = ∇T[k]
         end
     end
     return nothing
 end
+
+# The gradient of live cell `i` where it has a held face, by least squares on
+# a quadratic field about its centre (the gradient and the Hessian, the basis
+# `(d, ½ d_a d_b)` with `d` in units of the distance `s` from the centre to a
+# held face of the cell): its data each live face neighbour at its
+# transmission image as the linear fit takes it (an insulating neighbour as
+# the constraint row), a face that takes the mirror datum as the mirror image
+# of the centre, and the prescribed temperature at the centre and at each node
+# of every held face of the cell, weights `1/|d|²`. Exact for a quadratic
+# field, so second order at the centre, where the linear fit, its data on one
+# side of the cell, is first order. `∇T`, the linear fit, for a cell without a
+# held face, or whose data do not determine a quadratic field (a column one
+# cell wide, a box two cells wide, a dead neighbour): there the quadratic
+# fit's normalized determinant `det M / (tr M / n)^n` (`n` its unknowns) is at
+# or below GRADIENT_SPAN, and between that and GRADIENT_SUPPORT the gradient
+# moves from the linear fit to the quadratic one by the linear fit's cubic
+# smooth step, so it stays continuous in the conductivities.
+@inline _held_fit(::Nothing, ∇T, kernel, c, ds, topo, i, t) = ∇T
+function _held_fit(
+    held::HeldFaces,
+    ∇T,
+    kernel,
+    c,
+    ds,
+    topo::MeshTopology{D},
+    i,
+    t,
+) where {D}
+    s = _held_scale(held, kernel, ds, topo, i)
+    s > 0 || return ∇T
+    M, b = _held_normal_equations(held, kernel, c, ds, topo, i, s, eltype(∇T), t)
+    x = _conditioning(M)
+    primal(x) <= GRADIENT_SPAN && return ∇T
+    q = M \ b
+    g = SVector{D}(ntuple(k -> q[k] / s, Val(D)))
+    primal(x) >= GRADIENT_SUPPORT && return g
+    σ = _smooth_step((GRADIENT_SUPPORT - x) / (GRADIENT_SUPPORT - GRADIENT_SPAN))
+    return g + σ * (∇T - g)
+end
+
+# The distance from the centre of live cell `i` to the centre of its first
+# held face: the length of its quadratic fit's basis; zero where the cell is
+# dead or has no held face.
+@inline function _held_scale(held::HeldFaces, kernel, ds, topo, i)
+    @inbounds ds.active[i] || return 0.0
+    g = ds.geometry
+    for f in topo.cells[i].faces
+        if @inbounds held.index[f] > 0
+            Δ = _metric(kernel, g.face_center[f]) - _metric(kernel, g.cell_center[i])
+            return sqrt(dot(Δ, Δ))
+        end
+    end
+    return 0.0
+end
+
+# The normal matrix and right-hand side of the quadratic fit of live cell `i`,
+# its basis of length `s`, element type `T`, at the time `t` (`_held_fit`).
+function _held_normal_equations(
+    held::HeldFaces,
+    kernel,
+    c,
+    ds,
+    topo::MeshTopology{D},
+    i,
+    s,
+    ::Type{T},
+    t,
+) where {D,T}
+    g = ds.geometry
+    frames = kernel.frames
+    x_i = _metric(kernel, g.cell_center[i])
+    k_i = axis_conductivities(c, i)
+    T_i = ds.T[i]
+    M, b = _quadratic_zero(Val(D), T)
+    for f in topo.cells[i].faces
+        o, nb = topo.faces[f].cells
+        j = o == i ? nb : o
+        if j == 0
+            if _mirrored(kernel.mirror, f)
+                n = _metric(kernel, g.face_normal[f])
+                d = 2 * dot(n, _metric(kernel, g.face_center[f]) - x_i) * n / s
+                φ = _quadratic_terms(d)
+                M += (φ * φ') / dot(d, d)
+            elseif @inbounds held.index[f] > 0
+                k = @inbounds held.index[f]
+                x_f = _metric(kernel, g.face_center[f])
+                M, b = _held_datum(M, b, held.conditions, k, x_f, x_i, s, T_i, t)
+                for nd in topo.faces[f].nodes
+                    x = _metric(kernel, g.node_position[nd])
+                    M, b = _held_datum(M, b, held.conditions, k, x, x_i, s, T_i, t)
+                end
+            end
+            continue
+        end
+        ds.active[j] || continue
+        P = @inbounds frames.frame[f]
+        n = _metric(kernel, g.face_normal[f])
+        Kn_i = _oriented_direction(P, k_i, n)
+        Kn_j = _oriented_direction(P, axis_conductivities(c, j), n)
+        a_j = dot(n, Kn_j)
+        if primal(a_j) <= INSULATING_NEIGHBOUR * primal(dot(n, Kn_i))
+            ee = dot(Kn_i, Kn_i)
+            if primal(ee) > 0
+                φ = _gradient_terms(Kn_i / sqrt(ee))
+                M += φ * φ'
+            end
+            continue
+        end
+        x_j = _metric(kernel, g.cell_center[j])
+        σ = dot(n, x_j - _metric(kernel, g.face_center[f]))
+        d = (x_j - x_i + σ * (Kn_i - Kn_j) / a_j) / s
+        φ = _quadratic_terms(d)
+        w = 1 / dot(d, d)
+        M += w * (φ * φ')
+        b += w * (ds.T[j] - T_i) * φ
+    end
+    return M, b
+end
+
+# The quadratic fit's unknowns: the gradient, then the Hessian's distinct
+# entries.
+@inline _quadratic_zero(::Val{2}, ::Type{T}) where {T} =
+    (zero(SMatrix{5,5,T}), zero(SVector{5,T}))
+@inline _quadratic_zero(::Val{3}, ::Type{T}) where {T} =
+    (zero(SMatrix{9,9,T}), zero(SVector{9,T}))
+@inline _quadratic_terms(d::SVector{2}) =
+    SVector(d[1], d[2], d[1]^2 / 2, d[1] * d[2], d[2]^2 / 2)
+@inline _quadratic_terms(d::SVector{3}) = SVector(
+    d[1],
+    d[2],
+    d[3],
+    d[1]^2 / 2,
+    d[1] * d[2],
+    d[1] * d[3],
+    d[2]^2 / 2,
+    d[2] * d[3],
+    d[3]^2 / 2,
+)
+# A row on the gradient alone: the constraint `e·∇T = 0`.
+@inline _gradient_terms(e::SVector{2}) = (z = zero(eltype(e)); SVector(e[1], e[2], z, z, z))
+@inline _gradient_terms(e::SVector{3}) =
+    (z = zero(eltype(e)); SVector(e[1], e[2], e[3], z, z, z, z, z, z))
+
+# The prescribed temperature of the `k`-th held condition at the boundary
+# point `x` as a datum of the quadratic fit about `x_i`.
+@inline function _held_datum(M, b, conditions, k, x, x_i, s, T_i, t)
+    d = (x - x_i) / s
+    φ = _quadratic_terms(d)
+    w = 1 / dot(d, d)
+    return M + w * (φ * φ'), b + w * (_held_temperature(conditions, k, x, t) - T_i) * φ
+end
+
+# The prescribed temperature of the `k`-th of the held conditions at the
+# point `x` and the time `t`.
+@inline _held_temperature(conditions::Tuple, k, x, t) =
+    k == 1 ? _held_temperature(first(conditions), x, t) :
+    _held_temperature(Base.tail(conditions), k - 1, x, t)
+@inline _held_temperature(::Tuple{}, k, x, t) = NaN
+@inline _held_temperature(bc::DirichletThermalBC, x, t) =
+    evaluate_param(bind_face(bc, x, t).T, t)
 
 # Whether boundary face `f` takes the mirror datum.
 @inline _mirrored(::Nothing, f) = false
@@ -279,10 +485,113 @@ end
     i,
     d,
 ) where {D}
+    return _framed_conduction(A, cell_gradient(c, Val(D), i), c, ds, topo, f, i, d)
+end
+
+# The same with the cross part `t·∇T` read with the gradient `∇T`.
+@inline function _framed_conduction(A::FaceFrames, ∇T, c, ds, topo, f, i, d)
     g = ds.geometry
     n = _outward(topo, f, i) * g.face_normal[f]
     Kn = _oriented_direction((@inbounds A.frame[f]), axis_conductivities(c, i), n)
     k_n = dot(n, Kn)
     t = Kn - k_n * (g.face_center[f] - g.cell_center[i]) / d
-    return k_n, dot(t, cell_gradient(c, Val(D), i))
+    return k_n, dot(t, ∇T)
+end
+
+"""
+	HeldValue(value, gradient)
+
+A prescribed temperature bound at a boundary face of a kernel whose frames
+hold faces under a prescribed temperature ([`FaceFrames`](@ref)): its value
+[K] at the face centre and the gradient [K/m] there of the prescribed field
+(zero for a temperature uniform over its tag; for an [`AtFace`](@ref)
+temperature, its derivatives in position by forward-mode differentiation, so
+its function takes dual numbers).
+
+At a face of the boundary held this way, the part of the conducted flux
+tangential to the face, `t·∇T` with `t = K n − (n·K·n)(x_f − x_i)/d`, reads
+the tangential part of this gradient, the derivative of the prescribed
+temperature along the face, where elsewhere it reads the cell's gradient: the
+flux depends on the state through the cell's temperature alone, and is exact
+for a field linear in position. A face exposed by element death reads the
+cell's gradient under any condition.
+"""
+struct HeldValue{T,G}
+    value::T
+    gradient::G
+end
+
+@inline Materials.evaluate_param(p::HeldValue, t) = p.value
+
+# The gradient at the face centre `x` of a prescribed temperature: by forward
+# differentiation of an `AtFace` function of position, zero where the
+# temperature does not depend on position.
+@inline _prescribed_gradient(p::AtFace, x::SVector, t) =
+    ForwardDiff.gradient(y -> p.f(y, t), x)
+@inline _prescribed_gradient(p, x::SVector{D}, t) where {D} = zero(SVector{D,Float64})
+
+@inline function bound_condition(
+    kernel::ThermalBoundaryKernel{<:Tuple,R,L,<:HeldFrames},
+    x::DirichletThermalBC,
+    ds,
+    f,
+    t,
+) where {R,L}
+    position = _face_position(kernel.fixed, ds.geometry.face_center[f])
+    value = evaluate_param(bind_face(x, position, t).T, t)
+    return DirichletThermalBC(HeldValue(value, _prescribed_gradient(x.T, position, t)))
+end
+
+# The outward flux conducted through face `f` of cell `i` at the prescribed
+# temperature `T_b` of the bound condition `bc`: the two-point flux along the
+# normal, and the cross part read at a held face of the boundary with the
+# tangential gradient of the prescribed field, at a face element death
+# exposed with the cell's gradient.
+@inline function _held_flux(
+    kernel,
+    bc,
+    c,
+    ds,
+    topo::MeshTopology{D},
+    f,
+    i,
+    d,
+    T_b,
+) where {D}
+    A = kernel.frames
+    k, χ = if @inbounds A.held.index[f] > 0
+        n = _outward(topo, f, i) * ds.geometry.face_normal[f]
+        G = bc.T.gradient
+        _framed_conduction(A, G - dot(n, G) * n, c, ds, topo, f, i, d)
+    else
+        _framed_conduction(A, cell_gradient(c, Val(D), i), c, ds, topo, f, i, d)
+    end
+    return k * (ds.T[i] - T_b) / d - χ
+end
+
+@inline function boundary_energy_flux(
+    bc::DirichletThermalBC{<:HeldValue},
+    f,
+    kernel,
+    c::Contributions,
+    ds,
+    topo,
+    material,
+    t,
+)
+    i, d = _boundary_cell(kernel, ds, topo, f)
+    T_bc = evaluate_param(bc.T, t) + zero(eltype(ds.T))
+    return _held_flux(kernel, bc, c, ds, topo, f, i, d, T_bc), T_bc
+end
+
+function conducted_flux(
+    kernel::ThermalBoundaryKernel,
+    bc::DirichletThermalBC{<:HeldValue},
+    c::Contributions,
+    ds,
+    topo,
+    f,
+)
+    i, d = _boundary_cell(kernel, ds, topo, f)
+    return -_held_flux(kernel, bc, c, ds, topo, f, i, d, c.T_face[f])
 end

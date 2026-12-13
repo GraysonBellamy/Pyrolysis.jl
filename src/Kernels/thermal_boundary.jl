@@ -280,6 +280,15 @@ function conducted_flux(kernel::ThermalBoundaryKernel, c::Contributions, ds, top
 end
 
 """
+	conducted_flux(kernel::ThermalBoundaryKernel, bc, c, ds, topology, f) -> Real
+
+The same under the condition `bc` bound at face `f` ([`bound_condition`](@ref)):
+the flux the residual conducts there.
+"""
+conducted_flux(kernel::ThermalBoundaryKernel, bc, c::Contributions, ds, topo, f) =
+    conducted_flux(kernel, c, ds, topo, f)
+
+"""
 	boundary_energy_flux(bc, f, kernel, c, ds, topology, material, t) -> (q, T_s)
 
 Outward energy flux per unit area [W/m²] through boundary face `f` under the

@@ -309,12 +309,16 @@ _oriented_planar() = PyrolysisProblem(
 
 # An annulus between the radii 1 and 2 cm of 4 × 24 planar quadrilaterals,
 # its rings about a pith inside the hole off the centre: the outer circle
-# heated, the inner held.
+# heated, the inner held at a temperature that varies around it (a function
+# of position, which the held faces differentiate along themselves).
 _oriented_annulus() = PyrolysisProblem(
     mesh = annulus_mesh(range(0.01, 0.02; length = 5), 24),
     material = _axes_wood(),
     bc_set = BoundaryConditionSet(
-        thermal = (outer = _oriented_heating(), inner = DirichletThermalBC(650.0)),
+        thermal = (
+            outer = _oriented_heating(),
+            inner = DirichletThermalBC(AtFace((x, t) -> 650.0 + 2e3 * (x[1] - x[2]))),
+        ),
     ),
     T_initial = x -> 600.0 + 5e3 * (x[1] + x[2]),
     ξ_initial = [x -> 450.0, x -> 15.0],

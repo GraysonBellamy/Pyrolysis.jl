@@ -12,7 +12,7 @@ module Kernels
 
 using StaticArrays
 using LinearAlgebra: I, dot, det, tr, issymmetric, isposdef, eigen, SymTridiagonal
-using ForwardDiff: value
+using ForwardDiff: ForwardDiff, value
 using ..Materials
 using ..BoundaryConditions
 import ..BoundaryConditions
@@ -50,7 +50,7 @@ export ReactionKernel
 export PhaseChangeKernel, phase_change_exchange
 export ConductionKernel, with_mirror, cell_gradient, gradient_support
 export face_conductivity
-export FaceFrames, with_frames, axis_rows, axis_conductivities
+export FaceFrames, HeldFaces, held_faces, with_frames, axis_rows, axis_conductivities
 export GasTransportKernel, face_peclet
 export RadiativeTransferKernel, MirrorBack, OpenBack, consistent_radiation!
 export radiative_transfer_rows, radiation_reach, incoming_radiation, arriving_radiation

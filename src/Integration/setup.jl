@@ -1366,7 +1366,7 @@ function setup(
     x = reduce(vcat, mesh.positions)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
-    frames = _face_frames(problem.orientation, given.material, topo, g0)
+    frames = _face_frames(problem.orientation, given.material, given.bc_set, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
     condensed0 = [
@@ -1562,14 +1562,16 @@ end
 # position). `nothing` without an orientation, and where `material` (the
 # problem's, before it is resolved along an axis) has one conductivity law
 # along every axis in every component: the kernels then read one conductivity
-# per cell. Otherwise the table of the frames' in-plane rows and the material
-# along each axis; on a mesh with a revolved direction the azimuth is a
+# per cell. Otherwise the table of the frames' in-plane rows, the material
+# along each axis and the faces `bc_set` holds at a prescribed temperature;
+# on a mesh with a revolved direction the azimuth is a
 # principal direction of every group of axes that share a conductivity law, or
 # the material is not symmetric about the axis.
-_face_frames(::Nothing, ::Material, ::MeshTopology, ::MeshGeometry) = nothing
+_face_frames(::Nothing, ::Material, bc_set, ::MeshTopology, ::MeshGeometry) = nothing
 function _face_frames(
     orientation,
     material::Material,
+    bc_set,
     topo::MeshTopology{D},
     g0::MeshGeometry,
 ) where {D}
@@ -1598,5 +1600,5 @@ function _face_frames(
         end
     end
     frame = [SMatrix{D,3,Float64,3 * D}(q[SOneTo(D), :]) for q in Q]
-    return FaceFrames(frame, axes)
+    return FaceFrames(frame, axes, held_faces(bc_set, topo))
 end

@@ -727,8 +727,12 @@ end
     orders = log2.(l2[1:(end-1)] ./ l2[2:end])
     @info "steady manufactured solution at 8, 16, 32 and 64 cells a side" l2 =
         join(l2, ", ") linf = join(linf, ", ") orders = join(orders, ", ")
-    @test all(>=(1.9), orders)
-    # The largest error is one-sided at the coarsest pair and second order once
+    # The order of the L² error is asserted from 16 → 32 on. The pair 8 → 16 is
+    # reported: on 8 cells a side nearly half the cells lie beside the held
+    # sides, where the fitted gradients, second order with the held
+    # temperatures among their data, lower that rung's error the most.
+    @test all(>=(1.9), orders[2:end])
+    # The largest error is one-sided at the coarsest pairs and second order once
     # the mesh resolves the distortion.
     @test log2(linf[end-1] / linf[end]) >= 1.9
 end
@@ -2942,9 +2946,11 @@ function _frame_prepared(mesh, k::PerAxis, orientation, T, energy)
 end
 
 # The largest difference of every interior face flux, and of every boundary
-# face's conducted flux, of the prepared problem `cp` from −n·K(x_f) g, the
-# flux of the field of gradient `g` under the tensor `K` at the face centre,
-# relative to the largest of these fluxes.
+# face's flux, of the prepared problem `cp` from −n·K(x_f) g, the flux of the
+# field of gradient `g` under the tensor `K` at the face centre, relative to
+# the largest of these fluxes. At a boundary face both the residual's outward
+# flux and the conducted flux the outputs read, under the face's condition
+# bound there, are compared.
 function _frame_face_errors(cp, K, g)
     ds, c = cp.ws.derived, cp.ws.contributions
     topo = cp.def.setup.topology
@@ -2955,7 +2961,10 @@ function _frame_face_errors(cp, K, g)
         exact = -dot(geometry.face_normal[f], K(geometry.face_center[f]) * g)
         scale = max(scale, abs(exact))
         if topo.faces[f].cells[2] == 0
-            held = max(held, abs(exact + conducted_flux(boundary, c, ds, topo, f)))
+            bc = boundary_condition(boundary, topo.faces[f].tag)
+            bound = bound_condition(boundary, bc, ds, f, 0.0)
+            output = conducted_flux(boundary, bound, c, ds, topo, f)
+            held = max(held, abs(c.F_energy[f] - exact), abs(exact + output))
         else
             interior = max(interior, abs(c.F_energy[f] - exact))
         end
@@ -3286,6 +3295,231 @@ end
 
 @testset "the steady temperatures under a frame turned in the plane stay within the held range to 0.5 % of it" begin
     _frame_maximum_principle()
+end
+
+# ============================================================================
+# The material's frames: the cells and faces of held tags
+# ============================================================================
+
+using Pyrolysis.Deactivation: element_death!
+
+# The quarter sector r ∈ [0.2, 1] r_o, φ ∈ [0, π/2] (r_o = 5 cm) of `n` rings
+# and `n` sectors under rings about the pith −0.3 r_o (1, 1)/√2 outside it:
+# its conductivities (0.5, 0.8, 0.2) are 0.8 W/(m·K) away from the pith and
+# 0.2 along the rings. With (ρ, φ) polar about the pith,
+# T = 400 + 100 (ρ/r_o)^m cos 2φ, m = 2 √(0.2/0.8) = 1, solves ∇·(K∇T) = 0.
+const _held_r_o = 0.05
+const _held_pith = -0.3 * _held_r_o / sqrt(2.0) * SVector(1.0, 1.0)
+_held_sector(n) = sector_mesh(
+    collect(range(0.2 * _held_r_o, _held_r_o; length = n + 1)),
+    collect(range(0.0, π / 2; length = n + 1)),
+)
+function _held_sector_T(x)
+    dx, dy = x[1] - _held_pith[1], x[2] - _held_pith[2]
+    return 400.0 + 100.0 * (hypot(dx, dy) / _held_r_o) * cos(2 * atan(dy, dx))
+end
+
+# The box [0, L]³ (L = 5 cm) of n³ hexahedra moved by
+# x ↦ x + 0.05 L sin(πx/L) sin(πy/L) sin(πz/L) (1, −0.5, 0.75), under the frame
+# Q = R_y R_z with no axis along a coordinate direction, conductivities
+# (0.8, 0.2, 0.5). With S = diag(k)^(−1/2) Qᵀ and ξ = S x/L the field
+# T = 400 + 5 u(ξ), u = ξ₁ξ₂ξ₃ + ξ₁³ − 3ξ₁ξ₂² + ξ₁² − ξ₃² harmonic in ξ, solves
+# ∇·(K∇T) = 0.
+const _held_L = 0.05
+const _held_Q =
+    (@SMatrix [0.6 0.0 -0.8; 0.0 1.0 0.0; 0.8 0.0 0.6]) *
+    (@SMatrix [0.8 -0.6 0.0; 0.6 0.8 0.0; 0.0 0.0 1.0])
+const _held_k = SVector(0.8, 0.2, 0.5)
+const _held_S = Diagonal(1 ./ sqrt.(_held_k)) * _held_Q'
+_held_move(x) =
+    x +
+    0.05 *
+    _held_L *
+    sinpi(x[1] / _held_L) *
+    sinpi(x[2] / _held_L) *
+    sinpi(x[3] / _held_L) *
+    SVector(1.0, -0.5, 0.75)
+function _held_box(n)
+    r = collect(range(0.0, _held_L; length = n + 1))
+    return box_mesh(r, r, r; transform = _held_move)
+end
+function _held_box_T(x)
+    ξ = _held_S * SVector(x[1], x[2], x[3]) / _held_L
+    return 400.0 + 5.0 * (ξ[1] * ξ[2] * ξ[3] + ξ[1]^3 - 3ξ[1] * ξ[2]^2 + ξ[1]^2 - ξ[3]^2)
+end
+
+# The largest error of the gradient the conduction kernel fits in the cells
+# with a boundary face, against ∇T at their centres: every cell at the exact
+# field `T` and every boundary face held at it, after one residual.
+function _held_gradient_error(mesh, k, orientation, T)
+    cp = _frame_prepared(mesh, k, orientation, T, :temperature)
+    c, ds = cp.ws.contributions, cp.ws.derived
+    topo = cp.def.setup.topology
+    D = length(ds.geometry.face_center[1])
+    e = 0.0
+    for f = 1:n_faces(topo)
+        topo.faces[f].cells[2] == 0 || continue
+        i = topo.faces[f].cells[1]
+        ∇T = ForwardDiff.gradient(T, ds.geometry.cell_center[i])
+        e = max(e, norm(cell_gradient(c, Val(D), i) - ∇T))
+    end
+    return e
+end
+
+# The quadratic fit, the held temperatures among its data, makes the gradient
+# of a cell beside a held face second order, where the linear fit, its data on
+# one side of the cell, is first order.
+function _held_gradient_orders(label, meshes, k, orientation, T)
+    errors = [_held_gradient_error(mesh, k, orientation, T) for mesh in meshes]
+    orders = log2.(errors[1:(end-1)] ./ errors[2:end])
+    @info "the fitted gradient's largest error in the cells of held faces [K/m], $(label)" errors =
+        join(errors, ", ") orders = join(orders, ", ")
+    @test all(>=(1.9), orders)
+end
+
+@testset "the fitted gradient of the cells beside held faces is second order: $(label)" for (
+    label,
+    mesh,
+    n,
+    k,
+    orientation,
+    T,
+) in (
+    (
+        "a quarter sector under rings about a pith outside it, 32, 64 and 128 rings",
+        _held_sector,
+        (32, 64, 128),
+        PerAxis(0.5, 0.8, 0.2),
+        rings_about(Tuple(_held_pith)),
+        _held_sector_T,
+    ),
+    (
+        "a distorted box of hexahedra under a frame off every coordinate direction, 8, 16 and 32 cells a side",
+        _held_box,
+        (8, 16, 32),
+        PerAxis(_held_k...),
+        _held_Q,
+        _held_box_T,
+    ),
+)
+    _held_gradient_orders(label, mesh.(n), k, orientation, T)
+end
+
+# A solid of conductivities (4, 1, 1) W/(m·K) under a frame turned by 30° in
+# the plane on `mesh`, at T = 400 + 1000 y + 300 x K under `thermal` (the tags
+# it does not name adiabatic), the cells `dead` deactivated, after one
+# residual.
+function _held_deck(mesh, thermal; dead = (), energy = :temperature)
+    s = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = PerAxis(4.0, 1.0, 1.0))
+    problem = PyrolysisProblem(;
+        mesh,
+        material = Material(name = :solid, components = (s,), reactions = ()),
+        orientation = _turned(π / 6),
+        bc_set = BoundaryConditionSet(; thermal),
+        T_initial = x -> 400.0 + 1000x[2] + 300x[1],
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(problem; energy_state = energy)
+    isempty(dead) || element_death!(cp.def.layout, cp.def.setup.topology, dead)
+    residual!(similar(cp.u0), cp.u0, cp.def, 0.0, cp.ws)
+    return cp
+end
+
+_held_column() = box_mesh([0.0, 0.01], collect(range(0.0, 0.04; length = 5)))
+_held_narrow_box() = box_mesh(
+    range(0.0, 0.02; length = 3),
+    range(0.0, 0.02; length = 3),
+    range(0.0, 0.01; length = 4),
+)
+_held_square() = box_mesh(range(0.0, 0.03; length = 4), range(0.0, 0.03; length = 4))
+
+# The fitted gradients of the deck held at 500 K on `tag`, and of the same
+# deck with `tag` adiabatic.
+function _held_and_free_gradients(mesh, tag, dead)
+    held = _held_deck(mesh, NamedTuple{(tag,)}((DirichletThermalBC(500.0),)); dead)
+    free = _held_deck(mesh, NamedTuple{(tag,)}((AdiabaticBC(),)); dead)
+    return held.ws.contributions.gradient, free.ws.contributions.gradient
+end
+
+# Where a cell's data do not determine a quadratic field it keeps the linear
+# fit, which reads no boundary condition: the gradients of the cells `cells`
+# (every cell where `nothing`) are those of the same deck with the held tag
+# adiabatic, in every bit. Beside the dead centre of the 3 × 3 square, the
+# middle cell of the held side keeps the linear fit; the two cells at the
+# ends of that side keep their live neighbours and their quadratic fits.
+@testset "a cell whose data do not determine a quadratic field keeps the linear fit: $(name)" for (
+    name,
+    mesh,
+    tag,
+    dead,
+    cells,
+) in (
+    ("a column one cell wide held at its top", _held_column(), :top, (), nothing),
+    (
+        "a box of hexahedra two cells wide held at its bottom",
+        _held_narrow_box(),
+        :bottom,
+        (),
+        nothing,
+    ),
+    ("a cell held on its left side beside a dead cell", _held_square(), :left, (5,), [4]),
+)
+    held, free = _held_and_free_gradients(mesh, tag, dead)
+    @test all(isfinite, held)
+    columns = something(cells, axes(held, 2))
+    @test held[:, columns] == free[:, columns]
+end
+
+@testset "a cell held on its side with live neighbours around it takes the quadratic fit" begin
+    held, free = _held_and_free_gradients(_held_square(), :left, ())
+    @test held != free
+end
+
+# The square of 3 × 3 cells held on top at 500 K, the tag whose condition the
+# faces element death exposes take, its centre cell dead. The held faces of
+# the top conduct the two-point flux along the normal and a cross part read
+# with the tangential derivative of the held temperature, zero for a uniform
+# one; the four faces the dead cell exposes conduct with the cell's fitted
+# gradient; at either the conducted flux the outputs read under the bound
+# condition is the residual's.
+function _held_and_exposed_faces(energy)
+    held = DirichletThermalBC(500.0)
+    cp = _held_deck(_held_square(), (top = held,); dead = (5,), energy)
+    ds, c = cp.ws.derived, cp.ws.contributions
+    g = ds.geometry
+    topo = cp.def.setup.topology
+    boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    faces = (held = 0, exposed = 0)
+    for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        exposed = nb != 0 && ds.active[o] != ds.active[nb]
+        (exposed || topo.faces[f].tag === :top) || continue
+        i, σ = ds.active[o] ? (o, 1) : (nb, -1)
+        q = σ * c.F_energy[f]
+        with_gradient = -conducted_flux(boundary, c, ds, topo, f)
+        bound = bound_condition(boundary, held, ds, f, 0.0)
+        @test -conducted_flux(boundary, bound, c, ds, topo, f) == q
+        if exposed
+            faces = (; faces..., exposed = faces.exposed + 1)
+            @test q ≈ with_gradient rtol = 1e-14
+        else
+            faces = (; faces..., held = faces.held + 1)
+            k_n = boundary_conductivity(boundary, c, ds, topo, f)
+            d = abs(dot(g.face_center[f] - g.cell_center[i], g.face_normal[f]))
+            @test q ≈ k_n * (ds.T[i] - 500.0) / d rtol = 1e-12
+            @test abs(q - with_gradient) > 1e-3 * abs(q)
+        end
+    end
+    @test faces == (held = 3, exposed = 4)
+end
+
+@testset "held faces conduct with the held temperature's derivative along them, the faces element death exposes with the cell's gradient: $(energy) form" for energy in
+                                                                                                                                                              (
+    :temperature,
+    :enthalpy,
+)
+    _held_and_exposed_faces(energy)
 end
 
 # ============================================================================
@@ -3695,8 +3929,9 @@ end
 # ============================================================================
 
 # A distorted 4 × 3 rectangle 2 cm × 1 cm of `material` under `orientation`:
-# heated on top, the right side convective, the bottom held, the left
-# adiabatic; the temperature varying in both directions.
+# heated on top, the right side convective, the bottom under `bottom` (held
+# by default), the left adiabatic; the temperature varying in both
+# directions.
 _oriented_inside(x) = SVector(
     x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
     x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
@@ -3705,25 +3940,22 @@ _oriented_heated() =
     RadiativeFluxBC(5e4) +
     RadiativeBC(T_inf = 300.0) +
     ConvectiveBC(h = 10.0, T_inf = 300.0)
-_oriented_quad(material, orientation) = PyrolysisProblem(
-    mesh = box_mesh(
-        range(0.0, 0.02; length = 5),
-        range(0.0, 0.01; length = 4);
-        transform = _oriented_inside,
-    ),
-    material = material,
-    bc_set = BoundaryConditionSet(
-        thermal = (
-            top = _oriented_heated(),
-            right = _mirror_side(),
-            bottom = DirichletThermalBC(600.0),
+_oriented_quad(material, orientation; bottom = DirichletThermalBC(600.0)) =
+    PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 0.02; length = 5),
+            range(0.0, 0.01; length = 4);
+            transform = _oriented_inside,
         ),
-    ),
-    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1] + 4e5 * x[1] * x[2],
-    ξ_initial = [x -> 450.0, x -> 15.0],
-    tspan = (0.0, 1.0),
-    orientation = orientation,
-)
+        material = material,
+        bc_set = BoundaryConditionSet(
+            thermal = (top = _oriented_heated(), right = _mirror_side(), bottom = bottom),
+        ),
+        T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1] + 4e5 * x[1] * x[2],
+        ξ_initial = [x -> 450.0, x -> 15.0],
+        tspan = (0.0, 1.0),
+        orientation = orientation,
+    )
 
 # A frame turning across the rectangle, its second and third axes tilted out
 # of the plane.
@@ -3747,9 +3979,9 @@ end
 
 # The wood with the law `scalar` and the char with 0.1 W/(m·K), with no
 # orientation: the isotropic kernel. Its rows at the physical states.
-function _oriented_isotropic(scalar, energy)
+function _oriented_isotropic(scalar, energy; options...)
     reference = setup(
-        _oriented_quad(_oriented_material(scalar, 0.1), nothing);
+        _oriented_quad(_oriented_material(scalar, 0.1), nothing; options...);
         energy_state = energy,
     )
     @test _oriented_kernel(reference) isa ConductionKernel{Nothing}
@@ -3791,13 +4023,18 @@ end
 # Laws that compute one value but are distinct objects (two functions, or an
 # `Int` constant beside `Float64` ones) take the oriented kernel; the
 # conductivities along the axes being equal, its rows are the isotropic
-# kernel's to 1e-12 of each row kind's scale.
+# kernel's to 1e-12 of each row kind's scale. The bottom is convective: on a
+# held tag the oriented kernel fits the gradients of the tag's cells to second
+# order, the held temperatures among their data, and the isotropic kernel
+# does not.
 function _oriented_equal_values(name, per_axis, scalar, energy)
-    reference, rows = _oriented_isotropic(scalar, energy)
+    bottom = ConvectiveBC(h = 50.0, T_inf = 600.0)
+    reference, rows = _oriented_isotropic(scalar, energy; bottom)
     cp = setup(
         _oriented_quad(
             _oriented_material(per_axis, PerAxis(0.1, 0.1, 0.1)),
-            _oriented_tilted,
+            _oriented_tilted;
+            bottom,
         );
         energy_state = energy,
     )
