@@ -45,11 +45,11 @@ end
 
 # `PYROLYSIS_TEST_GROUP` runs one part of the tests, so CI can run the parts
 # side by side: `jacobian` (the Jacobian, multi-D and type-analysis suites),
-# `burnout` (the burnout path's suites), `outputs` (the output and kernel
-# suites), `other` (every other module suite), `domains` (the verification
-# cases), or `all`, the default.
+# `multid` (the multi-D solves and checks), `burnout` (the burnout path's
+# suites), `outputs` (the output and kernel suites), `other` (every other
+# module suite), `domains` (the verification cases), or `all`, the default.
 const _GROUP = get(ENV, "PYROLYSIS_TEST_GROUP", "all")
-const _GROUPS = ("all", "jacobian", "burnout", "outputs", "other", "domains")
+const _GROUPS = ("all", "jacobian", "multid", "burnout", "outputs", "other", "domains")
 _GROUP in _GROUPS ||
     error("PYROLYSIS_TEST_GROUP must be one of $(join(_GROUPS, ", ")), not $(_GROUP)")
 
@@ -61,7 +61,9 @@ const _BURNOUT = (
     joinpath("integration", "test_policies.jl"),
     joinpath("kernels", "test_relative_flux.jl"),
 )
+const _MULTID = (joinpath("multid", "test_checks.jl"), joinpath("multid", "test_solve.jl"))
 function _group(f)
+    f in _MULTID && return "multid"
     any(d -> startswith(f, d * "/"), ("jacobian", "multid", "type_analysis")) &&
         return "jacobian"
     f in _BURNOUT && return "burnout"
