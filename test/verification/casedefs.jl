@@ -247,6 +247,38 @@ if !isdefined(@__MODULE__, :VerificationCase)
     end
 
     """
+        discrete_steady_temperatures_from_start(cp::PreparedProblem) -> (; T, residual)
+
+    The steady state of the set-up problem's discretization, as
+    [`discrete_steady_temperatures`](@ref) finds it (two Newton steps on its
+    energy rows from `cp.u0`, every other unknown held, at the start of its
+    time span), for a problem without volumetric sources: the largest
+    energy-row residual left is returned relative to the largest at `cp.u0`,
+    so a state that did not converge shows. Returns the cell temperatures `T`
+    [K] and that ratio. For a problem whose energy rows are linear in their
+    unknowns, as for a conductor of constant properties, and whose start is
+    not already its discrete steady state.
+    """
+    function discrete_steady_temperatures_from_start(cp)
+        def, layout = cp.def, cp.def.layout
+        rows = [energy_index(layout, i) for i = 1:Pyrolysis.Meshes.n_cells(layout)]
+        t = first(cp.problem.tspan)
+        u = copy(cp.u0)
+        du = zeros(length(u))
+        J = jac_prototype(cp.jacobian)
+        residual!(du, u, def, t, cp.ws)
+        start = maximum(abs, du[rows])
+        for _ = 1:2
+            jacobian!(J, cp.jacobian, u, t)
+            u[rows] .-= J[rows, rows] \ du[rows]
+            residual!(du, u, def, t, cp.ws)
+        end
+        ds = cp.ws.derived
+        derive!(ds, u, layout, def.setup)
+        return (; T = copy(ds.T), residual = maximum(abs, du[rows]) / start)
+    end
+
+    """
     Third-party solver outputs committed for report-mode overlays (FDS, Gpyro,
     MaCFP submissions — provenance in `reference/*/README.md`). Loaded only
     inside report `curves` closures; assert mode never touches these files.

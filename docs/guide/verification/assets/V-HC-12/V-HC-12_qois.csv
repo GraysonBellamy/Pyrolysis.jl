@@ -1,0 +1,8 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-temperature error at 3000 s",0.015614444494958737,0.0,0.015614444494958737,2.9061,true,"3× observed 0.9687 K (n = 8, both energy forms)"
+"L∞ cell-temperature error at 3000 s",0.057074584477675216,0.0,0.057074584477675216,8.786999999999999,true,"3× observed 2.929 K (n = 8, both energy forms)"
+"heat flow out through the outer wall at 3000 s, relative error",1.5051199879778967,1.505223437084312,6.872674439333734e-5,0.012786,true,"W, net flux × area over the full turn; 3× observed 0.004262 (n = 8, both energy forms)"
+"heat flow out through the end z = H at 3000 s, relative error",4.568025219245067,4.569274950516224,0.00027350756623123023,0.0513,true,"W, net flux × area over the full turn; 3× observed 0.0171 (n = 8, both energy forms)"
+"heat flow in through the inner wall at 3000 s, relative error",6.073145207221827,6.074498387600535,0.00022276413497293997,0.04176,true,"W, net flux × area over the full turn; 3× observed 0.01392 (n = 8, both energy forms)"
+"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.0810395891780763e-10,0.0,3.0810395891780763e-10,0.001,true,"criterion; observed 1.2e-9 and 1.2e-9 (n = 8, temperature and enthalpy forms)"
+"steady state's energy-row residual / the start's",4.211143235143715e-12,0.0,4.211143235143715e-12,1.0e-8,true,"criterion; observed 6.1e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms)"

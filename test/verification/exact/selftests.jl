@@ -1604,3 +1604,113 @@ end
 
     _cylinder_series_against_line()
 end
+
+# ∫ f over [lo, hi] by n-point Gauss–Legendre.
+function _hollow_cylinder_quadrature(f, lo, hi; n = 40)
+    x, w = _gauss_legendre(n)
+    return (hi - lo) / 2 * sum(w[k] * f((hi - lo) / 2 * x[k] + (lo + hi) / 2) for k = 1:n)
+end
+
+@testset "Steady hollow cylinder of different radial and axial conductivities" begin
+    # V-HC-12's body and conditions, k_z/k_r = 4, Bi_z = h_z H/k_z = 1.5 and
+    # Bi_r = h_r (b − a)/k_r = 4, with both terms weighted so that each is
+    # checked.
+    p = hollow_cylinder_series(
+        a = 0.01,
+        b = 0.03,
+        H = 0.02,
+        k_r = 0.2,
+        k_z = 0.8,
+        h_r = 40.0,
+        h_z = 60.0,
+        T_inf = 300.0,
+        ΔT = 200.0,
+        c = (1.0, 0.5),
+    )
+    Θ = 2π
+    gl = _hollow_cylinder_quadrature
+    @testset "modified Bessel functions" begin
+        # the Wronskian I₀K₁ + I₁K₀ = 1/x (DLMF 10.28.2)
+        for x in (0.1, 0.5, 1.0, 2.96, 3.5, 10.6, 25.0)
+            w = besseli(0, x) * besselk(1, x) + besseli(1, x) * besselk(0, x)
+            @test w ≈ 1 / x rtol = 1e-13
+        end
+        # Abramowitz and Stegun, Table 9.8 at x = 1 (ten digits)
+        @test besseli(0, 1.0) ≈ 1.2660658778 rtol = 1e-9
+        @test besseli(1, 1.0) ≈ 0.5651591040 rtol = 1e-9
+        @test besselk(0, 1.0) ≈ 0.4210244382 rtol = 1e-9
+        @test besselk(1, 1.0) ≈ 0.6019072302 rtol = 1e-9
+    end
+    @testset "eigenvalues" begin
+        # each root of ζ tan ζ = Bi_z on its branch, and μ_j = λ_j √(k_z/k_r)
+        Bi = p.h_z * p.H / p.k_z
+        for j = 1:2
+            ζ = p.λ[j] * p.H
+            @test ζ * tan(ζ) ≈ Bi rtol = 1e-12
+            @test (j - 1) * π < ζ < (j - 1) * π + π / 2
+            @test p.μ[j] ≈ p.λ[j] * sqrt(p.k_z / p.k_r) rtol = 1e-15
+        end
+    end
+    @testset "radial conditions" begin
+        # R_j(a) = 1 and the film at r = b, term by term and for the sum
+        for j = 1:2
+            @test _hc_R(p, j, p.a) ≈ 1 rtol = 1e-13
+            @test -p.k_r * _hc_dR(p, j, p.b) ≈ p.h_r * _hc_R(p, j, p.b) rtol = 1e-12
+        end
+        for z in range(0.0, p.H; length = 7)
+            @test hollow_cylinder_T(p, p.a, z) ≈ hollow_cylinder_inner_T(p, z) rtol = 1e-14
+            @test -p.k_r * hollow_cylinder_dTdr(p, p.b, z) ≈
+                  p.h_r * hollow_cylinder_theta(p, p.b, z) rtol = 1e-11
+        end
+    end
+    @testset "axial conditions" begin
+        # the symmetry at z = 0 and the film at z = H, where the two terms
+        # partly cancel (cos ζ₁ > 0 > cos ζ₂)
+        for r in range(p.a, p.b; length = 7)
+            @test hollow_cylinder_dTdz(p, r, 0.0) == 0
+            @test -p.k_z * hollow_cylinder_dTdz(p, r, p.H) ≈
+                  p.h_z * hollow_cylinder_theta(p, r, p.H) rtol = 1e-11
+        end
+    end
+    @testset "the equation by central differences" begin
+        # k_r (T_rr + T_r/r) + k_z T_zz = 0 against the size of its terms, and
+        # the analytic derivatives against differences
+        δ = 2e-6
+        θ(r, z) = hollow_cylinder_theta(p, r, z)
+        for r in (0.012, 0.017, 0.022, 0.028), z in (0.002, 0.009, 0.0185)
+            T_rr = (θ(r + δ, z) - 2θ(r, z) + θ(r - δ, z)) / δ^2
+            T_zz = (θ(r, z + δ) - 2θ(r, z) + θ(r, z - δ)) / δ^2
+            T_r = hollow_cylinder_dTdr(p, r, z)
+            terms = (p.k_r * T_rr, p.k_r * T_r / r, p.k_z * T_zz)
+            @test abs(sum(terms)) <= 1e-6 * sum(abs, terms)
+            ∂r = (θ(r + δ, z) - θ(r - δ, z)) / 2δ
+            ∂z = (θ(r, z + δ) - θ(r, z - δ)) / 2δ
+            @test T_r ≈ ∂r rtol = 1e-6
+            @test hollow_cylinder_dTdz(p, r, z) ≈ ∂z rtol = 1e-6
+        end
+    end
+    @testset "heat balance" begin
+        Q_in = hollow_cylinder_inner_flow(p, Θ)
+        Q_out = hollow_cylinder_outer_flow(p, Θ)
+        Q_end = hollow_cylinder_end_flow(p, Θ)
+        @test Q_in > 0 && Q_out > 0 && Q_end > 0
+        @test Q_in ≈ Q_out + Q_end rtol = 1e-12
+        # the flows by quadrature of the conducted fluxes over each surface
+        q_in = gl(z -> -p.k_r * hollow_cylinder_dTdr(p, p.a, z) * Θ * p.a, 0.0, p.H)
+        q_out = gl(z -> -p.k_r * hollow_cylinder_dTdr(p, p.b, z) * Θ * p.b, 0.0, p.H)
+        q_end = gl(r -> -p.k_z * hollow_cylinder_dTdz(p, r, p.H) * Θ * r, p.a, p.b)
+        @test q_in ≈ Q_in rtol = 1e-12
+        @test q_out ≈ Q_out rtol = 1e-11
+        @test q_end ≈ Q_end rtol = 1e-11
+        # the outer and end flows as the films' integrals of h (T − T∞)
+        film_out = gl(z -> p.h_r * hollow_cylinder_theta(p, p.b, z) * Θ * p.b, 0.0, p.H)
+        film_end = gl(r -> p.h_z * hollow_cylinder_theta(p, r, p.H) * Θ * r, p.a, p.b)
+        @test film_out ≈ Q_out rtol = 1e-12
+        @test film_end ≈ Q_end rtol = 1e-12
+        # the radial integral against its primitive, term by term
+        for j = 1:2
+            @test gl(r -> r * _hc_R(p, j, r), p.a, p.b) ≈
+                  _hc_rR_primitive(p, j, p.b) - _hc_rR_primitive(p, j, p.a) rtol = 1e-12
+        end
+    end
+end

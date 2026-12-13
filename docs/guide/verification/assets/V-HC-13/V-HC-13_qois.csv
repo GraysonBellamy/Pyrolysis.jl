@@ -1,0 +1,4 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-temperature error of the steady state",0.007047976187817144,0.0,0.007047976187817144,1.1493,true,"3× observed 0.3831 K (n = 4, both energy forms)"
+"L∞ cell-temperature error of the steady state",0.026831750531982834,0.0,0.026831750531982834,3.114,true,"3× observed 1.038 K (n = 4, both energy forms)"
+"steady state's energy-row residual / the start's",6.432830076423903e-12,0.0,6.432830076423903e-12,1.0e-10,true,"criterion; observed 7.4e-14 and 8.9e-14 (n = 4, temperature and enthalpy forms)"

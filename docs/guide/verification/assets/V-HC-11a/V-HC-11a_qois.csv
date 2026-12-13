@@ -1,0 +1,4 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-temperature error at t_end",0.0004086023956523945,0.0,0.0004086023956523945,0.08079,true,"3× observed 0.02693 K (n = 8, both energy forms)"
+"L∞ cell-temperature error at t_end",0.0008238931413302453,0.0,0.0008238931413302453,0.15894,true,"3× observed 0.05298 K (n = 8, both energy forms)"
+"steadiness, max |T(t_end) − T(0.8 t_end)|",6.252776074688882e-13,0.0,6.252776074688882e-13,1.0e-6,true,"K; criterion; observed 6.8e-13 and 3.4e-13 K (n = 8, temperature and enthalpy forms)"
