@@ -7,6 +7,7 @@ using Pyrolysis.Assembly: residual!
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME, slot_gains!
 using Pyrolysis.Integration: setup, DomainCheck
+using StaticArrays: SVector
 
 # The colored Jacobian evaluates the residual at one dual-number type in
 # buffers built once for it, and allocates nothing per call: the budget is the
@@ -341,10 +342,9 @@ _exchanging_line(thermal, mass) = PyrolysisProblem(
     tspan = (0.0, 1.0),
 )
 
-# Allocations of one residual and one colored Jacobian after warm-up, measured
-# inside a function that takes the prepared problem.
-function _exchanging_allocations(cp)
-    u = copy(cp.u0)
+# Allocations of one residual and one colored Jacobian at the state `u` after
+# warm-up, measured inside a function that takes the prepared problem.
+function _exchanging_allocations(cp, u = copy(cp.u0))
     du = similar(u)
     J = jac_prototype(cp.jacobian)
     residual!(du, u, cp.def, 0.0, cp.ws)
@@ -383,4 +383,235 @@ end
             @test j == 0
         end
     end
+end
+
+# The wood of the line above on a box of 3 × 4 cells, 2 cm × 1 cm, under the
+# same pairs of conditions: a pair on one tag is the top's, a pair on two tags
+# the top's and the right side's, every other side adiabatic and impermeable.
+# A pressure gradient, an impermeable top and a prescribed species flux, each
+# on the top under convection, complete the mass conditions.
+_exchanging_box(thermal, mass) = PyrolysisProblem(
+    mesh = box_mesh(
+        collect(range(0.0, 0.02; length = 4)),
+        collect(range(0.0, 0.01; length = 5)),
+    ),
+    material = _exchanging_wood(),
+    bc_set = BoundaryConditionSet(; thermal, mass),
+    T_initial = x -> 600.0 + 2e4 * x[2],
+    ξ_initial = [
+        x -> 450.0 - 1e4 * x[2],
+        x -> 15.0 + 1e3 * x[2],
+        x -> 0.5 + 20x[2],
+        x -> 0.4,
+    ],
+    tspan = (0.0, 1.0),
+)
+
+const _box_mass_conditions = (
+    (
+        "one tag, convective alone, a pressure gradient",
+        _side(),
+        NeumannPressureBC(gradient = -1e4, T = 300.0, mole_fractions = (air = 1.0,)),
+    ),
+    ("one tag, convective alone, impermeable", _side(), ImpermeableBC()),
+    (
+        "one tag, convective alone, a species flux",
+        _side(),
+        MassFluxBC(fluxes = (gas = 1e-4, air = -1e-5), inflow_temperature = (air = 300.0,)),
+    ),
+)
+
+function _exchanging_box_allocations(thermal, mass, energy)
+    problem = _exchanging_box(thermal, mass)
+    cp = setup(problem; use_ale = false, energy_state = energy)
+    r, j = _exchanging_allocations(cp)
+    @test r == 0
+    @test j == 0
+end
+
+@testset "allocations of a box exchanging gas: $(energy) form" for energy in
+                                                                   (:temperature, :enthalpy)
+    for (name, thermal, mass) in (_exchanging_conditions..., _box_mass_conditions...)
+        @testset "$name" begin
+            _exchanging_box_allocations(
+                (top = thermal, bottom = AdiabaticBC()),
+                (top = mass, bottom = ImpermeableBC()),
+                energy,
+            )
+        end
+    end
+    for (name, thermal, mass) in _exchanging_pairs
+        @testset "$name" begin
+            _exchanging_box_allocations(
+                (top = thermal[1], right = thermal[2]),
+                (top = mass[1], right = mass[2]),
+                energy,
+            )
+        end
+    end
+end
+
+# A wood that chars and makes a pyrolysis gas, with air in its pores, its gas
+# moving under the lumped law with its transfer coefficient alone (`:lumped`),
+# the lumped law with Darcy flow (`:darcy`) or the dusty-gas law (`:dusty`).
+function _gas_wood(model)
+    λ, κ, transport = if model === :lumped
+        1e-5, 0.0, LumpedTransfer()
+    elseif model === :darcy
+        1e-6, 1e-13, LumpedTransfer()
+    else
+        0.0, 1e-13, DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
+    end
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = (0.10, 1e-4),
+        ε = 0.9,
+        λ,
+        κ,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 3λ,
+        κ = 10κ,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (wood, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = transport,
+    )
+end
+
+# The model's wood on `mesh`, graded along the last coordinate, under the
+# thermal and mass conditions given by tag.
+_moving_gas(mesh, model, thermal, mass) = PyrolysisProblem(
+    mesh = mesh,
+    material = _gas_wood(model),
+    bc_set = BoundaryConditionSet(; thermal, mass),
+    T_initial = x -> 600.0 + 2e4 * x[end],
+    ξ_initial = [
+        x -> 450.0 - 1e4 * x[end],
+        x -> 15.0 + 1e3 * x[end],
+        x -> 0.5 + 20x[end],
+        x -> 0.4,
+    ],
+    tspan = (0.0, 1.0),
+)
+
+# A 4 cm × 1 cm box of 6 × 4 cells, heated on top, its sides convective; all
+# three open, the top to air through the analogy film, the left side to air
+# under a hydraulic resistance, the right side in direct contact with a
+# reservoir of gas and air; the bottom adiabatic and impermeable. `shear`
+# [°] shears its columns, x ↦ x + z tan(shear).
+function _open_box(model; shear = 0.0)
+    a = tand(shear)
+    mesh = box_mesh(
+        collect(range(0.0, 0.04; length = 7)),
+        collect(range(0.0, 0.01; length = 5));
+        transform = x -> SVector(x[1] + a * x[2], x[2]),
+    )
+    return _moving_gas(
+        mesh,
+        model,
+        (top = _heated(), bottom = AdiabaticBC(), left = _side(), right = _side()),
+        (top = _film(), bottom = ImpermeableBC(), left = _resistance(), right = _direct()),
+    )
+end
+
+# A meridian section of 4 × 6 cells from the axis, 2 cm in radius and 1 cm
+# high: the top heated and open to air through the film, the outer radius
+# convective and in direct contact with the reservoir of gas and air, the
+# bottom closed.
+_open_meridian(model) = _moving_gas(
+    box_mesh(
+        collect(range(0.0, 0.02; length = 5)),
+        collect(range(0.0, 0.01; length = 7));
+        coordinates = Cylindrical(),
+    ),
+    model,
+    (top = _heated(), right = _side(), bottom = AdiabaticBC()),
+    (top = _film(), right = _direct(), bottom = ImpermeableBC()),
+)
+
+# A box of 2 × 2 × 3 hexahedra, 2 cm × 2 cm × 1 cm: the top heated and open to
+# air through the film, one side convective and open to air under the
+# resistance, the bottom closed, the other sides adiabatic and impermeable.
+_open_hexahedra(model) = _moving_gas(
+    box_mesh(
+        collect(range(0.0, 0.02; length = 3)),
+        collect(range(0.0, 0.02; length = 3)),
+        collect(range(0.0, 0.01; length = 4)),
+    ),
+    model,
+    (top = _heated(), left = _side(), bottom = AdiabaticBC()),
+    (top = _film(), left = _resistance(), bottom = ImpermeableBC()),
+)
+
+# A reacting state of the prepared problem `cp`: temperatures from 500 to
+# 800 K, the wood part charred, the gas and air spread unevenly over the cells.
+function _reacting_state(cp)
+    L = cp.def.layout
+    s = cp.def.setup
+    V = s.reference.volume
+    n = length(V)
+    u = copy(cp.u0)
+    for i = 1:n
+        T = 500.0 + 300.0 * ((7i) % n) / n
+        ξ = (
+            450.0 * (0.4 + 0.5 * ((3i) % n) / n),
+            20.0 + 60.0i / n,
+            0.3 + 0.2 * ((5i) % n) / n,
+            0.6 - 0.3i / n,
+        )
+        m = ntuple(j -> ξ[j] * V[i], 4)
+        for j = 1:4
+            u[mass_index(L, i, j)] = m[j]
+        end
+        u[energy_index(L, i)] = energy_state_value(energy_state(L), s, T, m, i)
+    end
+    return u
+end
+
+const _gas_decks = (
+    ("an open-sided box", _open_box),
+    ("the open-sided box sheared by 0.5°", model -> _open_box(model; shear = 0.5)),
+    ("a meridian section from the axis", _open_meridian),
+    ("a box of hexahedra", _open_hexahedra),
+)
+
+function _moving_gas_allocations(build, model, energy)
+    cp = setup(build(model); use_ale = false, energy_state = energy)
+    for u in (copy(cp.u0), _reacting_state(cp))
+        r, j = _exchanging_allocations(cp, u)
+        @test r == 0
+        @test j == 0
+    end
+end
+
+# Gas moving on fixed meshes of two and three dimensions, at the start and at
+# a reacting state.
+@testset "allocations moving gas: $(deck), $(model), $(energy) form" for (deck, build) in
+                                                                         _gas_decks,
+    model in (:lumped, :darcy, :dusty),
+    energy in (:temperature, :enthalpy)
+
+    _moving_gas_allocations(build, model, energy)
 end

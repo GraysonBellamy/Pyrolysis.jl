@@ -1,5 +1,15 @@
 using Test, Pyrolysis
-using Pyrolysis.Materials: R_GAS
+using StaticArrays: SVector
+using Pyrolysis.Materials: R_GAS, T_REF
+using Pyrolysis.Integration: setup
+using Pyrolysis.Assembly: ResidualWorkspace, buffers
+using Pyrolysis.States: derive!
+using Pyrolysis.Kernels:
+    GasTransportKernel,
+    ThermalBoundaryKernel,
+    find_kernel,
+    gas_orthogonality,
+    exchanging_faces
 
 function exchange_problem()
     mat=Material(
@@ -187,9 +197,8 @@ end
 end
 
 # The smoke probes' wood, which chars and makes a gas into air in its pores,
-# on a line whose top lets the gas out to air, under one of the three
-# transport models.
-function smoke_line(model)
+# under one of the three transport models.
+function smoke_wood(model)
     λ, κ, transport = if model===:lumped
         1e-5, 0.0, LumpedTransfer()
     elseif model===:darcy
@@ -217,7 +226,7 @@ function smoke_line(model)
         λ = 3λ,
         κ = 10κ,
     )
-    mat=Material(
+    Material(
         name = :wood,
         components = (
             virgin,
@@ -237,10 +246,14 @@ function smoke_line(model)
         ),
         gas_transport = transport,
     )
+end
+
+# The smoke wood on a line whose top lets the gas out to air.
+function smoke_line(model)
     ρ_air=101325.0*0.029/(R_GAS*300.0)
     PyrolysisProblem(
         mesh = uniform_mesh(0.01, 6),
-        material = mat,
+        material = smoke_wood(model),
         bc_set = BoundaryConditionSet(
             thermal = (
                 top = RadiativeFluxBC(5e4)+RadiativeBC(T_inf = 300.0),
@@ -287,6 +300,109 @@ end
     # A line's faces are normal to the line between the centres they join.
     @test all(x->x===0.0, gas.orthogonality)
     @test length(gas.orthogonality)==length(sol.t)
+end
+
+# The smoke wood on a 4 cm × 1 cm box of 6 × 4 cells, its start graded with
+# the height and reacting: heated on top, its sides convective; the top open
+# to air through the analogy film, the left side to air under a hydraulic
+# resistance, the right side in direct contact with a reservoir of gas and
+# air; the bottom adiabatic and impermeable. `shear` [°] shears its columns,
+# x ↦ x + z tan(shear): every face then lies `shear` off the line its
+# two-point flux is taken along.
+function smoke_box(model; shear = 0.0)
+    a = tand(shear)
+    air = GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,))
+    side = ConvectiveBC(h = 10.0, T_inf = 300.0)
+    PyrolysisProblem(
+        mesh = box_mesh(
+            collect(range(0.0, 0.04; length = 7)),
+            collect(range(0.0, 0.01; length = 5));
+            transform = x->SVector(x[1]+a*x[2], x[2]),
+        ),
+        material = smoke_wood(model),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = RadiativeFluxBC(5e4)+RadiativeBC(T_inf = 300.0)+side,
+                bottom = AdiabaticBC(),
+                left = side,
+                right = side,
+            ),
+            mass = (
+                top = AmbientGasBC(air),
+                bottom = ImpermeableBC(),
+                left = ConvectivePressureBC(air; resistance = 5e7, flow = :mass),
+                right = AmbientGasBC(
+                    GasReservoir(
+                        P = 1.1e5,
+                        T = 300.0,
+                        mole_fractions = (gas = 0.3, air = 0.7),
+                    );
+                    film = nothing,
+                ),
+            ),
+        ),
+        T_initial = x->600.0+2e4*x[2],
+        ξ_initial = [x->450.0-1e4*x[2], x->15.0+1e3*x[2], x->0.5+20x[2], x->0.4],
+        tspan = (0.0, 1.0),
+        output_times = collect(0.0:0.1:1.0),
+    )
+end
+
+# The fields of every snapshot and the monitors at every saved time against
+# the derived state the kernels read at the kept state: `derive!` in a
+# workspace of the prepared problem. The inventory form inverts each cell's
+# enthalpy from a warm start, and the temperature it stops at depends on that
+# start at round-off: a snapshot derives its kept state in a workspace of its
+# own, started at `T_REF`, the output observer in one started at the start's
+# temperatures and taken through the saved times in order. Each is compared
+# with the derived state in a workspace started as its own; the two differ by
+# up to 7.5e-9 Pa in the pressure (a relative 7e-14). In the temperature form
+# the two are one.
+function box_fields(model, shear, energy)
+    problem=smoke_box(model; shear)
+    sol=solve(problem; energy_state = energy)
+    @test completed(sol)
+    cp=setup(problem; energy_state = energy)
+    def=cp.def
+    topo=def.setup.topology
+    kernel=find_kernel(GasTransportKernel, def.kernels)
+    exchanging=exchanging_faces(find_kernel(ThermalBoundaryKernel, def.kernels), topo)
+    observer=ResidualWorkspace(def, cp.T0)
+    @test snapshot_times(sol)==sol.t
+    for k in eachindex(sol.t)
+        u=sol.snapshots.states[k]
+        ds, _=buffers(ResidualWorkspace(def, fill(T_REF, length(cp.T0))), def, Float64)
+        derive!(ds, u, def.layout, def.setup)
+        snap=snapshot(sol, k)
+        @test all(snap.active)
+        @test snap.P==ds.P
+        @test snap.φ==ds.φ
+        @test snap.p==ds.p
+        @test vec(sum(snap.p; dims = 1))==snap.P
+        seen, _=buffers(observer, def, Float64)
+        derive!(seen, u, def.layout, def.setup)
+        energy===:temperature && @test seen.P==ds.P
+        @test sol.gas.pressure_min[k]==minimum(seen.P)
+        @test sol.gas.pressure_max[k]==maximum(seen.P)
+        @test sol.gas.orthogonality[k] ==
+              gas_orthogonality(kernel, seen, topo; exchanging).largest
+    end
+    # The aligned box's faces lie along its centre lines to round-off, the
+    # sheared box's off them by the shear.
+    @test all(o->abs(o-deg2rad(shear))<=1e-12, sol.gas.orthogonality)
+    return nothing
+end
+
+@testset "a box's snapshots hold the derived pore state; the pressure extrema; the orthogonality defect: $(model), $(shear == 0 ? "aligned" : "sheared by $(shear)°"), $(energy) form" for model in
+                                                                                                                                                                                           (
+        :lumped,
+        :darcy,
+        :dusty,
+    ),
+    shear in (0.0, 0.5),
+    energy in (:temperature, :enthalpy)
+
+    box_fields(model, shear, energy)
 end
 
 @testset "a line without gas transport, and a line without gas" begin

@@ -20,6 +20,7 @@ Kernels.ConductionKernel
 Kernels.gradient_support
 Kernels.GasTransportKernel
 Kernels.face_peclet
+Kernels.gas_orthogonality
 Kernels.RadiativeTransferKernel
 Kernels.MirrorBack
 Kernels.OpenBack
@@ -34,6 +35,7 @@ Kernels.DIFFUSIVITY
 Kernels.INTERFACE_FLOOR
 Kernels.ThermalBoundaryKernel
 Kernels.boundary_conductivity
+Kernels.exchanging_faces
 Kernels.HeldValue
 Kernels.RelativeFluxKernel
 Kernels.BoundaryPatch

@@ -701,3 +701,22 @@ function solved_surface_fractions(
     w=[c.p_surface[j, f] for j in bound.indices] .* bound.masses
     return _component_fractions(w/sum(w), bound, material)
 end
+
+"""
+	exchanging_faces(boundary::ThermalBoundaryKernel, topology) -> Vector{Bool}
+
+The boundary faces whose gas exchange is a two-point flux between the cell
+centre and the face: those of the tags under a reservoir, a hydraulic
+resistance or a pressure gradient, less the faces whose cell holds no gas.
+"""
+function exchanging_faces(boundary::ThermalBoundaryKernel, topo::MeshTopology)
+    flags = fill(false, n_faces(topo))
+    boundary.exchange === nothing && return flags
+    for (patch, bound) in zip(boundary.patches, boundary.exchange)
+        bound.bc isa Union{AmbientGasBC,ConvectivePressureBC,NeumannPressureBC} || continue
+        for f in patch.faces
+            flags[f] = !_closed(boundary.closed, f)
+        end
+    end
+    return flags
+end

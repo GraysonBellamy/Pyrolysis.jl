@@ -17,8 +17,8 @@ using Pyrolysis.Integration: setup, rodas5p_policy, default_linear_solver
 # time derivative by finite differences.
 const _rodas5p = rodas5p_policy(default_linear_solver()).alg
 
-# A char-forming solid whose gas does not move: the 2D path carries no gas
-# transport. The wood and the char conduct by `k` [W/(m·K)].
+# A char-forming solid whose gas moves only with a gas transfer coefficient
+# `λ`, by default none. The wood and the char conduct by `k` [W/(m·K)].
 function _wood(; λ = 0.0, k = (0.15, 0.08))
     virgin = SolidComponent(
         :wood,
@@ -183,7 +183,15 @@ end
         p;
         radiation_model = RADIATIVE_TRANSFER,
     )
-    @test_throws ArgumentError setup(_example(material = _wood(λ = 1e-5)))
+    # With a gas transfer coefficient the gas moves: on the distorted slab its
+    # flux direction lies far off the line the two-point flux is taken along
+    # (every tag impermeable, so the 17 interior faces are counted), and the
+    # undistorted slab sets up.
+    @test_throws r"ArgumentError: the mesh is not aligned with the gas transport: at the face 17 of :interior the flux direction K n lies 42\.9° off the line the two-point flux is taken along \(at most 1° is accepted; mean 15\.22° over 17 faces\)$" setup(
+        _example(material = _wood(λ = 1e-5)),
+    )
+    @test setup(_example(material = _wood(λ = 1e-5), distorted = false)) isa
+          Pyrolysis.Integration.PreparedProblem
     @test_throws ArgumentError setup(p; use_ale = true, closure = :balance)
     @test_throws ArgumentError setup(
         p;

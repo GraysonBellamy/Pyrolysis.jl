@@ -20,10 +20,11 @@ cell and face arrays are empty and the per-tag exchange series remain.
 pressure of the derived state over the live cells at each saved time [Pa], on
 every mesh, NaN where the material holds no gas. `orthogonality` is the
 K-orthogonality defect of the gas transport at each saved time [rad], the
-angle between the direction the transport coefficients carry gas along a
-face's normal and the line its two-point flux is taken along: zero on a line
-with gas transport, where both are the line itself, and NaN without gas
-transport.
+largest over the faces that carry gas of the angle between the direction the
+transport coefficients carry gas along a face's normal and the line its
+two-point flux is taken along ([`Kernels.gas_orthogonality`](@ref), over the
+interior faces and [`Kernels.exchanging_faces`](@ref)): zero on a line with
+gas transport, where both are the line itself, and NaN without gas transport.
 """
 struct GasDiagnostics
     species::Vector{Symbol}
@@ -130,7 +131,17 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
     end
     kernel=find_kernel(GasTransportKernel, def.kernels)
     kernel===nothing && return out
-    topo isa MeshTopology{1} && (out.orthogonality[k]=0.0)
+    out.orthogonality[k] =
+        topo isa MeshTopology{1} ? 0.0 :
+        gas_orthogonality(
+            kernel,
+            ds,
+            topo;
+            exchanging = exchanging_faces(
+                find_kernel(ThermalBoundaryKernel, def.kernels),
+                topo,
+            ),
+        ).largest
     size(out.peclet, 1)==0 && return out
     for f = 1:n_faces(topo)
         r=face_peclet(kernel, ds, topo, f)

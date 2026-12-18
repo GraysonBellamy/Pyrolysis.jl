@@ -53,6 +53,7 @@ export ConductionKernel, with_mirror, cell_gradient, gradient_support
 export face_conductivity
 export FaceFrames, HeldFaces, held_faces, with_frames, axis_rows, axis_conductivities
 export GasTransportKernel, face_peclet
+export gas_orthogonality, exchanging_faces
 export RadiativeTransferKernel, MirrorBack, OpenBack, consistent_radiation!
 export radiative_transfer_rows, radiation_reach, incoming_radiation, arriving_radiation
 export radiation_crossing, entry_face

@@ -28,7 +28,7 @@ Each side of a face enters the interface law with its transport coefficients
 and its floored conductivity as the face reads them through `frames`, which is
 `nothing`: a cell has one set, the derived state's, at each of its faces. The
 flux between two cell centres is the flux along the face normal wherever the
-normal lies along the line of centres.
+normal lies along the line of centres ([`gas_orthogonality`](@ref)).
 """
 struct GasTransportKernel{M,NC,NG,I,L,S,C,O,A} <: Kernel
     model::M
@@ -290,4 +290,70 @@ function face_peclet(
         C+=F[k]*s[kernel.indices[k]]
     end
     return (peclet = (d_o+d_n)*abs(C)/k_f, diffusion = D/k_f)
+end
+
+# The angle [rad] between the vector `v` and the direction `d`.
+@inline function _angle(v, d)
+    e = d / sqrt(dot(d, d))
+    along = dot(v, e)
+    off = v - along * e
+    return atan(sqrt(dot(off, off)), along)
+end
+
+# The direction of `C n` at face `f` for side `i` and each tensor `C` the
+# transport law reads, `n` the face normal: without frames every tensor is a
+# multiple of the identity and `C n` lies along the normal.
+@inline _conormals(::Nothing, kernel, ds, f, i, n) = (n,)
+
+"""
+	gas_orthogonality(kernel::GasTransportKernel, ds, topology; exchanging = nothing)
+	    -> (; largest, mean, face, faces)
+
+The K-orthogonality defect of the faces that carry gas at the derived state
+`ds`: per face the angle [rad] between `C n` and the line the two-point flux
+is taken along, the largest over the face's sides and over the tensors `C`
+the transport law reads. Those are the Darcy mobility's and one gas's wall
+coefficients': under the lumped law every gas has the same transfer
+coefficient, and under the dusty-gas law every gas's wall coefficient is one
+geometry factor times a constant and the molecular resistance is isotropic, so
+the two hold every direction the law has. A cell holds one set of
+coefficients, so every tensor is a multiple of the identity and the defect is
+the angle between the face normal and that line, a property of the mesh. The
+line joins the two cell centres of an interior face between live cells that is
+not sealed, and the cell centre and the face centre of each boundary face
+flagged in `exchanging` ([`exchanging_faces`](@ref)). `largest` is the largest
+angle, `face` the face it sits on, `mean` the mean over the `faces` faces
+counted (zero without any).
+"""
+function gas_orthogonality(
+    kernel::GasTransportKernel,
+    ds,
+    topo::MeshTopology;
+    exchanging::Union{Nothing,AbstractVector{Bool}} = nothing,
+)
+    g = ds.geometry
+    largest, total, worst, count = 0.0, 0.0, 0, 0
+    for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        n = map(primal, g.face_normal[f])
+        sides = if nb == 0
+            (exchanging !== nothing && exchanging[f] && ds.active[o]) || continue
+            ((o, map(primal, g.face_center[f] - g.cell_center[o])),)
+        else
+            (ds.active[o] && ds.active[nb]) || continue
+            _sealed(kernel.sealed, f) && continue
+            d = map(primal, g.cell_center[nb] - g.cell_center[o])
+            ((o, d), (nb, d))
+        end
+        φ = 0.0
+        for (i, d) in sides, v in _conormals(kernel.frames, kernel, ds, f, i, n)
+            u = map(primal, v)
+            dot(u, u) > 0 || continue
+            φ = max(φ, _angle(u, d))
+        end
+        count += 1
+        total += φ
+        φ > largest && ((largest, worst) = (φ, f))
+    end
+    return (; largest, mean = count == 0 ? 0.0 : total / count, face = worst, faces = count)
 end

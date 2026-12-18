@@ -1412,8 +1412,8 @@ function _per_axis_refusals()
         for run in (setup, solve, validate_problem)
             caught = @test_throws ArgumentError run(problem)
             @test occursin(
-                "component :wood of material wood has a $what per material axis, and gas " *
-                "transport is a line's: the mesh has more than one dimension",
+                "component :wood of material wood has a $what per material axis, and on " *
+                "a mesh of more than one dimension the gas transport reads one $what per cell",
                 _message(caught),
             )
         end

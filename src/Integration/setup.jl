@@ -47,6 +47,7 @@ function _require_supported(
     slip,
     history::Bool,
     deformation::Bool,
+    moves::Bool,
 ) where {D}
     material = problem.material
     coordinates = problem.mesh.topology.coordinates
@@ -63,7 +64,7 @@ function _require_supported(
             throw(ArgumentError("closure must be :potential or :balance, got :$closure"))
         line = (
             "in-depth radiation" => radiation_model !== SURFACE_ABSORPTION,
-            "gas transport" => gas_can_move(problem),
+            "gas transport on a moving mesh" => use_ale && moves,
             "the variable cross section" => material.lateral_shrinkage_law !== nothing,
             "deactivation" => deactivation,
             "the equidistribution correction" =>
@@ -681,7 +682,8 @@ end
 # thermal boundary, and under a correction the inventory fluxes relative to
 # the mesh. `frames` holds the material's frames at the faces where its
 # conductivity differs between its axes (`FaceFrames`), `nothing` otherwise
-# (and on a line).
+# (and on a line); `moves` is whether gas moves, which builds the gas
+# transport kernel.
 function _kernels(
     problem,
     topo,
@@ -691,6 +693,7 @@ function _kernels(
     radiation_model,
     relative::Tuple,
     frames,
+    moves::Bool,
     pressure_tolerance,
     references::Matrix{Float64},
     mask,
@@ -701,7 +704,7 @@ function _kernels(
         n_reactions(material) > 0 ? (ReactionKernel(material, references, mask),) : ()
     phase = n_phase_changes(material) > 0 ? (PhaseChangeKernel(material, mask),) : ()
     transport =
-        !gas_can_move(problem) ? () :
+        !moves ? () :
         (
             GasTransportKernel(
                 gas,
@@ -740,6 +743,59 @@ function _kernels(
         boundary,
         relative...,
     )
+end
+
+# The largest K-orthogonality defect a problem with gas transport may have at
+# its start [rad]: what the two-point flux drops on a face is at most the
+# tangent of the defect times the flux a tangential gradient of the same size
+# would drive along the normal, 1.7 % at one degree.
+const GAS_ORTHOGONALITY_TOLERANCE = deg2rad(1.0)
+
+# The K-orthogonality of the gas transport at the start: reported where it is
+# above round-off, refused above the tolerance, with the angle and the face.
+_check_gas_orthogonality(::Nothing, boundary, ds, topo) = nothing
+_check_gas_orthogonality(::GasTransportKernel, boundary, ds, ::MeshTopology{1}) = nothing
+function _check_gas_orthogonality(
+    kernel::GasTransportKernel,
+    boundary,
+    ds,
+    topo::MeshTopology,
+)
+    r = gas_orthogonality(kernel, ds, topo; exchanging = exchanging_faces(boundary, topo))
+    r.largest <= GAS_ORTHOGONALITY_TOLERANCE || throw(
+        ArgumentError(
+            "the mesh is not aligned with the gas transport: at the face $(r.face) of " *
+            ":$(topo.faces[r.face].tag) the flux direction K n lies " *
+            "$(round(rad2deg(r.largest); sigdigits = 4))° off the line the two-point " *
+            "flux is taken along (at most 1° is accepted; mean " *
+            "$(round(rad2deg(r.mean); sigdigits = 4))° over $(r.faces) faces)",
+        ),
+    )
+    r.largest > 1e-8 && @info "setup(): the gas transport is K-orthogonal to within " *
+          "$(round(rad2deg(r.largest); sigdigits = 4))° (face $(r.face); mean " *
+          "$(round(rad2deg(r.mean); sigdigits = 4))° over $(r.faces) faces)"
+    return nothing
+end
+
+# A pooling film is the model of the flow over an apparatus's upward sample
+# face: on a mesh of more than one dimension it applies on a tag whose faces
+# all look along the mesh's last coordinate direction.
+_check_pooling_faces(bc_set, ::MeshTopology{1}, g0) = nothing
+function _check_pooling_faces(bc_set, topo::MeshTopology{D}, g0) where {D}
+    for tag in boundary_tags(topo)
+        Kernels._pooling_member(thermal_condition(bc_set, tag)) === nothing && continue
+        for f in boundary_faces(topo, tag)
+            g0.face_normal[f][D] >= 1 - MIRROR_PRINCIPAL_TOLERANCE || throw(
+                ArgumentError(
+                    "the pooling film of :$tag is the model of an apparatus's upward " *
+                    "sample face: on a mesh of $D dimensions it applies on a flat tag " *
+                    "that looks along the last coordinate direction, and the face $f " *
+                    "does not",
+                ),
+            )
+        end
+    end
+    return nothing
 end
 
 # The boundary faces whose cells take the mirror datum in their gradient fits:
@@ -1266,10 +1322,17 @@ column of cells; the potential closure is meant for a slab between slip walls wi
 one free surface, not for a body shrinking freely on several sides. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
 mass) and `deformation` the deformation gradient (the identity at the
-start) on a moving mesh. Gas transport, in-depth radiation, the variable
-cross section, the equidistribution correction and deactivation are a
-line's, and `closure`, `slip`, `history` and `deformation` are the other
-meshes': a problem that names one where it does not apply is refused.
+start) on a moving mesh. In-depth radiation, the variable cross section,
+the equidistribution correction and deactivation are a line's, gas transport
+a line's or a fixed mesh's, and `closure`, `slip`, `history` and
+`deformation` are the other meshes': a problem that names one where it does
+not apply is refused. On a fixed mesh of two or three dimensions gas
+transport is refused where the flux direction at a face that carries gas
+lies more than 1° off the line its two-point flux is taken along at the start
+([`Kernels.gas_orthogonality`](@ref); a defect above round-off is reported),
+and under an orientation whose conductivity differs between the material's
+axes; a pooling film there applies on a tag whose every face looks along the
+mesh's last coordinate direction.
 On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
 cells on the axis take the mirror datum in their gradient fits (under an
@@ -1335,6 +1398,10 @@ function setup(
         held,
     )
     closure = something(closure, D == 1 ? :balance : :potential)
+    # Whether gas moves: on a line, along the line's own axis; on a mesh of
+    # more dimensions on the material as given (resolved along one axis, a
+    # channel closed along that axis alone would read as closed).
+    moves = gas_can_move(D == 1 ? problem : given)
     _require_supported(
         problem,
         use_ale,
@@ -1345,6 +1412,7 @@ function setup(
         slip,
         history,
         deformation,
+        moves,
     )
     _check_condensed_volume(material, T0, ξ0, use_ale, sources)
     _check_vapour_reservoirs(problem)
@@ -1367,6 +1435,20 @@ function setup(
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
     frames = _face_frames(problem.orientation, given.material, given.bc_set, topo, g0)
+    # The gas transport reads one conductivity per cell, the material's along
+    # its first axis: under frames its energy flux would compare the gas's heat
+    # capacity flux with that conductivity at every face.
+    D > 1 &&
+        moves &&
+        frames !== nothing &&
+        throw(
+            ArgumentError(
+                "gas transport under an orientation whose conductivity differs " *
+                "between the axes of material $(material.name) is not supported: the " *
+                "gas transport reads one conductivity per cell",
+            ),
+        )
+    _check_pooling_faces(problem.bc_set, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
     condensed0 = [
@@ -1483,6 +1565,7 @@ function setup(
         radiation_model,
         relative,
         frames,
+        moves,
         pressure_tolerance,
         references,
         mask,
@@ -1538,6 +1621,12 @@ function setup(
     cp=PreparedProblem(given, def, ws, u0, Float64(reltol), tol, cj, T0, m0, cells)
     derive!(ws.derived, u0, layout, state_setup)
     _report_support(find_kernel(ConductionKernel, kernels), ws.derived, topo)
+    _check_gas_orthogonality(
+        find_kernel(GasTransportKernel, kernels),
+        find_kernel(ThermalBoundaryKernel, kernels),
+        ws.derived,
+        topo,
+    )
     check=DomainCheck(cp)
     _porosity_out(check, ws.derived, gas) && throw(ArgumentError(check.monitor.message))
     margin, cell = transport_margin(check, ws.derived, gas)

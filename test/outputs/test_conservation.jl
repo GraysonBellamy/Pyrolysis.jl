@@ -1158,3 +1158,128 @@ if !_fast()
         _section_ledger(deck, build, options, crossing, fine_reltol, energy)
     end
 end
+
+# The recorder on an open-sided box: a 4 cm × 1 cm box of 8 × 6 cells of a
+# wood that chars and makes a gas, its pores holding air at the reservoir's
+# pressure, heated on top; the top and both sides exchange heat and gas with
+# air through the analogy film, the bottom is closed. The gas moves under the
+# lumped law with its transfer coefficient alone, the lumped law with Darcy
+# flow or the dusty-gas law; 30 s. Gas leaves and air enters through three
+# tags whose surface compositions are solved per face.
+function _open_box(model)
+    λ, κ, transport = if model === :lumped
+        1e-5, 0.0, LumpedTransfer()
+    elseif model === :darcy
+        1e-6, 1e-13, LumpedTransfer()
+    else
+        0.0, 1e-13, DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
+    end
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+        λ,
+        κ,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 3λ,
+        κ = 10κ,
+    )
+    material = Material(
+        name = :wood,
+        components = (
+            wood,
+            char,
+            GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+            GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026),
+        ),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+        gas_transport = transport,
+    )
+    air() =
+        AmbientGasBC(GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,)))
+    side = ConvectiveBC(h = 10.0, T_inf = 300.0)
+    ρ_air = 101325.0 * 0.029 / (R_GAS * 300.0)
+    return PyrolysisProblem(
+        mesh = box_mesh(
+            collect(range(0.0, 0.04; length = 9)),
+            collect(range(0.0, 0.01; length = 7)),
+        ),
+        material = material,
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = RadiativeFluxBC(5e4) +
+                      RadiativeBC(T_inf = 300.0) +
+                      ConvectiveBC(h = 10.0, T_inf = 300.0),
+                bottom = AdiabaticBC(),
+                left = side,
+                right = side,
+            ),
+            mass = (top = air(), bottom = ImpermeableBC(), left = air(), right = air()),
+        ),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.0, x -> ρ_air * (1 - 500.0 / 1500.0)],
+        tspan = (0.0, 30.0),
+        output_times = collect(0.0:3.0:30.0),
+    )
+end
+
+# The inventory form closes every ledger to round-off: the mass, the energy
+# and each gas, each relative to its throughput (measured: mass at most
+# 4.9e-13, energy 2.0e-15, a gas 1.9e-14). The temperature form's defects are
+# the integrator's and are not asserted: mass 7.3e-7, 1.7e-6 and 9.4e-6,
+# energy 2.6e-8, 4.0e-8 and 2.1e-7, a gas up to 1.5e-6, 1.6e-5 and 8.8e-5 (the
+# dusty-gas law's air) under the three models in turn. The surface solve of
+# each open tag takes at most four iterations at every saved time; its
+# residual there is at most 3.6e-16, 6.1e-15 and 2.1e-14 on the top and
+# 5.4e-13, 1.6e-12 and 1.9e-12 on the sides.
+function _open_box_ledgers(model)
+    rec = ConservationRecorder()
+    sol = Integration.solve(
+        _open_box(model);
+        energy_state = :enthalpy,
+        callback = rec,
+        _TOL...,
+    )
+    @test sol.retcode === :Success
+    @test rec.steps == sol.statistics.accepted
+    audit = conservation_audit(sol, rec)
+    # Gas leaves the box.
+    @test audit.mass.inflow < 0
+    @test abs(audit.mass.relative) <= 1e-6
+    @test abs(audit.energy.relative) <= 1e-6
+    species = gas_species_audit(sol, rec).species
+    @test species.gas.escape > 0
+    for s in values(species)
+        @test abs(s.relative) <= 1e-6
+    end
+    for tag in (:top, :left, :right)
+        @test maximum(sol.gas.boundary[tag].iterations) <= 4
+    end
+    return nothing
+end
+
+if !_fast()
+    @testset "the recorder on an open-sided box: $(model)" for model in
+                                                               (:lumped, :darcy, :dusty)
+        _open_box_ledgers(model)
+    end
+end

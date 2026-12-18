@@ -1238,3 +1238,456 @@ end
 
     _axis_bits(energy, name, policy)
 end
+
+# ============================================================================
+# The K-orthogonality of the gas transport and what `setup` refuses of gas on
+# a mesh of more than one dimension
+# ============================================================================
+
+using Logging
+using LinearAlgebra: norm
+using Pyrolysis.Kernels:
+    find_kernel,
+    FaceFrames,
+    GasTransportKernel,
+    ThermalBoundaryKernel,
+    gas_orthogonality,
+    exchanging_faces
+
+const _GAS_MODELS = (:lumped, :darcy, :dusty)
+
+# A wood that chars and makes a pyrolysis gas, air in its pores, under the
+# lumped law with its transfer coefficient alone, the lumped law with Darcy
+# flow, or the dusty-gas law. `k_axes` gives each solid a conductivity per
+# material axis; `closed` closes the pore channel (no transfer coefficient, no
+# permeability).
+function _gas_wood(model; k_axes = false, closed = false)
+    λ, κ, transport =
+        model === :lumped ? (1e-5, 0.0, LumpedTransfer()) :
+        model === :darcy ? (1e-6, 1e-11, LumpedTransfer()) :
+        (
+            0.0,
+            1e-13,
+            DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0),
+        )
+    closed && ((λ, κ) = (0.0, 0.0))
+    kw = k_axes ? PerAxis(3.5, 0.15, 0.012) : 0.15
+    kc = k_axes ? PerAxis(1.2, 0.08, 0.007) : 0.08
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = kw,
+        ε = 0.9,
+        λ = λ,
+        κ = κ,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = kc,
+        ε = 0.95,
+        λ = 3λ,
+        κ = 10κ,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (wood, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = transport,
+    )
+end
+
+_gas_heated() =
+    RadiativeFluxBC(5e4) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+_gas_side() = ConvectiveBC(h = 10.0, T_inf = 300.0)
+_gas_air() = GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,))
+_gas_film() = AmbientGasBC(_gas_air())
+_gas_resist() = ConvectivePressureBC(_gas_air(); resistance = 5e7, flow = :mass)
+_gas_direct() = AmbientGasBC(
+    GasReservoir(P = 1.1e5, T = 300.0, mole_fractions = (gas = 0.3, air = 0.7));
+    film = nothing,
+)
+
+# A start graded along the coordinate `s` of a position.
+const _GAS_ξ = (s -> 450.0 - 1e4 * s, s -> 15.0 + 1e3 * s, s -> 0.5 + 20s, s -> 0.4)
+_gas_problem(mesh, material, thermal, mass; coord = x -> x[end], kw...) = PyrolysisProblem(;
+    mesh,
+    material,
+    bc_set = BoundaryConditionSet(; thermal, mass),
+    T_initial = x -> 600.0 + 2e4 * coord(x),
+    ξ_initial = [x -> f(coord(x)) for f in _GAS_ξ],
+    tspan = (0.0, 1.0),
+    kw...,
+)
+
+# A box of 6 × 4 cells, 4 cm by 1 cm, its columns sheared by `shear` degrees:
+# the top heated and open through the analogy film, the left side open
+# through a hydraulic resistance, the right side open to a reservoir in
+# direct contact, the bottom adiabatic and impermeable (`mass` replaces the
+# mass conditions).
+function _gas_box(
+    model;
+    shear = 0.0,
+    mass = (
+        top = _gas_film(),
+        bottom = ImpermeableBC(),
+        left = _gas_resist(),
+        right = _gas_direct(),
+    ),
+)
+    a = tand(shear)
+    mesh = box_mesh(
+        collect(range(0.0, 0.04; length = 7)),
+        collect(range(0.0, 0.01; length = 5));
+        transform = p -> SVector(p[1] + a * p[2], p[2]),
+    )
+    thermal = (
+        top = _gas_heated(),
+        bottom = AdiabaticBC(),
+        left = _gas_side(),
+        right = _gas_side(),
+    )
+    return _gas_problem(mesh, _gas_wood(model), thermal, mass)
+end
+
+# `setup` on a fixed mesh with the messages it logs.
+function _logged_setup(problem; kw...)
+    logger = Test.TestLogger(min_level = Logging.Info)
+    cp = with_logger(() -> setup(problem; use_ale = false, kw...), logger)
+    return cp, [string(r.message) for r in logger.logs]
+end
+_orthogonality_reports(messages) = count(m -> occursin("K-orthogonal", m), messages)
+_gas_kernel(cp) = find_kernel(GasTransportKernel, cp.def.kernels)
+function _gas_report(cp)
+    topo = cp.def.setup.topology
+    boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    return gas_orthogonality(
+        _gas_kernel(cp),
+        cp.ws.derived,
+        topo;
+        exchanging = exchanging_faces(boundary, topo),
+    )
+end
+function _setup_message(problem)
+    try
+        setup(problem; use_ale = false)
+        return ""
+    catch e
+        return sprint(showerror, e)
+    end
+end
+
+# On an isotropic material every flux direction is the face normal, so the
+# defect of a box whose columns are sheared by α is α, at the faces between
+# the columns and at the exchanging sides.
+function _sheared_defect(model, α)
+    cp, messages = _logged_setup(_gas_box(model; shear = α))
+    r = _gas_report(cp)
+    @test abs(r.largest - deg2rad(α)) <= 1e-12
+    @test r.faces == 52
+    @test _orthogonality_reports(messages) == 1
+end
+
+@testset "the K-orthogonality defect of a box sheared by $(α)° is the shear: $model" for model in
+                                                                                         _GAS_MODELS,
+    α in (0.3, 0.5, 0.99)
+
+    _sheared_defect(model, α)
+end
+
+# Up to 1° the defect is reported once and the problem sets up; above it
+# `setup` refuses, naming the face, its tag and the angle.
+function _orthogonality_refusal(model)
+    for α in (0.5, 0.99)
+        _, messages = _logged_setup(_gas_box(model; shear = α))
+        @test count(
+            m -> occursin("the gas transport is K-orthogonal to within $(α)°", m),
+            messages,
+        ) == 1
+    end
+    for (α, face) in ((1.01, "the face 58 of :top"), (2.0, "the face 19 of :interior"))
+        m = _setup_message(_gas_box(model; shear = α))
+        @test occursin(
+            "the mesh is not aligned with the gas transport: at $face the flux " *
+            "direction K n lies $(α)° off the line the two-point flux is taken along " *
+            "(at most 1° is accepted",
+            m,
+        )
+    end
+end
+
+@testset "a box sheared by 1.01° or more is refused by name: $model" for model in
+                                                                         _GAS_MODELS
+
+    _orthogonality_refusal(model)
+end
+
+# The faces the report counts: every interior face between live cells and
+# each boundary face under a reservoir, a hydraulic resistance or a pressure
+# gradient; not an impermeable face, nor one under a prescribed species flux
+# (whose flux is no two-point flux). 38 interior faces, 6 on top, 4 per side.
+function _counted_faces()
+    closed = ImpermeableBC()
+    for (mass, faces) in (
+        (
+            (
+                top = _gas_film(),
+                bottom = closed,
+                left = _gas_resist(),
+                right = _gas_direct(),
+            ),
+            52,
+        ),
+        ((top = _gas_film(), bottom = closed, left = closed, right = closed), 44),
+        (
+            (
+                top = _gas_film(),
+                bottom = closed,
+                left = MassFluxBC(fluxes = (gas = 1e-4,)),
+                right = closed,
+            ),
+            44,
+        ),
+        (
+            (
+                top = NeumannPressureBC(
+                    gradient = -1e5,
+                    T = 320.0,
+                    mole_fractions = (air = 1.0,),
+                ),
+                bottom = closed,
+                left = closed,
+                right = closed,
+            ),
+            44,
+        ),
+    )
+        cp = setup(_gas_box(:darcy; mass); use_ale = false)
+        @test _gas_report(cp).faces == faces
+    end
+end
+
+@testset "the faces the K-orthogonality report counts" begin
+    _counted_faces()
+end
+
+# An annulus of four rings of 24 cells between radii of 1 and 2 cm, open at
+# both rings; `θ` the angles of its spokes.
+function _gas_annulus(θ)
+    r = collect(range(0.01, 0.02; length = 5))
+    nr, nθ = length(r), length(θ)
+    positions = [r[i] * SVector(cos(θ[j]), sin(θ[j])) for j = 1:nθ for i = 1:nr]
+    id(i, j) = i + (mod1(j, nθ) - 1) * nr
+    cells = [
+        (id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)) for j = 1:nθ for
+        i = 1:(nr-1)
+    ]
+    mesh = cell_mesh(positions, cells; tag = (i, k, s) -> s == 0 ? :inner : :outer)
+    return _gas_problem(
+        mesh,
+        _gas_wood(:darcy),
+        (outer = _gas_heated(), inner = _gas_side()),
+        (outer = _gas_film(), inner = _gas_film());
+        coord = x -> norm(x) - 0.01,
+    )
+end
+
+# The angle between the normal and the line of centres (the cell centre and
+# the face centre at a boundary face) over the faces the report counts.
+function _geometric_defect(cp)
+    topo = cp.def.setup.topology
+    g = cp.ws.derived.geometry
+    exchanging = exchanging_faces(find_kernel(ThermalBoundaryKernel, cp.def.kernels), topo)
+    worst = 0.0
+    for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        nb == 0 && !exchanging[f] && continue
+        d =
+            nb == 0 ? g.face_center[f] - g.cell_center[o] :
+            g.cell_center[nb] - g.cell_center[o]
+        n = g.face_normal[f]
+        e = d / norm(d)
+        worst = max(worst, atan(norm(n - dot(n, e) * e), abs(dot(n, e))))
+    end
+    return worst
+end
+
+# On an annulus of equal spans every face's normal lies along its line of
+# centres; on one whose spokes are moved alternately the defect is the
+# mesh's own angle.
+function _annulus_defect()
+    cp = setup(_gas_annulus([2π * (j - 1) / 24 for j = 1:24]); use_ale = false)
+    r = _gas_report(cp)
+    @test r.largest <= 1e-12
+    @test r.faces == 216
+    θ = [
+        2π * (j - 1) / 24 + 0.004 * sin(6π * (j - 1) / 24) * (iseven(j) ? 1 : -1) for
+        j = 1:24
+    ]
+    cp = setup(_gas_annulus(θ); use_ale = false)
+    r = _gas_report(cp)
+    @test 0.39 < rad2deg(r.largest) < 0.40
+    @test abs(r.largest - _geometric_defect(cp)) <= 1e-12
+end
+
+@testset "the K-orthogonality defect of an annulus is its mesh's own" begin
+    _annulus_defect()
+end
+
+# The material at the depth of the problems below: one conductivity per axis
+# under an orientation (the material axes turned by `grain_along`), on a box
+# of two columns 9 nodes high with the top heated and every other tag
+# adiabatic; `exchange` opens the top through the analogy film, every other
+# tag impermeable; without it no mass condition is named.
+const _ZD = collect(range(0.0, 0.01; length = 9))
+_axis_frame(a) =
+    a == 1 ? grain_along(2; radial = 1) :
+    a == 2 ? grain_along(1; radial = 2) : grain_along(3; radial = 1)
+function _oriented_box(material; axis = 2, exchange = true)
+    thermal = (
+        top = _gas_heated(),
+        bottom = AdiabaticBC(),
+        left = AdiabaticBC(),
+        right = AdiabaticBC(),
+    )
+    closed = ImpermeableBC()
+    bc_set =
+        exchange ?
+        BoundaryConditionSet(;
+            thermal,
+            mass = (top = _gas_film(), bottom = closed, left = closed, right = closed),
+        ) : BoundaryConditionSet(; thermal)
+    return PyrolysisProblem(;
+        mesh = box_mesh([0.0, 1.0, 2.0], _ZD),
+        material,
+        bc_set,
+        orientation = _axis_frame(axis),
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = [x -> f(x[2]) for f in _GAS_ξ],
+        tspan = (0.0, 1.0),
+    )
+end
+_axis_line(material, axis) = PyrolysisProblem(
+    mesh = line_mesh(_ZD; material_axis = axis),
+    material = material,
+    bc_set = BoundaryConditionSet(
+        thermal = (top = _gas_heated(), bottom = AdiabaticBC()),
+        mass = (top = _gas_film(), bottom = ImpermeableBC()),
+    ),
+    T_initial = z -> 600.0 + 2e4z,
+    ξ_initial = collect(_GAS_ξ),
+    tspan = (0.0, 1.0),
+)
+
+const _ONE_CONDUCTIVITY =
+    "gas transport under an orientation whose conductivity differs between the axes " *
+    "of material wood is not supported: the gas transport reads one conductivity per cell"
+
+# The gas transport reads one conductivity per cell: where gas moves under an
+# orientation whose conductivity differs between the material's axes, `setup`
+# refuses it, with the top open or with no mass condition named (the pore
+# channel is open, so gas moves inside); a closed channel sets up without a
+# gas kernel, conducting along the frames; one conductivity law sets up with
+# a gas kernel and no K-orthogonality report; a line along each axis sets up.
+function _one_conductivity(model)
+    for axis = 1:3
+        @test occursin(
+            _ONE_CONDUCTIVITY,
+            _setup_message(_oriented_box(_gas_wood(model; k_axes = true); axis)),
+        )
+        @test occursin(
+            _ONE_CONDUCTIVITY,
+            _setup_message(
+                _oriented_box(_gas_wood(model; k_axes = true); axis, exchange = false),
+            ),
+        )
+        cp, messages = _logged_setup(_oriented_box(_gas_wood(model); axis))
+        @test _gas_kernel(cp) isa GasTransportKernel
+        @test _gas_report(cp).largest <= 1e-12
+        @test _orthogonality_reports(messages) == 0
+        cp = setup(_axis_line(_gas_wood(model; k_axes = true), axis); use_ale = false)
+        @test _gas_kernel(cp) isa GasTransportKernel
+    end
+end
+
+@testset "gas under an orientation whose conductivity differs between axes: $model" for model in
+                                                                                        _GAS_MODELS
+
+    _one_conductivity(model)
+end
+
+function _closed_channel_oriented()
+    for axis = 1:3
+        problem = _oriented_box(
+            _gas_wood(:lumped; k_axes = true, closed = true);
+            axis,
+            exchange = false,
+        )
+        cp = setup(problem; use_ale = false)
+        @test _gas_kernel(cp) === nothing
+        @test find_kernel(ConductionKernel, cp.def.kernels) isa
+              ConductionKernel{<:FaceFrames}
+    end
+end
+
+@testset "a closed pore channel under an orientation conducts along its frames" begin
+    _closed_channel_oriented()
+end
+
+# Whether gas moves is read on a line along the line's own axis: a material
+# whose pore channel is closed along that axis and open along another builds
+# no gas kernel.
+function _line_closed_along_its_axis()
+    for axis in (1, 2)
+        along(v) = PerAxis(ntuple(a -> a == axis ? 0.0 : v, 3)...)
+        wood = SolidComponent(
+            :wood;
+            ρ_intrinsic = 1500.0,
+            ρ = 500.0,
+            c = 1500.0,
+            k = 0.15,
+            ε = 0.9,
+            λ = along(1e-5),
+            κ = along(1e-13),
+        )
+        gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+        material = Material(
+            name = :wood,
+            components = (wood, gas),
+            reactions = (),
+            gas_transport = LumpedTransfer(),
+        )
+        problem = PyrolysisProblem(
+            mesh = line_mesh(_ZD; material_axis = axis),
+            material = material,
+            bc_set = BoundaryConditionSet(
+                thermal = (top = _gas_heated(), bottom = AdiabaticBC()),
+                mass = (top = ImpermeableBC(), bottom = ImpermeableBC()),
+            ),
+            T_initial = z -> 300.0,
+            ξ_initial = [z -> 500.0, z -> 0.4],
+            tspan = (0.0, 1.0),
+        )
+        @test _gas_kernel(setup(problem; use_ale = false)) === nothing
+    end
+end
+
+@testset "a line closed along its own axis builds no gas kernel" begin
+    _line_closed_along_its_axis()
+end

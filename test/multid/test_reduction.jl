@@ -1070,6 +1070,351 @@ end
     _uniform_along_z(energy)
 end
 
+# Gas moving through boxes and meridian sections against their lines. A
+# variant of the file's wood holds a pyrolysis gas and air in its pores and
+# moves them under one of three laws; each deck exchanges gas through the
+# faces its line does, and the box's other faces are adiabatic and
+# impermeable, so each copy is the line. The thermal members above keep their
+# material and their states.
+using Pyrolysis.Kernels: GasTransportKernel
+
+const _GAS_LAWS = (:lumped, :darcy, :dusty)
+const _EXCHANGES = (:film, :resistance, :contact)
+
+# The file's wood and char with a gas transfer coefficient `λ` and a
+# permeability `κ`, the char three times as open to transfer and ten times as
+# permeable, and air beside the pyrolysis gas: `:lumped` the lumped law with
+# `λ` alone, `:darcy` the lumped law with Darcy flow, `:dusty` the dusty-gas
+# law.
+function _gas_wood(law)
+    λ, κ, transport = if law === :lumped
+        1e-5, 0.0, LumpedTransfer()
+    elseif law === :darcy
+        1e-6, 1e-13, LumpedTransfer()
+    else
+        0.0, 1e-13, DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
+    end
+    virgin = SolidComponent(
+        :wood,
+        ρ_intrinsic = 1500.0,
+        λ = λ,
+        κ = κ,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+    )
+    char = SolidComponent(
+        :char,
+        ρ_intrinsic = 1800.0,
+        λ = 3λ,
+        κ = 10κ,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (virgin, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = transport,
+    )
+end
+
+_air() = GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,))
+
+const _SHUT = (AdiabaticBC(), ImpermeableBC())
+
+# The (thermal, mass) conditions of a line's `top` and `bottom` under each
+# exchange: `:film`, air through the analogy film on top, the bottom sealed;
+# `:resistance`, a hydraulic resistance to air on top (a mass flow) and an
+# outward pressure gradient at the bottom; `:contact`, a mixture of the gas and
+# air in direct contact on top, and at the bottom, under a convective film, a
+# hydraulic resistance (a Darcy velocity) to another mixture through an
+# explicit mass transfer film.
+function _exchange(set)
+    if set === :film
+        return (top = (_top(), AmbientGasBC(_air())), bottom = _SHUT)
+    elseif set === :resistance
+        gradient =
+            NeumannPressureBC(gradient = -1e5, T = 320.0, mole_fractions = (air = 1.0,))
+        return (
+            top = (_top(), ConvectivePressureBC(_air(); resistance = 5e7, flow = :mass)),
+            bottom = (AdiabaticBC(), gradient),
+        )
+    end
+    contact = GasReservoir(P = 1.1e5, T = 300.0, mole_fractions = (gas = 0.3, air = 0.7))
+    back = GasReservoir(P = 9e4, T = 350.0, mole_fractions = (gas = 0.1, air = 0.9))
+    return (
+        top = (_top(), AmbientGasBC(contact; film = nothing)),
+        bottom = (
+            ConvectiveBC(h = 5.0, T_inf = 350.0),
+            ConvectivePressureBC(
+                back;
+                resistance = 1e9,
+                flow = :darcy_velocity,
+                film = MassTransferFilm(0.02),
+            ),
+        ),
+    )
+end
+
+# The residual-level start of the gas decks: the file's graded temperature,
+# the wood, the char and the gas graded along the line, the air uniform.
+const _GAS_ξ = (z -> 450.0 - 1e4 * z, z -> 15.0 + 1e3 * z, z -> 0.5 + 20.0 * z, z -> 0.4)
+
+# A deck of the gas wood under `law` on `mesh` under the conditions `cond`
+# (tag => (thermal, mass)), its start `T`, `ξ` read along the mesh's axis `k`
+# (a line's own coordinate where `k` is `nothing`).
+function _gas_deck(mesh, law, cond; k = nothing, T = _T, ξ = _GAS_ξ, tspan = (0.0, 1.0))
+    along(f) = k === nothing ? f : x -> f(x[k])
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = _gas_wood(law),
+        bc_set = BoundaryConditionSet(thermal = map(first, cond), mass = map(last, cond)),
+        T_initial = along(T),
+        ξ_initial = [along(f) for f in ξ],
+        tspan = tspan,
+    )
+end
+
+# Physical and trial states of a gas line (wood, char, gas, air): its start; a
+# reacting profile whose gases' ratio varies with depth (`mixed`); uniform at
+# 950 K; every unknown of the start perturbed by up to a fifth; every mass and
+# temperature negative, where nothing moves; and states of `mixed` that move
+# gas: the gas negative in every third cell and the air in the cells after
+# them, beside positive solids; near vacuum, every gas at 1e-12 of itself; a
+# pressure peak of twenty times the gases in the middle; the top cell emptied
+# (every mass minus a thousandth of itself); a middle cell's condensed masses
+# minus a thousandth of themselves, its gases kept; cells 2 and 5 at −50 K
+# and −200 K.
+function _gas_states(@nospecialize(cp))
+    L = cp.def.layout
+    n = n_cells(L)
+    s = cp.def.setup
+    V = s.reference.volume
+    cell(T, ξ) = begin
+        u = copy(cp.u0)
+        for i = 1:n
+            m = ntuple(j -> ξ(i)[j] * V[i], n_components(L))
+            for j in eachindex(m)
+                u[mass_index(L, i, j)] = m[j]
+            end
+            u[energy_index(L, i)] = energy_state_value(energy_state(L), s, T(i), m, i)
+        end
+        u
+    end
+    T(i) = 450.0 + 300.0 * i / n
+    ξ(i) = (450.0 * (0.4 + 0.5i / n), 20.0 + 60.0i / n, 0.3 + 0.2i / n, 0.6 - 0.3i / n)
+    mixed = cell(T, ξ)
+    gases(f) = i -> (ξ(i)[1], ξ(i)[2], f(i) .* (ξ(i)[3], ξ(i)[4])...)
+    negative_gas(i) = (i % 3 == 0 ? -0.6 : 1.0, i % 3 == 1 && i > 1 ? -0.4 : 1.0)
+    peak(i) = 1 + 20exp(-((i - (n + 1) / 2) / 1.5)^2)
+    top = _top_cell(cp)
+    emptied = copy(mixed)
+    for j = 1:n_components(L)
+        emptied[mass_index(L, top, j)] = -1e-3 * mixed[mass_index(L, top, j)]
+    end
+    mid = n ÷ 2
+    solids_gone(i) = i == mid ? (-1e-3 .* ξ(i)[1:2]..., ξ(i)[3], ξ(i)[4]) : ξ(i)
+    return (;
+        start = copy(cp.u0),
+        mixed,
+        hot = cell(i -> 950.0, i -> (300.0, 40.0, 1.0, 0.1)),
+        perturbed = cp.u0 .* (1 .+ 0.2 .* sin.(1:length(cp.u0))),
+        negative = cell(i -> -300.0 - i, i -> (-450.0, -15.0i, -0.5, -0.1)),
+        negative_gas = cell(T, gases(negative_gas)),
+        vacuum = cell(T, gases(i -> (1e-12, 1e-12))),
+        peak = cell(T, gases(i -> (peak(i), peak(i)))),
+        emptied,
+        no_condensed = cell(T, solids_gone),
+        cold = cell(i -> i == 2 ? -50.0 : i == 5 ? -200.0 : T(i), ξ),
+    )
+end
+
+# Both residuals finite, and the box's rows the line's per row kind.
+function _gas_state(@nospecialize(cp1), @nospecialize(cp2), copies, u1)
+    d1 = _residual(cp1, u1)
+    d2 = _residual(cp2, _lift(u1, cp1, cp2, copies))
+    @test all(isfinite, d1) && all(isfinite, d2)
+    _cells_agree(d1, d2, cp1.def.layout, cp2.def.layout, copies)
+    return nothing
+end
+
+_moves_gas(@nospecialize(cp)) =
+    @test find_kernel(GasTransportKernel, cp.def.kernels) isa GasTransportKernel
+
+function _gas_member(@nospecialize(cp1), @nospecialize(cp2), copies, states, member)
+    @testset "$member, the box moves gas" begin
+        _moves_gas(cp2)
+    end
+    for (name, u1) in pairs(states)
+        @testset "$member, $name" begin
+            _gas_state(cp1, cp2, copies, u1)
+        end
+    end
+end
+
+# Under the dusty-gas law the top cell of `emptied` holds no condensed matter
+# beside a cell that conducts gas, so the interface solve of the face between
+# them is closed on one side: box and line evaluate there and agree (the
+# member's `emptied` testset), and the box's dense Jacobian is finite with no
+# entry outside its pattern.
+function _closed_half(@nospecialize(cp1), @nospecialize(cp2), copies, u1)
+    Jd = dense_jacobian(cp2.def, cp2.ws, _lift(u1, cp1, cp2, copies), _T_EVAL)
+    @test all(isfinite, Jd)
+    @test isempty(missing_entries(Jd, cp2.jacobian.pattern))
+    return nothing
+end
+
+function _closed_half_member(@nospecialize(cp1), @nospecialize(cp2), copies, u1, member)
+    @testset "$member, emptied, the box's Jacobian" begin
+        _closed_half(cp1, cp2, copies, u1)
+    end
+end
+
+# The residual-level deck's line of the gas wood under the exchange `set`.
+_gas_line(law, set, energy) = setup(
+    _gas_deck(stretched_mesh(0.01, 8, 1.1), law, _exchange(set));
+    energy_state = energy,
+)
+
+# Boxes of 1, 2 and 4 unit columns on the line's node heights.
+function _gas_columns(law, energy, set)
+    cp1 = _gas_line(law, set, energy)
+    z = cp1.def.setup.reference.positions
+    states = _gas_states(cp1)
+    sides = merge(_exchange(set), (left = _SHUT, right = _SHUT))
+    for M in (1, 2, 4)
+        box = _gas_deck(box_mesh(collect(0.0:1.0:M), z), law, sides; k = 2)
+        cp2 = setup(box; energy_state = energy)
+        member = "columns, M = $M, $law, $set, $energy form"
+        _gas_member(cp1, cp2, M, states, member)
+        law === :dusty && _closed_half_member(cp1, cp2, M, states.emptied, member)
+    end
+end
+
+# A meridian section uniform along `z` against the cylindrical line of its
+# radii, `M` rows each 1 m high, from the axis and hollow: the line's top is
+# the section's outer face `:right`, a hollow section's inner face `:left`
+# takes the line's bottom, the ends in `z` are adiabatic and impermeable.
+function _gas_along_z(law, energy, set)
+    cond = _exchange(set)
+    for (shift, Ms) in ((0.0, (1, 2, 4)), (0.004, (1, 2)))
+        r = _radii(shift)
+        solid = iszero(shift)
+        line = _gas_deck(
+            line_mesh(r; coordinates = Cylindrical()),
+            law,
+            solid ? (top = cond.top, bottom = _SHUT) : cond,
+        )
+        cp1 = setup(line; energy_state = energy)
+        states = _gas_states(cp1)
+        ends = (right = cond.top, bottom = _SHUT, top = _SHUT)
+        sides = solid ? ends : merge(ends, (left = cond.bottom,))
+        section = solid ? "solid" : "hollow"
+        for M in Ms
+            p = _rows(length(r) - 1, M)
+            box =
+                _gas_deck(box_mesh(r, p.x; coordinates = Cylindrical()), law, sides; k = 1)
+            cp2 = setup(box; energy_state = energy)
+            member = "rows uniform along z, $section, M = $M, $law, $set, $energy form"
+            _gas_member(cp1, cp2, p, states, member)
+        end
+    end
+end
+
+# A meridian section uniform in `r` against the planar line, of the line's
+# node heights: the file's unequal rings about the axis, and a hollow set,
+# their side (and inner face) adiabatic and impermeable.
+const _GAS_RINGS = (_RING_RADII..., [0.1, 0.3, 0.5])
+
+function _gas_in_r(law, energy, set)
+    cp1 = _gas_line(law, set, energy)
+    z = cp1.def.setup.reference.positions
+    states = _gas_states(cp1)
+    for ρ in _GAS_RINGS
+        p = _rings(length(z) - 1, ρ)
+        hollow = ρ[1] > 0
+        sides = merge(_exchange(set), (right = _SHUT,), hollow ? (left = _SHUT,) : (;))
+        box = _gas_deck(box_mesh(ρ, z; coordinates = Cylindrical()), law, sides; k = 2)
+        cp2 = setup(box; energy_state = energy)
+        section = hollow ? "hollow" : "solid"
+        member = "rings uniform in r, $section, M = $(n_copies(p)), $law, $set, $energy form"
+        _gas_member(cp1, cp2, p, states, member)
+    end
+end
+
+# A box of `M × L` unit columns of hexahedra on the line's node heights, its
+# four sides adiabatic and impermeable. Its cells are numbered along the first
+# axis fastest, then the second, then the line's, so the copy `c` of line cell
+# `l` is cell `c + (l − 1) M L`: the box of `M L` unit columns of the maps
+# above.
+function _gas_hexahedra(law, energy, set)
+    cp1 = _gas_line(law, set, energy)
+    z = cp1.def.setup.reference.positions
+    states = _gas_states(cp1)
+    sides =
+        merge(_exchange(set), (left = _SHUT, right = _SHUT, front = _SHUT, back = _SHUT))
+    for (M, L) in ((1, 1), (2, 1), (2, 3))
+        mesh = box_mesh(collect(0.0:1.0:M), collect(0.0:1.0:L), z)
+        cp2 = setup(_gas_deck(mesh, law, sides; k = 3); energy_state = energy)
+        member = "hexahedra, $M × $L columns, $law, $set, $energy form"
+        _gas_member(cp1, cp2, M * L, states, member)
+    end
+end
+
+@testset "a box of M columns moving gas reproduces the line's rows: $(energy) form" for energy in
+                                                                                        (
+    :temperature,
+    :enthalpy,
+)
+    for law in _GAS_LAWS, set in _EXCHANGES
+        _gas_columns(law, energy, set)
+    end
+end
+
+@testset "a meridian section uniform along z moving gas reproduces the cylindrical line's rows: $(energy) form" for energy in
+                                                                                                                    (
+    :temperature,
+    :enthalpy,
+)
+    for law in _GAS_LAWS, set in _EXCHANGES
+        _gas_along_z(law, energy, set)
+    end
+end
+
+@testset "a meridian section uniform in r moving gas reproduces the line's rows: $(energy) form" for energy in
+                                                                                                     (
+    :temperature,
+    :enthalpy,
+)
+    for law in _GAS_LAWS, set in _EXCHANGES
+        _gas_in_r(law, energy, set)
+    end
+end
+
+@testset "a box of hexahedra moving gas reproduces the line's rows: $(energy) form" for energy in
+                                                                                        (
+    :temperature,
+    :enthalpy,
+)
+    for law in _GAS_LAWS, set in _EXCHANGES
+        _gas_hexahedra(law, energy, set)
+    end
+end
+
 # After integration, in the full tier only: the pull-request workflow sets
 # `PYROLYSIS_TEST_FAST=1`.
 _fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
@@ -1493,6 +1838,167 @@ if !_fast()
     )
         for reltol in (1e-6, 1e-8)
             _sections_after_integration(energy, reltol)
+        end
+    end
+end
+
+# Gas moving, after integration: a uniform 1 cm column of twenty cells of the
+# gas wood from 300 K under the file's heating, exchanging gas with air
+# through the analogy film on its heated face, its back sealed, for 30 s; on
+# its node heights the boxes of 2 and 4 unit columns and the section of 2
+# unequal rings about the axis; and the solid cylinder of radius 1 cm in twenty
+# equal rings, heated and exchanging on its outer face, against the section
+# of 2 rows each 1 m high, its ends sealed, read with its side as the surface
+# and its axis as the back. Both sides from a first step of 0.1 s at a
+# relative tolerance of 1e-6. The wood starts without char or pyrolysis gas,
+# its pores (two thirds of its volume) full of air at 1.01 times the
+# reservoir's pressure: at the reservoir's pressure the start is a knife-edge,
+# where the last bit of the node under the heated face decides the sign of
+# the first pressure difference there and so the first steps.
+const _GAS_TIMES = collect(0.0:3.0:30.0)
+const _ξ_AIR = 1.01 * 101325.0 * 0.029 / (8.31446261815324 * 300.0) * (1 - 500.0 / 1500.0)
+const _GAS_START = (z -> 500.0, z -> 0.0, z -> 0.0, z -> _ξ_AIR)
+
+_exposed() = (_top(), AmbientGasBC(_air()))
+
+_gas_solve_deck(mesh, law, cond; k = nothing) =
+    _gas_deck(mesh, law, cond; k, T = z -> 300.0, ξ = _GAS_START, tspan = (0.0, 30.0))
+
+# Each line with its boxes: (name, copies, problem, the box's exposed tag, its
+# surface and back series).
+function _gas_pairs(law)
+    z = [x[1] for x in uniform_mesh(0.01, _N).positions]
+    planar =
+        _gas_solve_deck(uniform_mesh(0.01, _N), law, (top = _exposed(), bottom = _SHUT))
+    sides = (top = _exposed(), bottom = _SHUT, left = _SHUT, right = _SHUT)
+    column(M) = _gas_solve_deck(box_mesh(collect(0.0:1.0:M), z), law, sides; k = 2)
+    ρ = _RING_RADII[2]
+    rings = _gas_solve_deck(
+        box_mesh(ρ, z; coordinates = Cylindrical()),
+        law,
+        (top = _exposed(), bottom = _SHUT, right = _SHUT);
+        k = 2,
+    )
+    radial = uniform_mesh(0.01, _N; coordinates = Cylindrical())
+    cylinder = _gas_solve_deck(radial, law, (top = _exposed(), bottom = _SHUT))
+    r = [x[1] for x in radial.positions]
+    p = _rows(_N, 2)
+    rows = _gas_solve_deck(
+        box_mesh(r, p.x; coordinates = Cylindrical()),
+        law,
+        (right = _exposed(), bottom = _SHUT, top = _SHUT);
+        k = 1,
+    )
+    return (
+        (
+            planar,
+            [
+                ("columns", 2, column(2), :top, (;)),
+                ("columns", 4, column(4), :top, (;)),
+                ("rings uniform in r", _rings(_N, ρ), rings, :top, (;)),
+            ],
+        ),
+        (cylinder, [("rows uniform along z", p, rows, :right, _AXIS_SERIES)]),
+    )
+end
+
+# The largest differences of the box from the line over the output times and
+# cells: the temperature, and each component's mass over its copy's factor
+# relative to the line's largest mass of that component; the exposed face's
+# outward mass flux relative to the line's largest; and the largest pore
+# pressure at each output time relative to the line's largest.
+function _gas_differences(@nospecialize(line), @nospecialize(box), copies, tag)
+    p = _copies(copies, _N)
+    NC = size(line.m, 1)
+    T, mass = 0.0, zeros(NC)
+    for k in eachindex(box.t)
+        snap = snapshot(box, k)
+        for l = 1:_N, c = 1:n_copies(p)
+            i = _cell(p, l, c)
+            T = max(T, abs(snap.T[i] - line.T[l, k]))
+            for j = 1:NC
+                mass[j] = max(mass[j], abs(snap.m[j, i] / p.a[c] - line.m[j, l, k]))
+            end
+        end
+    end
+    F1, F2 = line.boundary_mass_flux[:top], box.boundary_mass_flux[tag]
+    P1, P2 = line.gas.pressure_max, box.gas.pressure_max
+    return (;
+        T,
+        T_scale = maximum(line.T),
+        mass = [mass[j] / maximum(abs, view(line.m, j, :, :)) for j = 1:NC],
+        outflow = maximum(abs, F2 .- F1) / maximum(abs, F1),
+        pressure = maximum(abs, P2 .- P1) / maximum(P1),
+    )
+end
+
+# The lumped law, with or without Darcy flow: the same steps, the
+# temperatures within 1e-8 K, the outflow and the peak pore pressure within
+# 1e-8 of their scale.
+function _gas_strict(@nospecialize(line), @nospecialize(box), copies, tag)
+    @test line.retcode === box.retcode === :Success
+    @test snapshot_times(box) == box.t == line.t
+    @test _counts(box) == _counts(line)
+    d = _gas_differences(line, box, copies, tag)
+    @test d.T <= 1e-8
+    @test d.outflow <= 1e-8
+    @test d.pressure <= 1e-8
+    return nothing
+end
+
+# The dusty-gas law: its interface solve accepts a guess within 2e-10, so the
+# net flux at a nearly uniform face is accurate to some 1e-6 of itself and the
+# steps of box and line part. The box is held to the tolerance: the
+# temperatures within `reltol` times the line's largest, the outflow and the
+# peak pore pressure within ten `reltol`, each component's mass within a
+# hundred `reltol` of its scale, the accepted steps within 5 %.
+function _gas_tolerance(@nospecialize(line), @nospecialize(box), copies, tag, reltol)
+    @test line.retcode === box.retcode === :Success
+    @test snapshot_times(box) == box.t == line.t
+    accepted = line.statistics.accepted
+    @test abs(box.statistics.accepted - accepted) <= 0.05 * accepted
+    d = _gas_differences(line, box, copies, tag)
+    @test d.T <= reltol * d.T_scale
+    @test d.outflow <= 10reltol
+    @test d.pressure <= 10reltol
+    @test all(<=(100reltol), d.mass)
+    return nothing
+end
+
+function _gas_after_integration(law, energy)
+    reltol = 1e-6
+    solved(problem; kwargs...) = solve(
+        problem;
+        energy_state = energy,
+        reltol,
+        dt = 0.1,
+        saveat = _GAS_TIMES,
+        kwargs...,
+    )
+    for (line, boxes) in _gas_pairs(law)
+        l = solved(line)
+        for (member, copies, problem, tag, series) in boxes
+            box = solved(problem; series...)
+            M = n_copies(_copies(copies, _N))
+            @testset "$member, M = $M, $law, after integration, $energy form" begin
+                if law === :dusty
+                    _gas_tolerance(l, box, copies, tag, reltol)
+                else
+                    _gas_strict(l, box, copies, tag)
+                end
+            end
+        end
+    end
+end
+
+if !_fast()
+    @testset "a box and meridian sections moving gas reproduce the line after integration: $(energy) form" for energy in
+                                                                                                               (
+        :temperature,
+        :enthalpy,
+    )
+        for law in _GAS_LAWS
+            _gas_after_integration(law, energy)
         end
     end
 end

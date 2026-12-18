@@ -79,7 +79,8 @@ one along the first axis. `problem` itself when the material has no
 [`PerAxis`](@ref) property. Refused when it has one and the line declares no
 axis or the problem gives no orientation, and on a mesh of more than one
 dimension where a permeability or gas transfer coefficient per axis is not
-identically zero.
+identically zero: the gas transport there reads one set of transport
+coefficients per cell.
 """
 function resolve_axis(problem::PyrolysisProblem)
     material = problem.material
@@ -118,7 +119,8 @@ end
 # The axis a problem on a mesh of more than one dimension is set up along: the
 # first, where it gives an orientation; `nothing` without one. A permeability
 # or gas transfer coefficient per axis is refused unless it vanishes along
-# every axis: such a material moves gas, and gas transport is a line's.
+# every axis: such a material moves gas, and the gas transport on such a mesh
+# reads one set of transport coefficients per cell.
 function _oriented_axis(problem::PyrolysisProblem)
     for c in problem.material.components
         Materials._per_axis(c) || continue
@@ -131,8 +133,8 @@ function _oriented_axis(problem::PyrolysisProblem)
                 throw(
                     ArgumentError(
                         "component :$(c.name) of material $(problem.material.name) has a " *
-                        "$what per material axis, and gas transport is a line's: the mesh " *
-                        "has more than one dimension",
+                        "$what per material axis, and on a mesh of more than one dimension " *
+                        "the gas transport reads one $what per cell",
                     ),
                 )
         end

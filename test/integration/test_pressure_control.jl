@@ -241,18 +241,25 @@ norm_problem(mesh, material, thermal, mass, s) = PyrolysisProblem(
     ξ_initial = [x->450.0-1e4*s(x), x->15.0+1e3*s(x), x->0.5+20s(x), x->0.4],
     tspan = (0.0, 1.0),
 )
+# Air at the reservoir's pressure through the analogy film.
+norm_film() =
+    AmbientGasBC(GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,)))
 # A stretched line heated on top, exchanging gas with air there.
 norm_line(model; kw...) = norm_problem(
     stretched_mesh(0.01, 8, 1.1; kw...),
     norm_wood(model),
     (top = norm_heated(), bottom = AdiabaticBC()),
-    (
-        top = AmbientGasBC(
-            GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,)),
-        ),
-        bottom = ImpermeableBC(),
-    ),
+    (top = norm_film(), bottom = ImpermeableBC()),
     z->z,
+)
+# A planar box, a meridian section or a column moving gas, heated on top and
+# exchanging gas with air there, its other sides closed.
+norm_open(mesh, model) = norm_problem(
+    mesh,
+    norm_wood(model),
+    (top = norm_heated(), bottom = AdiabaticBC()),
+    (top = norm_film(), bottom = ImpermeableBC()),
+    x->x[end],
 )
 # A planar box and a meridian section holding a closed gas, heated on top.
 norm_closed(mesh) = norm_problem(
@@ -377,6 +384,8 @@ norm_state(cp) = cp.u0 .* (1 .+ 0.03 .* sin.(1:length(cp.u0)))
         ("line", model->norm_line(model; coordinates = Cylindrical())),
         ("box", model->norm_closed(norm_graded_box())),
         ("meridian section", model->norm_closed(norm_meridian())),
+        ("box moving gas", model->norm_open(norm_graded_box(), model)),
+        ("meridian section moving gas", model->norm_open(norm_meridian(), model)),
     )
     for (name, build) in decks, model in NORM_MODELS, energy in (:temperature, :enthalpy)
         cp=setup(build(model); energy_state = energy)
@@ -387,6 +396,31 @@ norm_state(cp) = cp.u0 .* (1 .+ 0.03 .* sin.(1:length(cp.u0)))
         @test a>0
         @test a==norm_by_geometry(norm, u, cp.u0, e, cp.abstol, cp.reltol)
     end
+end
+
+# A column one cell wide holds its line's cells, their volumes the line's to
+# round-off: each row's tolerance is the line's to round-off.
+function norm_column_tolerances(model, energy)
+    line=setup(norm_line(model); energy_state = energy)
+    z=line.def.setup.reference.positions
+    column=setup(norm_open(box_mesh([0.0, 1.0], z), model); energy_state = energy)
+    L1, L2=line.def.layout, column.def.layout
+    @test n_cells(L2)==n_cells(L1)
+    worst=0.0
+    for i = 1:n_cells(L1)
+        rows=((mass_index(L1, i, j), mass_index(L2, i, j)) for j = 1:n_components(L1))
+        for (a, b) in (rows..., (energy_index(L1, i), energy_index(L2, i)))
+            worst=max(worst, abs(column.abstol[b]-line.abstol[a])/line.abstol[a])
+        end
+    end
+    @test worst<=1e-12
+    @test column.reltol==line.reltol
+end
+@testset "the tolerances of a column one cell wide are its line's: $(model), $(energy) form" for model in
+                                                                                                 NORM_MODELS,
+    energy in (:temperature, :enthalpy)
+
+    norm_column_tolerances(model, energy)
 end
 
 @testset "the pressure-error norm of a moving line is the line's own" begin

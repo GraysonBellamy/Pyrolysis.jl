@@ -13,13 +13,15 @@ with a phase change, boundary parameters of position on a moving mesh (a gas
 boundary with a resistance) and under radiative transfer on a fixed one, and a
 planar mesh of quadrilaterals, fixed and moving between slip walls, and fixed
 beside a symmetry plane, a meridian section from the axis, fixed and moving
-between slip walls at its ends, a fixed annulus of planar quadrilaterals, and
-a material that conducts per material axis on four fixed meshes: a box of
-hexahedra under a frame with no axis along a coordinate direction, a waved
-planar mesh beside a symmetry plane under a frame whose grain leaves the
-plane, an annulus whose rings lie about a pith off its centre, and a waved
-meridian section from the axis with the grain along the axis; in both energy
-forms. Reports are limited to the package's own modules.
+between slip walls at its ends, a fixed annulus of planar quadrilaterals, a
+fixed planar mesh whose pore gas moves under the lumped law with Darcy flow
+and leaves through a film, and a material that conducts per material axis on
+four fixed meshes: a box of hexahedra under a frame with no axis along a
+coordinate direction, a waved planar mesh beside a symmetry plane under a
+frame whose grain leaves the plane, an annulus whose rings lie about a pith
+off its centre, and a waved meridian section from the axis with the grain
+along the axis; in both energy forms. Reports are limited to the package's own
+modules.
 """
 
 using Test
@@ -350,6 +352,61 @@ _oriented_meridian() = PyrolysisProblem(
     orientation = grain_along(2; radial = 1),
 )
 
+# A wood that chars and makes a pyrolysis gas, with air in its pores, its gas
+# moving under the lumped law with Darcy flow.
+function _gas_wood()
+    wood = SolidComponent(
+        :wood,
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = (0.15, 1e-4),
+        ε = 0.9,
+        λ = 1e-6,
+        κ = 1e-13,
+    )
+    char = SolidComponent(
+        :char,
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 3e-6,
+        κ = 1e-12,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3),
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(name = :wood, components = (wood, char, gas, air), reactions = (rxn,))
+end
+
+# A 2 cm × 1 cm box of 4 × 3 quadrilaterals of that wood, heated on top and
+# open there to air through the analogy film, its other sides adiabatic and
+# impermeable.
+_gas_box() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4)),
+    material = _gas_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0),),
+        mass = (
+            top = AmbientGasBC(
+                GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,)),
+            ),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 3e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5, x -> 0.4],
+    tspan = (0.0, 100.0),
+)
+
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
     mesh = stretch === nothing ? uniform_mesh(0.01, 8) : stretched_mesh(0.01, 8, stretch),
     material = mat,
@@ -482,6 +539,7 @@ const _configurations = (
         options = (use_ale = true, slip = (:bottom => 2, :top => 2)),
     ),
     annulus_fixed = (problem = _annulus, options = (;)),
+    planar_gas = (problem = _gas_box, options = (;)),
     oriented_box = (problem = _oriented_box, options = (;)),
     oriented_planar = (problem = _oriented_planar, options = (;)),
     oriented_annulus = (problem = _oriented_annulus, options = (;)),
