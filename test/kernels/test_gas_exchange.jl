@@ -229,12 +229,13 @@ end
         tspan = (0.0, 0.01),
     )
     cp, ds, c, du=exchange_snapshot(p)
-    # Quadratic from equality of the two half-path fluxes, solved entirely
-    # in high precision from the original physical coefficients.
+    # Quadratic from equality of the two half-path fluxes, the Darcy half at
+    # its mean pressure, λ(PL-P)/d = κ(P²-PR²)/(2μd), solved entirely in high
+    # precision from the original physical coefficients.
     reference=setprecision(256) do
-        a=BigFloat(1e-12)/(BigFloat(1e-5)*BigFloat(d))
-        b=BigFloat(1e-5)/BigFloat(d)-a*BigFloat(PR)
-        cc=-BigFloat(1e-5)*BigFloat(PL)/BigFloat(d)
+        a=BigFloat(1e-12)/(2BigFloat(1e-5)*BigFloat(d))
+        b=BigFloat(1e-5)/BigFloat(d)
+        cc=-BigFloat(1e-5)*BigFloat(PL)/BigFloat(d)-a*BigFloat(PR)^2
         ps=(-b+sqrt(b*b-4a*cc))/(2a)
         Float64(
             BigFloat(0.03)*BigFloat(1e-5)*(BigFloat(PL)-ps)/(

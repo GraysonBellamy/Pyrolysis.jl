@@ -114,12 +114,13 @@ function _vgt08_case(id; reverse = false)
         ci = CIConfig(
             n_cells = 80,
             budget_s = 60.0,
+            # Each half's flux at its mean pressure is Darcy's law integrated
+            # exactly for an isothermal ideal gas, so the discrete P² profile
+            # is the continuum's at every resolution, to round-off.
             convergence = ConvergenceSpec(
                 n_cells = [20, 40, 80],
                 error_fn = profile_error,
-                expected_order = 1.0,
-                min_order = 0.8,
-                min_mean_order = 0.9,
+                exact = 1e-13,
                 solve_kwargs = kwargs,
             ),
         ),

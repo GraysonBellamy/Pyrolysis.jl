@@ -16,7 +16,10 @@ function reference_half(left, right, Tl, Tr, Tpath, d, K, t, mob)
     p=P .* donor ./ Pup
     A=[(i==j ? inv(K[i])+t*P : zero(P))-t*p[i] for i in eachindex(K), j in eachindex(K)]
     v=mob*(Pl-Pr)/d
-    return A\g+v .* (v>=0 ? left/(BigFloat(R_GAS)*Tl) : right/(BigFloat(R_GAS)*Tr))
+    # The viscous flux carries its donor at the half's mean pressure.
+    Pu, Pd=v>=0 ? (Pl, Pr) : (Pr, Pl)
+    mean=Pu>0 ? (Pu+max(Pd, zero(Pd)))/(2Pu) : one(Pu)
+    return A\g+(v*mean) .* (v>=0 ? left/(BigFloat(R_GAS)*Tl) : right/(BigFloat(R_GAS)*Tr))
 end
 
 function reference_interface(left, right, Tl, Tr, dl, dr, cl, cr; bits = 256)

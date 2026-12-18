@@ -64,7 +64,11 @@ if !isdefined(@__MODULE__, :run_case_ci)
                 end
                 conv = case.ci.convergence
                 if conv !== nothing && !_fast()
-                    @testset "spatial convergence (expected order $(conv.expected_order))" begin
+                    label =
+                        conv.exact === nothing ?
+                        "spatial convergence (expected order $(conv.expected_order))" :
+                        "spatial convergence (exact: every error at most $(conv.exact))"
+                    @testset "$label" begin
                         build = conv.build === nothing ? case.build : conv.build
                         errors = Float64[]
                         hs = Float64[]
@@ -74,14 +78,22 @@ if !isdefined(@__MODULE__, :run_case_ci)
                             push!(errors, conv.error_fn(s))
                             push!(hs, 1.0 / n)
                         end
-                        rates = observed_orders(errors, hs)
-                        _print_qois() && println(
-                            "[QoI] $(case.id) | convergence | errors=$(errors) rates=$(rates)",
-                        )
-                        within = all(r -> conv.min_order < r < conv.max_order, rates)
-                        within || @info "convergence rates" case.id errors rates
-                        @test within
-                        @test mean(rates) > conv.min_mean_order
+                        if conv.exact === nothing
+                            rates = observed_orders(errors, hs)
+                            _print_qois() && println(
+                                "[QoI] $(case.id) | convergence | errors=$(errors) rates=$(rates)",
+                            )
+                            within =
+                                all(r -> conv.min_order < r < conv.max_order, rates)
+                            within || @info "convergence rates" case.id errors rates
+                            @test within
+                            @test mean(rates) > conv.min_mean_order
+                        else
+                            _print_qois() && println(
+                                "[QoI] $(case.id) | convergence | errors=$(errors) exact",
+                            )
+                            @test all(<=(conv.exact), errors)
+                        end
                     end
                 end
             end

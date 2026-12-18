@@ -273,6 +273,12 @@ function _write_member!(io, r::CaseReportResult)
             expected === nothing || print(io, ", expected $(expected)")
             println(io, ".\n")
         end
+        exact = report_exact(case)
+        exact === nothing || println(
+            io,
+            "No order: the discretization reproduces the reference, and every ",
+            "error of the assert-mode ladder is at most $(exact).\n",
+        )
     end
 
     println(io, "### Solver configuration\n")

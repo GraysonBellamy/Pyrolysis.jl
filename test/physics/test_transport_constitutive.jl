@@ -119,7 +119,9 @@ end
             A=Matrix(Diagonal(inv.(K) .+ tt*P))-tt*collect(p)*ones(BigFloat, 1, 3)
             n=A\collect(grad)
             v=BigFloat(mob)*(sum(l)-sum(r))/D
-            n+=v*collect(v>=0 ? l/(R*TL) : r/(R*TR))
+            # The viscous flux carries its donor at the half's mean pressure.
+            Pu, Pd=v>=0 ? (sum(l), sum(r)) : (sum(r), sum(l))
+            n+=v*(Pu+max(Pd, zero(Pd)))/(2Pu)*collect(v>=0 ? l/(R*TL) : r/(R*TR))
             Float64.(n)
         end
         for j = 1:3
@@ -129,6 +131,49 @@ end
             )
         end
     end
+end
+
+@testset "the Darcy flux of a half cell is that of its mean pressure" begin
+    # One gas: mob (Pu²-Pd²)/(2 R Tu d), Tu the donor's temperature.
+    for (Pl, Pr) in ((1.1e5, 1e5), (2e5, 1e5), (1e5, 0.0), (1e5, 1.1e5), (3.0, 1e5))
+        n=pore_half_flux(
+            SVector(Pl),
+            SVector(Pr),
+            400.0,
+            300.0,
+            350.0,
+            1e-3,
+            SVector(0.0),
+            0.0,
+            1e-9,
+        ).n[1]
+        Tu=Pl>=Pr ? 400.0 : 300.0
+        @test n≈1e-9*(Pl^2-Pr^2)/(2R_GAS*Tu*1e-3) rtol=1e-14
+    end
+    # Several gases: each species' share of the flux is the donor's mole
+    # fraction, the total that of one gas at the same totals.
+    pl, pr=SVector(0.7e5, 0.5e5, 1e3), SVector(0.2e5, 0.8e5, 0.0)
+    for (l, r, Tu) in ((pl, pr, 400.0), (pr, 2pl, 300.0))
+        n=pore_half_flux(l, r, 400.0, 300.0, 350.0, 1e-3, SVector(0.0, 0.0, 0.0), 0.0, 1e-9).n
+        donor=sum(l)>=sum(r) ? l : r
+        @test n ./ sum(n)≈donor ./ sum(donor) rtol=1e-15
+        @test sum(n)≈1e-9*(sum(l)^2-sum(r)^2)/(2R_GAS*Tu*1e-3) rtol=1e-14
+    end
+    # No pressure difference, no Darcy flux.
+    @test all(
+        ==(0.0),
+        pore_half_flux(
+            pl,
+            pl,
+            400.0,
+            300.0,
+            350.0,
+            1e-3,
+            SVector(0.0, 0.0, 0.0),
+            0.0,
+            1e-9,
+        ).n,
+    )
 end
 
 @testset "pressure differences are rounded once" begin

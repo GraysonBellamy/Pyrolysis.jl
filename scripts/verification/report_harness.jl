@@ -56,6 +56,10 @@ report_expected_order(case::VerificationCase) =
     haskey(case.report, :expected_order) ? Float64(case.report.expected_order) :
     case.ci.convergence === nothing ? nothing : case.ci.convergence.expected_order
 
+"The bound of a case whose discretization reproduces its reference, or `nothing`."
+report_exact(case::VerificationCase) =
+    case.ci.convergence === nothing ? nothing : case.ci.convergence.exact
+
 "What the ladder's `n` counts: the report key `resolution`, `n_cells` by default."
 report_resolution(case::VerificationCase) = String(get(case.report, :resolution, "n_cells"))
 
@@ -231,7 +235,9 @@ function run_case_report(
         hs = 1.0 ./ ns
         first_norm = keys(norms_per_n[1])[1]
         errs = Float64[getproperty(nt, first_norm) for nt in norms_per_n]
-        if count(>(0), errs) >= 2
+        # The errors of a case its discretization reproduces are round-off,
+        # which has no order.
+        if report_exact(case) === nothing && count(>(0), errs) >= 2
             keep = errs .> 0
             observed = fit_order(hs[keep], errs[keep])
         end

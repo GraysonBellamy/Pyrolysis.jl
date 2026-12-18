@@ -635,7 +635,7 @@ _interior_face(cp) = only(
     :temperature,
     :enthalpy,
 )
-    # At a cell Péclet number of 45 the edge face is upwind: the gas reaches
+    # At a cell Péclet number of 38 the edge face is upwind: the gas reaches
     # the cell downstream at the plateau's enthalpy, and conduction no longer
     # reaches back across the face, so the plateau keeps its temperature and
     # only the cell downstream changes.
@@ -658,7 +658,7 @@ _interior_face(cp) = only(
         C = last(_caloric_partials(cp, downstream))
         inflow = abs(F_mass[2, f]) * (ds.h[2, upstream] - ds.h[2, downstream])
         @test rates[downstream] ≈ g.face_area[f] * inflow / C rtol = 1e-12
-        T == _HOT[1] && @test rates[3] ≈ 2.690230604 atol = 1e-9
+        T == _HOT[1] && @test rates[3] ≈ 2.291912449 atol = 1e-9
     end
     # Under a uniform pressure no gas moves and only conduction remains.
     cp = _gas_cells(_HOT[1], fill((2e5,), 3); energy)
@@ -1003,7 +1003,7 @@ end
 end
 
 @testset "gas enthalpy: face Péclet number and added conductivity" begin
-    # On the hot plateau the hot/cold face has a cell Péclet number of 44.9,
+    # On the hot plateau the hot/cold face has a cell Péclet number of 38.3,
     # and the face adds max(0, F c d_up/k_f − 1) face conductivities: Pe/2 − 1
     # on equal cells. In a conducting matrix nothing is added.
     for k in (0.01, 1.0), nodes in (0.01 .* (0:3), [0.0, 0.005, 0.02, 0.03])
@@ -1026,7 +1026,7 @@ end
             @test r.diffusion ≈ _added(C, d_o, d_n, k_f) / k_f rtol = 1e-12
             k == 1.0 && @test r.diffusion == 0
             if k == 0.01 && nodes isa AbstractRange && Set((o, nb)) == Set((2, 3))
-                @test r.peclet ≈ 44.9127 atol = 1e-4
+                @test r.peclet ≈ 38.2629 atol = 1e-4
                 @test r.diffusion ≈ r.peclet / 2 - 1 rtol = 1e-12
             end
         end

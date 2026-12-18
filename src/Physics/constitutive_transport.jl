@@ -77,8 +77,9 @@ end
     pore_half_flux(pl,pr,Tl,Tr,Tpath,d,K,t,mob)
 
 Skeleton-relative molar species flux `n` on a half-cell path oriented left to
-right, with the Darcy velocity `v`. Wall resistance uses `Tpath`; Darcy density
-uses the donor temperature. The collective donor is selected by the diagonal
+right, with the Darcy velocity `v`. Wall resistance uses `Tpath`; the Darcy flux
+carries the donor's composition at the half's mean pressure and the donor's
+temperature. The collective donor is selected by the diagonal
 sum at mean pressure, then normalized without floors. At two-sided vacuum the
 wall-law continuation has its finite first derivative. All branch decisions
 use primal values. `gross` is the per-species sum of the magnitudes of the
@@ -144,9 +145,23 @@ end
             _collective_donor(Pbar, pr, Pr, a, g, K, t, gsum)
     end
     v=mob*ΔP/d
-    up=primal(v)>=0
-    adv=v .* (up ? pl/(R_GAS*Tl) : pr/(R_GAS*Tr))
+    # A velocity zero in its value alone (a mobility zero in its value, with a
+    # derivative) takes its donor from the pressure drop, as its derivative does.
+    up=primal(v)>0 || primal(v)==0 && (iszero(mob) || primal(ΔP)>=0)
+    adv=v .* _advected(up ? (pl, Pl, Pr, Tl) : (pr, Pr, Pl, Tr), mob)
     return (n = dusty.n+adv, v = v, gross = dusty.gross .+ abs.(adv))
+end
+
+# The molar concentrations the Darcy flux carries: the donor's composition at the
+# half's mean pressure, the downstream pressure taken at zero where it is below
+# (exact for an isothermal ideal gas, whose viscous flux is
+# mob (Pup²-Pdown²)/(2 R T d)); the donor's own where no viscous flux passes or
+# the donor is empty. No viscous flux passes where the mobility is zero with
+# every derivative: one zero in its value alone still carries the flux's
+# derivative in it.
+@inline function _advected((donor, Pup, Pdown, T), mob)
+    (iszero(mob) || primal(Pup)<=0) && return donor/(R_GAS*T)
+    return ((Pup+max(Pdown, zero(Pdown)))/(2Pup)) .* donor/(R_GAS*T)
 end
 
 @inline function _collective_donor(Pbar, donor, Pup, a, g, K, t, gsum)

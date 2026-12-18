@@ -12,23 +12,50 @@ end
 @inline function _lumped_forward(pl, pr, Tl, Tr, Ts, dl, dr, λl, λr, ml, mr)
     Pl, Pr=sum(pl), sum(pr)
     Δ=_pressure_difference(pl, pr)
-    # Below vacuum, on a trial state, the wall term stays linear and a negative
-    # pressure moves no gas viscously: the upstream half when its own total is
-    # negative, the downstream half when the left flux at P*=0 cannot fill the
-    # interface against the right wall flux, so that P*<0.
+    # Below vacuum (a trial state, or a signed inventory below zero) the wall
+    # term stays linear and a negative pressure moves no gas viscously: the
+    # upstream half when its own total is negative, the downstream half when the
+    # left flux at P*=0 cannot fill the interface against the right wall flux,
+    # so that P*<0.
     if primal(Pl)<0
         ml=zero(ml)
     end
     A=(λl/Tl+ml*Pl/Tl)/dl
-    if primal(Pr)<0 && primal(A*Pl+λr/(Tr*dr)*Pr)<0
+    # Each half carries its gas at its mean pressure, a downstream end below
+    # vacuum taken at zero: the left half's viscous flux is k(Pl+P*)(Pl-P*),
+    # k=ml/(2Tl dl), and the left flux at P*=0 is A0*Pl.
+    k=ml/(2Tl*dl)
+    A0=A-k*Pl
+    below=primal(Pr)<0 && primal(A0*Pl+λr/(Tr*dr)*Pr)<0
+    if below
         mr=zero(mr)
     end
     B=(λr/Tr+mr*Pr/Ts)/dr
     C=mr/(Ts*dr)
-    # δ=P*-Pr is the nonnegative root Cδ²+(A+B)δ-AΔ=0.
-    # Scaling and the conjugate root avoid overflow and cancellation.
-    scale=max(primal(A), primal(B), primal(C*Δ))
-    if primal(A)==0 && primal(B)<=0
+    # A mobility zero in its value alone still carries the flux's derivative in
+    # it, so a face is without a viscous coefficient only where both are zero
+    # with every derivative.
+    viscous=!(iszero(ml) && iszero(mr))
+    Pd=max(Pr, zero(Pr))
+    # δ=P*-Pr is the root in [0,Δ] of Cv δ²+(Av+Bv)δ-Av Δ=0, the balance of the
+    # two halves' fluxes: without a viscous coefficient each half's wall term
+    # alone, with one the left half's k(Pl+P*)(Pl-P*) and the right half's
+    # mr(P*+Pd)(P*-Pr)/(2Ts dr), the left linear where P*<0.
+    if !viscous
+        Av, Bv, Cv=A, B, C
+    elseif below
+        Av, Bv, Cv=A0, B, zero(C)
+    else
+        Av=A-k*Δ
+        Bv=B+mr*(Pd-Pr)/(2Ts*dr)-k*Δ
+        Cv=C/2+k
+    end
+    # Scaling and the conjugate root avoid overflow and cancellation. A left
+    # half that carries nothing at its upstream end (A=0) passes nothing; above
+    # vacuum A carries nothing only where it is zero with every derivative.
+    scale=max(primal(Av), primal(Bv), primal(Cv*Δ))
+    if primal(Av)==0 && primal(Bv)<=0 ||
+       viscous && (primal(Pl)>0 ? iszero(A) : primal(A)==0)
         return (
             n = zero(pl+pr),
             p = pl+(dl/(dl+dr))*(pr-pl),
@@ -36,18 +63,43 @@ end
             residual = 0.0,
         )
     end
-    a, b, c=A/scale, B/scale, C/scale
-    denom=a+b+sqrt((a+b)^2+4c*a*Δ)
+    a, b, c=Av/scale, Bv/scale, Cv/scale
+    D=(a+b)^2+4c*a*Δ
+    if viscous
+        D=max(D, zero(D))
+    end
+    denom=a+b+sqrt(D)
     δ=primal(denom)==0 ? zero(Δ) : 2a*Δ/denom
-    drop=Δ*(b+c*δ)/(a+b+c*δ)
+    if viscous && !below
+        if 2primal(δ)<=primal(Δ) || primal(A)<=0
+            drop=Δ-δ
+        else
+            # Most of the drop lies across the right half: the left half's drop
+            # d from its flux, k d²-A d+F=0, F the right half's flux at δ. It
+            # avoids the cancellation of b+cδ where Bv<0, and a right half that
+            # conducts nothing passes an exact zero.
+            F=δ*(λr/(Tr*dr)+mr*(Pr+δ+Pd)/(2Ts*dr))
+            drop=2F/(A+sqrt(max(A^2-4k*F, zero(F))))
+        end
+    else
+        drop=Δ*(b+c*δ)/(a+b+c*δ)
+    end
     vl=ml*drop/dl
     vr=mr*δ/dr
     al=λl/(Tl*dl)
     ar=λr/(Tr*dr)
     ul=vl/Tl
     ur=vr/Ts
+    if viscous
+        # The advected density at each half's mean pressure, with its donor's
+        # composition: (Pl+max(P*,0))/2 on the left, (P*+Pd)/2 on the right.
+        Ps=Pr+δ
+        primal(Pl)>0 && (ul*=(Pl+max(Ps, zero(Ps)))/(2Pl))
+        primal(Ps)>0 && (ur*=(Ps+Pd)/(2Ps))
+    end
     if primal(λl)==0 && primal(λr)==0
-        q=A*drop/R_GAS
+        # The left half's flux; its wall term is zero but for its derivative.
+        q=viscous ? (al*drop+ul*Pl)/R_GAS : A*drop/R_GAS
         return (n = q .* (pl/Pl), p = (Pr+δ) .* (pl/Pl), iterations = 0, residual = 0.0)
     end
     den=al+ar+ur

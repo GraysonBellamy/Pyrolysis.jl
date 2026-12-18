@@ -44,19 +44,53 @@ if !isdefined(@__MODULE__, :VerificationCase)
     each solve required to return the case's `expected_retcode`, reduce each
     solution to a scalar error norm via `error_fn`, and assert every observed
     order between consecutive resolutions in `(min_order, max_order)` and
-    their mean above `min_mean_order`. `build === nothing` reuses the case's
-    own builder. Δz ∝ 1/n is used for the order fit, so `n_cells` must refine
-    the same mesh family.
+    their mean above `min_mean_order`. Where the discretization reproduces the
+    reference, `exact` replaces the order: every error is asserted at most
+    `exact`, and the order fields are left unset. `build === nothing` reuses
+    the case's own builder. Δz ∝ 1/n is used for the order fit, so `n_cells`
+    must refine the same mesh family.
     """
     Base.@kwdef struct ConvergenceSpec
         n_cells::Vector{Int}
         error_fn::Function
-        expected_order::Float64
-        min_order::Float64
+        expected_order::Union{Nothing,Float64} = nothing
+        min_order::Union{Nothing,Float64} = nothing
         max_order::Float64 = Inf
-        min_mean_order::Float64
+        min_mean_order::Union{Nothing,Float64} = nothing
+        exact::Union{Nothing,Float64} = nothing
         solve_kwargs::NamedTuple = (;)
         build::Union{Nothing,Function} = nothing
+        function ConvergenceSpec(
+            n_cells,
+            error_fn,
+            expected_order,
+            min_order,
+            max_order,
+            min_mean_order,
+            exact,
+            solve_kwargs,
+            build,
+        )
+            orders = (expected_order, min_order, min_mean_order)
+            stated = exact === nothing ? all(!isnothing, orders) : all(isnothing, orders)
+            stated || throw(
+                ArgumentError(
+                    "a convergence check takes either expected_order, min_order " *
+                    "and min_mean_order, or exact",
+                ),
+            )
+            return new(
+                n_cells,
+                error_fn,
+                expected_order,
+                min_order,
+                max_order,
+                min_mean_order,
+                exact,
+                solve_kwargs,
+                build,
+            )
+        end
     end
 
     Base.@kwdef struct CIConfig

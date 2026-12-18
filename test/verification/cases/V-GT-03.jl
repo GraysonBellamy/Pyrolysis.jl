@@ -165,12 +165,13 @@ function _vgt03_case(id; dusty = false, layered = false, reverse = false)
         ci = CIConfig(
             n_cells = 80,
             budget_s = 30.0,
+            # Each half's flux at its mean pressure integrates the potential
+            # ΛP + κP²/(2μ) exactly, so the discrete profile is the
+            # continuum's at every resolution, to round-off.
             convergence = ConvergenceSpec(
                 n_cells = [20, 40, 80],
                 error_fn = pressure_error,
-                expected_order = 1.0,
-                min_order = 0.75,
-                min_mean_order = 0.85,
+                exact = 1e-13,
                 solve_kwargs = (
                     reltol = 1e-10,
                     abstol = 1e-12,

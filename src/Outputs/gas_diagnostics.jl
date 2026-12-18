@@ -6,6 +6,7 @@ Saved pore states and exact assembled boundary exchange. Gas arrays follow
 times (porosity and total pressure: cells × times). Dead cells and absent live
 boundaries report NaN. Vacuum fractions are zero. Boundary fluxes are outward,
 area-weighted over the current live faces of each tag; Darcy velocity is [m/s],
+the boundary half cell's `mob ΔP/d`, the velocity at the half's mean pressure;
 species mass flux [kg/(m² s)], partial pressure [Pa], and energy flux [W/m²].
 `heat` is positive inward at the reservoir control surface; `enthalpy` and
 `energy` are positive outward, with energy = enthalpy − heat. `peclet` and
