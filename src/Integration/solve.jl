@@ -331,6 +331,7 @@ function _integrate(
     thin =
         _thickness_termination(layout, def.setup.topology, Float64(min_thickness), outcome)
     domain_end = _transport_domain_end(check, outcome)
+    alignment_end = _misalignment_end(check, outcome)
     events = _deactivation_callback(cp, check, policy)
     layer_times = _layer_time_callback(cp, check, policy)
     recs, callback = _split_recorders(callback)
@@ -377,6 +378,7 @@ function _integrate(
         layer_times...,
         thin...,
         domain_end,
+        alignment_end,
         observers...,
         recorder,
     )
@@ -865,6 +867,44 @@ function _transport_domain_end(check::DomainCheck, outcome::Base.RefValue{Symbol
         end,
         rootfind = SciMLBase.LeftRootFind,
         interp_points = 0,
+        save_positions = (false, false),
+    )
+end
+
+# The solve's end where the K-orthogonality defect of the gas transport, which
+# `setup` held to its tolerance at the start, exceeds it at an accepted state:
+# outcome `:misaligned`, with a warning naming the face and the angle. The
+# defect is read only where the direction of the flux depends on the state
+# (`steady_direction`, on a mesh of more than one dimension); elsewhere the
+# condition is a constant and the callback's types are the same either way.
+const _MisalignedWrapper = FunctionWrapper{Bool,Tuple{_StateVector,Float64}}
+function _misalignment_end(check::DomainCheck, outcome::Base.RefValue{Symbol})
+    def = check.def
+    topo = def.setup.topology
+    kernel = find_kernel(GasTransportKernel, def.kernels)
+    boundary = find_kernel(ThermalBoundaryKernel, def.kernels)
+    watched =
+        kernel !== nothing &&
+        !(topo isa MeshTopology{1}) &&
+        !steady_direction(kernel, check.ws.derived.geometry, topo)
+    exchanging = watched ? exchanging_faces(boundary, topo) : Bool[]
+    misaligned = _MisalignedWrapper(
+        (u, t) -> begin
+            watched || return false
+            ds = derive!(check.mapped, u, def.layout, def.setup)
+            r = gas_orthogonality(kernel, ds, topo; exchanging)
+            r.largest > GAS_ORTHOGONALITY_TOLERANCE || return false
+            outcome[] = :misaligned
+            @warn "solve(): the solve ends at t = $t, where the gas transport's flux " *
+                  "direction lies $(round(rad2deg(r.largest); sigdigits = 4))° off the " *
+                  "line of the two-point flux at the face $(r.face) (:misaligned; at " *
+                  "most 1° is accepted)"
+            return true
+        end,
+    )
+    return DiscreteCallback(
+        (u, t, integrator) -> misaligned(u, t),
+        terminate!;
         save_positions = (false, false),
     )
 end

@@ -81,6 +81,7 @@ function ResidualWorkspace(def::ResidualDefinition, T0::AbstractVector{<:Real})
         dimension(layout);
         radiation_rows = radiation_rows(layout),
         axis_rows = axis_rows(def.kernels),
+        transport_rows = transport_rows(def.kernels),
     )
     return ResidualWorkspace(ds, c, IdDict{DataType,Any}(), T_warm)
 end
@@ -114,6 +115,7 @@ function buffers(ws::ResidualWorkspace, def::ResidualDefinition, ::Type{T}) wher
         dimension(layout);
         radiation_rows = radiation_rows(layout),
         axis_rows = axis_rows(def.kernels),
+        transport_rows = transport_rows(def.kernels),
     )
     ws.dual[T] = (ds, c)
     return (ds, c)::_buffer_type(def, T)

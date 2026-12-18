@@ -1,23 +1,29 @@
 # Coupled surface species/thermal evaluation. q is positive into the material;
 # all species and assembled energy fluxes are positive outward.
-struct GasBoundaryBinding{B,I,M,N,F}
+struct GasBoundaryBinding{B,I,M,N,F,A}
     bc::B
     indices::I
     masses::M
     closed::Bool
     names::N
     film::F
+    frames::A
 end
-function GasBoundaryBinding(bc, material)
+# `frames` holds the material along each of its three axes where the faces read
+# their transport coefficients along the normal (`FaceFrames`); otherwise
+# `nothing`. The pore channel is closed where it is closed along every axis.
+function GasBoundaryBinding(bc, material, frames = nothing)
     idx=gas_component_indices(material.components)
     M=SVector{length(idx)}(map(j->molar_mass(material.components[j]), idx))
     return GasBoundaryBinding(
         bc,
         idx,
         M,
-        closed_transport_channel(material),
+        frames===nothing ? closed_transport_channel(material) :
+        all(closed_transport_channel, frames.axes),
         map(c->c.name, material.components),
         _binding_film(bc),
+        frames,
     )
 end
 
@@ -29,6 +35,7 @@ end
     b.closed,
     b.names,
     map_parameters(g, b.film),
+    b.frames,
 )
 
 # The film a face declares, resolved once at binding: an isobaric film has no
@@ -272,7 +279,7 @@ end
     end
     ps=Ps .* x
     Tpath=(data.Ttrial+Tt)/2
-    coeff=transport_coefficients(data.ξ, Tpath, material, data.φ)
+    coeff=_exchange_coefficients(bound.frames, data, Tpath, material)
     wall=coeff.K
     K=SVector{NG}(map(j->wall[j], bound.indices))
     mob=coeff.κ/material.gas_viscosity(Tpath)
@@ -407,6 +414,30 @@ end
     k=smooth_floor(k_n, CONDUCTIVITY_FLOOR)
     return k, ds.T[i]-χ*d/k
 end
+
+# The transport coefficients of a boundary cell at the path temperature as its
+# face reads them: the cell's own where the binding holds no frames,
+# otherwise along the face normal, `Σ_a c_a w_a` with `w_a = (p_a·n)²` the
+# face's weights (`data.w`), each material read by literal index.
+@inline _exchange_coefficients(::Nothing, data, Tpath, material) =
+    transport_coefficients(data.ξ, Tpath, material, data.φ)
+@inline function _exchange_coefficients(frames::FaceFrames, data, Tpath, material)
+    axes=frames.axes
+    c1=transport_coefficients(data.ξ, Tpath, axes[1], data.φ)
+    c2=transport_coefficients(data.ξ, Tpath, axes[2], data.φ)
+    c3=transport_coefficients(data.ξ, Tpath, axes[3], data.φ)
+    w=data.w
+    return (;
+        λ = w[1]*c1.λ+w[2]*c2.λ+w[3]*c3.λ,
+        κ = w[1]*c1.κ+w[2]*c2.κ+w[3]*c3.κ,
+        K = map((a, b, c)->w[1]*a+w[2]*b+w[3]*c, c1.K, c2.K, c3.K),
+        t = w[1]*c1.t+w[2]*c2.t+w[3]*c3.t,
+    )
+end
+
+# A boundary face's data with its weights along the material axes: none
+# without frames.
+@inline _along_normal(::Nothing, ds, f, data) = data
 
 coupled_gas_boundary(bound::GasBoundaryBinding, thermal, data, material, laws, t, rad) =
     _coupled_gas_boundary(
@@ -553,21 +584,26 @@ function _exchange_patch!(
     x∞=SVector{NG}(ntuple(k->res.x[bound.indices[k]], Val(NG)))
     weighted=x∞ .* bound.masses
     Y∞=sum(weighted)==0 ? zero(weighted) : weighted/sum(weighted)
-    data=(
-        pl = pl,
-        ξ = ntuple(j->ds.ξ⁺[j, i], Val(n_components(material))),
-        φ = ds.φ[i],
-        Ttrial = ds.T_trial[i],
-        Tcell = Tcell,
-        d = d,
-        k = k,
-        ε = ds.ε[i],
-        a = ds.a[i],
-        Pr = res.P,
-        Tin = res.T,
-        x∞ = x∞,
-        Y∞ = Y∞,
-        pbudget = kernel.pressure_tolerance,
+    data=_along_normal(
+        bound.frames,
+        ds,
+        f,
+        (
+            pl = pl,
+            ξ = ntuple(j->ds.ξ⁺[j, i], Val(n_components(material))),
+            φ = ds.φ[i],
+            Ttrial = ds.T_trial[i],
+            Tcell = Tcell,
+            d = d,
+            k = k,
+            ε = ds.ε[i],
+            a = ds.a[i],
+            Pr = res.P,
+            Tin = res.T,
+            x∞ = x∞,
+            Y∞ = Y∞,
+            pbudget = kernel.pressure_tolerance,
+        ),
     )
     s=coupled_gas_boundary(
         bound,

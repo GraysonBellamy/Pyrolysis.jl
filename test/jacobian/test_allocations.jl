@@ -7,6 +7,8 @@ using Pyrolysis.Assembly: residual!
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME, slot_gains!
 using Pyrolysis.Integration: setup, DomainCheck
+using Pyrolysis.Kernels:
+    ConductionKernel, FaceFrames, GasTransportKernel, find_kernel, transport_rows
 using StaticArrays: SVector
 
 # The colored Jacobian evaluates the residual at one dual-number type in
@@ -451,10 +453,17 @@ end
     end
 end
 
+# The value `v` along the three material axes in the ratios `r`.
+_along(v, r) = PerAxis(r[1] * v, r[2] * v, r[3] * v)
+
 # A wood that chars and makes a pyrolysis gas, with air in its pores, its gas
 # moving under the lumped law with its transfer coefficient alone (`:lumped`),
 # the lumped law with Darcy flow (`:darcy`) or the dusty-gas law (`:dusty`).
-function _gas_wood(model)
+# `conducts_per_axis` gives the wood and the char a conductivity per material
+# axis, `moves_per_axis` a permeability and a transfer coefficient per axis,
+# up to 1000 times larger along the first than along the second, the two
+# solids' ratios differing.
+function _gas_wood(model; conducts_per_axis = false, moves_per_axis = false)
     λ, κ, transport = if model === :lumped
         1e-5, 0.0, LumpedTransfer()
     elseif model === :darcy
@@ -462,25 +471,37 @@ function _gas_wood(model)
     else
         0.0, 1e-13, DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
     end
+    kw, kc =
+        conducts_per_axis ?
+        (PerAxis((0.20, 2.5e-4), 0.15, 0.12), PerAxis(0.12, 0.08, 0.07)) :
+        ((0.10, 1e-4), 0.08)
+    λw, κw, λc, κc = if moves_per_axis
+        _along(λ, (100.0, 1.0, 2.0)),
+        _along(κ, (1e3, 1.0, 3.0)),
+        _along(3λ, (20.0, 1.0, 1.5)),
+        _along(10κ, (30.0, 1.0, 2.0))
+    else
+        λ, κ, 3λ, 10κ
+    end
     wood = SolidComponent(
         :wood;
         ρ_intrinsic = 1500.0,
         ρ = 500.0,
         c = 1500.0,
-        k = (0.10, 1e-4),
+        k = kw,
         ε = 0.9,
-        λ,
-        κ,
+        λ = λw,
+        κ = κw,
     )
     char = SolidComponent(
         :char;
         ρ_intrinsic = 1800.0,
         ρ = 150.0,
         c = 1100.0,
-        k = 0.08,
+        k = kc,
         ε = 0.95,
-        λ = 3λ,
-        κ = 10κ,
+        λ = λc,
+        κ = κc,
     )
     gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
     air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
@@ -500,28 +521,41 @@ function _gas_wood(model)
     )
 end
 
-# The model's wood on `mesh`, graded along the last coordinate, under the
-# thermal and mass conditions given by tag.
-_moving_gas(mesh, model, thermal, mass) = PyrolysisProblem(
-    mesh = mesh,
+# `material` (the model's wood) on `mesh` under `orientation`, graded along
+# `depth` (the last coordinate), under the thermal and mass conditions given
+# by tag.
+_moving_gas(
+    mesh,
+    model,
+    thermal,
+    mass;
     material = _gas_wood(model),
+    orientation = nothing,
+    depth = x -> x[end],
+) = PyrolysisProblem(;
+    mesh,
+    material,
     bc_set = BoundaryConditionSet(; thermal, mass),
-    T_initial = x -> 600.0 + 2e4 * x[end],
+    T_initial = x -> 600.0 + 2e4 * depth(x),
     ξ_initial = [
-        x -> 450.0 - 1e4 * x[end],
-        x -> 15.0 + 1e3 * x[end],
-        x -> 0.5 + 20x[end],
+        x -> 450.0 - 1e4 * depth(x),
+        x -> 15.0 + 1e3 * depth(x),
+        x -> 0.5 + 20depth(x),
         x -> 0.4,
     ],
     tspan = (0.0, 1.0),
+    orientation,
 )
 
 # A 4 cm × 1 cm box of 6 × 4 cells, heated on top, its sides convective; all
 # three open, the top to air through the analogy film, the left side to air
 # under a hydraulic resistance, the right side in direct contact with a
 # reservoir of gas and air; the bottom adiabatic and impermeable. `shear`
-# [°] shears its columns, x ↦ x + z tan(shear).
-function _open_box(model; shear = 0.0)
+# [°] shears its columns, x ↦ x + z tan(shear). `oriented` gives the wood a
+# conductivity, a permeability and a transfer coefficient per material axis,
+# the grain along x and the radial axis along z; `left` is the left side's mass
+# condition.
+function _open_box(model; shear = 0.0, oriented = false, left = _resistance())
     a = tand(shear)
     mesh = box_mesh(
         collect(range(0.0, 0.04; length = 7)),
@@ -532,7 +566,13 @@ function _open_box(model; shear = 0.0)
         mesh,
         model,
         (top = _heated(), bottom = AdiabaticBC(), left = _side(), right = _side()),
-        (top = _film(), bottom = ImpermeableBC(), left = _resistance(), right = _direct()),
+        (top = _film(), bottom = ImpermeableBC(), left = left, right = _direct());
+        material = _gas_wood(
+            model;
+            conducts_per_axis = oriented,
+            moves_per_axis = oriented,
+        ),
+        orientation = oriented ? grain_along(1; radial = 2) : nothing,
     )
 end
 
@@ -563,6 +603,22 @@ _open_hexahedra(model) = _moving_gas(
     model,
     (top = _heated(), left = _side(), bottom = AdiabaticBC()),
     (top = _film(), left = _resistance(), bottom = ImpermeableBC()),
+)
+
+# An annulus between the radii 1 and 2 cm of 2 × 12 cells whose wood has a
+# permeability and a transfer coefficient per material axis and one
+# conductivity, its rings about the centre (the grain across the section):
+# the outer ring heated and open to air through the film, the inner ring
+# convective and in direct contact with the reservoir of gas and air; graded
+# along the radius from the inner ring.
+_open_annulus(model) = _moving_gas(
+    annulus_mesh(collect(range(0.01, 0.02; length = 3)), 12),
+    model,
+    (outer = _heated(), inner = _side()),
+    (outer = _film(), inner = _direct());
+    material = _gas_wood(model; moves_per_axis = true),
+    orientation = rings_about((0.0, 0.0)),
+    depth = x -> sqrt(x[1]^2 + x[2]^2) - 0.01,
 )
 
 # A reacting state of the prepared problem `cp`: temperatures from 500 to
@@ -614,4 +670,64 @@ end
     energy in (:temperature, :enthalpy)
 
     _moving_gas_allocations(build, model, energy)
+end
+
+# Gas moving under the material's frames: the open-sided box whose wood
+# conducts and moves its gas per material axis, under the lumped law, and under
+# Darcy flow and the dusty-gas law with its left side open to air through the
+# film; and the ring-oriented annulus whose wood moves its gas per axis and
+# conducts alike along every axis, under the three models. The gas transport and the gas
+# boundaries read each cell's coefficients along the face normal from the
+# material along each of its three axes, indexed literally: on the box, whose
+# axes hold laws of different types, an index known only at run time boxes the
+# material it returns. (Under Darcy flow the box's left face reads the grain's
+# permeability, 1e-10 m², at which the hydraulic resistance's local root stalls
+# at the start, on a line as well.)
+const _framed_gas_decks = (
+    (
+        "the open-sided box, its wood per material axis",
+        m -> _open_box(m; oriented = true),
+        true,
+        (:lumped,),
+    ),
+    (
+        "the open-sided box, its wood per material axis, its left side through the film",
+        m -> _open_box(m; oriented = true, left = _film()),
+        true,
+        (:darcy, :dusty),
+    ),
+    (
+        "a ring-oriented annulus, its gas transport per material axis",
+        _open_annulus,
+        false,
+        (:lumped, :darcy, :dusty),
+    ),
+)
+
+function _framed_gas_allocations(build, model, energy, conducts_per_axis)
+    cp = setup(build(model); use_ale = false, energy_state = energy)
+    kernels = cp.def.kernels
+    @test find_kernel(GasTransportKernel, kernels).frames isa FaceFrames
+    @test (find_kernel(ConductionKernel, kernels).frames isa FaceFrames) ==
+          conducts_per_axis
+    # Per axis the wall coefficients of the gas and the air, the molecular
+    # resistance, the Darcy mobility and the conductivity.
+    @test transport_rows(kernels) == 3 * (2 + 3)
+    for u in (copy(cp.u0), _reacting_state(cp))
+        r, j = _exchanging_allocations(cp, u)
+        @test r == 0
+        @test j == 0
+    end
+end
+
+@testset "allocations moving gas under the material's frames: $(deck), $(model), $(energy) form" for (
+        deck,
+        build,
+        conducts_per_axis,
+        models,
+    ) in _framed_gas_decks,
+    model in models,
+    energy in (:temperature, :enthalpy)
+
+    _framed_gas_allocations(build, model, energy, conducts_per_axis)
 end

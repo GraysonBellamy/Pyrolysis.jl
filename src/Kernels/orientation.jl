@@ -6,9 +6,9 @@
 	FaceFrames{D,L,Mats,H}
 	FaceFrames(frame, axes[, held])
 
-The orientation of a material whose conductivity differs between its axes, as
-the conduction and thermal boundary kernels read it on a fixed mesh of `D > 1`
-dimensions: `frame[f]` holds, column by column, the parts `p_a` of the three
+The orientation of a material whose conductivity or gas transport laws differ
+between its axes, as the conduction, gas transport and thermal boundary
+kernels read it on a fixed mesh of `D > 1` dimensions: `frame[f]` holds, column by column, the parts `p_a` of the three
 material axes that lie in the mesh's `D` directions at the centre of face `f`
 (the first `D` rows of the frame there); `axes` holds the material along each
 of its three axes ([`along_axis`](@ref)); `held` the boundary faces under a
@@ -24,11 +24,15 @@ The gradient of a live cell with a face in `held` is fitted to second order,
 the prescribed temperatures on those faces among its data, and the flux
 conducted through such a face reads, in its part tangential to the face, the
 derivative of the prescribed temperature along it ([`HeldValue`](@ref)).
+
+The fields are constant; the struct is mutable so that every kernel, boundary
+binding and callback of a solve holds a reference to it and not a copy of its
+three materials.
 """
-struct FaceFrames{D,L,Mats<:Tuple,H}
-    frame::Vector{SMatrix{D,3,Float64,L}}
-    axes::Mats
-    held::H
+mutable struct FaceFrames{D,L,Mats<:Tuple,H}
+    const frame::Vector{SMatrix{D,3,Float64,L}}
+    const axes::Mats
+    const held::H
 end
 
 FaceFrames(frame, axes) = FaceFrames(frame, axes, nothing)

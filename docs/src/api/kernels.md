@@ -21,6 +21,7 @@ Kernels.gradient_support
 Kernels.GasTransportKernel
 Kernels.face_peclet
 Kernels.gas_orthogonality
+Kernels.steady_direction
 Kernels.RadiativeTransferKernel
 Kernels.MirrorBack
 Kernels.OpenBack

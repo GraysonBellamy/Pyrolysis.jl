@@ -324,12 +324,10 @@ declares the material axis it runs along (`line_mesh(x; material_axis)`), and
 its problem is solved with each per-axis property replaced by its entry along
 that axis ([`along_axis`](@ref)), so one material serves a line along each
 axis. On a fixed mesh of two or three dimensions the problem's `orientation`
-gives the axes at every face, and the conductivity is mixed along each axis
-separately. The gas transport there reads one conductivity and one set of
-transport coefficients per cell: a per-axis permeability or transfer
-coefficient must be zero along every axis, and where gas moves the
-conductivity must be the same along every axis. A per-axis property is not
-evaluated as it is: calling it throws.
+gives the axes at every face, and the conductivity, the permeability and the
+transfer coefficient are each mixed along each axis separately, a face reading
+`Σ_a c_a (p_a·n)²` of the values `c_a` along the axes `p_a` and its normal
+`n`. A per-axis property is not evaluated as it is: calling it throws.
 
 ```julia
 wood = SolidComponent(:wood; ρ = 450.0, c = 1500.0, k = PerAxis(0.35, 0.15, 0.13),

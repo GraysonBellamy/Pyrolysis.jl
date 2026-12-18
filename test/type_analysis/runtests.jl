@@ -20,8 +20,11 @@ four fixed meshes: a box of hexahedra under a frame with no axis along a
 coordinate direction, a waved planar mesh beside a symmetry plane under a
 frame whose grain leaves the plane, an annulus whose rings lie about a pith
 off its centre, and a waved meridian section from the axis with the grain
-along the axis; in both energy forms. Reports are limited to the package's own
-modules.
+along the axis, and a gas-bearing material under a frame on a fixed planar
+mesh whose conductivity, permeability and transfer coefficient per material
+axis hold laws of different types along its axes, its gas moving under the
+lumped law with Darcy flow and under the dusty-gas law; in both energy forms.
+Reports are limited to the package's own modules.
 """
 
 using Test
@@ -407,6 +410,69 @@ _gas_box() = PyrolysisProblem(
     tspan = (0.0, 100.0),
 )
 
+# `_gas_wood`'s wood and char with a conductivity, a permeability and a
+# transfer coefficient per material axis, each a number, a linear law of
+# temperature or a function of it on different axes and in the two solids, the
+# gas moving under `transport` (the dusty-gas law's capillary diameter
+# regularized, as a permeability that varies with temperature needs).
+function _oriented_gas_wood(transport)
+    λ = 1e-6
+    wood = SolidComponent(
+        :wood,
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = PerAxis((0.20, 2.5e-4), T -> 0.15 + 1e-4T, 0.12),
+        ε = 0.9,
+        λ = PerAxis(T -> 100λ * (1 + T / 1000), λ, (2λ, 1e-3λ)),
+        κ = PerAxis(1e-11, (1e-13, 1e-17), T -> 3e-13 * (1 + T / 1000)),
+    )
+    char = SolidComponent(
+        :char,
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = PerAxis(0.12, (0.08, 1e-5), T -> 0.07),
+        ε = 0.95,
+        λ = PerAxis(60λ, (3λ, 1e-3λ), T -> 4λ * (1 + T / 1000)),
+        κ = PerAxis((1e-10, 1e-14), T -> 1e-12 * (1 + T / 2000), 3e-12),
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3),
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (wood, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = transport,
+    )
+end
+
+# `_gas_box` holding that wood, the grain along x and the radial axis along z.
+_oriented_gas_box(transport) = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4)),
+    material = _oriented_gas_wood(transport),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0),),
+        mass = (
+            top = AmbientGasBC(
+                GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,)),
+            ),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 3e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5, x -> 0.4],
+    tspan = (0.0, 100.0),
+    orientation = grain_along(1; radial = 2),
+)
+
 _column(mat; top, stretch = nothing) = PyrolysisProblem(
     mesh = stretch === nothing ? uniform_mesh(0.01, 8) : stretched_mesh(0.01, 8, stretch),
     material = mat,
@@ -544,6 +610,19 @@ const _configurations = (
     oriented_planar = (problem = _oriented_planar, options = (;)),
     oriented_annulus = (problem = _oriented_annulus, options = (;)),
     oriented_meridian = (problem = _oriented_meridian, options = (;)),
+    oriented_gas = (problem = () -> _oriented_gas_box(LumpedTransfer()), options = (;)),
+    oriented_dusty_gas = (
+        problem = () -> _oriented_gas_box(
+            DustyGas(
+                tortuosity = 2.0,
+                D_ref = 2e-5,
+                T_ref = 300.0,
+                P_ref = 101325.0,
+                capillary_regularization = 1e-18,
+            ),
+        ),
+        options = (;),
+    ),
 )
 
 if _load_jet()

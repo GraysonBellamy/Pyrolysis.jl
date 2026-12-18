@@ -25,10 +25,17 @@ carry no gas, those of sealed interfaces and those beside a cell that holds no
 gas ([`ComponentMask`](@ref)), or is `nothing`.
 
 Each side of a face enters the interface law with its transport coefficients
-and its floored conductivity as the face reads them through `frames`, which is
-`nothing`: a cell has one set, the derived state's, at each of its faces. The
-flux between two cell centres is the flux along the face normal wherever the
-normal lies along the line of centres ([`gas_orthogonality`](@ref)).
+and its floored conductivity along the face normal. Where `frames` is
+`nothing` a cell has one set, the derived state's, at each of its faces. Where
+`frames` holds the material's frames at the faces ([`FaceFrames`](@ref)) a
+coefficient `c` of cell `i` at face `f` is `n·C n = Σ_a c_a (p_a·n)²`, `c_a`
+the cell's coefficient along material axis `a` (its wall coefficients,
+molecular resistance, Darcy mobility and conductivity, each from the material
+along that axis; the conductivity floored after the sum) and `p_a` the
+in-plane part of the axis at the face; both cells of a face form theirs in
+that face's frame. The flux between two cell centres is the flux along the
+face normal wherever `C n` lies along the line of centres on both sides
+([`gas_orthogonality`](@ref)).
 """
 struct GasTransportKernel{M,NC,NG,I,L,S,C,O,A} <: Kernel
     model::M
@@ -302,7 +309,8 @@ end
 
 # The direction of `C n` at face `f` for side `i` and each tensor `C` the
 # transport law reads, `n` the face normal: without frames every tensor is a
-# multiple of the identity and `C n` lies along the normal.
+# multiple of the identity and `C n` lies along the normal (under frames:
+# `gas_orientation.jl`).
 @inline _conormals(::Nothing, kernel, ds, f, i, n) = (n,)
 
 """
@@ -312,14 +320,19 @@ end
 The K-orthogonality defect of the faces that carry gas at the derived state
 `ds`: per face the angle [rad] between `C n` and the line the two-point flux
 is taken along, the largest over the face's sides and over the tensors `C`
-the transport law reads. Those are the Darcy mobility's and one gas's wall
-coefficients': under the lumped law every gas has the same transfer
+the transport law reads. Those are the Darcy mobility's and the first gas's
+wall coefficient's: under the lumped law every gas has the same transfer
 coefficient, and under the dusty-gas law every gas's wall coefficient is one
-geometry factor times a constant and the molecular resistance is isotropic, so
-the two hold every direction the law has. A cell holds one set of
-coefficients, so every tensor is a multiple of the identity and the defect is
-the angle between the face normal and that line, a property of the mesh. The
-line joins the two cell centres of an interior face between live cells that is
+geometry factor times a constant and the molecular resistance is isotropic
+(the tortuosity is a scalar), so the two hold every direction the law has.
+Under the material's frames ([`FaceFrames`](@ref)) each tensor is
+`Σ_a c_a p_a p_aᵀ` in the frame of the face, `c_a` the cell's coefficient
+along material axis `a` at the state ([`axis_coefficients`](@ref)), and a side
+whose tensor carries nothing along the normal (`|C n|` at most
+`ALIGNED_TOLERANCE`, 1e-10, of its largest coefficient along the axes) has no
+defect for it. Without frames every tensor is a multiple of the identity and
+the defect is the angle between the face normal and that line, a property of
+the mesh. The line joins the two cell centres of an interior face between live cells that is
 not sealed, and the cell centre and the face centre of each boundary face
 flagged in `exchanging` ([`exchanging_faces`](@ref)). `largest` is the largest
 angle, `face` the face it sits on, `mean` the mean over the `faces` faces

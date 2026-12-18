@@ -45,6 +45,7 @@ using ..BoundaryConditions: thermal_condition
 using ..Meshes
 using ..States
 using ..Kernels
+using ..Kernels: ALIGNED_TOLERANCE
 using ..Closures
 using ..Assembly
 using ..Deactivation

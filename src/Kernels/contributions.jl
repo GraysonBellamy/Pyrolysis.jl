@@ -47,6 +47,11 @@ What the kernels return, with the derived state's element type `T`:
   the three material axes (`3 × n_cells`) [W/(m·K)], which the conduction
   kernel writes and the thermal boundary kernel reads where they hold the
   material's frames ([`FaceFrames`](@ref)); no rows otherwise
+- `axis_transport`: the gas transport coefficients of every cell along each of
+  the three material axes (per axis the wall coefficient of every gas, the
+  molecular resistance, the Darcy mobility and the unfloored conductivity:
+  `3 (NG + 3) × n_cells`), which the gas transport kernel writes where it
+  holds the material's frames ([`transport_rows`](@ref)); no rows otherwise
 
 `rates`, `heats` and `species` are per-cell scratch of the reaction kernel.
 """
@@ -75,15 +80,18 @@ struct Contributions{NC,T}
     boundary_heat::Vector{T}
     surface_pressure_raw::Vector{T}
     axis_conductivity::Matrix{T}
+    axis_transport::Matrix{T}
 end
 
 """
 	Contributions{T}(NC, NR, n_cells, n_faces, n_nodes, D = 1; radiation_rows = 0,
-	                 axis_rows = 0)
+	                 axis_rows = 0, transport_rows = 0)
 
 Zero-filled contribution buffers for a `D`-dimensional mesh with
-`radiation_rows` radiation rows per face and `axis_rows` rows per cell of
-conductivities along the material axes ([`axis_rows`](@ref)).
+`radiation_rows` radiation rows per face, `axis_rows` rows per cell of
+conductivities along the material axes ([`axis_rows`](@ref)) and
+`transport_rows` rows per cell of gas transport coefficients along them
+([`transport_rows`](@ref)).
 """
 function Contributions{T}(
     NC::Int,
@@ -94,6 +102,7 @@ function Contributions{T}(
     D::Int = 1;
     radiation_rows::Int = 0,
     axis_rows::Int = 0,
+    transport_rows::Int = 0,
 ) where {T}
     return Contributions{NC,T}(
         zeros(T, NC, n_faces),
@@ -120,6 +129,7 @@ function Contributions{T}(
         zeros(T, n_faces),
         zeros(T, n_faces),
         zeros(T, axis_rows, n_cells),
+        zeros(T, transport_rows, n_cells),
     )
 end
 

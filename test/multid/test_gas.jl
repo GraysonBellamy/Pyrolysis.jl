@@ -13,7 +13,11 @@ using Pyrolysis.Kernels:
     contribute!,
     face_peclet,
     find_kernel,
-    conducted_flux
+    conducted_flux,
+    boundary_condition,
+    bound_condition,
+    FaceFrames,
+    axis_conductivities
 using Pyrolysis.Integration: setup, PreparedProblem
 using Pyrolysis.ColoredJacobian:
     dense_jacobian,
@@ -30,8 +34,13 @@ const _R = 8.31446261815324
 # A wood that chars and makes a pyrolysis gas (wood, char, the gas, air in its
 # pores) under one of the three transport models: the lumped law with the gas
 # transfer coefficient alone, the lumped law with Darcy flow, the dusty-gas
-# law. `reacting = false` takes the reaction out.
-function _wood(model; reacting = true)
+# law. `reacting = false` takes the reaction out. `oriented` gives the
+# conductivity, the gas transfer coefficient and the permeability per material
+# axis, with ratios up to 1000 between axes and the two solids' anisotropies
+# differing (under the dusty-gas law each axis's permeability a positive
+# constant, from which the capillary diameter follows).
+_axes(v, r) = PerAxis(r[1] * v, r[2] * v, r[3] * v)
+function _wood(model; reacting = true, oriented = false)
     λ, κ, transport = if model === :lumped
         1e-5, 0.0, LumpedTransfer()
     elseif model === :darcy
@@ -39,25 +48,35 @@ function _wood(model; reacting = true)
     else
         0.0, 1e-13, DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
     end
+    kw, kc, λw, κw, λc, κc =
+        oriented ?
+        (
+            PerAxis((0.20, 2.5e-4), 0.15, 0.12),
+            PerAxis(0.12, 0.08, 0.07),
+            _axes(λ, (100.0, 1.0, 2.0)),
+            _axes(κ, (1e3, 1.0, 3.0)),
+            _axes(3λ, (20.0, 1.0, 1.5)),
+            _axes(10κ, (30.0, 1.0, 2.0)),
+        ) : ((0.10, 1e-4), 0.08, λ, κ, 3λ, 10κ)
     virgin = SolidComponent(
         :wood;
         ρ_intrinsic = 1500.0,
         ρ = 500.0,
         c = 1500.0,
-        k = (0.10, 1e-4),
+        k = kw,
         ε = 0.9,
-        λ,
-        κ,
+        λ = λw,
+        κ = κw,
     )
     char = SolidComponent(
         :char;
         ρ_intrinsic = 1800.0,
         ρ = 150.0,
         c = 1100.0,
-        k = 0.08,
+        k = kc,
         ε = 0.95,
-        λ = 3λ,
-        κ = 10κ,
+        λ = λc,
+        κ = κc,
     )
     gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
     air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
@@ -114,34 +133,56 @@ _direct() = AmbientGasBC(
 )
 
 # A start graded along `coord` of the position (the last coordinate unless
-# given).
+# given), the material under `orientation` where one is given.
 _T(s) = 600.0 + 2e4 * s
 const _ξ = (s -> 450.0 - 1e4 * s, s -> 15.0 + 1e3 * s, s -> 0.5 + 20s, s -> 0.4)
-_problem(mesh, material, thermal, mass; coord = x -> x[end]) = PyrolysisProblem(;
-    mesh,
-    material,
-    bc_set = BoundaryConditionSet(; thermal, mass),
-    T_initial = x -> _T(coord(x)),
-    ξ_initial = [x -> f(coord(x)) for f in _ξ],
-    tspan = (0.0, 1.0),
-)
+_problem(mesh, material, thermal, mass; coord = x -> x[end], orientation = nothing) =
+    PyrolysisProblem(;
+        mesh,
+        material,
+        bc_set = BoundaryConditionSet(; thermal, mass),
+        T_initial = x -> _T(coord(x)),
+        ξ_initial = [x -> f(coord(x)) for f in _ξ],
+        tspan = (0.0, 1.0),
+        orientation,
+    )
 
 # A 4 cm × 1 cm box of 6 × 4 cells, its columns sheared by `shear` degrees
 # (x ↦ x + z tan(shear)): the top heated, both sides convective, all three
 # open (the top through the film, :left a resistance, :right in direct
-# contact); the bottom adiabatic and impermeable.
-function _box(model; shear = 0.0)
+# contact); the bottom adiabatic and impermeable. `oriented`: the per-axis
+# wood with its first axis along x and its second along z, and :left open
+# through the film.
+function _box(model; shear = 0.0, oriented = false)
     x = collect(range(0.0, 0.04; length = 7))
     z = collect(range(0.0, 0.01; length = 5))
     a = tand(shear)
     mesh = box_mesh(x, z; transform = p -> SVector(p[1] + a * p[2], p[2]))
     return _problem(
         mesh,
-        _wood(model),
+        _wood(model; oriented),
         (top = _heated(), bottom = AdiabaticBC(), left = _side(), right = _side()),
-        (top = _film(), bottom = ImpermeableBC(), left = _resist(), right = _direct()),
+        (
+            top = _film(),
+            bottom = ImpermeableBC(),
+            left = oriented ? _film() : _resist(),
+            right = _direct(),
+        );
+        orientation = oriented ? grain_along(1; radial = 2) : nothing,
     )
 end
+
+# The annulus from 1 cm to 2 cm of 4 rings of 24 cells, the per-axis wood with
+# its rings about the centre: the outer ring heated and open through the film,
+# the inner convective and in direct contact.
+_annulus(model) = _problem(
+    annulus_mesh(collect(range(0.01, 0.02; length = 5)), 24),
+    _wood(model; oriented = true),
+    (outer = _heated(), inner = _side()),
+    (outer = _film(), inner = _direct());
+    coord = x -> sqrt(x[1]^2 + x[2]^2) - 0.01,
+    orientation = rings_about((0.0, 0.0)),
+)
 
 # The meridian section from the axis, 4 radial × 6 axial cells of a 2 cm
 # radius and 1 cm height: the top (heated, the film) and the outer radius
@@ -255,6 +296,8 @@ const _CONTAINMENT_DECKS = (
     ("the open-sided box sheared by 0.5°", m -> _box(m; shear = 0.5), :top),
     ("a meridian section from the axis", _meridian, :top),
     ("a box of hexahedra", _hexa, :top),
+    ("the open-sided box of the per-axis wood", m -> _box(m; oriented = true), :top),
+    ("an annulus of the per-axis wood with rings about its centre", _annulus, :outer),
 )
 
 # At the state `u` the pattern holds every entry of the dense forward-mode
@@ -531,11 +574,12 @@ function _balance_defects(@nospecialize(cp), du, ds, c)
 end
 
 # At the start and at reacting states; the gas crosses the top and both
-# sides.
-function _conservation(model, energy)
+# sides. `oriented`: the box of the per-axis wood, each face's coefficients
+# taken along its normal.
+function _conservation(model, energy; oriented = false)
     worst, crossing = 0.0, 0
     @testset "$model, $energy form" begin
-        cp = setup(_box(model); use_ale = false, energy_state = energy)
+        cp = setup(_box(model; oriented); use_ale = false, energy_state = energy)
         topo = cp.def.setup.topology
         states = _states(cp, :top)
         for state in (:start, :mixed, :hot)
@@ -559,6 +603,12 @@ end
 @testset "the rows conserve every component and the energy through open sides" begin
     for model in _MODELS, energy in _FORMS
         _conservation(model, energy)
+    end
+end
+
+@testset "the rows conserve every component and the energy through open sides, per axis" begin
+    for model in _MODELS, energy in _FORMS
+        _conservation(model, energy; oriented = true)
     end
 end
 
@@ -922,4 +972,74 @@ end
 
 @testset "an adiabatic face letting gas out carries it at the face's temperature" begin
     foreach(_adiabatic_outflow, _FORMS)
+end
+
+# ============================================================================
+# The cross part at held gas-exchanging faces under the material's frames
+# ============================================================================
+
+# The box of 5 × 4 unequal cells sheared by `shear` degrees, an inert wood of
+# conductivities 0.36, 0.15 and 0.12 W/(m·K) along its axes, the first axis
+# along x and the second along z, so that the conduction holds a table of the
+# faces under a prescribed temperature; every cell at 600 K, every tag held at
+# the linear field and exchanging gas with a reservoir at the field's
+# temperatures in direct contact.
+function _held_frames_box(shear)
+    held = _held_box(shear)
+    return PyrolysisProblem(;
+        mesh = held.mesh,
+        material = _inert_wood(PerAxis(0.36, 0.15, 0.12)),
+        bc_set = held.bc_set,
+        T_initial = x -> 600.0,
+        ξ_initial = [x -> 500.0, x -> 0.05, x -> 0.3],
+        tspan = (0.0, 1.0),
+        orientation = grain_along(1; radial = 2),
+    )
+end
+
+# The flux conducted from each face into its cell, as the gas patch solves it
+# and as the thermal boundary reports it under the face's bound condition, is `k_n (T(x_f) − Tᵢ)/d + t·∇ₜT`:
+# `K = diag(k₁, k₂)` the cell's tensor in the frame the deck defines, `n` the
+# outward normal, `k_n = n·K n`, `d = (x_f − xᵢ)·n`, `t = K n − k_n (x_f − xᵢ)/d`
+# and `∇ₜT` the tangential part of the prescribed field's gradient. Relative to
+# the largest of these fluxes.
+function _held_frames_cross(shear)
+    worst = 0.0
+    @testset "sheared by $(shear)°" begin
+        cp = setup(_held_frames_box(shear); use_ale = false)
+        _, ds, c = _evaluate(cp, cp.u0; t = 0.0)
+        topo, g = cp.def.setup.topology, ds.geometry
+        tb = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+        @test tb.frames isa FaceFrames
+        @test tb.frames.held !== nothing
+        faces = [f for f = 1:n_faces(topo) if topo.faces[f].cells[2] == 0]
+        exact = map(faces) do f
+            i = topo.faces[f].cells[1]
+            n = g.face_normal[f]
+            r = g.face_center[f] - g.cell_center[i]
+            d = dot(r, n)
+            @test d > 0
+            k = axis_conductivities(tb.frames, ds, i)
+            Kn = SVector(k[1] * n[1], k[2] * n[2])
+            k_n = dot(n, Kn)
+            tangential = _GRADIENT - dot(n, _GRADIENT) * n
+            k_n * (_linear_T(g.face_center[f]) - ds.T[i]) / d +
+            dot(Kn - k_n * r / d, tangential)
+        end
+        scale = maximum(abs, exact)
+        solved = [tb.states[f].q_conducted for f in faces]
+        reported = map(faces) do f
+            bc = boundary_condition(tb, topo.faces[f].tag)
+            conducted_flux(tb, bound_condition(tb, bc, ds, f, 0.0), c, ds, topo, f)
+        end
+        @test all(f -> any(!iszero, c.F_mass[:, f]), faces)
+        @test maximum(abs, solved .- exact) / scale <= 1e-11
+        @test maximum(abs, reported .- exact) / scale <= 1e-11
+        worst = max(maximum(abs, solved .- exact), maximum(abs, reported .- exact)) / scale
+    end
+    return worst
+end
+
+@testset "a held face exchanging gas reads the prescribed field's tangential gradient under frames" begin
+    foreach(_held_frames_cross, (0.5, 0.9))
 end

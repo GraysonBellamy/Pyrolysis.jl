@@ -5,7 +5,10 @@ runs along and solves with the material along that axis, bit for bit as the
 scalar material of that axis, one per-axis material serving lines along
 different axes; a material without per-axis properties is its own; a material
 holding one is refused where no axis is declared, on a mesh of two dimensions
-where the problem gives no orientation, and when evaluated as it is.
+where the problem gives no orientation, and when evaluated as it is; under an
+orientation on a mesh of two dimensions a material whose conductivity,
+permeability and transfer coefficient differ between its axes sets up with its
+conduction and gas transport reading the material's frames.
 """
 
 using Test
@@ -14,7 +17,7 @@ using Pyrolysis.Meshes
 using Pyrolysis.Materials: per_axis, participates_in_transport, identically_zero
 using Pyrolysis.Problem: resolve_axis
 using Pyrolysis.Integration: setup
-using Pyrolysis.Kernels: ConductionKernel, FaceFrames, find_kernel
+using Pyrolysis.Kernels: ConductionKernel, FaceFrames, GasTransportKernel, find_kernel
 
 _message(f) =
     try
@@ -75,10 +78,11 @@ _scalar_wood(axis) = _wood(axis == 1 ? _K_ALONG : _K_ACROSS, _KAPPA[axis], _LAMB
 const _P0 = 101325.0
 _ξgas() = _P0 * 0.03 / (8.314462618 * 300.0) * (1 - 450 / 1500)
 
-function _deck(material, mesh)
-    return PyrolysisProblem(
+function _deck(material, mesh; orientation = nothing)
+    return PyrolysisProblem(;
         mesh = mesh,
         material = material,
+        orientation,
         bc_set = BoundaryConditionSet(
             thermal = (top = RadiativeFluxBC(4e4) + ConvectiveBC(h = 10.0, T_inf = 300.0),),
             mass = (
@@ -331,4 +335,35 @@ end
 
 @testset "a per-axis material needs a declared axis on a line and an orientation on a mesh of two dimensions" begin
     _declared_axis()
+end
+
+# The per-axis wood on a 2 cm × 1 cm box of 4 × 2 cells, its top heated and
+# open to the reservoir of its gas: refused without an orientation; with the
+# grain along x and the radial axis along z, its conduction and its gas
+# transport hold the material's frames, which hold the material along each
+# axis, its permeability and transfer coefficient there.
+function _oriented_gas()
+    box = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 3))
+    m = _per_axis_wood()
+    @test occursin(
+        "component :wood of material wood has a property per material axis, and on a " *
+        "mesh of more than one dimension the problem gives the material's " *
+        "orientation: PyrolysisProblem(...; orientation = ...)",
+        _message(() -> setup(_deck(m, box))),
+    )
+    cp = setup(_deck(m, box; orientation = grain_along(1; radial = 2)))
+    conduction = find_kernel(ConductionKernel, cp.def.kernels)
+    gas = find_kernel(GasTransportKernel, cp.def.kernels)
+    @test typeof(conduction).parameters[1] <: FaceFrames
+    @test typeof(gas).parameters[end] <: FaceFrames
+    for axis = 1:3
+        wood = gas.frames.axes[axis].components[1]
+        @test wood.permeability === ConstantProperty(_KAPPA[axis])
+        @test wood.gas_transfer_coeff === ConstantProperty(_LAMBDA[axis])
+        @test wood.thermal_conductivity === (axis == 1 ? _K_ALONG : _K_ACROSS)
+    end
+end
+
+@testset "a material conducting and moving its gas per material axis sets up on a mesh of two dimensions under an orientation" begin
+    _oriented_gas()
 end

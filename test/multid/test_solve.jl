@@ -1130,7 +1130,7 @@ _quad(orientation) = PyrolysisProblem(;
 end
 
 # ============================================================================
-# The mirror datum, the axis and the per-axis refusals under the material's frame
+# The mirror datum, the axis and the per-axis materials under the material's frame
 # ============================================================================
 
 using Pyrolysis.Kernels: FaceFrames
@@ -1388,11 +1388,76 @@ end
     _meridian_axes()
 end
 
-# A per-axis conductivity on a mesh of two dimensions needs an orientation; a
-# per-axis permeability or gas transfer coefficient that is not zero along
-# every axis is refused there, an orientation given; one zero along every axis
-# is not.
-function _per_axis_refusals()
+using Pyrolysis.Kernels: GasTransportKernel
+
+# `_distinct_axes`'s conductivities in a porous wood and char holding a gas;
+# `wood` the wood's permeability and transfer coefficient.
+_gas_axes(; wood...) = Material(
+    name = :wood,
+    components = (
+        SolidComponent(
+            :wood;
+            ρ = 500.0,
+            ρ_intrinsic = 1500.0,
+            c = 1500.0,
+            k = PerAxis((0.20, 2.5e-4), 0.15, 0.13),
+            ε = 0.9,
+            wood...,
+        ),
+        SolidComponent(
+            :char,
+            ρ = 150.0,
+            ρ_intrinsic = 1800.0,
+            c = 1100.0,
+            k = PerAxis(0.10, 0.07, 0.07),
+            ε = 0.95,
+            λ = 1e-5,
+            κ = 1e-12,
+        ),
+        GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+    ),
+    reactions = (
+        Reaction(
+            :pyrolysis,
+            1 => (2, 3);
+            A = 1e10,
+            E = 1.5e5,
+            h = -3e5,
+            yields = (0.25, 0.75),
+        ),
+    ),
+)
+
+# `material` on the square from 600 K under `orientation`, the top heated and
+# open to a reservoir of the gas at 1 atm through the film, the pores holding
+# the gas at that pressure.
+_gas_axes_problem(material, orientation) = PyrolysisProblem(;
+    mesh = _square(),
+    material,
+    bc_set = BoundaryConditionSet(
+        thermal = (top = _top(),),
+        mass = (
+            top = AmbientGasBC(
+                GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (gas = 1.0,)),
+            ),
+        ),
+    ),
+    T_initial = x -> 600.0,
+    ξ_initial = [
+        x -> 450.0,
+        x -> 15.0,
+        x -> 101325.0 * 0.06 / (8.314462618 * 600.0) * (1 - 450 / 1500 - 15 / 1800),
+    ],
+    tspan = (0.0, 1.0),
+    orientation,
+)
+
+# A per-axis conductivity on a mesh of two dimensions needs an orientation;
+# with one, a permeability or a gas transfer coefficient per material axis
+# sets up, validates and solves, the gas transport holding the material's
+# frames with the wood's law along each axis, and one zero along every axis
+# sets up with the conduction's frames.
+function _per_axis_orientation()
     plain = _axes_problem(_square(), _distinct_axes(), nothing)
     for run in (setup, solve, validate_problem)
         caught = @test_throws ArgumentError run(plain)
@@ -1404,19 +1469,20 @@ function _per_axis_refusals()
         )
     end
     oriented = grain_along(1; radial = 2)
-    for (what, wood) in (
-        "permeability" => (; κ = PerAxis(1e-13, 1e-16, 1e-16)),
-        "gas transfer coefficient" => (; λ = PerAxis(1.5e-5, 1.5e-6, 1.2e-6)),
+    for (field, per_axis, wood) in (
+        (:permeability, :κ, (; κ = PerAxis(1e-13, 1e-16, 1e-16), λ = 1.5e-6)),
+        (:gas_transfer_coeff, :λ, (; κ = 1e-14, λ = PerAxis(1.5e-5, 1.5e-6, 1.2e-6))),
     )
-        problem = _axes_problem(_square(), _distinct_axes(; wood...), oriented)
-        for run in (setup, solve, validate_problem)
-            caught = @test_throws ArgumentError run(problem)
-            @test occursin(
-                "component :wood of material wood has a $what per material axis, and on " *
-                "a mesh of more than one dimension the gas transport reads one $what per cell",
-                _message(caught),
-            )
+        problem = _gas_axes_problem(_gas_axes(; wood...), oriented)
+        @test validate_problem(problem)
+        cp = setup(problem)
+        frames = find_kernel(GasTransportKernel, cp.def.kernels).frames
+        @test frames isa FaceFrames
+        for a = 1:3
+            @test getfield(frames.axes[a].components[1], field) === wood[per_axis].axes[a]
         end
+        @test _frames_held(cp)
+        @test solve(problem).retcode === :Success
     end
     zero_κ =
         _axes_problem(_square(), _distinct_axes(; κ = PerAxis(0.0, 0.0, 0.0)), oriented)
@@ -1424,6 +1490,6 @@ function _per_axis_refusals()
     @test _frames_held(setup(zero_κ))
 end
 
-@testset "a per-axis material on a mesh of two dimensions is refused without an orientation and with a gas property per axis" begin
-    _per_axis_refusals()
+@testset "a per-axis material on a mesh of two dimensions is refused without an orientation and sets up with one, its gas transport per material axis included" begin
+    _per_axis_orientation()
 end

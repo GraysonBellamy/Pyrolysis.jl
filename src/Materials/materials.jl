@@ -319,6 +319,31 @@ function conductivity_groups(axes::NTuple{3,Material})
     return groups
 end
 
+"""
+	transport_groups(axes) -> Vector{Vector{Int}}
+
+The material axes grouped by gas transport law, `axes` the material along each
+of its three axes ([`along_axis`](@ref)): two axes are in one group where
+every condensed component has the same permeability law and the same gas
+transfer coefficient law along both, compared with `===` as
+[`conductivity_groups`](@ref) compares conductivities. Both laws are compared
+whatever the transport model reads of them.
+"""
+function transport_groups(axes::NTuple{3,Material})
+    same(a, b) = all(
+        _same_transport(ca, cb) for (ca, cb) in zip(axes[a].components, axes[b].components)
+    )
+    groups = Vector{Int}[]
+    for a = 1:3
+        k = findfirst(g -> same(first(g), a), groups)
+        k === nothing ? push!(groups, [a]) : push!(groups[k], a)
+    end
+    return groups
+end
+_same_transport(::GaseousComponent, ::GaseousComponent) = true
+_same_transport(a, b) =
+    a.permeability === b.permeability && a.gas_transfer_coeff === b.gas_transfer_coeff
+
 _along_axis(p::PerAxis, axis) = p.axes[axis]
 _along_axis(p, axis) = p
 _along_axis(c::GaseousComponent, axis) = c

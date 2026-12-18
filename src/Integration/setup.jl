@@ -682,8 +682,10 @@ end
 # thermal boundary, and under a correction the inventory fluxes relative to
 # the mesh. `frames` holds the material's frames at the faces where its
 # conductivity differs between its axes (`FaceFrames`), `nothing` otherwise
-# (and on a line); `moves` is whether gas moves, which builds the gas
-# transport kernel.
+# (and on a line); `gas_frames` the frames the gas transport and the gas
+# boundaries read their coefficients along the face normal with, `nothing`
+# where each cell has one set; `moves` is whether gas moves, which builds the
+# gas transport kernel.
 function _kernels(
     problem,
     topo,
@@ -693,6 +695,7 @@ function _kernels(
     radiation_model,
     relative::Tuple,
     frames,
+    gas_frames,
     moves::Bool,
     pressure_tolerance,
     references::Matrix{Float64},
@@ -715,6 +718,7 @@ function _kernels(
                 laws;
                 contact,
                 sealed,
+                frames = gas_frames,
             ),
         )
     radiation =
@@ -730,6 +734,7 @@ function _kernels(
         material,
         pressure_tolerance,
         closed = _closed_faces(topo, mask, material),
+        gas_frames,
     )
     return (
         reactions...,
@@ -881,6 +886,27 @@ function _check_mirror_principal(
                 "$MIRROR_PRINCIPAL_TOLERANCE",
             ),
         )
+    end
+    return nothing
+end
+
+# The transport-support check on a mesh of more than one dimension under an
+# orientation, on the material as the kernels mix it: with a table of frames,
+# along each material axis that has a part in the mesh's directions at some
+# face (an axis normal to the plane everywhere carries a weight of zero at
+# every face, and its coefficients enter no flux), the message naming the
+# axis; without one (every law the same along the three axes) on `material`.
+_validate_transport_support_axes(::Nothing, material, ξ0; kw...) =
+    validate_transport_support(material, ξ0; kw...)
+function _validate_transport_support_axes(frames::FaceFrames, material, ξ0; kw...)
+    for (a, along) in enumerate(frames.axes)
+        any(P -> norm(P[:, a]) > ALIGNED_TOLERANCE, frames.frame) || continue
+        try
+            validate_transport_support(along, ξ0; kw...)
+        catch e
+            e isa ArgumentError || rethrow()
+            throw(ArgumentError(string(e.msg, " (along material axis ", a, ")")))
+        end
     end
     return nothing
 end
@@ -1330,9 +1356,12 @@ not apply is refused. On a fixed mesh of two or three dimensions gas
 transport is refused where the flux direction at a face that carries gas
 lies more than 1° off the line its two-point flux is taken along at the start
 ([`Kernels.gas_orthogonality`](@ref); a defect above round-off is reported),
-and under an orientation whose conductivity differs between the material's
-axes; a pooling film there applies on a tag whose every face looks along the
-mesh's last coordinate direction.
+and where the orientation turns by more than 50° between the two cells of an
+interior face. Under an orientation there the gas transport reads each
+cell's coefficients along the face normal in the material's frame, and a
+mixing rule's transport support is checked along each material axis that
+lies in the mesh's directions at some face; a pooling film applies on a tag
+whose every face looks along the mesh's last coordinate direction.
 On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
 cells on the axis take the mirror datum in their gradient fits (under an
@@ -1391,7 +1420,10 @@ function setup(
         correction,
         _installed_correction(material, ξ0, use_ale, deactivation, threshold),
     )
-    validate_transport_support(
+    # Under an orientation on a mesh of more than one dimension the transport
+    # support is checked along the material axes once the frames are built.
+    oriented = D > 1 && given.orientation !== nothing
+    oriented || validate_transport_support(
         material,
         ξ0;
         moving_support = !(correction isa NoCorrection),
@@ -1434,20 +1466,15 @@ function setup(
     x = reduce(vcat, mesh.positions)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
-    frames = _face_frames(problem.orientation, given.material, given.bc_set, topo, g0)
-    # The gas transport reads one conductivity per cell, the material's along
-    # its first axis: under frames its energy flux would compare the gas's heat
-    # capacity flux with that conductivity at every face.
-    D > 1 &&
-        moves &&
-        frames !== nothing &&
-        throw(
-            ArgumentError(
-                "gas transport under an orientation whose conductivity differs " *
-                "between the axes of material $(material.name) is not supported: the " *
-                "gas transport reads one conductivity per cell",
-            ),
-        )
+    frames, gas_frames =
+        _face_frames(problem.orientation, given.material, given.bc_set, topo, g0, moves)
+    oriented && _validate_transport_support_axes(
+        something(gas_frames, frames, Some(nothing)),
+        material,
+        ξ0;
+        moving_support = !(correction isa NoCorrection),
+        held,
+    )
     _check_pooling_faces(problem.bc_set, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
@@ -1565,6 +1592,7 @@ function setup(
         radiation_model,
         relative,
         frames,
+        gas_frames,
         moves,
         pressure_tolerance,
         references,
@@ -1645,24 +1673,33 @@ function _report_support(conduction::ConductionKernel, ds, topo)
     return nothing
 end
 
-# The material's frames at the faces: the problem's orientation evaluated at
-# every face centre of the reference geometry, its form checked there
-# (`Problem.material_frame`; a refusal names the face and its tag beside the
-# position). `nothing` without an orientation, and where `material` (the
-# problem's, before it is resolved along an axis) has one conductivity law
-# along every axis in every component: the kernels then read one conductivity
-# per cell. Otherwise the table of the frames' in-plane rows, the material
-# along each axis and the faces `bc_set` holds at a prescribed temperature;
-# on a mesh with a revolved direction the azimuth is a
-# principal direction of every group of axes that share a conductivity law, or
-# the material is not symmetric about the axis.
-_face_frames(::Nothing, ::Material, bc_set, ::MeshTopology, ::MeshGeometry) = nothing
+# The material's frames at the faces, `(frames, gas_frames)`: the problem's
+# orientation evaluated at every face centre of the reference geometry, its
+# form checked there (`Problem.material_frame`; a refusal names the face and
+# its tag beside the position). Both `nothing` without an orientation, and
+# where `material` (the problem's, before it is resolved along an axis) has one
+# conductivity law along every axis in every component and, where gas moves
+# (`moves`), one permeability and one gas transfer coefficient law. Otherwise
+# `frames` is the conduction's table, built where the conductivity differs
+# between axes: the frames' in-plane rows, the material along each axis and
+# the faces `bc_set` holds at a prescribed temperature; and `gas_frames`, built
+# wherever gas moves, the same frames and materials without held faces, which
+# the gas transport and the gas boundaries read their coefficients along the
+# face normal with (the gas transport's upwinding switch reads the
+# conductivity along the normal too). On a mesh with a revolved direction the
+# azimuth is a principal direction of every group of axes that share a
+# conductivity law or, where gas moves, a gas transport law, or the material
+# is not symmetric about the axis; where gas moves the frame does not jump
+# across a face (`_check_frame_turn`).
+_face_frames(::Nothing, ::Material, bc_set, ::MeshTopology, ::MeshGeometry, moves) =
+    (nothing, nothing)
 function _face_frames(
     orientation,
     material::Material,
     bc_set,
     topo::MeshTopology{D},
     g0::MeshGeometry,
+    moves,
 ) where {D}
     Q = map(1:n_faces(topo)) do f
         try
@@ -1673,10 +1710,14 @@ function _face_frames(
         end
     end
     axes = ntuple(a -> along_axis(material, a), 3)
-    groups = conductivity_groups(axes)
-    length(groups) == 1 && return nothing
+    conduction = conductivity_groups(axes)
+    transport = moves ? transport_groups(axes) : [[1, 2, 3]]
+    length(conduction) == 1 && length(transport) == 1 && return nothing, nothing
+    sets = moves ? (conduction, transport) : (conduction,)
+    moves && _check_frame_turn(orientation, topo, g0, sets)
     if geometric_dimension(topo) > D
-        for f in eachindex(Q), g in groups
+        for f in eachindex(Q), groups in sets, g in groups
+            length(groups) == 1 && continue
             u = sum(Q[f][SOneTo(D), a] * Q[f][3, a] for a in g)
             norm(u) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
                 ArgumentError(
@@ -1689,5 +1730,41 @@ function _face_frames(
         end
     end
     frame = [SMatrix{D,3,Float64,3 * D}(q[SOneTo(D), :]) for q in Q]
-    return FaceFrames(frame, axes, held_faces(bc_set, topo))
+    return (
+        length(conduction) == 1 ? nothing :
+        FaceFrames(frame, axes, held_faces(bc_set, topo)),
+        moves ? FaceFrames(frame, axes) : nothing,
+    )
+end
+
+# How far the frames at the two cell centres of an interior face may differ
+# where gas moves, as the sine of the angle a group of axes turns between
+# them: a ring field on eight cells about its pith turns 45°, and two layers
+# whose axes differ, which one frame per face cannot hold, turn 90°.
+const FRAME_TURN = sind(50)
+
+# The frame field does not jump across a face: for every group of axes of the
+# conductivity and the transport laws (`sets`), the projector of the group at
+# the two cell centres of each interior face differs by at most
+# `√2 FRAME_TURN` in the Frobenius norm, which a group turned by 50° reaches.
+function _check_frame_turn(orientation, topo, g0, sets)
+    for (f, face) in enumerate(topo.faces)
+        o, nb = face.cells
+        nb == 0 && continue
+        Qo = Problem.material_frame(orientation, g0.cell_center[o])
+        Qn = Problem.material_frame(orientation, g0.cell_center[nb])
+        for groups in sets, g in groups
+            length(groups) == 1 && continue
+            Po = sum(Qo[:, a] * Qo[:, a]' for a in g)
+            Pn = sum(Qn[:, a] * Qn[:, a]' for a in g)
+            norm(Po - Pn) <= sqrt(2) * FRAME_TURN || throw(
+                ArgumentError(
+                    "the orientation turns by more than 50° between the two cells of " *
+                    "the face $f: a frame is shared by the two cells of a face, so two " *
+                    "layers whose axes differ cannot meet at one",
+                ),
+            )
+        end
+    end
+    return nothing
 end

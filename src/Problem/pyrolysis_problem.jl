@@ -72,15 +72,13 @@ end
 `problem` with its material along a material axis ([`along_axis`](@ref)),
 every other field as it is: the problem `setup` and `validate_problem` work
 on. On a line, the axis the line declares. On a mesh of more than one
-dimension, the first axis of the problem's orientation: there the conduction
-and thermal boundary kernels mix the conductivity along each axis themselves,
-and the material's scalar conductivity, which the derived state holds, is the
-one along the first axis. `problem` itself when the material has no
-[`PerAxis`](@ref) property. Refused when it has one and the line declares no
-axis or the problem gives no orientation, and on a mesh of more than one
-dimension where a permeability or gas transfer coefficient per axis is not
-identically zero: the gas transport there reads one set of transport
-coefficients per cell.
+dimension, the first axis of the problem's orientation: there the conduction,
+gas transport and thermal boundary kernels mix each property along each axis
+themselves, and the material's scalar conductivity and gas transport
+coefficients, which the derived state holds, are those along the first axis.
+`problem` itself when the material has no [`PerAxis`](@ref) property. Refused
+when it has one and the line declares no axis or the problem gives no
+orientation.
 """
 function resolve_axis(problem::PyrolysisProblem)
     material = problem.material
@@ -117,30 +115,8 @@ function resolve_axis(problem::PyrolysisProblem)
 end
 
 # The axis a problem on a mesh of more than one dimension is set up along: the
-# first, where it gives an orientation; `nothing` without one. A permeability
-# or gas transfer coefficient per axis is refused unless it vanishes along
-# every axis: such a material moves gas, and the gas transport on such a mesh
-# reads one set of transport coefficients per cell.
-function _oriented_axis(problem::PyrolysisProblem)
-    for c in problem.material.components
-        Materials._per_axis(c) || continue
-        for (what, p) in (
-            "permeability" => c.permeability,
-            "gas transfer coefficient" => c.gas_transfer_coeff,
-        )
-            p isa PerAxis &&
-                !identically_zero(p) &&
-                throw(
-                    ArgumentError(
-                        "component :$(c.name) of material $(problem.material.name) has a " *
-                        "$what per material axis, and on a mesh of more than one dimension " *
-                        "the gas transport reads one $what per cell",
-                    ),
-                )
-        end
-    end
-    return problem.orientation === nothing ? nothing : 1
-end
+# first, where it gives an orientation; `nothing` without one.
+_oriented_axis(problem::PyrolysisProblem) = problem.orientation === nothing ? nothing : 1
 
 # ============================================================================
 # Constructors

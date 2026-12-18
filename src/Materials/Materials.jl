@@ -115,7 +115,7 @@ export PhaseChange
 
 # Materials
 export Material, MixingRule, PARALLEL, SERIES, WEIGHTED, BRUGGEMAN, CARMAN_KOZENY
-export along_axis, per_axis, conductivity_groups
+export along_axis, per_axis, conductivity_groups, transport_groups
 export MixingSpec, MaterialMixing
 export n_components, n_reactions, n_phase_changes
 export dry_gas_flags

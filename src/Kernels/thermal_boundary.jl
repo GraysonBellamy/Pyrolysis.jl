@@ -90,7 +90,10 @@ the faces, those of the [`ConductionKernel`](@ref) ([`FaceFrames`](@ref);
 `nothing` where each cell has one conductivity), each face's flux then formed
 in the frame of the face from the conductivities along the material axes the
 conduction kernel stores; `exposed` the tag whose condition the faces element death exposes take there,
-and `closed` the faces that exchange no gas (by face; `nothing` for none).
+`closed` the faces that exchange no gas (by face; `nothing` for none), and
+`gas_frames` the frames each tag's gas binding reads its transport
+coefficients along the face normal with ([`FaceFrames`](@ref); `nothing`
+where the gas transport laws and the conductivity are one per cell).
 """
 function ThermalBoundaryKernel(
     topo::MeshTopology{D},
@@ -103,6 +106,7 @@ function ThermalBoundaryKernel(
     material = nothing,
     pressure_tolerance::Real = 1.0,
     closed::Union{Nothing,Vector{Bool}} = nothing,
+    gas_frames = nothing,
 ) where {D}
     tags = boundary_tags(topo)
     check_condition_tags(bc_set, tags)
@@ -128,7 +132,10 @@ function ThermalBoundaryKernel(
         frames,
         condition,
         material===nothing || !has_gas(material) ? nothing :
-        Tuple(GasBoundaryBinding(mass_condition(bc_set, tag), material) for tag in tags),
+        Tuple(
+            GasBoundaryBinding(mass_condition(bc_set, tag), material, gas_frames) for
+            tag in tags
+        ),
         Float64(pressure_tolerance),
         Val(is_fixed(topo)),
         closed,

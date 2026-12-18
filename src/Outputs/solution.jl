@@ -244,8 +244,10 @@ The solution at the saved times:
 - `events`: the [`DeactivationEvent`](@ref)s of the solve, in order
 - `outcome`: `:none` unless an event ended the solve, with `retcode`
   `:Terminated`: the deactivation (`:burned_out`, `:interior`), the thickness
-  stop (`:min_thickness`) or the end of the transport domain
-  (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); or the domain test
+  stop (`:min_thickness`), the end of the transport domain
+  (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`) or, on a mesh of
+  more than one dimension, the gas transport's K-orthogonality defect above
+  1° at an accepted state (`:misaligned`); or the domain test
   was rejecting a gas-bearing cell when the integrator stopped (`:pore_closure`,
   `:negative_gas_pressure`, `:negative_surface_pressure`), or on a moving mesh
   of more than one dimension a cell that is not valid (`:invalid_cell`, the

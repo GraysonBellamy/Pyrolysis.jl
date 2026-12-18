@@ -1252,7 +1252,9 @@ using Pyrolysis.Kernels:
     GasTransportKernel,
     ThermalBoundaryKernel,
     gas_orthogonality,
-    exchanging_faces
+    exchanging_faces,
+    face_peclet,
+    steady_direction
 
 const _GAS_MODELS = (:lumped, :darcy, :dusty)
 
@@ -1488,8 +1490,8 @@ end
 end
 
 # An annulus of four rings of 24 cells between radii of 1 and 2 cm, open at
-# both rings; `θ` the angles of its spokes.
-function _gas_annulus(θ)
+# both rings; `θ` the angles of its spokes, `material` under `orientation`.
+function _gas_annulus(θ; material = _gas_wood(:darcy), orientation = nothing)
     r = collect(range(0.01, 0.02; length = 5))
     nr, nθ = length(r), length(θ)
     positions = [r[i] * SVector(cos(θ[j]), sin(θ[j])) for j = 1:nθ for i = 1:nr]
@@ -1501,12 +1503,19 @@ function _gas_annulus(θ)
     mesh = cell_mesh(positions, cells; tag = (i, k, s) -> s == 0 ? :inner : :outer)
     return _gas_problem(
         mesh,
-        _gas_wood(:darcy),
+        material,
         (outer = _gas_heated(), inner = _gas_side()),
         (outer = _gas_film(), inner = _gas_film());
         coord = x -> norm(x) - 0.01,
+        orientation,
     )
 end
+
+# The angles of the spokes of an annulus of equal spans, and of one whose
+# spokes are moved alternately.
+const _EQUAL_SPANS = [2π * (j - 1) / 24 for j = 1:24]
+const _UNEQUAL_SPANS =
+    [2π * (j - 1) / 24 + 0.004 * sin(6π * (j - 1) / 24) * (iseven(j) ? 1 : -1) for j = 1:24]
 
 # The angle between the normal and the line of centres (the cell centre and
 # the face centre at a boundary face) over the faces the report counts.
@@ -1532,15 +1541,11 @@ end
 # centres; on one whose spokes are moved alternately the defect is the
 # mesh's own angle.
 function _annulus_defect()
-    cp = setup(_gas_annulus([2π * (j - 1) / 24 for j = 1:24]); use_ale = false)
+    cp = setup(_gas_annulus(_EQUAL_SPANS); use_ale = false)
     r = _gas_report(cp)
     @test r.largest <= 1e-12
     @test r.faces == 216
-    θ = [
-        2π * (j - 1) / 24 + 0.004 * sin(6π * (j - 1) / 24) * (iseven(j) ? 1 : -1) for
-        j = 1:24
-    ]
-    cp = setup(_gas_annulus(θ); use_ale = false)
+    cp = setup(_gas_annulus(_UNEQUAL_SPANS); use_ale = false)
     r = _gas_report(cp)
     @test 0.39 < rad2deg(r.largest) < 0.40
     @test abs(r.largest - _geometric_defect(cp)) <= 1e-12
@@ -1595,30 +1600,25 @@ _axis_line(material, axis) = PyrolysisProblem(
     tspan = (0.0, 1.0),
 )
 
-const _ONE_CONDUCTIVITY =
-    "gas transport under an orientation whose conductivity differs between the axes " *
-    "of material wood is not supported: the gas transport reads one conductivity per cell"
-
-# The gas transport reads one conductivity per cell: where gas moves under an
-# orientation whose conductivity differs between the material's axes, `setup`
-# refuses it, with the top open or with no mass condition named (the pore
-# channel is open, so gas moves inside); a closed channel sets up without a
-# gas kernel, conducting along the frames; one conductivity law sets up with
-# a gas kernel and no K-orthogonality report; a line along each axis sets up.
+# Where gas moves under an orientation whose conductivity differs between the
+# material's axes, the gas transport takes its coefficients along the face
+# normal under the material's frames, with the top open or with no mass
+# condition named (the pore channel is open, so gas moves inside), and the
+# frames are aligned with the box, so nothing is reported; one conductivity
+# law sets up with a gas kernel without frames and no K-orthogonality report;
+# a line along each axis sets up with a gas kernel.
 function _one_conductivity(model)
     for axis = 1:3
-        @test occursin(
-            _ONE_CONDUCTIVITY,
-            _setup_message(_oriented_box(_gas_wood(model; k_axes = true); axis)),
-        )
-        @test occursin(
-            _ONE_CONDUCTIVITY,
-            _setup_message(
-                _oriented_box(_gas_wood(model; k_axes = true); axis, exchange = false),
-            ),
-        )
+        for exchange in (true, false)
+            cp, messages = _logged_setup(
+                _oriented_box(_gas_wood(model; k_axes = true); axis, exchange),
+            )
+            @test _gas_kernel(cp).frames isa FaceFrames
+            @test _orthogonality_reports(messages) == 0
+        end
         cp, messages = _logged_setup(_oriented_box(_gas_wood(model); axis))
         @test _gas_kernel(cp) isa GasTransportKernel
+        @test _gas_kernel(cp).frames === nothing
         @test _gas_report(cp).largest <= 1e-12
         @test _orthogonality_reports(messages) == 0
         cp = setup(_axis_line(_gas_wood(model; k_axes = true), axis); use_ale = false)
@@ -1626,12 +1626,134 @@ function _one_conductivity(model)
     end
 end
 
-@testset "gas under an orientation whose conductivity differs between axes: $model" for model in
-                                                                                        _GAS_MODELS
+@testset "gas under an orientation whose conductivity differs between axes moves under the material's frames: $model" for model in
+                                                                                                                          _GAS_MODELS
 
     _one_conductivity(model)
 end
 
+# States of a line of the wood above: its start; a mixed and a hot state; the
+# start perturbed; every unknown negative; and a thin skeleton whose gas
+# alternates between 300 and 0.3 kg/m³ from cell to cell, which drives the gas
+# across each face fast enough, against a small conductivity, to take the
+# gas transport's upwinding switch along every material axis.
+function _line_states(@nospecialize(cp))
+    L = cp.def.layout
+    n = n_cells(L)
+    s = cp.def.setup
+    V = s.reference.volume
+    cell(T, ξ) = begin
+        u = copy(cp.u0)
+        for i = 1:n
+            m = ntuple(j -> ξ(i)[j] * V[i], n_components(L))
+            for j in eachindex(m)
+                u[mass_index(L, i, j)] = m[j]
+            end
+            u[energy_index(L, i)] = energy_state_value(energy_state(L), s, T(i), m, i)
+        end
+        u
+    end
+    return (;
+        start = copy(cp.u0),
+        mixed = cell(
+            i -> 450.0 + 300.0i / n,
+            i -> (450.0 * (0.4 + 0.5i / n), 20.0 + 60.0i / n, 0.3 + 0.2i / n, 0.2),
+        ),
+        hot = cell(i -> 950.0, i -> (300.0, 40.0, 1.0, 0.1)),
+        perturbed = cp.u0 .* (1 .+ 0.2 .* sin.(1:length(cp.u0))),
+        negative = cell(i -> -300.0 - i, i -> (-450.0, -15.0i, -0.5, -0.1)),
+        driven = cell(
+            i -> 450.0 + 300.0i / n,
+            i -> (45.0, 6.0, isodd(i) ? 300.0 : 0.3, 0.2),
+        ),
+    )
+end
+
+# A line state as the state of the box of two columns above: box cell
+# `c + 2 (l − 1)` holds line cell `l` in both columns. Each column holds the
+# line's unit cross section, so the masses and the energy unknown copy
+# unchanged in both forms.
+function _columns(u1, @nospecialize(cp1), @nospecialize(cp2))
+    L1, L2 = cp1.def.layout, cp2.def.layout
+    u2 = zeros(state_length(L2))
+    for l = 1:n_cells(L1), c = 1:2
+        for j = 1:n_components(L1)
+            u2[mass_index(L2, c + 2(l - 1), j)] = u1[mass_index(L1, l, j)]
+        end
+        u2[energy_index(L2, c + 2(l - 1))] = u1[energy_index(L1, l)]
+    end
+    return u2
+end
+
+function _rows_at(@nospecialize(cp), u)
+    d = zeros(state_length(cp.def.layout))
+    residual!(d, u, cp.def, 0.5, cp.ws)
+    return d
+end
+_jacobian_at(@nospecialize(cp), u) =
+    jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5)
+
+# The largest difference of the box's rows from the line's over the mass rows
+# of each component and the energy rows, each relative to its kind's largest
+# line row; a kind whose line rows are all zero is zero on the box.
+function _row_defect(d1, d2, L1, L2)
+    worst = 0.0
+    for j = 1:(n_components(L1)+1)
+        row(L, i) = j <= n_components(L1) ? mass_index(L, i, j) : energy_index(L, i)
+        a = [d1[row(L1, l)] for l = 1:n_cells(L1) for c = 1:2]
+        b = [d2[row(L2, c + 2(l - 1))] for l = 1:n_cells(L1) for c = 1:2]
+        s = maximum(abs, a)
+        r = s == 0 ? (all(iszero, b) ? 0.0 : Inf) : maximum(abs.(a .- b)) / s
+        worst = max(worst, r)
+    end
+    return worst
+end
+
+# With a conductivity per material axis and one transport law, gas moves
+# under the frames: each side takes its coefficients, the conductivity of the
+# upwinding switch included, along the face normal, so the box of two columns
+# whose columns lie along a material axis equals the line along that axis,
+# row for row to 1e-12 of each row kind's largest line row, at states where
+# the upwinding switch is on at some face of the box (a positive Péclet
+# excess).
+function _per_axis_reduction(model, energy)
+    material = _gas_wood(model; k_axes = true)
+    for axis = 1:3
+        cp1 = setup(_axis_line(material, axis); use_ale = false, energy_state = energy)
+        cp2 = setup(_oriented_box(material; axis); use_ale = false, energy_state = energy)
+        kernel = _gas_kernel(cp2)
+        @test kernel.frames isa FaceFrames
+        topo = cp2.def.setup.topology
+        interior = [f for f = 1:n_faces(topo) if topo.faces[f].cells[2] != 0]
+        worst, upwind = 0.0, 0
+        for u1 in _line_states(cp1)
+            d1 = _rows_at(cp1, u1)
+            d2 = _rows_at(cp2, _columns(u1, cp1, cp2))
+            r = _row_defect(d1, d2, cp1.def.layout, cp2.def.layout)
+            @test r <= 1e-12
+            worst = max(worst, r)
+            upwind += count(
+                f -> face_peclet(kernel, cp2.ws.derived, topo, f).diffusion > 0,
+                interior,
+            )
+        end
+        @test upwind > 0
+        println(
+            "the box against the line along axis $axis, $model, $energy form: ",
+            "rows within $worst; faces upwind over the states: $upwind",
+        )
+    end
+end
+
+@testset "a conductivity per material axis with gas moving: the box equals the line along each axis: $model, $(energy) form" for model in
+                                                                                                                                 _GAS_MODELS,
+    energy in (:temperature, :enthalpy)
+
+    _per_axis_reduction(model, energy)
+end
+
+# A closed pore channel moves no gas: no gas kernel, and the conduction takes
+# the frames.
 function _closed_channel_oriented()
     for axis = 1:3
         problem = _oriented_box(
@@ -1690,4 +1812,575 @@ end
 
 @testset "a line closed along its own axis builds no gas kernel" begin
     _line_closed_along_its_axis()
+end
+
+# ============================================================================
+# The K-orthogonality of the gas transport under the material's frames
+# ============================================================================
+
+# A wood that chars whose two solids share the gas transfer coefficient `λ`
+# and the permeability `κ`, each one law or a law per material axis, under
+# `transport`.
+function _laws_wood(λ, κ; transport = LumpedTransfer(), mixing = MaterialMixing())
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+        λ = λ,
+        κ = κ,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = λ,
+        κ = κ,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (wood, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = transport,
+        mixing = mixing,
+    )
+end
+
+# The gas coefficients along material axis 1 `ρ` times those along the two
+# others: under the lumped law the transfer coefficient alone, under the
+# lumped law with Darcy flow the transfer coefficient and the permeability,
+# under the dusty-gas law the permeability (whose capillary diameter sets the
+# wall coefficients).
+function _ratio_wood(model, ρ)
+    along(v) = PerAxis(ρ * v, v, v)
+    model === :lumped && return _laws_wood(along(1e-5), 0.0)
+    model === :darcy && return _laws_wood(along(1e-6), along(1e-13))
+    return _laws_wood(
+        0.0,
+        along(1e-13);
+        transport = DustyGas(
+            tortuosity = 2.0,
+            D_ref = 2e-5,
+            T_ref = 300.0,
+            P_ref = 101325.0,
+        ),
+    )
+end
+
+# The frame turned by `θ` degrees about the axis normal to the plane.
+_tilt(θ) = [cosd(θ) -sind(θ) 0.0; sind(θ) cosd(θ) 0.0; 0.0 0.0 1.0]
+
+const _XF = collect(range(0.0, 0.04; length = 9))
+const _ZF = collect(range(0.0, 0.01; length = 7))
+
+# A box of 8 × 6 cells, 4 cm by 1 cm, under the orientation `Q`: the top
+# heated, both sides convective, the three open through the analogy film; the
+# bottom adiabatic and impermeable.
+_framed_box(material, Q) = _gas_problem(
+    box_mesh(_XF, _ZF),
+    material,
+    (top = _gas_heated(), bottom = AdiabaticBC(), left = _gas_side(), right = _gas_side()),
+    (top = _gas_film(), bottom = ImpermeableBC(), left = _gas_film(), right = _gas_film());
+    orientation = Q,
+)
+
+# A grain tilted by θ off the box's first direction whose coefficients along
+# it are ρ times those across it: at a face whose normal is the box's second
+# direction, the one the grain is nearly parallel to, `C n` lies
+# atan((ρ − 1) sin θ cos θ/(ρ sin²θ + cos²θ)) off the normal, which is the
+# line of centres; the faces across the grain lie closer to theirs. Under the
+# dusty-gas law the wall coefficients go as the square root of the
+# permeability, and the mobility's ratio ρ sets the largest defect.
+_tilted_defect(ρ, θ) = atan((ρ - 1) * sind(θ) * cosd(θ) / (ρ * sind(θ)^2 + cosd(θ)^2))
+function _tilted_grain(model)
+    for (ρ, θ) in ((10.0, 0.08), (1000.0, 0.0005), (3.0, 0.3))
+        cp, _ = _logged_setup(_framed_box(_ratio_wood(model, ρ), _tilt(θ)))
+        @test _gas_kernel(cp).frames isa FaceFrames
+        r = _gas_report(cp)
+        @test abs(r.largest - _tilted_defect(ρ, θ)) <= 1e-10
+        @test abs(cp.ws.derived.geometry.face_normal[r.face][2]) > 1 - 1e-12
+        println(
+            "a grain tilted by $(θ)° at a ratio of $ρ, $model: largest defect ",
+            "$(r.largest) rad, off the closed form by $(r.largest - _tilted_defect(ρ, θ))",
+        )
+    end
+end
+
+@testset "the K-orthogonality defect of a tilted grain is the angle of its flux: $model" for model in
+                                                                                             _GAS_MODELS
+
+    _tilted_grain(model)
+end
+
+# The gas coefficients along the tangential axis of rings about the pith
+# (material axis 3) `ρ` times those along the grain and the radius.
+_ring_wood(ρ) = _laws_wood(PerAxis(1e-6, 1e-6, ρ * 1e-6), PerAxis(1e-13, 1e-13, ρ * 1e-13))
+_rings(θ, material) = _gas_annulus(θ; material, orientation = rings_about((0.0, 0.0)))
+
+# The direction of `C n` is the same at every state without frames, and under
+# frames where every face's normal lies along an axis of each group of axes
+# that share their laws or across the group: a grain along the box's first
+# direction, rings about the centre of an annulus (its spokes radial, its
+# ring faces chords normal to the radius at their centres); not a grain
+# tilted off the box's directions.
+function _steady_directions()
+    _directed(cp) =
+        steady_direction(_gas_kernel(cp), cp.ws.derived.geometry, cp.def.setup.topology)
+    cp, _ = _logged_setup(_gas_box(:darcy; shear = 0.5))
+    @test _gas_kernel(cp).frames === nothing
+    @test _directed(cp)
+    for problem in (
+        _framed_box(_ratio_wood(:darcy, 10.0), grain_along(1; radial = 2)),
+        _rings(_UNEQUAL_SPANS, _ring_wood(10.0)),
+    )
+        cp, _ = _logged_setup(problem)
+        @test _gas_kernel(cp).frames isa FaceFrames
+        @test _directed(cp)
+    end
+    cp, _ = _logged_setup(_framed_box(_ratio_wood(:darcy, 10.0), _tilt(0.08)))
+    @test _gas_kernel(cp).frames isa FaceFrames
+    @test !_directed(cp)
+end
+
+@testset "the flux direction is steady without frames and where the frames are aligned with the mesh" begin
+    _steady_directions()
+end
+
+# Rings about the centre of an annulus of equal spans lie along and across
+# every face: at every ratio of the tangential coefficients to the radial
+# ones the defect is a round-off angle, growing with the ratio. On an annulus
+# of unequal spans it is the mesh's own angle at every ratio.
+function _ring_ratios()
+    for ρ in (1.0, 10.0, 100.0, 1000.0)
+        cp, _ = _logged_setup(_rings(_EQUAL_SPANS, _ring_wood(ρ)))
+        equal = _gas_report(cp).largest
+        @test equal <= (ρ <= 100 ? 1e-12 : 1e-11)
+        cp, _ = _logged_setup(_rings(_UNEQUAL_SPANS, _ring_wood(ρ)))
+        r = _gas_report(cp)
+        @test 0.39 < rad2deg(r.largest) < 0.40
+        @test abs(r.largest - _geometric_defect(cp)) <= 1e-12
+        println(
+            "rings at a ratio of $ρ: equal spans $equal rad; unequal spans ",
+            "$(rad2deg(r.largest))°, off the mesh's own by $(r.largest - _geometric_defect(cp)) rad",
+        )
+    end
+end
+
+@testset "the K-orthogonality defect of rings about an annulus's centre at every ratio" begin
+    _ring_ratios()
+end
+
+# A gas coefficient zero along a material axis carries nothing along a normal
+# that axis holds alone, and the side has no defect there: the annulus of
+# equal spans under rings about its centre, closed along the tangent (the
+# transfer coefficient and the permeability, or the permeability alone), and
+# a box turned by 30° with its grain turned with it, closed across the grain,
+# set up with a round-off defect. A grain tilted by 0.2° whose cross axes are
+# closed carries its gas along the grain alone, 89.8° off the normal of the
+# faces it nearly lies along: refused.
+function _closed_axes()
+    tangent(v) = PerAxis(v, v, 0.0)
+    for material in
+        (_laws_wood(tangent(1e-6), tangent(1e-13)), _laws_wood(1e-6, tangent(1e-13)))
+        cp, _ = _logged_setup(_rings(_EQUAL_SPANS, material))
+        @test _gas_report(cp).largest <= 1e-11
+        println("rings closed along the tangent: $(_gas_report(cp).largest) rad")
+    end
+    across(v) = PerAxis(v, 0.0, v)
+    turned = _gas_problem(
+        box_mesh(
+            collect(range(0.0, 0.04; length = 7)),
+            collect(range(0.0, 0.01; length = 5));
+            transform = p -> SVector(
+                cosd(30) * p[1] - sind(30) * p[2],
+                sind(30) * p[1] + cosd(30) * p[2],
+            ),
+        ),
+        _laws_wood(across(1e-6), across(1e-13)),
+        (
+            top = _gas_heated(),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = _gas_side(),
+        ),
+        (
+            top = _gas_film(),
+            bottom = ImpermeableBC(),
+            left = ImpermeableBC(),
+            right = _gas_film(),
+        );
+        coord = x -> cosd(30) * x[2] - sind(30) * x[1],
+        orientation = _tilt(30.0),
+    )
+    cp, _ = _logged_setup(turned)
+    @test _gas_report(cp).largest <= 1e-11
+    println("a turned box closed across the grain: $(_gas_report(cp).largest) rad")
+    grain(v) = PerAxis(v, 0.0, 0.0)
+    m = _setup_message(_framed_box(_laws_wood(grain(1e-6), grain(1e-13)), _tilt(0.2)))
+    @test occursin("the mesh is not aligned with the gas transport: at the face", m)
+    @test occursin("lies 89.8° off the line the two-point flux is taken along", m)
+end
+
+@testset "a gas coefficient zero along a material axis of an aligned mesh carries no defect" begin
+    _closed_axes()
+end
+
+# ============================================================================
+# The solve's end where the flux direction turns past the tolerance
+# ============================================================================
+
+const _ρ_AIR = 101325.0 * 0.029 / (8.31446261815324 * 300.0)
+
+# A grain tilted by 0.1° whose permeability along it rises with temperature
+# from twice that across it at 300 K to a hundred times at 600 K (`rising`),
+# or stays at twice: the defect, 0.1° at the start, rises with the ratio as
+# the top heats. Only the start and the end are saved. Both laws are one
+# function of temperature, so the two decks share their compiled code.
+function _rising_grain(; rising = true)
+    rise = rising ? 98.0 : 0.0
+    κ = PerAxis(
+        T -> 1e-13 * (2.0 + rise * clamp((T - 300.0) / 300.0, 0.0, 1.0)),
+        1e-13,
+        1e-13,
+    )
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+        λ = 1e-6,
+        κ = κ,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 3e-6,
+        κ = κ,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    material = Material(
+        name = :wood,
+        components = (wood, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = LumpedTransfer(),
+    )
+    return PyrolysisProblem(
+        orientation = _tilt(0.1),
+        mesh = box_mesh(_XF, _ZF),
+        material = material,
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = _gas_heated(),
+                bottom = AdiabaticBC(),
+                left = _gas_side(),
+                right = _gas_side(),
+            ),
+            mass = (
+                top = _gas_film(),
+                bottom = ImpermeableBC(),
+                left = _gas_film(),
+                right = _gas_film(),
+            ),
+        ),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.0, x -> _ρ_AIR * (1 - 500.0 / 1500.0)],
+        tspan = (0.0, 20.0),
+        output_times = [0.0, 20.0],
+    )
+end
+
+# The defect is read at every accepted step, not at the saved states alone:
+# the solve ends before 1 s of its 20 s, with the warning naming the face, and
+# the end's state is saved with its defect above 1°. At a constant ratio the
+# defect stays at its start and the solve runs to its end.
+function _misaligned_end(energy)
+    logger = Test.TestLogger(min_level = Logging.Warn)
+    sol = with_logger(
+        () -> solve(_rising_grain(); use_ale = false, reltol = 1e-6, energy_state = energy),
+        logger,
+    )
+    ended = filter(
+        m -> occursin(
+            r"where the gas transport's flux direction lies [0-9.]+° off the line of the two-point flux at the face \d+ \(:misaligned; at most 1° is accepted\)",
+            m,
+        ),
+        [string(r.message) for r in logger.logs],
+    )
+    @test length(ended) == 1
+    @test sol.retcode === :Terminated
+    @test sol.outcome === :misaligned
+    @test sol.t[end] < 1.0
+    @test maximum(sol.gas.orthogonality) > deg2rad(1)
+    println(
+        "the end at :misaligned, $energy form: t = $(sol.t[end]) s, defect ",
+        "$(rad2deg(maximum(sol.gas.orthogonality)))°; ",
+        join(ended, " | "),
+    )
+    sol = with_logger(
+        () -> solve(
+            _rising_grain(rising = false);
+            use_ale = false,
+            reltol = 1e-6,
+            energy_state = energy,
+        ),
+        Logging.NullLogger(),
+    )
+    @test sol.retcode === :Success
+    @test sol.outcome === :none
+    @test sol.t[end] == 20.0
+end
+
+@testset "the solve ends at :misaligned where the flux direction turns past 1°: $(energy) form" for energy in
+                                                                                                    (
+    :temperature,
+    :enthalpy,
+)
+    _misaligned_end(energy)
+end
+
+# ============================================================================
+# The frames across a face where gas moves
+# ============================================================================
+
+# Wood with a conductivity per axis and air in its pores, its transfer
+# coefficient `λ` the same along every axis (zero closes the pore channel),
+# under `orientation`, every tag convective.
+function _jump_problem(orientation; λ = 1e-6, mesh = box_mesh(_XF, _ZF))
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = PerAxis(0.35, 0.15, 0.12),
+        ε = 0.9,
+        λ = λ,
+    )
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    material = Material(
+        name = :wood,
+        components = (wood, air),
+        reactions = (),
+        gas_transport = LumpedTransfer(),
+    )
+    thermal = (;
+        (
+            tag => ConvectiveBC(h = 10.0, T_inf = 300.0) for
+            tag in boundary_tags(mesh.topology)
+        )...
+    )
+    return PyrolysisProblem(;
+        orientation,
+        mesh,
+        material,
+        bc_set = BoundaryConditionSet(; thermal),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 500.0, x -> 0.5],
+        tspan = (0.0, 1.0),
+    )
+end
+
+# Two layers, the grain along the box's first direction in the left half and
+# turned by θ in the right.
+_layers(θ) = x -> x[1] < 0.02 ? _tilt(0.0) : _tilt(θ)
+
+# One frame per face is shared by its two cells: where gas moves, a frame that
+# turns by more than 50° between the two cells of a face is refused, naming
+# the face; steps up to 49° and a ring field about the pith on 12 and 8 cells
+# around (30° and 45° per cell) set up, on 7 (51.4°) refused. With no gas
+# moving the frames are not checked across faces.
+function _frame_jumps()
+    turned =
+        r"the orientation turns by more than 50° between the two cells of the face \d+: "
+    for θ in (51.0, 60.0, 90.0)
+        @test occursin(turned, _setup_message(_jump_problem(_layers(θ))))
+    end
+    for θ in (30.0, 45.0, 49.0)
+        @test _setup_message(_jump_problem(_layers(θ))) == ""
+    end
+    for (n, accepted) in ((12, true), (8, true), (7, false))
+        mesh = annulus_mesh([0.01, 0.015, 0.02], n)
+        m = _setup_message(_jump_problem(rings_about((0.0, 0.0)); mesh))
+        @test accepted ? m == "" : occursin(turned, m)
+    end
+    @test _setup_message(_jump_problem(_layers(90.0); λ = 0.0)) == ""
+end
+
+@testset "where gas moves the orientation turns by at most 50° across a face" begin
+    _frame_jumps()
+end
+
+# ============================================================================
+# The transport support along the material axes
+# ============================================================================
+
+# Wood that chars, the permeabilities mixed in series, the char's transfer
+# coefficient and permeability per material axis and zero along axis `a`
+# (open along every axis for `a = 0`).
+function _series_wood(a)
+    along(v) = PerAxis(ntuple(b -> b == a ? 0.0 : b * v, 3)...)
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+        λ = 1e-5,
+        κ = 1e-13,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.1,
+        ε = 0.9,
+        λ = along(1e-5),
+        κ = along(1e-12),
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (wood, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = LumpedTransfer(),
+        mixing = MaterialMixing(κ = MixingSpec(SERIES)),
+    )
+end
+
+const _SERIES_ξ = [x -> 500.0, x -> 0.0, x -> 0.0, x -> 0.4]
+
+# A box of three columns, 12 mm by 1 cm, under a grain along its first
+# direction (material axes 1 and 2 in its plane, axis 3 normal to it): the top
+# and the right side heated and open, the others adiabatic and impermeable.
+_series_box(material) = PyrolysisProblem(
+    orientation = grain_along(1; radial = 2),
+    mesh = box_mesh(collect(range(0.0, 0.012; length = 4)), _ZD),
+    material = material,
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _gas_heated(),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = _gas_heated(),
+        ),
+        mass = (
+            top = _gas_film(),
+            bottom = ImpermeableBC(),
+            left = ImpermeableBC(),
+            right = _gas_film(),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2],
+    ξ_initial = [x -> f(x[2]) for f in _SERIES_ξ],
+    tspan = (0.0, 1.0),
+)
+_series_line(material, axis) = PyrolysisProblem(
+    mesh = line_mesh(_ZD; material_axis = axis),
+    material = material,
+    bc_set = BoundaryConditionSet(
+        thermal = (top = _gas_heated(), bottom = AdiabaticBC()),
+        mass = (top = _gas_film(), bottom = ImpermeableBC()),
+    ),
+    T_initial = z -> 600.0 + 2e4z,
+    ξ_initial = _SERIES_ξ,
+    tspan = (0.0, 1.0),
+)
+
+# The char a series barrier closes can appear in every cell, so the support of
+# the permeability changes along an axis the char closes: checked along each
+# material axis with a part in the mesh's plane, the message naming the axis.
+# Axis 3, normal to the plane, carries no flux at any face and is not checked;
+# a line along an axis the char leaves open sets up.
+function _support_along_axes()
+    for a = 1:3
+        m = _setup_message(_series_box(_series_wood(a)))
+        if a == 3
+            @test m == ""
+        else
+            @test occursin("active series κ channel can change support", m)
+            @test endswith(m, "(along material axis $a)")
+        end
+        for b = 1:3
+            b == a && continue
+            @test _setup_message(_series_line(_series_wood(a), b)) == ""
+        end
+    end
+end
+
+@testset "the transport support is checked along each material axis in the mesh's plane" begin
+    _support_along_axes()
+end
+
+# A reacting state: in every other cell two fifths of the wood charred, with
+# a little gas.
+function _charred(@nospecialize(cp))
+    L = cp.def.layout
+    u = copy(cp.u0)
+    for i = 1:2:n_cells(L)
+        u[mass_index(L, i, 2)] = 0.3 * u[mass_index(L, i, 1)]
+        u[mass_index(L, i, 1)] *= 0.6
+        u[mass_index(L, i, 3)] += 1e-3 * u[mass_index(L, i, 1)]
+    end
+    return u
+end
+
+# The weight of axis 3 is zero at every face of the box, so the char closed
+# along it gives the residual and the coloured Jacobian of the char open along
+# it, equal in every entry, at the start and at a reacting state.
+function _closed_normal_to_the_plane(energy)
+    closed = setup(_series_box(_series_wood(3)); use_ale = false, energy_state = energy)
+    opened = setup(_series_box(_series_wood(0)); use_ale = false, energy_state = energy)
+    @test closed.u0 == opened.u0
+    for u in (closed.u0, _charred(closed))
+        @test _rows_at(closed, u) == _rows_at(opened, u)
+        @test _jacobian_at(closed, u) == _jacobian_at(opened, u)
+    end
+end
+
+@testset "a char closed along the axis normal to the plane leaves the rows and the Jacobian: $(energy) form" for energy in
+                                                                                                                 (
+    :temperature,
+    :enthalpy,
+)
+    _closed_normal_to_the_plane(energy)
 end
