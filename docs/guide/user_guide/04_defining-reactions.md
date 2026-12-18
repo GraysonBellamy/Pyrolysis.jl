@@ -784,7 +784,7 @@ Local equilibrium is the model, so `K` has only to be large enough that the resu
 stop depending on it. On `examples/07`, `K` from `1e2` to `1e4` 1/s moves the back face
 by at most 0.36 K and leaves the peak mass-loss rate unchanged to five digits; it sets
 how far the vapour runs above equilibrium (59, 11 and 1.5 % at its worst) and the cost
-(0.85 and 1.28 times the steps of the default). Keep the default unless a convergence
+(0.85 and 1.29 times the steps of the default). Keep the default unless a convergence
 check on your own deck says otherwise; a diffusion time short against the water's own
 response time, as in a thin sorption sample, is where it matters (Technical Reference
 §6.7.5).

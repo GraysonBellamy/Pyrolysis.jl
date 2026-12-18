@@ -858,9 +858,25 @@ p_j^f=\bar P\frac{p_{j,\mathrm{up}}}{P_{\mathrm{up}}}.
 $$
 
 Thus the face has one total pressure and one normalized donor composition.
-Darcy advection selects its donor independently from the sign of $v_D$ and
-uses that donor's actual temperature in the intrinsic gas density. Opposing
-collective and Darcy drives can therefore select different donors.
+Darcy advection selects its donor independently from the sign of $v_D$, so
+opposing collective and Darcy drives can select different donors. It carries
+that donor's composition and temperature at the half path's mean pressure, the
+downstream pressure taken at zero where it is below:
+
+$$
+n_j^{v}=v_D\,\frac{P_{\mathrm{up}}+\max(P_{\mathrm{down}},0)}{2P_{\mathrm{up}}}\,
+\frac{p_{j,\mathrm{up}}}{RT_{\mathrm{up}}},
+\qquad
+v_D=\frac{\kappa}{\mu}\,\frac{P_{\mathrm{up}}-P_{\mathrm{down}}}{d}.
+$$
+
+For one ideal gas at one temperature this is
+$\kappa(P_{\mathrm{up}}^2-P_{\mathrm{down}}^2)/(2\mu RTd)$, the exact flux through the
+half path: the pressure-driven flux is exact for an isothermal profile and second
+order otherwise, while the composition it carries is the donor's, first order in a
+composition gradient. The factor lies in $[1/2,1]$ and the flux is continuous where
+the downstream pressure crosses zero; a donor whose total pressure is not positive
+carries its own concentration.
 
 On nonnegative states, an empty collective donor implies zero collective
 drive. Two-sided vacuum uses the finite wall-law continuation and its first
@@ -1096,8 +1112,9 @@ species fluxes, surface pressures, Darcy velocity, carried enthalpy, heat,
 total energy and local-solve diagnostics. Its heat is positive inward at the
 reservoir control surface, while enthalpy and total energy are positive
 outward, with `energy = enthalpy - heat` (§9.5). Dead-cell fields and absent
-live-boundary fields are `NaN`. The reported velocity is Darcy velocity;
-total mass or molar flow must be obtained from the species fluxes.
+live-boundary fields are `NaN`. The reported velocity is Darcy velocity,
+the boundary half cell's $(\kappa/\mu)\,\Delta P/d$, the velocity at the half's mean
+pressure; total mass or molar flow must be obtained from the species fluxes.
 
 `sol.gas.peclet` and `sol.gas.numerical_diffusion` (faces × saved times) give every
 interior face's cell Péclet number and the conductivity the face adds to its gas

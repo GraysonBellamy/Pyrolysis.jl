@@ -478,7 +478,7 @@ The model carries several known limitations, recorded here so that users size th
 2. **One temperature.** The matrix and the pore gas share one temperature (local thermal equilibrium); there is no two-temperature gas energy equation, so regimes with very fast, hot gas throughput are outside the model (§3.9).
 3. **Single-reactant kinetics only.** Multi-reactant (bimolecular, competitive) reactions are unsupported, as are temperature-dependent activation energy, pressure dependence, and distributed-activation-energy tooling (§6).
 4. **The heat-of-reaction datum.** The energy balance takes the heats of reaction at the local temperature (the DSC-style, inverse-calibrated convention), which the formation term $\sum_j\omega_j h_j(T)$ of (1.1) converts to the sensible-enthalpy datum exactly. A heat quoted at the datum $T_{\text{ref}}$ differs from the local-temperature heat by Kirchhoff's law, $h_r(T) = h_r(T_{\text{ref}}) + \sum_j\nu_{r,j}h_j(T)$, and must be converted before it is supplied (§6.6.3). The datum decides which heat is released, not whether energy is conserved: the energy ledger closes exactly in both energy forms for any composition change (§16.5.2).
-5. **Transport closures and spatial accuracy.** Donor selection makes advective contributions first order. The lumped model uses one superficial matrix coefficient; the dusty-gas model adds species-dependent wall friction and declared binary diffusivity. The pore-gas viscosity is one curve per material, without composition-dependent mixing (§5, §9).
+5. **Transport closures and spatial accuracy.** Donor selection makes the advected composition first order in a composition gradient; the Darcy flux of each half cell, taken at its mean pressure, is second order in the pressure. The lumped model uses one superficial matrix coefficient; the dusty-gas model adds species-dependent wall friction and declared binary diffusivity. The pore-gas viscosity is one curve per material, without composition-dependent mixing (§5, §9).
 6. **Burnout inside an envelope; sensitivities across events.** Cell deactivation is verified under joint refinement of the mesh and the tolerance inside the envelope stated in User Guide §10.9 — the threshold, the band, the cells across a vanishing layer, the tolerance — and outside it the end-of-layer transient need not converge with resolution (§14.2.4). Finite-difference parameter sensitivities remain valid across located deactivation events, whose times are smooth functions of the parameters, but an objective that samples an event at the data's times can be rough at small steps, so the step is chosen by a convergence check (§17.7.3).
 7. **Material calibration.** Experimental comparison requires the complete species and energy boundary closure, declared pore structure and transport model. Numerical convergence does not establish the validity of material parameters (§18). A char's bulk density sets the residue thickness and is tied to the char conductivity through $k\rho$, so it is defined by the measured residue thickness at the heat flux of interest (§10.2).
 
@@ -1859,8 +1859,8 @@ pressure-aware controller and current gas guard scale are described in §9.10.
 ## 3.5 Gas-phase momentum: Darcy's law
 
 Both gas models include $v_D=-\kappa\nabla P/\mu$ and transport each species
-with its donor intrinsic density $\rho_j^g=\xi_j/\phi$. The donor's own
-porosity and temperature define this density. $\kappa=0$ closes this mechanism;
+with its intrinsic density $\rho_j^g=\xi_j/\phi$. Each half cell carries the donor's
+composition and temperature at the half's mean pressure (§9.7.2). $\kappa=0$ closes this mechanism;
 wall transfer can still conduct. Material interfaces match total species flux
 through an interface pressure state, including legal wall-only/Darcy-only
 layer pairs. The common interface thermal state also supplies carried
@@ -2061,7 +2061,7 @@ This is the contract that makes the residual a *pure function* of the state.
 | Radiation source $Q_{\mathrm{rad}}$ | radiation model | surface balance / gray two-stream face fluxes with exact cell integration | §8 |
 | Gas enthalpy flux | conservative face flux | interior face-temperature closure; outward surface enthalpy and specified incoming reservoir enthalpy | §7, §12 |
 | Wall and molecular gas flux | lumped transfer or dusty-gas friction | partial-pressure driving force, one consistent face pressure, total-flux interface matching | §9 |
-| Gas advective flux | donor pore density × Darcy velocity | $p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
+| Gas advective flux | donor composition at the half cell's mean pressure × Darcy velocity | $\frac{P_{up}+\max(P_{down},0)}{2P_{up}}\,p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
 | Pressure $P$ | ideal gas in pores | $N(\xi,T)/\varphi$ | §9 |
 | Porosity $\varphi$ | intrinsic density | $1-\sum_{S/L}\xi_j/\rho_{i,j}$, smoothly floored at $10^{-12}$ where divided by | §5 |
 | Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$, interface pressure from total species-flux continuity | §9 |
@@ -5768,16 +5768,16 @@ $10^3$ s⁻¹. On the Douglas fir example (`examples/07_douglas_fir_cone.jl`: 12
 
 | $K_{\text{pc}}$ (s⁻¹) | back face at 120 / 170 / 300 s (K) | peak mass-loss rate (g·m⁻²·s⁻¹) | largest $p_v/p_{\text{eq}}$ | condensed / evaporated | accepted steps |
 |:---|:---|:---|:---|:---|:---|
-| $10^2$ | 368.38 / 414.23 / 853.53 | 33.530 | 1.588 | 37.0 % | 2785 |
-| $10^3$ | 368.26 / 414.21 / 853.22 | 33.530 | 1.114 | 39.9 % | 3275 |
-| $10^4$ | 368.25 / 414.21 / 853.17 | 33.530 | 1.015 | 40.5 % | 4193 |
+| $10^2$ | 368.40 / 414.25 / 853.53 | 33.530 | 1.589 | 37.0 % | 2778 |
+| $10^3$ | 368.28 / 414.24 / 853.21 | 33.530 | 1.114 | 39.9 % | 3272 |
+| $10^4$ | 368.27 / 414.23 / 853.17 | 33.530 | 1.015 | 40.5 % | 4205 |
 
 Over two decades the back face moves by at most 0.36 K, the peak mass-loss rate and the
 mass lost agree to five digits and the pore pressure to 0.2 kPa; $K_{\text{pc}}$ sets how
 far the vapour runs above equilibrium and the cost. On the drying front of V-PC-04
 (400 cells) the front's error is −1.18 %, −0.14 % and +0.06 % at $10^2$, $10^3$ and
 $10^4$ s⁻¹, and on the moist-wood validation suites (§18.6.3) the same range moves no
-score by more than 0.01 K. The rate matters where a diffusion time is short against
+temperature score by more than 0.05 K. The rate matters where a diffusion time is short against
 $\tau_w$: in the sorption case V-PC-05, at a Fourier number of 0.02, the lag of the water
 at the default costs 1 % of the uptake under the lumped transfer closure and 10 % under
 the dusty-gas closure, whose coefficient is nine times larger. A deck in that regime, or
@@ -9216,9 +9216,25 @@ p_j^f=\bar P\frac{p_{j,\mathrm{up}}}{P_{\mathrm{up}}}.
 $$
 
 Thus the face has one total pressure and one normalized donor composition.
-Darcy advection selects its donor independently from the sign of $v_D$ and
-uses that donor's actual temperature in the intrinsic gas density. Opposing
-collective and Darcy drives can therefore select different donors.
+Darcy advection selects its donor independently from the sign of $v_D$, so
+opposing collective and Darcy drives can select different donors. It carries
+that donor's composition and temperature at the half path's mean pressure, the
+downstream pressure taken at zero where it is below:
+
+$$
+n_j^{v}=v_D\,\frac{P_{\mathrm{up}}+\max(P_{\mathrm{down}},0)}{2P_{\mathrm{up}}}\,
+\frac{p_{j,\mathrm{up}}}{RT_{\mathrm{up}}},
+\qquad
+v_D=\frac{\kappa}{\mu}\,\frac{P_{\mathrm{up}}-P_{\mathrm{down}}}{d}.
+$$
+
+For one ideal gas at one temperature this is
+$\kappa(P_{\mathrm{up}}^2-P_{\mathrm{down}}^2)/(2\mu RTd)$, the exact flux through the
+half path: the pressure-driven flux is exact for an isothermal profile and second
+order otherwise, while the composition it carries is the donor's, first order in a
+composition gradient. The factor lies in $[1/2,1]$ and the flux is continuous where
+the downstream pressure crosses zero; a donor whose total pressure is not positive
+carries its own concentration.
 
 On nonnegative states, an empty collective donor implies zero collective
 drive. Two-sided vacuum uses the finite wall-law continuation and its first
@@ -9454,8 +9470,9 @@ species fluxes, surface pressures, Darcy velocity, carried enthalpy, heat,
 total energy and local-solve diagnostics. Its heat is positive inward at the
 reservoir control surface, while enthalpy and total energy are positive
 outward, with `energy = enthalpy - heat` (§9.5). Dead-cell fields and absent
-live-boundary fields are `NaN`. The reported velocity is Darcy velocity;
-total mass or molar flow must be obtained from the species fluxes.
+live-boundary fields are `NaN`. The reported velocity is Darcy velocity,
+the boundary half cell's $(\kappa/\mu)\,\Delta P/d$, the velocity at the half's mean
+pressure; total mass or molar flow must be obtained from the species fluxes.
 
 `sol.gas.peclet` and `sol.gas.numerical_diffusion` (faces × saved times) give every
 interior face's cell Péclet number and the conductivity the face adds to its gas
@@ -11698,7 +11715,8 @@ enthalpy even under adiabatic or prescribed thermal conditions (§9.5).
 
 The unknowns are $T_s$, $N_g-1$ independent surface fractions when a finite
 mass film is present, and $P_s$ for a hydraulic resistance. Coefficients,
-Darcy donor density and blowing corrections are reevaluated together. The
+the Darcy flux's donor composition and mean pressure, and blowing corrections are
+reevaluated together. The
 species residual matches pore and film flux; the hydraulic residual matches
 pressure drop and the selected flow; the thermal residual matches conduction
 and applied wall heat, or the prescribed surface temperature.
@@ -13001,7 +13019,9 @@ its cell centre by a one-sided difference over the centre-to-face distance
 (§13.2.3), so a face value the condition fixes (a prescribed temperature, the
 solved surface temperature) enters with a first-order error at the face; this is
 the surface-temperature closure error the coarse-mesh verification cases measure
-(§13.12). **Darcy advection** is first-order upwind (§13.7.3). The fluxes relative
+(§13.12). **Darcy advection** takes its composition upwind, first order in a
+composition gradient; its flux, each half cell at its mean pressure, is second order in
+the pressure (§13.7.3). The fluxes relative
 to a corrected moving mesh are second-order upwind with a smooth slope (§11.6).
 
 ---
@@ -13611,8 +13631,9 @@ Four face temperatures appear, each where it is consistent:
 
 ### 13.6.3 Upwind face values
 
-Two fluxes are advective. The Darcy flux carries the upwind cell's intrinsic gas
-density $\xi/\varphi_f$, first-order (§13.7.3). The relative fluxes of a corrected
+Two fluxes are advective. The Darcy flux carries the upwind cell's composition at
+the half cell's mean pressure, first-order in a composition gradient and second-order
+in the pressure (§13.7.3). The relative fluxes of a corrected
 moving mesh carry a second-order upwind reconstruction with a smooth van Albada
 slope and a positivity-preserving bound on every inventory (§11.6.2–§11.6.3); a
 smooth slope is used because a limiter with a kink would put the kink into the
@@ -13819,7 +13840,10 @@ and pure-gas limits.
 
 ### 13.7.3 Total-flux interface matching
 
-Each half path adds Darcy flux $v_D p_{j,up}/(RT_{up})$. The interface partial
+Each half path adds the Darcy flux $v_D\bar P\,x_{j,up}/(RT_{up})$, the donor's
+composition at the half's mean pressure $\bar P=(P_{up}+\max(P_{down},0))/2$ (§9.7.2):
+for one gas at one temperature the exact isothermal flux
+$\kappa(P_{up}^2-P_{down}^2)/(2\mu RTd)$. The interface partial
 pressures satisfy equality of total species flux through the two halves.
 This preserves a wall-only half connected to a Darcy-only half. The lumped
 and pure-gas systems have a positive analytic quadratic solution; general
@@ -14394,8 +14418,8 @@ automatically select among all five schemes as the Péclet number changes.
 Its [interface property routine](https://github.com/Gedeben/GPYRO-V2/blob/bff0126c68f2a35c084ef04490ae327185f281a3/src/common/gpyro_funcs.f90#L576-L720)
 uses distance-weighted harmonic interpolation.
 
-Pyrolysis.jl uses first-order upwind Darcy advection, a separate diffusive
-law and distance-weighted harmonic face coefficients. Its semi-discrete
+Pyrolysis.jl takes the Darcy flux at each half cell's mean pressure with the upwind
+composition, a separate diffusive law and distance-weighted harmonic face coefficients. Its semi-discrete
 system is advanced with a stiff integrator and a coupled colored Jacobian.
 Those shared finite-volume features do not make the diffusion laws or time
 errors identical (§9.10).
@@ -14430,8 +14454,9 @@ describes resolution studies; time-integration differences follow in §15.14.
 
 ## 13.12 Limitations and Open Issues
 
-1. **First-order gas advection.** The pressure-driven advective face flux is
-   first-order upwind (§13.7.3); the second-order van Albada reconstruction exists
+1. **Upwind gas composition.** The pressure-driven face flux carries the upwind
+   cell's composition (§13.7.3), first order in a composition gradient; the
+   second-order van Albada reconstruction exists
    only for the relative fluxes of a corrected moving mesh (§11.6). Sharp
    pressure-driven composition fronts are smeared at first order unless the mesh is
    refined.
@@ -19831,8 +19856,9 @@ these cases hold, their report ladders observe $L^2$ rates between 1.908 and 2.0
 and the ring–line difference of V-HC-11f 1.985, 1.996 and 1.999; the maximum norm,
 whose largest error sits beside held faces that carry a cross part (V-HC-11c, d and
 e, V-HC-13) or in the outer ring of a strongly curved field (V-HC-11b), reaches the
-band on each of these cases' finest pair only (§18.2.1). V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
-first-order upwind Darcy advection (§13.7.3, §18.7.3). The boundary faces are first-order
+band on each of these cases' finest pair only (§18.2.1). V-GT-02 expects second order (observed 2.002 and 2.003): one gas carries no
+composition gradient, and the Darcy flux of each half cell at its mean pressure is second
+order (§13.7.3, §18.7.3). The boundary faces are first-order
 (§13.12); the manufactured-solution cases on a line impose fluxes there so that they do
 not cap the observed order.
 
@@ -19857,8 +19883,8 @@ $$
 for the mass-loss rate, the surface temperature and the back-face temperature
 histories. Plotting $\Delta f$ against the cell count on log–log axes recovers the slope
 $-p$; a slope near $-2$ confirms second-order convergence, a shallower slope flags a
-first-order contribution (the Darcy advection, a surface-absorbed flux resolved by the
-boundary half-cell).
+first-order contribution (the upwind composition Darcy flow carries, a surface-absorbed
+flux resolved by the boundary half-cell).
 
 Stretched and graded meshes (`stretched_mesh`, `line_mesh`, §13.9)
 put the resolution where the steep thermal and reaction fronts live. V-CPL-01 runs the
@@ -20057,7 +20083,7 @@ beside it.
   mass: the case under pyrolysis, with vapour driven inward against a sealed back. The
   back face passes 373 K within 1–2 min of the measurement, the later plateau at 9 mm sits
   at 380–382 K against 375–378 K measured, the moisture ahead of the front rises 1.3–1.4
-  times and the pore pressure reaches 144–158 kPa gauge. These are computed below the 1 mm
+  times and the pore pressure reaches 144–159 kPa gauge. These are computed below the 1 mm
   thermocouple, whose record is the boundary. There the early heating at 9 mm in the 20 %
   runs is lost (375 and 364 K measured at 8 min in the two tests, when the 1 mm record is
   at 440 K, against 339–343 K under every variant): the boundary puts the reservoir's dry
@@ -20095,18 +20121,22 @@ beside it.
   spruce and 188 kPa at 20 mm in the pine, come when the needle's depth is at 280–400 °C, in
   the pyrolysis zone, where the deck holds less than 10 kPa; while the moisture passes, the
   measured pressure rises to at most 35 kPa in the spruce and about 80 kPa in the pine, and
-  the phase change gives 70 and 68–88 kPa. The moisture rises ahead of the front to
+  the phase change gives 71 and 69–91 kPa. The moisture rises ahead of the front to
   1.18–1.22 times its start against 1.31–1.47 in the 1985 record, which peaks 1.4–5 min
   before the local 100 °C at 40–85 °C (uncorrected resistance readings); ten times the
-  transfer coefficient gives 1.34, ahead of 100 °C. The wet spruce stays 30–64 K cold at depth (its 70 mm thermocouple reads 69 °C
+  transfer coefficient gives 1.34, ahead of 100 °C. The wet spruce stays 31–64 K cold at depth (its 70 mm thermocouple reads 69 °C
   at 40 min, the model 24 °C): the case's thermal side does not carry, and its plateau
   lengths may hold the thermal model's error.
 
-Over the exchange rates $10^2$–$10^4$ s⁻¹ (§6.7.5) the LEMTA and Bilbao scores move by at
-most 0.01 K, the Lee and Fredlund ones by at most 0.2 K and 0.2 min. At the default
-tolerance the four cases' energy and mass closures, up to $4\times10^{-4}$, are the
-integration error of the trace vapour multiplied by $K_{\text{pc}}$; at reltol $10^{-8}$
-they fall below $2\times10^{-7}$ (mass) and $2\times10^{-5}$ (energy).
+Over the exchange rates $10^2$–$10^4$ s⁻¹ (§6.7.5) the temperature scores move by at most
+0.02 K in the LEMTA and Bilbao cases and 0.05 K in the Lee and Fredlund ones, and the
+crossing times by at most 0.2 min; only readings taken at the time of a flat peak move
+more (the 1985 cube's moisture peak by 0.24 min, the temperature read there by 1.4 K).
+At the default tolerance the energy and mass closures of the Bilbao, Lee and Fredlund
+cases (the LEMTA suite keeps no ledger), up to $5\times10^{-4}$ at the default exchange
+rate and $7\times10^{-4}$ at $10^4$ s⁻¹, are the integration error of the trace vapour
+multiplied by $K_{\text{pc}}$; at reltol $10^{-8}$ they fall below $2\times10^{-7}$ (mass)
+and to $2\times10^{-5}$ (energy).
 
 ### 18.6.4 Comparison to ThermaKin2Ds, Gpyro V2, and FDS
 
@@ -20234,14 +20264,15 @@ with caution.
 
 ### 18.7.3 Péclet number and upwind diffusion
 
-The gas species transport uses first-order upwinding for the advective part
-(§9.7.2, §13.7.3). First-order upwind introduces a numerical diffusion of order
+The gas species transport takes the composition its advective part carries from the
+upwind cell (§9.7.2, §13.7.3). The upwind composition introduces a numerical diffusion of order
 $|v_g|\Delta z/2$, so its importance is measured by the cell Péclet number
 $\mathrm{Pe}=|v_g|\Delta z/\lambda$; when $\mathrm{Pe}\gg1$ the scheme stays robust but the
 artificial diffusion can smear a gas-composition front. The convergence study (§18.5.1)
-exposes it as a first-order contribution to the spatial error of pressure-driven cases;
-V-GT-02 measures it directly (observed orders 0.89 and 0.94 against the exact $P^2$
-profile). The practical regime check is to confirm that the cell Péclet number is
+exposes it as a first-order contribution to the spatial error where Darcy flow carries a
+composition gradient. The pressure itself is second order: each half cell carries its flux
+at its mean pressure, and V-GT-02, one gas against the exact $P^2$ profile, observes the
+orders 2.002 and 2.003. The practical regime check is to confirm that the cell Péclet number is
 moderate over the resolved front; if it is large, refine the mesh near the front (a
 stretched mesh) until the upwind diffusion is below the physical diffusion. The
 conduction analogue is benign (the conductive flux is a two-point central difference,

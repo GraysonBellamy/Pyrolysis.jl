@@ -656,8 +656,8 @@ pressure-aware controller and current gas guard scale are described in §9.10.
 ## 3.5 Gas-phase momentum: Darcy's law
 
 Both gas models include $v_D=-\kappa\nabla P/\mu$ and transport each species
-with its donor intrinsic density $\rho_j^g=\xi_j/\phi$. The donor's own
-porosity and temperature define this density. $\kappa=0$ closes this mechanism;
+with its intrinsic density $\rho_j^g=\xi_j/\phi$. Each half cell carries the donor's
+composition and temperature at the half's mean pressure (§9.7.2). $\kappa=0$ closes this mechanism;
 wall transfer can still conduct. Material interfaces match total species flux
 through an interface pressure state, including legal wall-only/Darcy-only
 layer pairs. The common interface thermal state also supplies carried
@@ -858,7 +858,7 @@ This is the contract that makes the residual a *pure function* of the state.
 | Radiation source $Q_{\mathrm{rad}}$ | radiation model | surface balance / gray two-stream face fluxes with exact cell integration | §8 |
 | Gas enthalpy flux | conservative face flux | interior face-temperature closure; outward surface enthalpy and specified incoming reservoir enthalpy | §7, §12 |
 | Wall and molecular gas flux | lumped transfer or dusty-gas friction | partial-pressure driving force, one consistent face pressure, total-flux interface matching | §9 |
-| Gas advective flux | donor pore density × Darcy velocity | $p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
+| Gas advective flux | donor composition at the half cell's mean pressure × Darcy velocity | $\frac{P_{up}+\max(P_{down},0)}{2P_{up}}\,p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
 | Pressure $P$ | ideal gas in pores | $N(\xi,T)/\varphi$ | §9 |
 | Porosity $\varphi$ | intrinsic density | $1-\sum_{S/L}\xi_j/\rho_{i,j}$, smoothly floored at $10^{-12}$ where divided by | §5 |
 | Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$, interface pressure from total species-flux continuity | §9 |

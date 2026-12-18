@@ -46,5 +46,14 @@
     "pyrolysis_sibling_busy": 0.00012083375289497533,
     "pyrolysis_other_cores_busy": 0.005090207955058481
   },
-  "outputs_identical_to_committed": true
+  "outputs_identical_to_committed": true,
+  "pyrolysis_cases": {
+    "V-GT-08a, V-GT-08b": {
+      "measured": "2026-12-16",
+      "tree": "ce258eef936130796961bb1ce55203a3b23960fb",
+      "note": "these cases' rows time the package source of this tree by the same protocol; the other rows time the commit above",
+      "pyrolysis_sibling_busy": 0.005306916681408102,
+      "pyrolysis_other_cores_busy": 0.011503849435477128
+    }
+  }
 }

@@ -63,8 +63,8 @@ show.
 | front position, mean error (relative) | -0.00226 | — | 0.00226 | 0.0042 | yes | observed −1.413e-3 in both forms; +2.17e-4 at 200 cells and −2.26e-3 at 800, toward the exchange rate's error |
 | slope of the front against √t (relative) | -0.002121 | — | 0.002121 | 0.004 | yes | observed −1.328e-3 in both forms |
 | temperature, largest error [K] | 1.011 | — | 1.011 | 1.5 | yes | observed 1.015 K in both forms, at the front; three times is above the target, 1.5 K |
-| energy ledger closure | 4.656e-07 | — | 4.656e-07 | 7.8e-07 | yes | observed 2.6e-7 (temperature) and 8.2e-15 (enthalpy) |
-| accepted steps / the reference count | 1.266e+04 | 1.266e+04 | 1 | 1.5 | yes | a separate implementation of the model took 4661, 8193 and 12 661 at 200, 400 and 800 cells; observed 8193 (temperature) and 10 949 (enthalpy) at 400 |
+| energy ledger closure | 5.009e-07 | — | 5.009e-07 | 7.8e-07 | yes | observed 2.7e-7 (temperature) and 5.1e-15 (enthalpy) |
+| accepted steps / the reference count | 1.266e+04 | 1.266e+04 | 1 | 1.5 | yes | a separate implementation of the model took 4661, 8193 and 12 661 at 200, 400 and 800 cells; observed 8193 (temperature) and 10 948 (enthalpy) at 400 |
 
 ![V-PC-04a front](assets/V-PC-04a/V-PC-04a_front.png)
 
@@ -82,9 +82,9 @@ show.
 
 | n_cells | h | wall (s) | front | slope | temperature |
 | --- | --- | --- | --- | --- | --- |
-| 200 | 0.005 | 4.411 | 0.000217 | 0.0002658 | 1.258 |
-| 400 | 0.0025 | 15.33 | 0.001413 | 0.001328 | 1.015 |
-| 800 | 0.00125 | 48.58 | 0.00226 | 0.002121 | 1.011 |
+| 200 | 0.005 | 4.709 | 0.000217 | 0.0002658 | 1.258 |
+| 400 | 0.0025 | 16.49 | 0.001413 | 0.001328 | 1.015 |
+| 800 | 0.00125 | 53.15 | 0.00226 | 0.002121 | 1.011 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -107,9 +107,9 @@ Observed order -1.69 (front).
 | --- | --- | --- | --- | --- | --- | --- |
 | front position, mean error (relative) | 0.0006081 | — | 0.0006081 | 0.0018 | yes | observed +6.08e-4 in both forms; +2.38e-3 at 200 cells |
 | slope of the front against √t (relative) | 0.0006473 | — | 0.0006473 | 0.0019 | yes | observed +6.47e-4 in both forms |
-| temperature, largest error [K] | 1.021 | — | 1.021 | 1.5 | yes | observed 1.022 K in both forms, at the front; three times is above the target, 1.5 K |
-| energy ledger closure | 3.078e-06 | — | 3.078e-06 | 9.2e-06 | yes | observed 3.08e-6 (temperature) and 2.4e-15 (enthalpy) |
-| accepted steps / the reference count | 6955 | 6957 | 0.9997 | 1.5 | yes | a separate implementation of the model took 6957; observed 6955 (temperature) and 9557 (enthalpy) |
+| temperature, largest error [K] | 1.021 | — | 1.021 | 1.5 | yes | observed 1.021 K in both forms, at the front; three times is above the target, 1.5 K |
+| energy ledger closure | 3.085e-06 | — | 3.085e-06 | 9.2e-06 | yes | observed 3.08e-6 (temperature) and 6.6e-15 (enthalpy) |
+| accepted steps / the reference count | 6956 | 6957 | 0.9999 | 1.5 | yes | a separate implementation of the model took 6957; observed 6956 (temperature) and 9563 (enthalpy) |
 
 ![V-PC-04b front](assets/V-PC-04b/V-PC-04b_front.png)
 
@@ -125,8 +125,8 @@ Observed order -1.69 (front).
 
 | n_cells | h | wall (s) | front | slope | temperature |
 | --- | --- | --- | --- | --- | --- |
-| 200 | 0.005 | 4.014 | 0.002378 | 0.002193 | 1.438 |
-| 400 | 0.0025 | 13.22 | 0.0006081 | 0.0006473 | 1.021 |
+| 200 | 0.005 | 4.402 | 0.002378 | 0.002193 | 1.438 |
+| 400 | 0.0025 | 14.32 | 0.0006081 | 0.0006473 | 1.021 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -150,8 +150,8 @@ Observed order 1.967 (front).
 | front position, mean error (relative) | -0.0004885 | — | 0.0004885 | 0.0015 | yes | observed −4.885e-4 in both forms |
 | slope of the front against √t (relative) | -0.0004594 | — | 0.0004594 | 0.0014 | yes | observed −4.594e-4 in both forms |
 | temperature, largest error [K] | 0.4777 | — | 0.4777 | 1.43 | yes | observed 0.478 K in both forms |
-| energy ledger closure | 6.221e-06 | — | 6.221e-06 | 1.9e-05 | yes | observed 6.2e-6 (temperature) and 2.6e-13 (enthalpy); 2.7e-3 at a relative tolerance of 1e-6 |
-| accepted steps / the reference count | 1.006e+04 | 1.006e+04 | 1 | 1.5 | yes | a separate implementation of the model took 10 059; observed 10 059 (temperature) and 10 221 (enthalpy) |
+| energy ledger closure | 6.174e-06 | — | 6.174e-06 | 1.9e-05 | yes | observed 6.2e-6 (temperature) and 4.9e-13 (enthalpy); 2.6e-3 at a relative tolerance of 1e-6 |
+| accepted steps / the reference count | 1.006e+04 | 1.006e+04 | 1 | 1.5 | yes | a separate implementation of the model took 10 059; observed 10 062 (temperature) and 10 221 (enthalpy) |
 
 ![V-PC-04c front](assets/V-PC-04c/V-PC-04c_front.png)
 
@@ -167,8 +167,8 @@ Observed order 1.967 (front).
 
 | n_cells | h | wall (s) | front | slope | temperature |
 | --- | --- | --- | --- | --- | --- |
-| 200 | 0.005 | 6.985 | 0.0008322 | 0.000809 | 1.014 |
-| 400 | 0.0025 | 19.76 | 0.0004885 | 0.0004594 | 0.4777 |
+| 200 | 0.005 | 7.499 | 0.0008322 | 0.000809 | 1.014 |
+| 400 | 0.0025 | 21.17 | 0.0004885 | 0.0004594 | 0.4777 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

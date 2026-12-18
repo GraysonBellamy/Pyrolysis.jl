@@ -1286,16 +1286,16 @@ $10^3$ s⁻¹. On the Douglas fir example (`examples/07_douglas_fir_cone.jl`: 12
 
 | $K_{\text{pc}}$ (s⁻¹) | back face at 120 / 170 / 300 s (K) | peak mass-loss rate (g·m⁻²·s⁻¹) | largest $p_v/p_{\text{eq}}$ | condensed / evaporated | accepted steps |
 |:---|:---|:---|:---|:---|:---|
-| $10^2$ | 368.38 / 414.23 / 853.53 | 33.530 | 1.588 | 37.0 % | 2785 |
-| $10^3$ | 368.26 / 414.21 / 853.22 | 33.530 | 1.114 | 39.9 % | 3275 |
-| $10^4$ | 368.25 / 414.21 / 853.17 | 33.530 | 1.015 | 40.5 % | 4193 |
+| $10^2$ | 368.40 / 414.25 / 853.53 | 33.530 | 1.589 | 37.0 % | 2778 |
+| $10^3$ | 368.28 / 414.24 / 853.21 | 33.530 | 1.114 | 39.9 % | 3272 |
+| $10^4$ | 368.27 / 414.23 / 853.17 | 33.530 | 1.015 | 40.5 % | 4205 |
 
 Over two decades the back face moves by at most 0.36 K, the peak mass-loss rate and the
 mass lost agree to five digits and the pore pressure to 0.2 kPa; $K_{\text{pc}}$ sets how
 far the vapour runs above equilibrium and the cost. On the drying front of V-PC-04
 (400 cells) the front's error is −1.18 %, −0.14 % and +0.06 % at $10^2$, $10^3$ and
 $10^4$ s⁻¹, and on the moist-wood validation suites (§18.6.3) the same range moves no
-score by more than 0.01 K. The rate matters where a diffusion time is short against
+temperature score by more than 0.05 K. The rate matters where a diffusion time is short against
 $\tau_w$: in the sorption case V-PC-05, at a Fourier number of 0.02, the lag of the water
 at the default costs 1 % of the uptake under the lumped transfer closure and 10 % under
 the dusty-gas closure, whose coefficient is nine times larger. A deck in that regime, or

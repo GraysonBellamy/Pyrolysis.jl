@@ -1,10 +1,10 @@
 "series","t (s)","outward mass flux (kg/m²/s)","exact"
 "inlet (top)",0.5,-10.0,-10.0
 "inlet (top)",1.0,-10.0,-10.0
-"outlet (bottom)",0.5,10.00000000000087,10.0
-"outlet (bottom)",1.0,10.000000000000185,10.0
-"net (inlet + outlet)",0.5,8.704148513061227e-13,0.0
-"net (inlet + outlet)",1.0,1.8474111129762605e-13,0.0
+"outlet (bottom)",0.5,10.000000000001357,10.0
+"outlet (bottom)",1.0,9.999999999999329,10.0
+"net (inlet + outlet)",0.5,1.3571366253017914e-12,0.0
+"net (inlet + outlet)",1.0,-6.714628852932947e-13,0.0
 "Gpyro V2 inlet",0.5,-10.0,-10.0
 "Gpyro V2 inlet",1.0,-10.0,-10.0
 "Gpyro V2 outlet",0.5,10.0,10.0

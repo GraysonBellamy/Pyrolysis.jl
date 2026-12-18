@@ -359,9 +359,9 @@ push!(
             ),
             steps = (
                 Dict(200 => 4661.0, 400 => 8193.0, 800 => 12661.0),
-                "a separate implementation of the model took 4661, 8193 and 12 661 at 200, 400 and 800 cells; observed 8193 (temperature) and 10 949 (enthalpy) at 400",
+                "a separate implementation of the model took 4661, 8193 and 12 661 at 200, 400 and 800 cells; observed 8193 (temperature) and 10 948 (enthalpy) at 400",
             ),
-            ledger = (7.8e-7, "observed 2.6e-7 (temperature) and 8.2e-15 (enthalpy)"),
+            ledger = (7.8e-7, "observed 2.7e-7 (temperature) and 5.1e-15 (enthalpy)"),
             reltol = 1e-6,
             ladder = [200, 400, 800],
             budget_s = 30.0,
@@ -380,13 +380,13 @@ push!(
             slope = (1.9e-3, "observed +6.47e-4 in both forms"),
             temperature = (
                 1.5,
-                "observed 1.022 K in both forms, at the front; three times is above the target, 1.5 K",
+                "observed 1.021 K in both forms, at the front; three times is above the target, 1.5 K",
             ),
             steps = (
                 Dict(400 => 6957.0),
-                "a separate implementation of the model took 6957; observed 6955 (temperature) and 9557 (enthalpy)",
+                "a separate implementation of the model took 6957; observed 6956 (temperature) and 9563 (enthalpy)",
             ),
-            ledger = (9.2e-6, "observed 3.08e-6 (temperature) and 2.4e-15 (enthalpy)"),
+            ledger = (9.2e-6, "observed 3.08e-6 (temperature) and 6.6e-15 (enthalpy)"),
             reltol = 1e-6,
             ladder = [200, 400],
             budget_s = 30.0,
@@ -406,11 +406,11 @@ push!(
             temperature = (1.43, "observed 0.478 K in both forms"),
             steps = (
                 Dict(400 => 10059.0),
-                "a separate implementation of the model took 10 059; observed 10 059 (temperature) and 10 221 (enthalpy)",
+                "a separate implementation of the model took 10 059; observed 10 062 (temperature) and 10 221 (enthalpy)",
             ),
             ledger = (
                 1.9e-5,
-                "observed 6.2e-6 (temperature) and 2.6e-13 (enthalpy); 2.7e-3 at a relative tolerance of 1e-6",
+                "observed 6.2e-6 (temperature) and 4.9e-13 (enthalpy); 2.6e-3 at a relative tolerance of 1e-6",
             ),
             reltol = 1e-9,
             ladder = [200, 400],

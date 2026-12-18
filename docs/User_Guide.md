@@ -3342,7 +3342,7 @@ Local equilibrium is the model, so `K` has only to be large enough that the resu
 stop depending on it. On `examples/07`, `K` from `1e2` to `1e4` 1/s moves the back face
 by at most 0.36 K and leaves the peak mass-loss rate unchanged to five digits; it sets
 how far the vapour runs above equilibrium (59, 11 and 1.5 % at its worst) and the cost
-(0.85 and 1.28 times the steps of the default). Keep the default unless a convergence
+(0.85 and 1.29 times the steps of the default). Keep the default unless a convergence
 check on your own deck says otherwise; a diffusion time short against the water's own
 response time, as in a thin sorption sample, is where it matters (Technical Reference
 §6.7.5).
@@ -12670,9 +12670,9 @@ test rejects anything below that. Small negative values of that order in
   `enabled = false` the factor is one, an absent reactant reacts at the rate of
   a base-scale concentration, and the admissibility check is the only guard
   (§4.10; Technical Reference §6.3).
-- **Upwind advection.** The lumped gas transport advective gas flux is first-order upwind
-  of the intrinsic gas density `ξ/φ`, stable and diffusive (Technical Reference
-  §9).
+- **Upwind advection.** The Darcy flux carries the upwind cell's composition at the half
+  cell's mean pressure: second order in the pressure, first order and diffusive in a
+  composition gradient, and stable (Technical Reference §9).
 - **A reactant initialized at zero.** A reaction consumes only what `ξ_initial`
   seeds; check that every reactant a scheme needs starts with mass.
 
@@ -12890,7 +12890,7 @@ progress bar unless `progress = true`.
   `reltol`: the drying front of V-PC-04 started at the boiling point solves at
   `1e-9`.
 - **The steps are many.** A wet deck takes about twice the steps of the same deck dried
-  by a one-way reaction, and a larger `exchange_rate` takes more (1.28 times at `1e4`
+  by a one-way reaction, and a larger `exchange_rate` takes more (1.29 times at `1e4`
   against the default). Raise `K` only where a convergence check asks for it.
 - **Free water that moved stays.** `FreeLiquid` has an activity of one at every
   moisture content, so water a heating cycle moved has no vapour-pressure gradient to

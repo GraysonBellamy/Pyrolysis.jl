@@ -1,5 +1,5 @@
 "qoi","value","exact","error","tol","within_tol","comment"
-"continuum pressure profile",4.034472500527045e-5,NaN,4.034472500527045e-5,0.01,true,""
-"integrated continuum species flux",0.03268851340224633,0.03267383299505659,0.00044930165346546147,0.015,true,""
-"steady signed boundary balance",1.6028844918025698e-15,NaN,4.905713058045804e-14,1.0e-7,true,""
+"continuum pressure profile",5.820766091346741e-16,NaN,5.820766091346741e-16,0.01,true,""
+"integrated continuum species flux",0.03267383299505578,0.03267383299505659,2.4868995751603507e-14,0.015,true,""
+"steady signed boundary balance",5.065392549852277e-16,NaN,1.5502902737547348e-14,1.0e-7,true,""
 "isothermal invariant",0.0,NaN,0.0,1.0e-8,true,""

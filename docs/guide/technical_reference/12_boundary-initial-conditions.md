@@ -118,7 +118,8 @@ enthalpy even under adiabatic or prescribed thermal conditions (§9.5).
 
 The unknowns are $T_s$, $N_g-1$ independent surface fractions when a finite
 mass film is present, and $P_s$ for a hydraulic resistance. Coefficients,
-Darcy donor density and blowing corrections are reevaluated together. The
+the Darcy flux's donor composition and mean pressure, and blowing corrections are
+reevaluated together. The
 species residual matches pore and film flux; the hydraulic residual matches
 pressure drop and the selected flow; the thermal residual matches conduction
 and applied wall heat, or the prescribed surface temperature.

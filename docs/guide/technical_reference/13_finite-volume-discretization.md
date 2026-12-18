@@ -155,7 +155,9 @@ its cell centre by a one-sided difference over the centre-to-face distance
 (§13.2.3), so a face value the condition fixes (a prescribed temperature, the
 solved surface temperature) enters with a first-order error at the face; this is
 the surface-temperature closure error the coarse-mesh verification cases measure
-(§13.12). **Darcy advection** is first-order upwind (§13.7.3). The fluxes relative
+(§13.12). **Darcy advection** takes its composition upwind, first order in a
+composition gradient; its flux, each half cell at its mean pressure, is second order in
+the pressure (§13.7.3). The fluxes relative
 to a corrected moving mesh are second-order upwind with a smooth slope (§11.6).
 
 ---
@@ -765,8 +767,9 @@ Four face temperatures appear, each where it is consistent:
 
 ### 13.6.3 Upwind face values
 
-Two fluxes are advective. The Darcy flux carries the upwind cell's intrinsic gas
-density $\xi/\varphi_f$, first-order (§13.7.3). The relative fluxes of a corrected
+Two fluxes are advective. The Darcy flux carries the upwind cell's composition at
+the half cell's mean pressure, first-order in a composition gradient and second-order
+in the pressure (§13.7.3). The relative fluxes of a corrected
 moving mesh carry a second-order upwind reconstruction with a smooth van Albada
 slope and a positivity-preserving bound on every inventory (§11.6.2–§11.6.3); a
 smooth slope is used because a limiter with a kink would put the kink into the
@@ -973,7 +976,10 @@ and pure-gas limits.
 
 ### 13.7.3 Total-flux interface matching
 
-Each half path adds Darcy flux $v_D p_{j,up}/(RT_{up})$. The interface partial
+Each half path adds the Darcy flux $v_D\bar P\,x_{j,up}/(RT_{up})$, the donor's
+composition at the half's mean pressure $\bar P=(P_{up}+\max(P_{down},0))/2$ (§9.7.2):
+for one gas at one temperature the exact isothermal flux
+$\kappa(P_{up}^2-P_{down}^2)/(2\mu RTd)$. The interface partial
 pressures satisfy equality of total species flux through the two halves.
 This preserves a wall-only half connected to a Darcy-only half. The lumped
 and pure-gas systems have a positive analytic quadratic solution; general
@@ -1548,8 +1554,8 @@ automatically select among all five schemes as the Péclet number changes.
 Its [interface property routine](https://github.com/Gedeben/GPYRO-V2/blob/bff0126c68f2a35c084ef04490ae327185f281a3/src/common/gpyro_funcs.f90#L576-L720)
 uses distance-weighted harmonic interpolation.
 
-Pyrolysis.jl uses first-order upwind Darcy advection, a separate diffusive
-law and distance-weighted harmonic face coefficients. Its semi-discrete
+Pyrolysis.jl takes the Darcy flux at each half cell's mean pressure with the upwind
+composition, a separate diffusive law and distance-weighted harmonic face coefficients. Its semi-discrete
 system is advanced with a stiff integrator and a coupled colored Jacobian.
 Those shared finite-volume features do not make the diffusion laws or time
 errors identical (§9.10).
@@ -1584,8 +1590,9 @@ describes resolution studies; time-integration differences follow in §15.14.
 
 ## 13.12 Limitations and Open Issues
 
-1. **First-order gas advection.** The pressure-driven advective face flux is
-   first-order upwind (§13.7.3); the second-order van Albada reconstruction exists
+1. **Upwind gas composition.** The pressure-driven face flux carries the upwind
+   cell's composition (§13.7.3), first order in a composition gradient; the
+   second-order van Albada reconstruction exists
    only for the relative fluxes of a corrected moving mesh (§11.6). Sharp
    pressure-driven composition fronts are smeared at first order unless the mesh is
    refined.

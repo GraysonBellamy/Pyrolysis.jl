@@ -62,7 +62,7 @@ function _vgt08_case(id; reverse = false)
                 value = profile_error(sol),
                 error = profile_error(sol),
                 tol = 2.5e-3,
-                comment = "Gpyro Eq. (4.5), μRT/M in place of α; n=80 observed 8.13e-4, ~3× margin",
+                comment = "Gpyro Eq. (4.5), μRT/M in place of α; n=80 observed 1.1e-15 to 1.7e-15 in both forms: the scheme reproduces the profile",
             ),
             QoIResult(
                 name = "prescribed signed inlet flux",

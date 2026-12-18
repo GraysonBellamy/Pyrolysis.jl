@@ -19,9 +19,9 @@ from the original material inputs inside 256-bit arithmetic.
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| continuum pressure profile | 0.0001149 | — | 0.0001149 | 0.01 | yes |  |
-| integrated continuum species flux | 0.01715 | 0.01714 | 0.0008421 | 0.015 | yes |  |
-| steady signed boundary balance | 5.551e-17 | — | 3.239e-15 | 1e-07 | yes |  |
+| continuum pressure profile | 8.731e-16 | — | 8.731e-16 | 0.01 | yes |  |
+| integrated continuum species flux | 0.01714 | 0.01714 | 7.994e-15 | 0.015 | yes |  |
+| steady signed boundary balance | -5.371e-15 | — | 3.134e-13 | 1e-07 | yes |  |
 | isothermal invariant | 0 | — | 0 | 1e-08 | yes |  |
 
 ![V-GT-03 pressure](assets/V-GT-03/V-GT-03_pressure.png)
@@ -34,14 +34,14 @@ from the original material inputs inside 256-bit arithmetic.
 
 | n_cells | h | wall (s) | pressure |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.003516 | 0.0009047 |
-| 40 | 0.025 | 0.006175 | 0.0004567 |
-| 80 | 0.0125 | 0.01052 | 0.0002293 |
-| 160 | 0.00625 | 0.02022 | 0.0001149 |
+| 20 | 0.05 | 0.001503 | 2.91e-16 |
+| 40 | 0.025 | 0.002286 | 5.821e-16 |
+| 80 | 0.0125 | 0.003813 | 8.731e-16 |
+| 160 | 0.00625 | 0.006634 | 8.731e-16 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.9926 (pressure), expected 1.0.
+No order: the discretization reproduces the reference, and every error of the assert-mode ladder is at most 1.0e-13.
 
 ### Solver configuration
 
@@ -58,9 +58,9 @@ Observed order 0.9926 (pressure), expected 1.0.
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| continuum pressure profile | 0.0001285 | — | 0.0001285 | 0.01 | yes |  |
-| integrated continuum species flux | 0.005331 | 0.005331 | 0.0001745 | 0.015 | yes |  |
-| steady signed boundary balance | 1.405e-16 | — | 2.636e-14 | 1e-07 | yes |  |
+| continuum pressure profile | 8.731e-16 | — | 8.731e-16 | 0.01 | yes |  |
+| integrated continuum species flux | 0.005331 | 0.005331 | 1.044e-14 | 0.015 | yes |  |
+| steady signed boundary balance | 1.752e-16 | — | 3.287e-14 | 1e-07 | yes |  |
 | isothermal invariant | 0 | — | 0 | 1e-08 | yes |  |
 
 ![V-GT-03b pressure](assets/V-GT-03b/V-GT-03b_pressure.png)
@@ -73,14 +73,14 @@ Observed order 0.9926 (pressure), expected 1.0.
 
 | n_cells | h | wall (s) | pressure |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.003489 | 0.0009952 |
-| 40 | 0.025 | 0.006113 | 0.000507 |
-| 80 | 0.0125 | 0.0111 | 0.0002558 |
-| 160 | 0.00625 | 0.02124 | 0.0001285 |
+| 20 | 0.05 | 0.001515 | 2.91e-16 |
+| 40 | 0.025 | 0.002135 | 5.821e-16 |
+| 80 | 0.0125 | 0.003449 | 5.821e-16 |
+| 160 | 0.00625 | 0.006381 | 8.731e-16 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.9848 (pressure), expected 1.0.
+No order: the discretization reproduces the reference, and every error of the assert-mode ladder is at most 1.0e-13.
 
 ### Solver configuration
 
@@ -97,9 +97,9 @@ Observed order 0.9848 (pressure), expected 1.0.
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| continuum pressure profile | 4.034e-05 | — | 4.034e-05 | 0.01 | yes |  |
-| integrated continuum species flux | 0.03269 | 0.03267 | 0.0004493 | 0.015 | yes |  |
-| steady signed boundary balance | 1.603e-15 | — | 4.906e-14 | 1e-07 | yes |  |
+| continuum pressure profile | 5.821e-16 | — | 5.821e-16 | 0.01 | yes |  |
+| integrated continuum species flux | 0.03267 | 0.03267 | 2.487e-14 | 0.015 | yes |  |
+| steady signed boundary balance | 5.065e-16 | — | 1.55e-14 | 1e-07 | yes |  |
 | isothermal invariant | 0 | — | 0 | 1e-08 | yes |  |
 
 ![V-GT-03c pressure](assets/V-GT-03c/V-GT-03c_pressure.png)
@@ -112,14 +112,14 @@ Observed order 0.9848 (pressure), expected 1.0.
 
 | n_cells | h | wall (s) | pressure |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.003796 | 0.0003027 |
-| 40 | 0.025 | 0.006163 | 0.000157 |
-| 80 | 0.0125 | 0.01165 | 7.996e-05 |
-| 160 | 0.00625 | 0.02204 | 4.034e-05 |
+| 20 | 0.05 | 0.00158 | 5.821e-16 |
+| 40 | 0.025 | 0.00243 | 8.731e-16 |
+| 80 | 0.0125 | 0.003951 | 5.821e-16 |
+| 160 | 0.00625 | 0.006988 | 5.821e-16 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.9695 (pressure), expected 1.0.
+No order: the discretization reproduces the reference, and every error of the assert-mode ladder is at most 1.0e-13.
 
 ### Solver configuration
 
@@ -136,10 +136,10 @@ Observed order 0.9695 (pressure), expected 1.0.
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| continuum pressure profile | 4.169e-05 | — | 4.169e-05 | 0.01 | yes |  |
-| integrated continuum species flux | -0.005969 | -0.005969 | 5.072e-05 | 0.015 | yes |  |
-| steady signed boundary balance | 5.083e-16 | — | 8.516e-14 | 1e-07 | yes |  |
-| isothermal invariant | 5.684e-14 | — | 5.684e-14 | 1e-08 | yes |  |
+| continuum pressure profile | 8.731e-16 | — | 8.731e-16 | 0.01 | yes |  |
+| integrated continuum species flux | -0.005969 | -0.005969 | 6.684e-14 | 0.015 | yes |  |
+| steady signed boundary balance | 7.537e-16 | — | 1.263e-13 | 1e-07 | yes |  |
+| isothermal invariant | 0 | — | 0 | 1e-08 | yes |  |
 
 ![V-GT-03d pressure](assets/V-GT-03d/V-GT-03d_pressure.png)
 
@@ -151,14 +151,14 @@ Observed order 0.9695 (pressure), expected 1.0.
 
 | n_cells | h | wall (s) | pressure |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.003444 | 0.0003177 |
-| 40 | 0.025 | 0.005577 | 0.0001634 |
-| 80 | 0.0125 | 0.01016 | 8.281e-05 |
-| 160 | 0.00625 | 0.01975 | 4.169e-05 |
+| 20 | 0.05 | 0.001448 | 5.821e-16 |
+| 40 | 0.025 | 0.002214 | 5.821e-16 |
+| 80 | 0.0125 | 0.00367 | 5.821e-16 |
+| 160 | 0.00625 | 0.006609 | 8.731e-16 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.977 (pressure), expected 1.0.
+No order: the discretization reproduces the reference, and every error of the assert-mode ladder is at most 1.0e-13.
 
 ### Solver configuration
 

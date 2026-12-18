@@ -1275,8 +1275,9 @@ these cases hold, their report ladders observe $L^2$ rates between 1.908 and 2.0
 and the ring–line difference of V-HC-11f 1.985, 1.996 and 1.999; the maximum norm,
 whose largest error sits beside held faces that carry a cross part (V-HC-11c, d and
 e, V-HC-13) or in the outer ring of a strongly curved field (V-HC-11b), reaches the
-band on each of these cases' finest pair only (§18.2.1). V-GT-02 expects first order (observed 0.89 and 0.94), the signature of the
-first-order upwind Darcy advection (§13.7.3, §18.7.3). The boundary faces are first-order
+band on each of these cases' finest pair only (§18.2.1). V-GT-02 expects second order (observed 2.002 and 2.003): one gas carries no
+composition gradient, and the Darcy flux of each half cell at its mean pressure is second
+order (§13.7.3, §18.7.3). The boundary faces are first-order
 (§13.12); the manufactured-solution cases on a line impose fluxes there so that they do
 not cap the observed order.
 
@@ -1301,8 +1302,8 @@ $$
 for the mass-loss rate, the surface temperature and the back-face temperature
 histories. Plotting $\Delta f$ against the cell count on log–log axes recovers the slope
 $-p$; a slope near $-2$ confirms second-order convergence, a shallower slope flags a
-first-order contribution (the Darcy advection, a surface-absorbed flux resolved by the
-boundary half-cell).
+first-order contribution (the upwind composition Darcy flow carries, a surface-absorbed
+flux resolved by the boundary half-cell).
 
 Stretched and graded meshes (`stretched_mesh`, `line_mesh`, §13.9)
 put the resolution where the steep thermal and reaction fronts live. V-CPL-01 runs the
@@ -1501,7 +1502,7 @@ beside it.
   mass: the case under pyrolysis, with vapour driven inward against a sealed back. The
   back face passes 373 K within 1–2 min of the measurement, the later plateau at 9 mm sits
   at 380–382 K against 375–378 K measured, the moisture ahead of the front rises 1.3–1.4
-  times and the pore pressure reaches 144–158 kPa gauge. These are computed below the 1 mm
+  times and the pore pressure reaches 144–159 kPa gauge. These are computed below the 1 mm
   thermocouple, whose record is the boundary. There the early heating at 9 mm in the 20 %
   runs is lost (375 and 364 K measured at 8 min in the two tests, when the 1 mm record is
   at 440 K, against 339–343 K under every variant): the boundary puts the reservoir's dry
@@ -1539,18 +1540,22 @@ beside it.
   spruce and 188 kPa at 20 mm in the pine, come when the needle's depth is at 280–400 °C, in
   the pyrolysis zone, where the deck holds less than 10 kPa; while the moisture passes, the
   measured pressure rises to at most 35 kPa in the spruce and about 80 kPa in the pine, and
-  the phase change gives 70 and 68–88 kPa. The moisture rises ahead of the front to
+  the phase change gives 71 and 69–91 kPa. The moisture rises ahead of the front to
   1.18–1.22 times its start against 1.31–1.47 in the 1985 record, which peaks 1.4–5 min
   before the local 100 °C at 40–85 °C (uncorrected resistance readings); ten times the
-  transfer coefficient gives 1.34, ahead of 100 °C. The wet spruce stays 30–64 K cold at depth (its 70 mm thermocouple reads 69 °C
+  transfer coefficient gives 1.34, ahead of 100 °C. The wet spruce stays 31–64 K cold at depth (its 70 mm thermocouple reads 69 °C
   at 40 min, the model 24 °C): the case's thermal side does not carry, and its plateau
   lengths may hold the thermal model's error.
 
-Over the exchange rates $10^2$–$10^4$ s⁻¹ (§6.7.5) the LEMTA and Bilbao scores move by at
-most 0.01 K, the Lee and Fredlund ones by at most 0.2 K and 0.2 min. At the default
-tolerance the four cases' energy and mass closures, up to $4\times10^{-4}$, are the
-integration error of the trace vapour multiplied by $K_{\text{pc}}$; at reltol $10^{-8}$
-they fall below $2\times10^{-7}$ (mass) and $2\times10^{-5}$ (energy).
+Over the exchange rates $10^2$–$10^4$ s⁻¹ (§6.7.5) the temperature scores move by at most
+0.02 K in the LEMTA and Bilbao cases and 0.05 K in the Lee and Fredlund ones, and the
+crossing times by at most 0.2 min; only readings taken at the time of a flat peak move
+more (the 1985 cube's moisture peak by 0.24 min, the temperature read there by 1.4 K).
+At the default tolerance the energy and mass closures of the Bilbao, Lee and Fredlund
+cases (the LEMTA suite keeps no ledger), up to $5\times10^{-4}$ at the default exchange
+rate and $7\times10^{-4}$ at $10^4$ s⁻¹, are the integration error of the trace vapour
+multiplied by $K_{\text{pc}}$; at reltol $10^{-8}$ they fall below $2\times10^{-7}$ (mass)
+and to $2\times10^{-5}$ (energy).
 
 ### 18.6.4 Comparison to ThermaKin2Ds, Gpyro V2, and FDS
 
@@ -1678,14 +1683,15 @@ with caution.
 
 ### 18.7.3 Péclet number and upwind diffusion
 
-The gas species transport uses first-order upwinding for the advective part
-(§9.7.2, §13.7.3). First-order upwind introduces a numerical diffusion of order
+The gas species transport takes the composition its advective part carries from the
+upwind cell (§9.7.2, §13.7.3). The upwind composition introduces a numerical diffusion of order
 $|v_g|\Delta z/2$, so its importance is measured by the cell Péclet number
 $\mathrm{Pe}=|v_g|\Delta z/\lambda$; when $\mathrm{Pe}\gg1$ the scheme stays robust but the
 artificial diffusion can smear a gas-composition front. The convergence study (§18.5.1)
-exposes it as a first-order contribution to the spatial error of pressure-driven cases;
-V-GT-02 measures it directly (observed orders 0.89 and 0.94 against the exact $P^2$
-profile). The practical regime check is to confirm that the cell Péclet number is
+exposes it as a first-order contribution to the spatial error where Darcy flow carries a
+composition gradient. The pressure itself is second order: each half cell carries its flux
+at its mean pressure, and V-GT-02, one gas against the exact $P^2$ profile, observes the
+orders 2.002 and 2.003. The practical regime check is to confirm that the cell Péclet number is
 moderate over the resolved front; if it is large, refine the mesh near the front (a
 stretched mesh) until the upwind diffusion is below the physical diffusion. The
 conduction analogue is benign (the conductive flux is a two-point central difference,
