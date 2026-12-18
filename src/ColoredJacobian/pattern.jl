@@ -14,7 +14,7 @@ reach of the cell rows: two faces where a kernel reads a neighbour's
 neighbour (inventory fluxes relative to the mesh, whose face states are
 reconstructed from two cells upwind, `RelativeFluxKernel`; conduction with
 its cross-diffusion part, which reads the neighbours' least-squares
-gradients), one otherwise.
+gradients; the two-point form, [`TwoPoint`](@ref), has none), one otherwise.
 
 - A cell row (a mass, the energy, the history pair) reaches the masses,
   energy and history of the cells within the reach and, on a moving mesh,
@@ -63,7 +63,10 @@ row. A layout with radiation rows needs a `radiation_reach`.
 function jacobian_pattern(def::ResidualDefinition)
     relative = find_kernel(RelativeFluxKernel, def.kernels) !== nothing
     conduction = find_kernel(ConductionKernel, def.kernels)
-    cross = conduction !== nothing && !(def.setup.topology isa MeshTopology{1})
+    cross =
+        conduction !== nothing &&
+        !(def.setup.topology isa MeshTopology{1}) &&
+        !(conduction isa ConductionKernel{<:TwoPoint})
     transfer = find_kernel(RadiativeTransferKernel, def.kernels)
     pattern = jacobian_pattern(
         def.layout,

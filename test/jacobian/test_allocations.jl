@@ -8,7 +8,14 @@ using Pyrolysis.ColoredJacobian
 using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME, slot_gains!
 using Pyrolysis.Integration: setup, DomainCheck
 using Pyrolysis.Kernels:
-    ConductionKernel, FaceFrames, GasTransportKernel, find_kernel, transport_rows
+    ConductionKernel,
+    FaceFrames,
+    GasTransportKernel,
+    HeldFaces,
+    ThermalBoundaryKernel,
+    TwoPoint,
+    find_kernel,
+    transport_rows
 using StaticArrays: SVector
 
 # The colored Jacobian evaluates the residual at one dual-number type in
@@ -554,8 +561,14 @@ _moving_gas(
 # [°] shears its columns, x ↦ x + z tan(shear). `oriented` gives the wood a
 # conductivity, a permeability and a transfer coefficient per material axis,
 # the grain along x and the radial axis along z; `left` is the left side's mass
-# condition.
-function _open_box(model; shear = 0.0, oriented = false, left = _resistance())
+# condition and `top` the top's thermal condition.
+function _open_box(
+    model;
+    shear = 0.0,
+    oriented = false,
+    left = _resistance(),
+    top = _heated(),
+)
     a = tand(shear)
     mesh = box_mesh(
         collect(range(0.0, 0.04; length = 7)),
@@ -565,7 +578,7 @@ function _open_box(model; shear = 0.0, oriented = false, left = _resistance())
     return _moving_gas(
         mesh,
         model,
-        (top = _heated(), bottom = AdiabaticBC(), left = _side(), right = _side()),
+        (top = top, bottom = AdiabaticBC(), left = _side(), right = _side()),
         (top = _film(), bottom = ImpermeableBC(), left = left, right = _direct());
         material = _gas_wood(
             model;
@@ -675,41 +688,93 @@ end
 # Gas moving under the material's frames: the open-sided box whose wood
 # conducts and moves its gas per material axis, under the lumped law, and under
 # Darcy flow and the dusty-gas law with its left side open to air through the
-# film; and the ring-oriented annulus whose wood moves its gas per axis and
-# conducts alike along every axis, under the three models. The gas transport and the gas
-# boundaries read each cell's coefficients along the face normal from the
-# material along each of its three axes, indexed literally: on the box, whose
-# axes hold laws of different types, an index known only at run time boxes the
-# material it returns. (Under Darcy flow the box's left face reads the grain's
-# permeability, 1e-10 m², at which the hydraulic resistance's local root stalls
-# at the start, on a line as well.)
+# film; the same box with its columns sheared by 0.5°, heated on top and with
+# its top held at 700 K; and the ring-oriented annulus whose wood moves its gas
+# per axis and conducts alike along every axis, under the three models. The
+# gas transport and the gas boundaries read each cell's coefficients along the
+# face normal from the material along each of its three axes, indexed
+# literally: on the box, whose axes hold laws of different types, an index
+# known only at run time boxes the material it returns. (Under Darcy flow the
+# box's left face reads the grain's permeability, 1e-10 m², at which the
+# hydraulic resistance's local root stalls at the start, on a line as well.)
+#
+# The faces of the box and the annulus lie along the frame's axes, so their
+# conduction takes the two-point form, holding the frames where the wood
+# conducts per axis and no faces under a prescribed temperature; the sheared
+# box's conduction holds the frames, fits each cell's gradient and, its top
+# held, holds the top's faces for the fits beside them. The thermal boundary
+# reads the frames in the conduction's form.
+const _two_point_frames = ConductionKernel{
+    <:TwoPoint{<:FaceFrames{<:Any,<:Any,<:Any,Nothing}},
+    true,
+    Nothing,
+    Nothing,
+}
+const _two_point = ConductionKernel{TwoPoint{Nothing},true,Nothing,Nothing}
+const _fitted_frames =
+    ConductionKernel{<:FaceFrames{<:Any,<:Any,<:Any,Nothing},true,Nothing,Nothing}
+const _fitted_held_frames =
+    ConductionKernel{<:FaceFrames{<:Any,<:Any,<:Any,<:HeldFaces},true,Nothing,Nothing}
+
 const _framed_gas_decks = (
     (
         "the open-sided box, its wood per material axis",
         m -> _open_box(m; oriented = true),
-        true,
+        _two_point_frames,
         (:lumped,),
     ),
     (
         "the open-sided box, its wood per material axis, its left side through the film",
         m -> _open_box(m; oriented = true, left = _film()),
-        true,
+        _two_point_frames,
+        (:darcy, :dusty),
+    ),
+    (
+        "the open-sided box sheared by 0.5°, its wood per material axis",
+        m -> _open_box(m; shear = 0.5, oriented = true),
+        _fitted_frames,
+        (:lumped,),
+    ),
+    (
+        "the open-sided box sheared by 0.5°, its wood per material axis, its left side through the film",
+        m -> _open_box(m; shear = 0.5, oriented = true, left = _film()),
+        _fitted_frames,
+        (:darcy, :dusty),
+    ),
+    (
+        "the open-sided box sheared by 0.5°, its wood per material axis, its top held",
+        m ->
+            _open_box(m; shear = 0.5, oriented = true, top = DirichletThermalBC(700.0)),
+        _fitted_held_frames,
+        (:lumped,),
+    ),
+    (
+        "the open-sided box sheared by 0.5°, its wood per material axis, its top held, its left side through the film",
+        m -> _open_box(
+            m;
+            shear = 0.5,
+            oriented = true,
+            left = _film(),
+            top = DirichletThermalBC(700.0),
+        ),
+        _fitted_held_frames,
         (:darcy, :dusty),
     ),
     (
         "a ring-oriented annulus, its gas transport per material axis",
         _open_annulus,
-        false,
+        _two_point,
         (:lumped, :darcy, :dusty),
     ),
 )
 
-function _framed_gas_allocations(build, model, energy, conducts_per_axis)
+function _framed_gas_allocations(build, model, energy, conduction)
     cp = setup(build(model); use_ale = false, energy_state = energy)
     kernels = cp.def.kernels
     @test find_kernel(GasTransportKernel, kernels).frames isa FaceFrames
-    @test (find_kernel(ConductionKernel, kernels).frames isa FaceFrames) ==
-          conducts_per_axis
+    k = find_kernel(ConductionKernel, kernels)
+    @test k isa conduction
+    @test find_kernel(ThermalBoundaryKernel, kernels).frames === k.frames
     # Per axis the wall coefficients of the gas and the air, the molecular
     # resistance, the Darcy mobility and the conductivity.
     @test transport_rows(kernels) == 3 * (2 + 3)
@@ -723,11 +788,11 @@ end
 @testset "allocations moving gas under the material's frames: $(deck), $(model), $(energy) form" for (
         deck,
         build,
-        conducts_per_axis,
+        conduction,
         models,
     ) in _framed_gas_decks,
     model in models,
     energy in (:temperature, :enthalpy)
 
-    _framed_gas_allocations(build, model, energy, conducts_per_axis)
+    _framed_gas_allocations(build, model, energy, conduction)
 end

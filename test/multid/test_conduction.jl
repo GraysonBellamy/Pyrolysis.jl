@@ -794,10 +794,23 @@ function _residual(cp; t = 0.0)
     return du, cp.ws.contributions
 end
 
+# Whether the conduction kernel of a set-up problem takes the two-point form
+# holding the material's frames, with no held-face or mirror table, and the
+# thermal boundary conducts two-point with the same frames.
+function _two_point_framed(cp)
+    k = find_kernel(ConductionKernel, cp.def.kernels)
+    b = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    return k isa ConductionKernel{<:TwoPoint{<:FaceFrames},true,Nothing,Nothing} &&
+           k.frames.frames.held === nothing &&
+           b.frames isa TwoPoint{<:FaceFrames}
+end
+
 # Two unit squares side by side under grain_along(1; radial = 2), insulated,
 # at 300 K and 400 K: the left holds a solid of the conductivities (1, 1, 1)
-# along the axes, the right one of (100, 1, 1). After one residual: the flux
-# across the shared face, and whether the conduction kernel holds the frames.
+# along the axes, the right one of (100, 1, 1). The boxes are K-orthogonal:
+# after one residual, the flux across the shared face, and whether the
+# conduction kernel and the thermal boundary take the two-point form with the
+# frames.
 function _series_resistance()
     mesh = box_mesh([0.0, 1.0, 2.0], [0.0, 1.0])
     tags = boundary_tags(mesh.topology)
@@ -824,15 +837,13 @@ function _series_resistance()
     _, c = _residual(cp)
     topo = cp.def.setup.topology
     f = only(f for f = 1:n_faces(topo) if topo.faces[f].cells[2] != 0)
-    oriented =
-        typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
-    return c.F_energy[f], oriented
+    return c.F_energy[f], _two_point_framed(cp)
 end
 
 @testset "two unit squares, (1, 1, 1) beside (100, 1, 1) along grain_along(1; radial = 2): the series-resistance flux" begin
-    q, oriented = _series_resistance()
+    q, two_point = _series_resistance()
     @info "the series-resistance flux" q
-    @test oriented
+    @test two_point
     @test q ≈ -100 / (0.5 / 1 + 0.5 / 100) rtol = 1e-12
     @test q ≈ -198.019801980 rtol = 1e-11
 end
@@ -1317,8 +1328,10 @@ end
 # every face, under the uniform frame `orientation` with the conductivities
 # `k1` along its axes on the first side of the plane and `k2` beyond: two
 # solids, each cell holding the one of its side. K₁ and K₂ of the exact field
-# are the in-plane blocks of Σ_a k_a ê_a ê_aᵀ (`physical_tensor`).
-function _layered_error(domain, orientation, k1, k2)
+# are the in-plane blocks of Σ_a k_a ê_a ê_aᵀ (`physical_tensor`). The
+# conduction kernel holds the frames: in the two-point form where `two_point`
+# (a grid the frame lies along), with its fits otherwise.
+function _layered_error(domain, orientation, k1, k2, two_point)
     mesh, bubble, gradb, n, c0 = domain
     D = length(n)
     Q = Pyrolysis.Problem.material_frame(orientation, zero(SVector{D,Float64}))
@@ -1339,7 +1352,7 @@ function _layered_error(domain, orientation, k1, k2)
             (x, t) -> _layered_source(L, ForwardDiff.value.(x)),
         ),
     )
-    @test _frames_held(cp)
+    @test two_point ? _two_point_framed(cp) : _frames_held(cp)
     layout = cp.def.layout
     rows = [energy_index(layout, i) for i = 1:n_cells(layout)]
     u = copy(cp.u0)
@@ -1361,8 +1374,8 @@ end
 
 # The L² orders of every pair of sizes and the finest L∞ order, each at least
 # 1.9.
-function _layered_orders(label, domain, orientation, k1, k2, sizes)
-    errors = [_layered_error(domain(n), orientation, k1, k2) for n in sizes]
+function _layered_orders(label, domain, orientation, k1, k2, sizes, two_point)
+    errors = [_layered_error(domain(n), orientation, k1, k2, two_point) for n in sizes]
     l2, linf = first.(errors), last.(errors)
     orders = log2.(l2[1:(end-1)] ./ l2[2:end])
     finest = log2(linf[end-1] / linf[end])
@@ -1385,6 +1398,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
     k1,
     k2,
     sizes,
+    two_point,
 ) in (
     (
         "sheared quadrilaterals",
@@ -1394,6 +1408,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (4.0, 1.0, 1.0),
         (400.0, 100.0, 100.0),
         (8, 16, 32, 64),
+        false,
     ),
     (
         "sheared quadrilaterals",
@@ -1403,6 +1418,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (4.0, 1.0, 1.0),
         (300.0, 100.0, 100.0),
         (8, 16, 32, 64),
+        false,
     ),
     (
         "distorted quadrilaterals",
@@ -1412,6 +1428,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (4.0, 1.0, 1.0),
         (400.0, 100.0, 100.0),
         (8, 16, 32, 64),
+        false,
     ),
     (
         "distorted quadrilaterals",
@@ -1421,6 +1438,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (4.0, 1.0, 1.0),
         (300.0, 100.0, 100.0),
         (8, 16, 32, 64, 128),
+        false,
     ),
     (
         "orthogonal quadrilaterals",
@@ -1430,6 +1448,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (1.0, 1.0, 1.0),
         (1.0, 100.0, 1.0),
         (8, 16, 32, 64, 128, 256),
+        true,
     ),
     (
         "sheared hexahedra",
@@ -1439,6 +1458,7 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (4.0, 1.0, 2.0),
         (400.0, 100.0, 200.0),
         (4, 8, 16, 32),
+        false,
     ),
     (
         "sheared hexahedra",
@@ -1448,9 +1468,10 @@ const _layered_turn3 = _rot3(π / 6, π / 5)
         (4.0, 1.0, 2.0),
         (300.0, 100.0, 200.0),
         (4, 8, 16, 32),
+        false,
     ),
 )
-    _layered_orders("$(name) on $(family)", domain, orientation, k1, k2, sizes)
+    _layered_orders("$(name) on $(family)", domain, orientation, k1, k2, sizes, two_point)
 end
 
 # ============================================================================
@@ -1528,7 +1549,10 @@ function _symmetry_refusals()
     box = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0])
     # Under the conductivities (4, 1, 1): a frame turned by 30° in the plane,
     # whose first axis the normal of :left is not along, is refused; the frame
-    # along the mesh's directions is accepted.
+    # along the mesh's directions is accepted, on the box in the two-point form
+    # (no mirror table), and with its rows sheared by 0.5°, which keeps :left
+    # normal to the first axis and puts the box off K-orthogonality, with the
+    # frames and the mirror table of :left.
     @test_throws "not a principal direction of the material's frame" _symmetric_setup(
         box;
         k = PerAxis(4.0, 1.0, 1.0),
@@ -1539,8 +1563,21 @@ function _symmetry_refusals()
         k = PerAxis(4.0, 1.0, 1.0),
         orientation = grain_along(1; radial = 2),
     )
-    @test _frames_held(aligned)
-    @test find_kernel(ConductionKernel, aligned.def.kernels).mirror isa Vector{Bool}
+    @test _two_point_framed(aligned)
+    rows = box_mesh(
+        [0.0, 0.3, 0.6, 1.0],
+        [0.0, 0.4, 1.0];
+        transform = p -> SVector(p[1], p[2] + tand(0.5) * p[1]),
+    )
+    sheared = _symmetric_setup(
+        rows;
+        k = PerAxis(4.0, 1.0, 1.0),
+        orientation = grain_along(1; radial = 2),
+    )
+    @test _frames_held(sheared)
+    mirror = find_kernel(ConductionKernel, sheared.def.kernels).mirror
+    @test mirror isa Vector{Bool}
+    @test findall(mirror) == sort(boundary_faces(sheared.def.setup.topology, :left))
     # A symmetry tag that also takes a condition, or one the mesh lacks.
     @test_throws "takes no condition" BoundaryConditionSet(
         thermal = (left = AdiabaticBC(),),
@@ -2059,15 +2096,45 @@ _unmirrored(k::ConductionKernel{A,F,C}) where {A,F,C} =
     ConductionKernel{A,F,C}(k.d_floor, k.frames, k.contact)
 
 # A 3 × 2 meridian section of a cylinder 1 m in radius and height: the cells
-# of its first column on the axis, their centres at r = 0.15 m.
-_meridian() = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0]; coordinates = Cylindrical())
+# of its first column on the axis, their centres at r = 0.15 m. Its rows
+# sheared by `shear` degrees (z + tan(shear) r) keep the axis at r = 0 and its
+# faces normal to e_r, and put the section off K-orthogonality.
+_meridian(; shear = 0.0) = box_mesh(
+    [0.0, 0.3, 0.6, 1.0],
+    [0.0, 0.4, 1.0];
+    coordinates = Cylindrical(),
+    transform = p -> SVector(p[1], p[2] + tand(shear) * p[1]),
+)
 
-# The axis is a symmetry line: each axis cell's fit takes the mirror datum,
-# `e_r e_rᵀ` with no right-hand side, on top of its neighbours' data; the
-# other cells' fits are those of a kernel without the table.
-function _axis_datum(energy)
+# On the grid the meridian section is K-orthogonal: the conduction kernel and
+# the thermal boundary take the two-point form, with no mirror table at the
+# axis, and no cell fits a gradient.
+function _axis_two_point(energy)
     cp = _symmetric_setup(_meridian(); symmetry = (), energy_state = energy)
+    k = find_kernel(ConductionKernel, cp.def.kernels)
+    @test k isa ConductionKernel{TwoPoint{Nothing},true,Nothing,Nothing}
+    @test find_kernel(ThermalBoundaryKernel, cp.def.kernels).frames isa TwoPoint{Nothing}
+    _residual(cp)
+    s = gradient_support(k, cp.ws.derived, cp.def.setup.topology)
+    @test s.cells == 0 && isnan(s.worst)
+end
+
+@testset "a meridian section on a grid conducts two-point with no mirror table at the axis: $(energy) form" for energy in
+                                                                                                                (
+    :temperature,
+    :enthalpy,
+)
+    _axis_two_point(energy)
+end
+
+# The axis is a symmetry line: off K-orthogonality (the section's rows sheared
+# by 0.5°), each axis cell's fit takes the mirror datum, `e_r e_rᵀ` with no
+# right-hand side, on top of its neighbours' data; the other cells' fits are
+# those of a kernel without the table.
+function _axis_datum(energy)
+    cp = _symmetric_setup(_meridian(; shear = 0.5); symmetry = (), energy_state = energy)
     kw = find_kernel(ConductionKernel, cp.def.kernels)
+    @test !(kw isa ConductionKernel{<:TwoPoint})
     topo = cp.def.setup.topology
     axis = axis_faces(topo)
     @test length(axis) == 2
@@ -2089,8 +2156,8 @@ function _axis_datum(energy)
     end
 end
 
-@testset "the mirror datum at the axis: e_r e_rᵀ in an axis cell's normal matrix, $(energy) form" for energy in
-                                                                                                      (
+@testset "the mirror datum at the axis of a meridian section sheared by 0.5°: e_r e_rᵀ in an axis cell's normal matrix, $(energy) form" for energy in
+                                                                                                                                            (
     :temperature,
     :enthalpy,
 )
@@ -2101,8 +2168,11 @@ end
 # where the radial direction is a principal direction of the material's frame
 # at the axis faces. With the conductivities (4, 1, 1) along the axes, a frame
 # turned by 30° about the azimuth in the axis column (`K_rz ≠ 0` there) is
-# refused at the first axis face, by name; the grain along r is accepted, and
-# so is the frame turned only at the faces off the axis column.
+# refused at the first axis face, by name. The grain along r is accepted: on
+# the grid in the two-point form, with no mirror table; on the section whose
+# rows are sheared by 0.5° with the frames and the axis faces' mirror table.
+# So is the frame turned only at the faces off the axis column, with the
+# frames and the mirror table.
 function _axis_frames(energy)
     rz = _meridian()
     k = PerAxis(4.0, 1.0, 1.0)
@@ -2122,10 +2192,16 @@ function _axis_frames(energy)
         "principal direction of the material's frame there",
         sprint(showerror, caught.value),
     )
-    for orientation in (aligned, x -> x[1] < 0.3 ? aligned(x) : turned)
-        cp = _symmetric_setup(rz; k, orientation, symmetry = (), energy_state = energy)
+    grid =
+        _symmetric_setup(rz; k, orientation = aligned, symmetry = (), energy_state = energy)
+    @test _two_point_framed(grid)
+    sheared = _meridian(; shear = 0.5)
+    for (mesh, orientation) in
+        ((sheared, aligned), (rz, x -> x[1] < 0.3 ? aligned(x) : turned))
+        cp = _symmetric_setup(mesh; k, orientation, symmetry = (), energy_state = energy)
         @test _holds_face_frames(cp)
-        @test findall(find_kernel(ConductionKernel, cp.def.kernels).mirror) == axis
+        @test findall(find_kernel(ConductionKernel, cp.def.kernels).mirror) ==
+              sort(axis_faces(mesh.topology))
     end
 end
 
@@ -2572,20 +2648,37 @@ function _annulus_mms_source(a_r, a_t)
     end
 end
 
+# The annulus of n × 6n cells, each ring of nodes turned about the centre by
+# `twist` sin(πs) [rad]: both circles keep their nodes and every chord stays a
+# chord of its circle, while the sides between the rings leave the radial
+# lines, so that the mesh is not K-orthogonal under rings about the centre
+# where `twist` is not zero.
+function _annulus(n; twist = 0.0)
+    radii = range(_ANNULUS_RI, _ANNULUS_RO; length = n + 1)
+    mesh = annulus_mesh(radii, 6n; fixed = true)
+    twist == 0 && return mesh
+    across(m) = (radii[mod1(m, n + 1)] - _ANNULUS_RI) / (_ANNULUS_RO - _ANNULUS_RI)
+    return cell_mesh(
+        [_rot(twist * sinpi(across(m))) * x for (m, x) in enumerate(mesh.positions)],
+        [mesh.topology.cells[i].nodes for i = 1:n_cells(mesh.topology)];
+        tag = (i, k, s) -> s == 0 ? :inner : :outer,
+        fixed = true,
+    )
+end
+
 # The cell-temperature L² and L∞ errors of the steady state on the annulus of
-# n × 6n cells, the exact field held at the face centres of both circles (a
-# chord's centre lies inside its circle), in the form `energy`, the solid of
-# conductivity `k` (a number, or a `PerAxis` under `orientation`) whose tensor
-# in the plane is k K, K = a_r r̂r̂ᵀ + a_t θ̂θ̂ᵀ at the face centres.
-function _annulus_mms_error(n, k, orientation, a_r, a_t, energy)
+# n × 6n cells turned by `twist`, the exact field held at the face centres of
+# both circles (a chord's centre lies inside its circle), in the form
+# `energy`, the solid of conductivity `k` (a number, or a `PerAxis` under
+# `orientation`) whose tensor in the plane is k K, K = a_r r̂r̂ᵀ + a_t θ̂θ̂ᵀ at
+# the face centres. The conduction kernel holds the frames under an
+# orientation, in the two-point form on the annulus whose sides are radial
+# and with its fits on the turned one.
+function _annulus_mms_error(n, k, orientation, a_r, a_t, twist, energy)
     s = SolidComponent(:s, ρ = PLANAR_MMS_ρ, c = PLANAR_MMS_c, k = k)
     held = DirichletThermalBC(AtFace((x, t) -> _annulus_mms_T(x)))
     problem = PyrolysisProblem(
-        mesh = annulus_mesh(
-            range(_ANNULUS_RI, _ANNULUS_RO; length = n + 1),
-            6n;
-            fixed = true,
-        ),
+        mesh = _annulus(n; twist),
         material = Material(name = :conductor, components = (s,), reactions = ()),
         bc_set = BoundaryConditionSet(thermal = (inner = held, outer = held)),
         T_initial = x -> 300.0,
@@ -2598,7 +2691,9 @@ function _annulus_mms_error(n, k, orientation, a_r, a_t, energy)
         energy_state = energy,
         sources = VolumetricSources(nothing, _annulus_mms_source(a_r, a_t)),
     )
-    @test _holds_face_frames(cp) == (orientation !== nothing)
+    A = orientation === nothing ? Nothing : FaceFrames
+    @test find_kernel(ConductionKernel, cp.def.kernels) isa
+          (twist == 0 ? ConductionKernel{<:TwoPoint{<:A}} : ConductionKernel{<:A})
     layout = cp.def.layout
     rows = [energy_index(layout, i) for i = 1:n_cells(layout)]
     u = copy(cp.u0)
@@ -2619,9 +2714,9 @@ function _annulus_mms_error(n, k, orientation, a_r, a_t, energy)
     return sqrt(sum(e .^ 2 .* g.cell_volume) / sum(g.cell_volume)), maximum(abs, e)
 end
 
-function _annulus_mms(name, k, orientation, a_r, a_t, energy)
+function _annulus_mms(name, k, orientation, a_r, a_t, twist, energy)
     sizes = (8, 16, 32, 64)
-    errors = [_annulus_mms_error(n, k, orientation, a_r, a_t, energy) for n in sizes]
+    errors = [_annulus_mms_error(n, k, orientation, a_r, a_t, twist, energy) for n in sizes]
     l2, linf = first.(errors), last.(errors)
     l2_orders = log2.(l2[1:(end-1)] ./ l2[2:end])
     linf_orders = log2.(linf[1:(end-1)] ./ linf[2:end])
@@ -2638,19 +2733,29 @@ end
         orientation,
         a_r,
         a_t,
+        twist,
     ) in (
-        ("an isotropic conductivity", PLANAR_MMS_k, nothing, 1.0, 1.0),
+        ("an isotropic conductivity", PLANAR_MMS_k, nothing, 1.0, 1.0, 0.0),
         (
             "rings about the centre, the conductivities (1000, 10000, 1000) along the grain, radially and along the rings",
             PerAxis(1000.0, 10000.0, 1000.0),
             rings_about((0.0, 0.0)),
             10.0,
             1.0,
+            0.0,
+        ),
+        (
+            "rings about the centre, the conductivities (1000, 10000, 1000) along the grain, radially and along the rings, the rings of nodes turned by 0.01 sin(πs)",
+            PerAxis(1000.0, 10000.0, 1000.0),
+            rings_about((0.0, 0.0)),
+            10.0,
+            1.0,
+            0.01,
         ),
     ),
     energy in (:temperature, :enthalpy)
 
-    _annulus_mms(name, k, orientation, a_r, a_t, energy)
+    _annulus_mms(name, k, orientation, a_r, a_t, twist, energy)
 end
 
 # ============================================================================
@@ -3113,10 +3218,18 @@ end
 
 # The problem under `transform` prepared in the form `energy`, its residual
 # evaluated once: the derived state, the contributions, the topology and the
-# thermal boundary kernel.
-function _frame_boundary_prepared(transform, energy)
+# thermal boundary kernel. The conduction kernel and the thermal boundary hold
+# the frames: in the two-point form where `two_point` (the rectangle), with the
+# fits and the cross part otherwise.
+function _frame_boundary_prepared(transform, energy; two_point = false)
     cp = setup(_frame_boundary_problem(transform); energy_state = energy)
-    @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+    if two_point
+        @test _two_point_framed(cp)
+    else
+        @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <:
+              FaceFrames
+        @test find_kernel(ThermalBoundaryKernel, cp.def.kernels).frames isa FaceFrames
+    end
     residual!(similar(cp.u0), cp.u0, cp.def, 0.0, cp.ws)
     return (
         ds = cp.ws.derived,
@@ -3162,10 +3275,17 @@ function _frame_surface_balance(b)
     return worst
 end
 
-# On a rectangle the boundary conductivity is k₁ on the faces normal to the
-# first direction and k₂ on those normal to the second, in every bit.
-function _frame_boundary_rectangle(energy)
-    b = _frame_boundary_prepared(identity, energy)
+# The unit square moved inside its outline, every node of the outline in its
+# place: its boundary faces stay normal to the coordinate directions, its
+# cells are not K-orthogonal.
+_inside_outline(x) =
+    SVector(x[1] + 0.04sinpi(2x[1]) * sinpi(2x[2]), x[2] + 0.04sinpi(x[2]) * sinpi(2x[1]))
+
+# On a rectangle, in the two-point form, and on the square moved inside its
+# outline, with the fits, the boundary conductivity is k₁ on the faces normal
+# to the first direction and k₂ on those normal to the second, in every bit.
+function _frame_boundary_rectangle(transform, energy)
+    b = _frame_boundary_prepared(transform, energy; two_point = transform === identity)
     k₁, k₂, _ = _frame_axis_k
     for (tag, k) in ((:left, k₁), (:right, k₁), (:bottom, k₂), (:top, k₂))
         @test all(
@@ -3191,13 +3311,17 @@ function _frame_boundary_sheared(energy)
     return worst, _frame_surface_balance(b)
 end
 
-@testset "the boundary conductivity under grain_along(1; radial = 2) on a rectangle is k₁ or k₂ in every bit, and the surface balance reads it: $(energy) form" for energy in
-                                                                                                                                                                    (
-    :temperature,
-    :enthalpy,
-)
-    balance = _frame_boundary_rectangle(energy)
-    @info "rectangle, $(energy) form: the convective faces' balance" balance
+@testset "the boundary conductivity under grain_along(1; radial = 2) on $(name) is k₁ or k₂ in every bit, and the surface balance reads it: $(energy) form" for (
+        name,
+        transform,
+    ) in (
+        ("a rectangle", identity),
+        ("a square moved inside its outline", _inside_outline),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    balance = _frame_boundary_rectangle(transform, energy)
+    @info "$(name), $(energy) form: the convective faces' balance" balance
 end
 
 @testset "the boundary conductivity on a sheared mesh is n·K n, and the surface balance reads it: $(energy) form" for energy in
@@ -4315,4 +4439,114 @@ end
     energy in (:temperature, :enthalpy)
 
     _oriented_deck_kernel(name, build, mirror, energy)
+end
+
+# ============================================================================
+# The two-point form on a K-orthogonal mesh
+# ============================================================================
+
+using Pyrolysis.ColoredJacobian: jacobian_pattern
+
+# A 2 cm × 1 cm box of 4 × 3 cells, its columns sheared by `shear` degrees, its
+# bottom a symmetry face, its top held at 600 K and its right side convective:
+# the wood with one conductivity, or one per material axis under the grain
+# along x.
+function _form_box(; shear = 0.0, oriented = false)
+    a = tand(shear)
+    mesh = box_mesh(
+        collect(range(0.0, 0.02; length = 5)),
+        collect(range(0.0, 0.01; length = 4));
+        transform = p -> SVector(p[1] + a * p[2], p[2]),
+    )
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = oriented ? PerAxis(0.35, 0.12, 0.12) : 0.2,
+        ε = 0.9,
+        λ = 0.0,
+    )
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = Material(name = :wood, components = (wood,), reactions = ()),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = DirichletThermalBC(600.0),
+                right = ConvectiveBC(h = 10.0, T_inf = 300.0),
+            ),
+            symmetry = (:bottom,),
+        ),
+        T_initial = x -> 300.0 + 2e4 * x[2],
+        ξ_initial = [x -> 500.0],
+        tspan = (0.0, 1.0),
+        orientation = oriented ? grain_along(1; radial = 2) : nothing,
+    )
+end
+
+_kernel_of(::Type{K}, cp) where {K} = find_kernel(K, cp.def.kernels)
+
+@testset "an aligned fixed mesh conducts two-point at reach 1; a sheared one keeps its fits: $(oriented ? "per material axis" : "one conductivity")" for oriented in
+                                                                                                                                                         (
+    false,
+    true,
+)
+    aligned = setup(_form_box(; oriented); use_ale = false)
+    sheared = setup(_form_box(; shear = 0.5, oriented); use_ale = false)
+    pattern(cp, r) = jacobian_pattern(
+        cp.def.layout,
+        cp.def.setup.topology;
+        closure = cp.def.closure,
+        reach = r,
+    )
+    A = oriented ? FaceFrames : Nothing
+    @testset "aligned" begin
+        k = _kernel_of(ConductionKernel, aligned)
+        @test k isa ConductionKernel{<:TwoPoint{<:A},true,Nothing,Nothing}
+        @test _kernel_of(ThermalBoundaryKernel, aligned).frames isa TwoPoint{<:A}
+        oriented && @test k.frames.frames.held === nothing
+        @test aligned.jacobian.pattern == pattern(aligned, 1)
+        @test aligned.jacobian.pattern != pattern(aligned, 2)
+        s = gradient_support(k, aligned.ws.derived, aligned.def.setup.topology)
+        @test s.cells == 0 && isnan(s.worst)
+        @test axis_rows(aligned.def.kernels) == (oriented ? 3 : 0)
+    end
+    @testset "sheared by 0.5°" begin
+        k = _kernel_of(ConductionKernel, sheared)
+        @test k isa ConductionKernel{<:A,true,Nothing,Vector{Bool}}
+        @test count(k.mirror) == 4
+        @test _kernel_of(ThermalBoundaryKernel, sheared).frames isa A
+        oriented && @test k.frames.held isa HeldFaces
+        @test sheared.jacobian.pattern == pattern(sheared, 2)
+    end
+end
+
+@testset "a line keeps its own conduction kernel" begin
+    mesh = uniform_mesh(0.01, 4)
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.2,
+        ε = 0.9,
+        λ = 0.0,
+    )
+    for use_ale in (false, true)
+        cp = setup(
+            PyrolysisProblem(
+                mesh = mesh,
+                material = Material(name = :wood, components = (wood,), reactions = ()),
+                bc_set = BoundaryConditionSet(
+                    thermal = (top = DirichletThermalBC(600.0), bottom = AdiabaticBC()),
+                ),
+                T_initial = x -> 300.0,
+                ξ_initial = [x -> 500.0],
+                tspan = (0.0, 1.0),
+            );
+            use_ale,
+        )
+        @test _kernel_of(ConductionKernel, cp) isa ConductionKernel{Nothing,false}
+        @test _kernel_of(ThermalBoundaryKernel, cp).frames === nothing
+    end
 end

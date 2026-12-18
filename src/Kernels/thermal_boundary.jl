@@ -50,7 +50,9 @@ gradient, so a linear field's flux is exact; the surface balance solves for
 `T_s` with the cross part folded into the cell temperature. Where `n·K·n`
 vanishes the face is insulated: it conducts nothing, and its temperature is
 the cell's (a prescribed temperature stays prescribed). On a line there is no
-cross part and `n·K·n` is the cell's unfloored conductivity. Under frames a
+cross part and `n·K·n` is the cell's unfloored conductivity; in the two-point
+form of a K-orthogonal mesh (`frames` a [`TwoPoint`](@ref)) there is none
+either, and no face reads the cell's gradient. Under frames a
 face held at a prescribed temperature reads, in place of `t·∇T_cell`, the
 derivative of the prescribed temperature along the face ([`HeldValue`](@ref)),
 and its cell's gradient is fitted to second order ([`FaceFrames`](@ref)); a
@@ -87,7 +89,8 @@ boundary-condition set assigns to that tag (adiabatic for a tag it does not
 name; a tag it names that the mesh lacks is refused); `laws` are the caloric
 laws when gas crosses the boundary faces; `frames` the material's frames at
 the faces, those of the [`ConductionKernel`](@ref) ([`FaceFrames`](@ref);
-`nothing` where each cell has one conductivity), each face's flux then formed
+`nothing` where each cell has one conductivity; either in a [`TwoPoint`](@ref)
+where the conduction is two-point), each face's flux then formed
 in the frame of the face from the conductivities along the material axes the
 conduction kernel stores; `exposed` the tag whose condition the faces element death exposes take there,
 `closed` the faces that exchange no gas (by face; `nothing` for none), and

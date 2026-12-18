@@ -782,9 +782,22 @@ end
 # A box under the material's frame against the line along one of its axes.
 # The frame is aligned with the mesh (entries 0 and 1), so a face's tensor
 # along its normal is the conductivity along the normal's axis in every bit
-# and its cross part is exactly zero, and the mixing fractions are every
-# axis's: the box's rows are the line's to round-off.
-using Pyrolysis.Kernels: ConductionKernel, FaceFrames, find_kernel
+# and the box conducts in the two-point form, with no cross part, and the
+# mixing fractions are every axis's: the box's rows are the line's to
+# round-off.
+using Pyrolysis.Kernels:
+    ConductionKernel, FaceFrames, ThermalBoundaryKernel, TwoPoint, find_kernel
+
+# The box forms each face's tensor from the frames in the two-point form: the
+# conduction holds the frames with no table of held faces or mirror faces, and
+# the thermal boundary reads the same frames, two-point.
+function _two_point_frames(@nospecialize(cp))
+    k = find_kernel(ConductionKernel, cp.def.kernels)
+    @test k isa ConductionKernel{<:TwoPoint{<:FaceFrames},true,Nothing,Nothing}
+    @test k.frames.frames.held === nothing
+    @test find_kernel(ThermalBoundaryKernel, cp.def.kernels).frames === k.frames
+    return nothing
+end
 
 # A wood conducting (0.20 + 2.5e-4 T, 0.15, 0.13) W/(m·K) along its three axes
 # charring at first order to a char conducting (0.10, 0.07, 0.07), the mass
@@ -875,9 +888,8 @@ function _along_grain(energy)
     states = merge(states, (; cold = _cold(cp1, states.mixed, n_cells(cp1.def.layout) ÷ 2)))
     for M in (1, 2, 4)
         cp2 = setup(_grain_box(M, z); energy_state = energy)
-        @testset "the box forms its tensors from the frames, M = $M, $energy form" begin
-            @test typeof(find_kernel(ConductionKernel, cp2.def.kernels)).parameters[1] <:
-                  FaceFrames
+        @testset "the box forms its tensors from the frames in the two-point form, M = $M, $energy form" begin
+            _two_point_frames(cp2)
         end
         @testset "cell and node maps, along the grain, M = $M, $energy form" begin
             _maps(cp1, cp2, M)
@@ -974,9 +986,8 @@ function _axis_member(energy, member, line, boxes)
     for (copies, box) in boxes(cp1.def.setup.reference.positions)
         cp2 = setup(box; energy_state = energy)
         M = n_copies(_copies(copies, n_cells(cp1.def.layout)))
-        @testset "the box forms its tensors from the frames, $member, M = $M, $energy form" begin
-            @test typeof(find_kernel(ConductionKernel, cp2.def.kernels)).parameters[1] <:
-                  FaceFrames
+        @testset "the box forms its tensors from the frames in the two-point form, $member, M = $M, $energy form" begin
+            _two_point_frames(cp2)
         end
         @testset "cell and node maps, $member, M = $M, $energy form" begin
             _maps(cp1, cp2, copies)
@@ -1076,7 +1087,13 @@ end
 # faces its line does, and the box's other faces are adiabatic and
 # impermeable, so each copy is the line. The thermal members above keep their
 # material and their states.
-using Pyrolysis.Kernels: GasTransportKernel
+using Pyrolysis.Kernels: GasTransportKernel, TwoPoint
+using Pyrolysis.ColoredJacobian: jacobian_pattern, dense_rows
+
+# The colours the coloured Jacobian takes on the pattern `p` of the layout `L`.
+_colours(p, L) = Pyrolysis.ColoredJacobian._color_count(
+    Pyrolysis.ColoredJacobian._colored_pattern(p, dense_rows(L)),
+)
 
 const _GAS_LAWS = (:lumped, :darcy, :dusty)
 const _EXCHANGES = (:film, :resistance, :contact)
@@ -1308,6 +1325,22 @@ _gas_line(law, set, energy) = setup(
     energy_state = energy,
 )
 
+# The colours of a box of 1, 2 and 4 unit columns of four components: the
+# rows of a K-orthogonal box reach its face neighbours alone (the two-point
+# form), where the pattern of reach 2 would take 25, 40 and 60.
+const _COLUMN_COLOURS = Dict(1 => (15, 25), 2 => (20, 40), 4 => (30, 60))
+
+function _column_pattern(@nospecialize(cp), M)
+    two_point, reach_2 = _COLUMN_COLOURS[M]
+    L, topo = cp.def.layout, cp.def.setup.topology
+    pattern(r) = jacobian_pattern(L, topo; closure = cp.def.closure, reach = r)
+    @test find_kernel(ConductionKernel, cp.def.kernels) isa ConductionKernel{<:TwoPoint}
+    @test cp.jacobian.pattern == pattern(1)
+    @test cp.jacobian.n_colors == two_point
+    @test _colours(pattern(2), L) == reach_2
+    return nothing
+end
+
 # Boxes of 1, 2 and 4 unit columns on the line's node heights.
 function _gas_columns(law, energy, set)
     cp1 = _gas_line(law, set, energy)
@@ -1318,6 +1351,9 @@ function _gas_columns(law, energy, set)
         box = _gas_deck(box_mesh(collect(0.0:1.0:M), z), law, sides; k = 2)
         cp2 = setup(box; energy_state = energy)
         member = "columns, M = $M, $law, $set, $energy form"
+        @testset "$member, the two-point pattern and its colours" begin
+            _column_pattern(cp2, M)
+        end
         _gas_member(cp1, cp2, M, states, member)
         law === :dusty && _closed_half_member(cp1, cp2, M, states.emptied, member)
     end
@@ -1557,11 +1593,12 @@ const _AXIS_GAS_STALLED = ((:resistance, 1), (:contact, 3))
 
 _axis_gas_compared(law, set, a) = law === :lumped || (set, a) ∉ _AXIS_GAS_STALLED
 
-# The box moves gas, its gas kernel and its conduction under the frames.
+# The box moves gas, its gas kernel under the frames, its conduction and
+# thermal boundary forming each face's tensor from them in the two-point form.
 function _under_frames(@nospecialize(cp))
     _moves_gas(cp)
     @test find_kernel(GasTransportKernel, cp.def.kernels).frames isa FaceFrames
-    @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+    _two_point_frames(cp)
     return nothing
 end
 

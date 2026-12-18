@@ -867,7 +867,7 @@ end
 # The radius of a meridian section
 # ============================================================================
 
-using Pyrolysis.Kernels: find_kernel, ConductionKernel, RelativeFluxKernel
+using Pyrolysis.Kernels: find_kernel, ConductionKernel, RelativeFluxKernel, TwoPoint
 
 # The nodes of the axis faces of `topo`, sorted.
 _axis_nodes(topo) = sort(unique(nd for f in axis_faces(topo) for nd in topo.faces[f].nodes))
@@ -984,7 +984,10 @@ end
 end
 
 # Off a meridian section `:axis` names a side like any other tag: it takes a
-# condition, its faces no mirror datum, and its nodes move freely.
+# condition, its faces no mirror datum, and its nodes move freely. The box is
+# K-orthogonal, so its conduction is two-point and holds no mirror table
+# whatever the tags; the box with its rows sheared by 0.5° fits gradients,
+# and its conduction holds no mirror table either.
 function _axis_as_a_tag()
     line = PyrolysisProblem(
         mesh = uniform_mesh(0.01, 4; coordinates = Cylindrical(), bottom = :axis),
@@ -996,28 +999,40 @@ function _axis_as_a_tag()
         ξ_initial = [r -> 800.0],
         tspan = (0.0, 1.0),
     )
-    b = box_mesh([0.0, 0.01, 0.02], [0.0, 0.005, 0.01])
     sides = ((:axis, :right), (:bottom, :top))
-    box = PyrolysisProblem(
-        mesh = cell_mesh(
-            b.positions,
-            [c.nodes for c in b.topology.cells];
-            tag = (i, k, s) -> sides[k][s+1],
-        ),
-        material = _inert(),
-        bc_set = BoundaryConditionSet(
-            thermal = (axis = HeatFluxBC(1e4), top = ConvectiveBC(h = 10.0, T_inf = 300.0)),
-        ),
-        T_initial = x -> 500.0,
-        ξ_initial = [x -> 800.0],
-        tspan = (0.0, 1.0),
-    )
-    for problem in (line, box)
+    function tagged_box(shear)
+        b = box_mesh(
+            [0.0, 0.01, 0.02],
+            [0.0, 0.005, 0.01];
+            transform = p -> SVector(p[1], p[2] + tand(shear) * p[1]),
+        )
+        return PyrolysisProblem(
+            mesh = cell_mesh(
+                b.positions,
+                [c.nodes for c in b.topology.cells];
+                tag = (i, k, s) -> sides[k][s+1],
+            ),
+            material = _inert(),
+            bc_set = BoundaryConditionSet(
+                thermal = (
+                    axis = HeatFluxBC(1e4),
+                    top = ConvectiveBC(h = 10.0, T_inf = 300.0),
+                ),
+            ),
+            T_initial = x -> 500.0,
+            ξ_initial = [x -> 800.0],
+            tspan = (0.0, 1.0),
+        )
+    end
+    box = tagged_box(0.0)
+    for (problem, two_point) in ((line, false), (box, true), (tagged_box(0.5), false))
         topo = problem.mesh.topology
         @test :axis in boundary_tags(topo)
         @test isempty(axis_faces(topo))
         cp = setup(problem)
-        @test find_kernel(ConductionKernel, cp.def.kernels).mirror === nothing
+        conduction = find_kernel(ConductionKernel, cp.def.kernels)
+        @test (conduction isa ConductionKernel{<:TwoPoint}) == two_point
+        @test conduction.mirror === nothing
         @test isempty(axis_faces(cp.def.setup.topology))
     end
     # Under the potential closure the side's nodes keep both components free.
@@ -1753,7 +1768,9 @@ end
 end
 
 # A closed pore channel moves no gas: no gas kernel, and the conduction takes
-# the frames.
+# the frames. The material's axes lie along the box's sides, so the box is
+# K-orthogonal and the conduction and the thermal boundary take the two-point
+# form under the frames, holding no held-face or mirror table.
 function _closed_channel_oriented()
     for axis = 1:3
         problem = _oriented_box(
@@ -1763,8 +1780,11 @@ function _closed_channel_oriented()
         )
         cp = setup(problem; use_ale = false)
         @test _gas_kernel(cp) === nothing
-        @test find_kernel(ConductionKernel, cp.def.kernels) isa
-              ConductionKernel{<:FaceFrames}
+        conduction = find_kernel(ConductionKernel, cp.def.kernels)
+        @test conduction isa ConductionKernel{<:TwoPoint{<:FaceFrames},true,Nothing,Nothing}
+        @test conduction.frames.frames.held === nothing
+        @test find_kernel(ThermalBoundaryKernel, cp.def.kernels).frames ===
+              conduction.frames
     end
 end
 
@@ -2383,4 +2403,62 @@ end
     :enthalpy,
 )
     _closed_normal_to_the_plane(energy)
+end
+
+# One span of a 60° sector between 1 cm and 2 cm, the grain along its middle
+# ray, the rays symmetry faces (or, with `symmetry = false`, adiabatic and
+# impermeable): every face that carries heat, and gas where `gas`, is
+# K-orthogonal, so the conduction takes its two-point form, but a ray's normal
+# is no principal direction of the material's frame there.
+function _grain_sector(gas; symmetry = true)
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = PerAxis(0.35, 0.12, 0.12),
+        ε = 0.9,
+        λ = gas ? 1e-6 : 0.0,
+    )
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    sides = (
+        outer = ConvectiveBC(h = 10.0, T_inf = 900.0),
+        inner = ConvectiveBC(h = 10.0, T_inf = 300.0),
+    )
+    return PyrolysisProblem(
+        orientation = grain_along(1; radial = 2),
+        mesh = sector_mesh(range(0.01, 0.02; length = 5), range(-π / 6, π / 6; length = 2)),
+        material = Material(
+            name = :wood,
+            components = (wood, air),
+            reactions = (),
+            gas_transport = LumpedTransfer(),
+        ),
+        bc_set = symmetry ?
+                 BoundaryConditionSet(thermal = sides, symmetry = (:start, :stop)) :
+                 BoundaryConditionSet(thermal = sides),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 500.0, x -> 0.5],
+        tspan = (0.0, 100.0),
+    )
+end
+
+@testset "a symmetry face whose normal is no principal direction of the material is refused in the two-point form" begin
+    refusal = ArgumentError(
+        "the face 3 of :start takes the mirror datum, but its normal is not a " *
+        "principal direction of the material's frame there",
+    )
+    for gas in (false, true)
+        @testset "gas moves: $gas" begin
+            @test Pyrolysis.Integration.gas_can_move(_grain_sector(gas)) == gas
+            cp = setup(_grain_sector(gas; symmetry = false); use_ale = false)
+            conduction = Pyrolysis.Kernels.find_kernel(
+                Pyrolysis.Kernels.ConductionKernel,
+                cp.def.kernels,
+            )
+            @test conduction isa
+                  Pyrolysis.Kernels.ConductionKernel{<:Pyrolysis.Kernels.TwoPoint}
+            @test_throws refusal setup(_grain_sector(gas); use_ale = false)
+        end
+    end
 end

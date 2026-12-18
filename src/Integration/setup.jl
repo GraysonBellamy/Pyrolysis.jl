@@ -684,8 +684,10 @@ end
 # conductivity differs between its axes (`FaceFrames`), `nothing` otherwise
 # (and on a line); `gas_frames` the frames the gas transport and the gas
 # boundaries read their coefficients along the face normal with, `nothing`
-# where each cell has one set; `moves` is whether gas moves, which builds the
-# gas transport kernel.
+# where each cell has one set; `aligned` is whether every face of the fixed
+# mesh is K-orthogonal (`_aligned`), which gives the conduction and the thermal
+# boundary their two-point form; `moves` is whether gas moves, which builds
+# the gas transport kernel.
 function _kernels(
     problem,
     topo,
@@ -696,6 +698,7 @@ function _kernels(
     relative::Tuple,
     frames,
     gas_frames,
+    aligned::Bool,
     moves::Bool,
     pressure_tolerance,
     references::Matrix{Float64},
@@ -730,25 +733,43 @@ function _kernels(
         problem.bc_set;
         radiation_model,
         laws = gas isa NoGasTransport ? nothing : laws,
-        frames,
+        frames = aligned ? TwoPoint(frames) : frames,
         material,
         pressure_tolerance,
         closed = _closed_faces(topo, mask, material),
         gas_frames,
+    )
+    conduction = _conduction_form(
+        with_frames(ConductionKernel(topo, g0; contact), frames),
+        aligned,
+        problem.bc_set,
+        topo,
     )
     return (
         reactions...,
         phase...,
         transport...,
         radiation...,
-        with_mirror(
-            with_frames(ConductionKernel(topo, g0; contact), frames),
-            _mirror_faces(problem.bc_set, topo),
-        ),
+        conduction,
         boundary,
         relative...,
     )
 end
+
+# The conduction kernel in the form the mesh takes: two-point where every face
+# is K-orthogonal (`aligned`, a fixed mesh of more than one dimension), with the
+# table of its symmetry faces otherwise. The form is chosen by the kernel's
+# type, so that a line's kernel, which may hold contact resistances, never
+# meets the two-point form.
+_conduction_form(
+    kernel::ConductionKernel{A,true,Nothing,Nothing},
+    aligned::Bool,
+    bc_set,
+    topo,
+) where {A} =
+    aligned ? with_two_point(kernel) : with_mirror(kernel, _mirror_faces(bc_set, topo))
+_conduction_form(kernel::ConductionKernel, aligned::Bool, bc_set, topo) =
+    with_mirror(kernel, _mirror_faces(bc_set, topo))
 
 # The largest K-orthogonality defect a problem with gas transport may have at
 # its start [rad]: what the two-point flux drops on a face is at most the
@@ -825,21 +846,16 @@ end
 # meridian section principal.
 const MIRROR_PRINCIPAL_TOLERANCE = 1e-8
 
-# Every face that takes the mirror datum has a normal that is a principal
-# direction of its cell's conductivity tensor, so that the mirror image of the
-# cell has the cell's own tensor. `T0` and `ξ0` are the initial temperatures
-# and concentrations. Where the conductivity is one per cell every direction
-# is principal.
-_check_mirror_principal(::Nothing, topo, g0, T0, ξ0) = nothing
-_check_mirror_principal(::ConductionKernel{A,F,C,Nothing}, topo, g0, T0, ξ0) where {A,F,C} =
-    nothing
-_check_mirror_principal(
-    ::ConductionKernel{Nothing,F,C,Vector{Bool}},
-    topo,
-    g0,
-    T0,
-    ξ0,
-) where {F,C} = nothing
+# Every face of a symmetry tag or an axis (`mirror`, by face; `nothing` for
+# none) has a normal that is a principal direction of its cell's conductivity
+# tensor, so that the mirror image of the cell has the cell's own tensor,
+# whichever form the conduction takes: such a plane is a symmetry of the
+# problem only where it is one of the material. `frames` is the conduction's
+# table of frames (`nothing` where the conductivity is one per cell: every
+# direction is principal); `T0` and `ξ0` are the initial temperatures and
+# concentrations.
+_check_mirror_principal(::Nothing, mirror, topo, g0, T0, ξ0) = nothing
+_check_mirror_principal(::FaceFrames, ::Nothing, topo, g0, T0, ξ0) = nothing
 
 # Under the material's frames the tensor at a face that takes the mirror datum
 # changes with the state, so the face normal is a principal direction of each
@@ -848,17 +864,10 @@ _check_mirror_principal(
 # start, with the conductivities of the face's cell at the initial temperature
 # and concentrations, the flux through the face is along its normal:
 # `K n = P (k ⊙ (Pᵀ n))` has no tangential part beyond the tolerance of `|K n|`.
-function _check_mirror_principal(
-    kernel::ConductionKernel{<:FaceFrames,F,C,Vector{Bool}},
-    topo,
-    g0,
-    T0,
-    ξ0,
-) where {F,C}
-    frames = kernel.frames
+function _check_mirror_principal(frames::FaceFrames, mirror::Vector{Bool}, topo, g0, T0, ξ0)
     groups = conductivity_groups(frames.axes)
-    for f in eachindex(kernel.mirror)
-        kernel.mirror[f] || continue
+    for f in eachindex(mirror)
+        mirror[f] || continue
         P = frames.frame[f]
         n = g0.face_normal[f]
         for g in groups
@@ -1256,8 +1265,16 @@ properties per material axis ([`PerAxis`](@ref)) is set up along the axis its
 line declares ([`along_axis`](@ref)), and on a mesh of two or three dimensions
 under the problem's `orientation`, evaluated at every face centre: there each
 cell's conductivity is mixed along each material axis and the flux through a
-face is formed in the frame at that face. The prepared problem keeps
-`problem`.
+face is formed in the frame at that face. On a fixed mesh of two or three
+dimensions whose every face that carries heat or gas is K-orthogonal whatever
+the state (for each group of material axes that share their conductivity or,
+where gas moves, their transport laws, the in-plane block of the group's
+projector applied to the face normal lies along the line between the two cell
+centres, or the cell centre and the face centre of a boundary face; adiabatic
+impermeable faces and faces of no area are not read), the conduction takes its
+two-point form ([`Kernels.TwoPoint`](@ref)): no cell fits a temperature
+gradient, no face carries a cross part, and the Jacobian's cell rows reach the
+face neighbours alone. The prepared problem keeps `problem`.
 
 `radiation_model` is `SURFACE_ABSORPTION` (the incident flux enters the surface
 balance at the exposed cell's absorptivity, or the condition's own) or
@@ -1364,10 +1381,11 @@ lies in the mesh's directions at some face; a pooling film applies on a tag
 whose every face looks along the mesh's last coordinate direction.
 On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
-cells on the axis take the mirror datum in their gradient fits (under an
-orientation the radial direction is a principal direction of the material's
-frame there), the
-axis takes no boundary condition, and `deformation` is refused.
+cells on the axis take the mirror datum in their gradient fits where the
+conduction fits gradients, the axis takes no boundary condition, and
+`deformation` is refused. Under an orientation the normal of every face of a
+symmetry tag or the axis is a principal direction of the material's frame
+there, in either form of the conduction, or the problem is refused.
 """
 function setup(
     problem::PyrolysisProblem{<:Mesh{D}};
@@ -1466,7 +1484,7 @@ function setup(
     x = reduce(vcat, mesh.positions)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
-    frames, gas_frames =
+    frames, gas_frames, aligned =
         _face_frames(problem.orientation, given.material, given.bc_set, topo, g0, moves)
     oriented && _validate_transport_support_axes(
         something(gas_frames, frames, Some(nothing)),
@@ -1593,13 +1611,14 @@ function setup(
         relative,
         frames,
         gas_frames,
+        aligned,
         moves,
         pressure_tolerance,
         references,
         mask,
     )
     _check_transfer_entry(kernels, topo, deactivation)
-    _check_mirror_principal(find_kernel(ConductionKernel, kernels), topo, g0, T0, ξ0)
+    _check_mirror_principal(frames, _mirror_faces(problem.bc_set, topo), topo, g0, T0, ξ0)
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)
     ws = ResidualWorkspace(def, T0)
 
@@ -1673,26 +1692,32 @@ function _report_support(conduction::ConductionKernel, ds, topo)
     return nothing
 end
 
-# The material's frames at the faces, `(frames, gas_frames)`: the problem's
-# orientation evaluated at every face centre of the reference geometry, its
-# form checked there (`Problem.material_frame`; a refusal names the face and
-# its tag beside the position). Both `nothing` without an orientation, and
-# where `material` (the problem's, before it is resolved along an axis) has one
-# conductivity law along every axis in every component and, where gas moves
-# (`moves`), one permeability and one gas transfer coefficient law. Otherwise
-# `frames` is the conduction's table, built where the conductivity differs
-# between axes: the frames' in-plane rows, the material along each axis and
-# the faces `bc_set` holds at a prescribed temperature; and `gas_frames`, built
-# wherever gas moves, the same frames and materials without held faces, which
-# the gas transport and the gas boundaries read their coefficients along the
-# face normal with (the gas transport's upwinding switch reads the
-# conductivity along the normal too). On a mesh with a revolved direction the
-# azimuth is a principal direction of every group of axes that share a
-# conductivity law or, where gas moves, a gas transport law, or the material
-# is not symmetric about the axis; where gas moves the frame does not jump
-# across a face (`_check_frame_turn`).
-_face_frames(::Nothing, ::Material, bc_set, ::MeshTopology, ::MeshGeometry, moves) =
-    (nothing, nothing)
+# The material's frames at the faces and whether the mesh is aligned,
+# `(frames, gas_frames, aligned)`: the problem's orientation evaluated at every
+# face centre of the reference geometry, its form checked there
+# (`Problem.material_frame`; a refusal names the face and its tag beside the
+# position). Both tables `nothing` without an orientation, and where `material`
+# (the problem's, before it is resolved along an axis) has one conductivity
+# law along every axis in every component and, where gas moves (`moves`), one
+# permeability and one gas transfer coefficient law. Otherwise `frames` is the
+# conduction's table, built where the conductivity differs between axes: the
+# frames' in-plane rows, the material along each axis and, off the aligned
+# path, the faces `bc_set` holds at a prescribed temperature; and
+# `gas_frames`, built wherever gas moves, the same frames and materials without
+# held faces, which the gas transport and the gas boundaries read their
+# coefficients along the face normal with (the gas transport's upwinding switch
+# reads the conductivity along the normal too). `aligned` is `_aligned` for the
+# groups of axes of the conductivity and, where gas moves, of the transport
+# laws, the faces that carry neither heat nor gas skipped (`_idle_faces`). On
+# a mesh with a revolved direction the azimuth is a principal direction of
+# every group of axes that share a conductivity law or, where gas moves, a gas
+# transport law, or the material is not symmetric about the axis; where gas
+# moves the frame does not jump across a face (`_check_frame_turn`).
+_face_frames(::Nothing, ::Material, bc_set, topo::MeshTopology, g0::MeshGeometry, moves) = (
+    nothing,
+    nothing,
+    _aligned(topo, g0, nothing, ([[1, 2, 3]],), _idle_faces(bc_set, topo)),
+)
 function _face_frames(
     orientation,
     material::Material,
@@ -1712,8 +1737,9 @@ function _face_frames(
     axes = ntuple(a -> along_axis(material, a), 3)
     conduction = conductivity_groups(axes)
     transport = moves ? transport_groups(axes) : [[1, 2, 3]]
-    length(conduction) == 1 && length(transport) == 1 && return nothing, nothing
     sets = moves ? (conduction, transport) : (conduction,)
+    aligned = _aligned(topo, g0, Q, sets, _idle_faces(bc_set, topo))
+    length(conduction) == 1 && length(transport) == 1 && return nothing, nothing, aligned
     moves && _check_frame_turn(orientation, topo, g0, sets)
     if geometric_dimension(topo) > D
         for f in eachindex(Q), groups in sets, g in groups
@@ -1730,11 +1756,62 @@ function _face_frames(
         end
     end
     frame = [SMatrix{D,3,Float64,3 * D}(q[SOneTo(D), :]) for q in Q]
+    held = aligned ? nothing : held_faces(bc_set, topo)
     return (
-        length(conduction) == 1 ? nothing :
-        FaceFrames(frame, axes, held_faces(bc_set, topo)),
+        length(conduction) == 1 ? nothing : FaceFrames(frame, axes, held),
         moves ? FaceFrames(frame, axes) : nothing,
+        aligned,
     )
+end
+
+# Whether every face of the fixed mesh is K-orthogonal to round-off at every
+# state, for the conductivity and, where gas moves, for the gas transport
+# coefficients: for each group of material axes that share their laws
+# (`groups`, one set per property; `Q` the frames at the faces, `nothing`
+# without an orientation, where every tensor is a multiple of the identity),
+# the in-plane block `Σ_{a∈g} p_a (p_a·n)` of the group's projector applied to
+# the face normal is zero or lies along the line between the two cell centres
+# of an interior face, and between the cell centre and the face centre of a
+# boundary face, to `ALIGNED_TOLERANCE` in the sine of the angle. Then `K n`
+# lies along that line whatever the state, the coefficients along the axes
+# being non-negative. A face that carries no flux is not read: one of no area
+# (the axis of a meridian section) and a boundary face flagged in `idle`.
+function _aligned(topo::MeshTopology{D}, g0, Q, groups, idle) where {D}
+    (D > 1 && is_fixed(topo)) || return false
+    for f = 1:n_faces(topo)
+        g0.face_area[f] > 0 || continue
+        idle[f] && continue
+        o, nb = topo.faces[f].cells
+        n = g0.face_normal[f]
+        d =
+            nb == 0 ? g0.face_center[f] - g0.cell_center[o] :
+            g0.cell_center[nb] - g0.cell_center[o]
+        e = d / norm(d)
+        for set in groups, g in set
+            v = if Q === nothing || length(set) == 1
+                n
+            else
+                P = Q[f][SOneTo(D), :]
+                sum(P[:, a] * dot(P[:, a], n) for a in g)
+            end
+            norm(v) <= ALIGNED_TOLERANCE && continue
+            norm(v - dot(v, e) * e) <= ALIGNED_TOLERANCE * norm(v) || return false
+        end
+    end
+    return true
+end
+
+# The boundary faces that carry neither heat nor gas whatever the state: those
+# of the tags under an adiabatic thermal condition (a symmetry tag among them)
+# and an impermeable mass condition.
+function _idle_faces(bc_set, topo)
+    flags = fill(false, n_faces(topo))
+    for tag in boundary_tags(topo)
+        thermal_condition(bc_set, tag) isa AdiabaticBC || continue
+        mass_condition(bc_set, tag) isa ImpermeableBC || continue
+        flags[boundary_faces(topo, tag)] .= true
+    end
+    return flags
 end
 
 # How far the frames at the two cell centres of an interior face may differ

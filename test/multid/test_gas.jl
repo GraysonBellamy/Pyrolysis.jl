@@ -17,7 +17,9 @@ using Pyrolysis.Kernels:
     boundary_condition,
     bound_condition,
     FaceFrames,
-    axis_conductivities
+    axis_conductivities,
+    ConductionKernel,
+    TwoPoint
 using Pyrolysis.Integration: setup, PreparedProblem
 using Pyrolysis.ColoredJacobian:
     dense_jacobian,
@@ -290,14 +292,21 @@ end
 # ============================================================================
 
 # The decks, each with the tag whose first face's cell the emptied state
-# empties.
+# empties, the reach of its pattern and its colours: every deck but the
+# sheared box is K-orthogonal at every face.
 const _CONTAINMENT_DECKS = (
-    ("an open-sided box", _box, :top),
-    ("the open-sided box sheared by 0.5°", m -> _box(m; shear = 0.5), :top),
-    ("a meridian section from the axis", _meridian, :top),
-    ("a box of hexahedra", _hexa, :top),
-    ("the open-sided box of the per-axis wood", m -> _box(m; oriented = true), :top),
-    ("an annulus of the per-axis wood with rings about its centre", _annulus, :outer),
+    ("an open-sided box", _box, :top, 1, 30),
+    ("the open-sided box sheared by 0.5°", m -> _box(m; shear = 0.5), :top, 2, 60),
+    ("a meridian section from the axis", _meridian, :top, 1, 30),
+    ("a box of hexahedra", _hexa, :top, 1, 39),
+    ("the open-sided box of the per-axis wood", m -> _box(m; oriented = true), :top, 1, 30),
+    (
+        "an annulus of the per-axis wood with rings about its centre",
+        _annulus,
+        :outer,
+        1,
+        35,
+    ),
 )
 
 # At the state `u` the pattern holds every entry of the dense forward-mode
@@ -317,18 +326,25 @@ function _containment_state(@nospecialize(cp), state, u)
     return (; missed, worst)
 end
 
-# On a fixed mesh of more than one dimension the cell rows reach the cells
-# within two faces (the cross parts of conduction read the neighbours'
-# gradients): the pattern is the one of reach 2, which differs from the one of
-# reach 1.
-function _containment(name, build, tag, model, energy)
+# On a fixed mesh of more than one dimension whose faces are K-orthogonal the
+# conduction is two-point and the cell rows reach their face neighbours alone:
+# the pattern is the one of reach 1. Elsewhere they reach the cells within two
+# faces (the cross parts of conduction read the neighbours' gradients): the
+# pattern of reach 2. The two differ.
+function _containment(name, build, tag, reach, colours, model, energy)
     figures = (missed = 0, worst = 0.0)
     @testset "$name, $model, $energy form" begin
         cp = setup(build(model); use_ale = false, energy_state = energy)
         L, topo = cp.def.layout, cp.def.setup.topology
         pattern(r) = jacobian_pattern(L, topo; closure = cp.def.closure, reach = r)
-        @test cp.jacobian.pattern == pattern(2)
-        @test cp.jacobian.pattern != pattern(1)
+        @test cp.jacobian.pattern == pattern(reach)
+        @test cp.jacobian.pattern != pattern(3 - reach)
+        @test cp.jacobian.n_colors == colours
+        two_point = reach == 1
+        conduction = find_kernel(ConductionKernel, cp.def.kernels)
+        @test (conduction isa ConductionKernel{<:TwoPoint}) == two_point
+        boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+        @test (boundary.frames isa TwoPoint) == two_point
         for (state, u) in pairs(_states(cp, tag))
             r = _containment_state(cp, state, u)
             figures = (
@@ -344,10 +360,12 @@ end
         name,
         build,
         tag,
+        reach,
+        colours,
     ) in _CONTAINMENT_DECKS
 
     for model in _MODELS, energy in _FORMS
-        _containment(name, build, tag, model, energy)
+        _containment(name, build, tag, reach, colours, model, energy)
     end
 end
 

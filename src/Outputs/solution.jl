@@ -107,7 +107,7 @@ cancelling.
 - `regularized_gradients`, `gradient_support`: the number of live cells whose
   conduction gradient is a regularized fit, and the smallest normalized
   determinant of the live cells' fits ([`gradient_support`](@ref); 0 and NaN
-  on a line)
+  on a line and where the conduction is two-point)
 """
 const SolutionExtras = @NamedTuple{
     gas_generation_rate::Vector{Float64},

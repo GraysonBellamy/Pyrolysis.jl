@@ -8,16 +8,19 @@ holding one is refused where no axis is declared, on a mesh of two dimensions
 where the problem gives no orientation, and when evaluated as it is; under an
 orientation on a mesh of two dimensions a material whose conductivity,
 permeability and transfer coefficient differ between its axes sets up with its
-conduction and gas transport reading the material's frames.
+conduction and gas transport reading the material's frames, the conduction in
+its two-point form where the faces lie along the frame's axes.
 """
 
 using Test
+using StaticArrays: SVector
 using Pyrolysis
 using Pyrolysis.Meshes
 using Pyrolysis.Materials: per_axis, participates_in_transport, identically_zero
 using Pyrolysis.Problem: resolve_axis
 using Pyrolysis.Integration: setup
-using Pyrolysis.Kernels: ConductionKernel, FaceFrames, GasTransportKernel, find_kernel
+using Pyrolysis.Kernels:
+    ConductionKernel, FaceFrames, GasTransportKernel, TwoPoint, find_kernel
 
 _message(f) =
     try
@@ -295,9 +298,13 @@ end
 end
 
 # A plank of one solid conducting per material axis on a 2 cm × 1 cm rectangle
-# of 2 × 2 cells, under `orientation`.
-_quad(orientation) = PyrolysisProblem(;
-    mesh = box_mesh(range(0.0, 0.02; length = 3), range(0.0, 0.01; length = 3)),
+# of 2 × 2 cells, under `orientation`, its columns sheared by `shear` degrees.
+_quad(orientation; shear = 0.0) = PyrolysisProblem(;
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.01; length = 3);
+        transform = x -> SVector(x[1] + tand(shear) * x[2], x[2]),
+    ),
     material = Material(
         name = :plank,
         components = (
@@ -312,7 +319,9 @@ _quad(orientation) = PyrolysisProblem(;
 
 # A line declares the axis its material runs along; on a mesh of two dimensions
 # the problem gives the material's orientation, and with one the rectangle sets
-# up with the kernels that form each face's tensor from the frames.
+# up with the kernels that form each face's tensor from the frames: in the
+# two-point form, its faces along the frame's axes, and fitting the gradients
+# where its columns are sheared.
 function _declared_axis()
     m = _per_axis_wood()
     p = _deck(m, uniform_mesh(0.01, 10))
@@ -330,7 +339,11 @@ function _declared_axis()
         refusal,
     )
     cp = setup(_quad(grain_along(1; radial = 2)))
-    @test typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
+    @test find_kernel(ConductionKernel, cp.def.kernels) isa
+          ConductionKernel{<:TwoPoint{<:FaceFrames}}
+    sheared = setup(_quad(grain_along(1; radial = 2); shear = 0.5))
+    @test find_kernel(ConductionKernel, sheared.def.kernels) isa
+          ConductionKernel{<:FaceFrames}
 end
 
 @testset "a per-axis material needs a declared axis on a line and an orientation on a mesh of two dimensions" begin
@@ -339,9 +352,10 @@ end
 
 # The per-axis wood on a 2 cm × 1 cm box of 4 × 2 cells, its top heated and
 # open to the reservoir of its gas: refused without an orientation; with the
-# grain along x and the radial axis along z, its conduction and its gas
-# transport hold the material's frames, which hold the material along each
-# axis, its permeability and transfer coefficient there.
+# grain along x and the radial axis along z, its conduction (in the two-point
+# form, the box's faces along the frame's axes) and its gas transport hold the
+# material's frames, which hold the material along each axis, its permeability
+# and transfer coefficient there.
 function _oriented_gas()
     box = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 3))
     m = _per_axis_wood()
@@ -354,7 +368,7 @@ function _oriented_gas()
     cp = setup(_deck(m, box; orientation = grain_along(1; radial = 2)))
     conduction = find_kernel(ConductionKernel, cp.def.kernels)
     gas = find_kernel(GasTransportKernel, cp.def.kernels)
-    @test typeof(conduction).parameters[1] <: FaceFrames
+    @test conduction isa ConductionKernel{<:TwoPoint{<:FaceFrames}}
     @test typeof(gas).parameters[end] <: FaceFrames
     for axis = 1:3
         wood = gas.frames.axes[axis].components[1]

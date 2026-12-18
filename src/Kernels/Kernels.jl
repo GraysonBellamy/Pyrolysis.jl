@@ -45,6 +45,7 @@ include("thermal_boundary.jl")
 include("orientation.jl")
 include("gas_boundary.jl")
 include("gas_orientation.jl")
+include("two_point.jl")
 include("relative_flux.jl")
 
 export Kernel, Contributions, reset!, contribute!, find_kernel
@@ -56,6 +57,7 @@ export FaceFrames, HeldFaces, held_faces, with_frames, axis_rows, axis_conductiv
 export GasTransportKernel, face_peclet
 export transport_rows, axis_weights, axis_coefficients, gas_orthogonality
 export exchanging_faces, steady_direction
+export TwoPoint, with_two_point
 export RadiativeTransferKernel, MirrorBack, OpenBack, consistent_radiation!
 export radiative_transfer_rows, radiation_reach, incoming_radiation, arriving_radiation
 export radiation_crossing, entry_face

@@ -79,7 +79,10 @@ vanishes. Every part is evaluated in every residual, so the Jacobian carries
 the gradients and their images.
 
 On a line the two forms are one: `n = ±1`, `a_i = k_i`, and there is no
-tangential part.
+tangential part. On a fixed mesh whose every face that carries heat is
+K-orthogonal, `K_i n` along the line between the cell centres whatever the
+state, the tangential part is zero identically: the kernel's two-point form
+([`TwoPoint`](@ref)) takes such a mesh, drops it and fits no gradient.
 
 `d_floor` holds the per-face floors of the two center-to-face distances;
 `frames` the material's frames at the faces, `nothing` where each cell has one
@@ -361,6 +364,8 @@ determinant over the live cells (`NaN` on a line or without live cells),
 at the plain derived state `ds`. The fit counted is the linear one; under
 frames a cell beside a face held at a prescribed temperature is fitted to
 second order where its data determine a quadratic field ([`FaceFrames`](@ref)).
+The two-point form ([`TwoPoint`](@ref)) fits no gradient: no cell, and
+`worst` is `NaN`.
 """
 gradient_support(::ConductionKernel, ds, ::MeshTopology{1}) = (cells = 0, worst = NaN)
 function gradient_support(kernel::ConductionKernel, ds, topo::MeshTopology)

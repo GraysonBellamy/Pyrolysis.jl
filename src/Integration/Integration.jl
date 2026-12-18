@@ -41,7 +41,7 @@ using ForwardDiff
 using ..Properties: skeletal_volume_fraction
 using ..BoundaryConditions: ImpermeableBC, MassFluxBC, validate_gas_boundary, reads_time
 using ..BoundaryConditions: AmbientGasBC, ConvectivePressureBC, bind_face, _fractions
-using ..BoundaryConditions: thermal_condition
+using ..BoundaryConditions: mass_condition, thermal_condition, AdiabaticBC
 using ..Meshes
 using ..States
 using ..Kernels

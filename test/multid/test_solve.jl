@@ -791,12 +791,13 @@ function _tag_series(sol, tag)
     return out
 end
 
-# On a rectangle under an isotropic conductivity the face fluxes need no
-# gradient, so the mirror datum moves the solution by round-off only. It does
-# change the gradients of the cells on the plane, and with them the conduction
-# series read on their adiabatic faces: :left's, and :bottom's, which holds
-# the corner cell's face. Every other series is held at 1e-12 of its largest
-# magnitude.
+# On a rectangle under an isotropic conductivity every face is K-orthogonal,
+# so the conduction takes its two-point form, which fits no gradient: the
+# mirror datum leaves the solution as it is. Every series but the conduction
+# series read on the adiabatic faces of :left and :bottom (which holds the
+# corner cell's face) is held at 1e-12 of its largest magnitude; a conduction
+# that fits gradients reads those two from the gradients of the cells on the
+# plane.
 function _symmetry_against_unnamed(energy)
     sym = solve(_half_rectangle(); energy_state = energy)
     plain = solve(_half_rectangle(symmetry = ()); energy_state = energy)
@@ -882,14 +883,23 @@ end
 # The axis of a meridian section takes no declaration
 # ============================================================================
 
-using Pyrolysis.Kernels: ConductionKernel
+using Pyrolysis.Kernels: ConductionKernel, TwoPoint
+
+# The node map that moves each node along the second direction by
+# `tand(shear)` times its first coordinate (`shear` in degrees): a side
+# normal to the first direction, an axis among them, keeps its place and its
+# normal, while every interior face turns off the line between its cells'
+# centres, so a fixed mesh so moved is not K-orthogonal and its conduction
+# keeps the form that fits gradients.
+_sheared_rows(shear) = p -> SVector(p[1], p[2] + tand(shear) * p[1])
 
 # A 1 cm square of 2 × 2 cells whose first side is the axis of a meridian
-# section, or on a planar box a side tagged `:axis`.
+# section, or on a planar box a side tagged `:axis`, the box's rows sheared by
+# `shear` degrees.
 _axis_mesh(::Cylindrical) =
     box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01]; coordinates = Cylindrical())
-function _axis_mesh(::Planar)
-    b = box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01])
+function _axis_mesh(::Planar; shear = 0.0)
+    b = box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01]; transform = _sheared_rows(shear))
     sides = ((:axis, :right), (:bottom, :top))
     return cell_mesh(
         b.positions,
@@ -898,15 +908,17 @@ function _axis_mesh(::Planar)
     )
 end
 
-# `_wood` on that square, heated on top, under the further conditions `bc`.
-_axis_problem(coordinates; thermal = (;), bc...) = PyrolysisProblem(
-    mesh = _axis_mesh(coordinates),
-    material = _wood(),
-    bc_set = BoundaryConditionSet(; thermal = merge((top = _top(),), thermal), bc...),
-    T_initial = x -> 300.0,
-    ξ_initial = [x -> f(x[2]) for f in _Ξ],
-    tspan = (0.0, 1.0),
-)
+# `_wood` on that square (or on `mesh`), heated on top, under the further
+# conditions `bc`.
+_axis_problem(coordinates; mesh = _axis_mesh(coordinates), thermal = (;), bc...) =
+    PyrolysisProblem(;
+        mesh,
+        material = _wood(),
+        bc_set = BoundaryConditionSet(; thermal = merge((top = _top(),), thermal), bc...),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> f(x[2]) for f in _Ξ],
+        tspan = (0.0, 1.0),
+    )
 
 # The message of the exception a `@test_throws` caught.
 _message(caught) = sprint(showerror, caught.value)
@@ -934,13 +946,21 @@ function _axis_refusals()
     @test occursin("the deformation gradient's rows", _message(caught))
     @test occursin("the mesh is axisymmetric", _message(caught))
     # A planar side tagged :axis takes them: a mass condition, and a symmetry
-    # declaration whose faces take the mirror datum.
+    # declaration. The box is K-orthogonal, so its conduction is two-point and
+    # holds no mirror table; with the box's rows sheared the conduction fits
+    # gradients, and the faces of the tag take the mirror datum.
     @test setup(_axis_problem(Planar(); mass = (axis = ImpermeableBC(),))) isa
           Pyrolysis.Integration.PreparedProblem
     cp = setup(_axis_problem(Planar(); symmetry = (:axis,)))
+    @test find_kernel(ConductionKernel, cp.def.kernels) isa
+          ConductionKernel{TwoPoint{Nothing},true,Nothing,Nothing}
+    @test find_kernel(ThermalBoundaryKernel, cp.def.kernels).frames isa TwoPoint{Nothing}
+    sheared = _axis_mesh(Planar(); shear = 0.5)
+    cp = setup(_axis_problem(Planar(); mesh = sheared, symmetry = (:axis,)))
     topo = cp.def.setup.topology
-    @test findall(find_kernel(ConductionKernel, cp.def.kernels).mirror) ==
-          sort(boundary_faces(topo, :axis))
+    kernel = find_kernel(ConductionKernel, cp.def.kernels)
+    @test !(kernel isa ConductionKernel{<:TwoPoint})
+    @test findall(kernel.mirror) == sort(boundary_faces(topo, :axis))
 end
 
 @testset "a meridian section's axis takes no condition, no symmetry and no deformation gradient" begin
@@ -1175,13 +1195,24 @@ _axes_problem(mesh, material, orientation; heated = :top, symmetry = ()) =
         orientation,
     )
 
-# A 1 cm square of 2 × 2 cells, planar; a meridian section of 2 × 2 cells off
-# the axis, from 2 mm.
-_square() = box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01])
+# A 1 cm square of 2 × 2 cells, planar, its rows sheared by `shear` degrees; a
+# meridian section of 2 × 2 cells off the axis, from 2 mm.
+_square(; shear = 0.0) =
+    box_mesh([0.0, 0.005, 0.01], [0.0, 0.005, 0.01]; transform = _sheared_rows(shear))
 _hollow() = box_mesh([0.002, 0.006, 0.01], [0.0, 0.005, 0.01]; coordinates = Cylindrical())
 
-# A 60° sector of 2 × 2 cells between the radii 4 and 12 mm.
-_sector() = sector_mesh([0.004, 0.008, 0.012], collect(range(0.0, π / 3; length = 3)))
+# A 60° sector of 2 × 2 cells between the radii 4 and 12 mm, its nodes moved
+# by `_sheared_rows(shear)`, its sides tagged as the sector's.
+function _sector(; shear = 0.0)
+    mesh = sector_mesh([0.004, 0.008, 0.012], collect(range(0.0, π / 3; length = 3)))
+    shear == 0 && return mesh
+    sides = ((:inner, :outer), (:start, :stop))
+    return cell_mesh(
+        map(_sheared_rows(shear), mesh.positions),
+        [c.nodes for c in mesh.topology.cells];
+        tag = (i, k, s) -> sides[k][s+1],
+    )
+end
 
 # The first axis along r, the second at 30° between z and the azimuth.
 const _ACROSS_AXIS = @SMatrix [
@@ -1191,10 +1222,21 @@ const _ACROSS_AXIS = @SMatrix [
 ]
 
 # Whether the conduction kernel of `cp` forms each face's tensor from the
-# material's frames, and the faces it gives the mirror datum.
+# material's frames in the form that fits gradients, and the faces it gives
+# the mirror datum.
 _frames_held(cp) =
     typeof(find_kernel(ConductionKernel, cp.def.kernels)).parameters[1] <: FaceFrames
 _mirror_count(cp) = count(find_kernel(ConductionKernel, cp.def.kernels).mirror)
+
+# The conduction of `cp` in its two-point form under the material's frames:
+# the kernel holds the frames and no held-face or mirror table, and the
+# thermal boundary conducts two-point under the same frames.
+function _two_point_frames(cp)
+    conduction = find_kernel(ConductionKernel, cp.def.kernels)
+    @test conduction isa ConductionKernel{<:TwoPoint{<:FaceFrames},true,Nothing,Nothing}
+    @test conduction.frames.frames.held === nothing
+    @test find_kernel(ThermalBoundaryKernel, cp.def.kernels).frames === conduction.frames
+end
 
 # The refusal of a face `f` of `:tag` taking the mirror datum whose normal is
 # not principal for the frame.
@@ -1207,7 +1249,11 @@ _first_face(mesh, tag) = minimum(boundary_faces(mesh.topology, tag))
 
 # A symmetry face, or the axis, oblique to an axis whose law differs from the
 # other in-plane axis's is refused by the frame, naming the face and its tag;
-# a material whose in-plane axes share one law takes the same frame.
+# a material whose in-plane axes share one law takes the same frame. The
+# square and the sector are K-orthogonal for such a material, whose in-plane
+# tensor is a multiple of the identity, so they take the two-point form under
+# the frames; with their rows sheared they fit gradients, and the symmetry
+# faces take the mirror datum.
 function _oblique_mirrors()
     turned = _turned(π / 6)
     mesh = _square()
@@ -1215,8 +1261,11 @@ function _oblique_mirrors()
     caught = @test_throws ArgumentError setup(problem)
     @test occursin(_not_principal(_first_face(mesh, :left), :left), _message(caught))
     cp = setup(_axes_problem(mesh, _shared_axes((1, 2)), turned; symmetry = (:left,)))
+    _two_point_frames(cp)
+    sheared = _square(shear = 0.5)
+    cp = setup(_axes_problem(sheared, _shared_axes((1, 2)), turned; symmetry = (:left,)))
     @test _frames_held(cp)
-    @test _mirror_count(cp) == length(boundary_faces(mesh.topology, :left))
+    @test _mirror_count(cp) == length(boundary_faces(sheared.topology, :left))
     # A uniform frame on a sector: the normal of the :start ray is the third
     # axis, the :stop ray at 60° is oblique to the second and third.
     mesh = _sector()
@@ -1231,15 +1280,15 @@ function _oblique_mirrors()
         ),
     )
     @test occursin(_not_principal(_first_face(mesh, :stop), :stop), _message(caught))
-    cp = setup(
-        _axes_problem(
-            mesh,
-            _shared_axes((2, 3)),
-            across;
-            heated = :outer,
-            symmetry = (:start, :stop),
-        ),
+    shared(sector) = _axes_problem(
+        sector,
+        _shared_axes((2, 3)),
+        across;
+        heated = :outer,
+        symmetry = (:start, :stop),
     )
+    _two_point_frames(setup(shared(mesh)))
+    cp = setup(shared(_sector(shear = 0.5)))
     @test _frames_held(cp)
     @test _mirror_count(cp) == 4
     # The axis of a meridian section, its radial direction oblique to the frame;
@@ -1266,15 +1315,16 @@ end
 end
 
 # A solid of the conductivities `k` along its axes on a 1 m square of 5 × 5
-# cells (a meridian section from the axis where `meridian`) under
-# `orientation`, the tags `symmetry` mirror planes.
-function _solid_axes(k, orientation; meridian = false, symmetry = ())
+# cells (a meridian section from the axis where `meridian`), its rows sheared
+# by `shear` degrees, under `orientation`, the tags `symmetry` mirror planes.
+function _solid_axes(k, orientation; meridian = false, symmetry = (), shear = 0.0)
     solid = SolidComponent(:s; ρ = 1000.0, c = 1000.0, k)
     return PyrolysisProblem(;
         mesh = box_mesh(
             0:0.2:1,
             0:0.2:1;
             coordinates = meridian ? Cylindrical() : Planar(),
+            transform = _sheared_rows(shear),
         ),
         material = Material(name = :solid, components = (solid,), reactions = ()),
         bc_set = BoundaryConditionSet(; symmetry),
@@ -1339,16 +1389,26 @@ function _start_state_mirrors()
         )
         @test isapprox(_start_refusal(caught, left, :left), _off_normal(ε, ρ); rtol = 1e-12)
     end
+    # A tilt of 1e-13 is accepted. It is below the tolerance of the two-point
+    # form too (1e-10 in the sine of the angle between `K n` and the line
+    # between the cell centres), so the box conducts two-point under the frames.
     cp = setup(_solid_axes(PerAxis(1.0, 1e4, 1e4), _turned(1e-13); symmetry = (:left,)))
-    @test _frames_held(cp)
+    _two_point_frames(cp)
     # The same tilt into the azimuth of a meridian section from the axis: the
-    # axis faces' normal stays principal for the tensor.
+    # axis faces' normal stays principal for the tensor. The tilt leaves the
+    # in-plane part of every axis along r or z, so the section conducts
+    # two-point under the frames; with its rows sheared it fits gradients, and
+    # the axis's five faces take the mirror datum.
     azimuth = @SMatrix [cos(ε) 0.0 -sin(ε); 0.0 1.0 0.0; sin(ε) 0.0 cos(ε)]
     cp = setup(_solid_axes(PerAxis(1.0, 1e9, 1e9), azimuth; meridian = true))
+    _two_point_frames(cp)
+    cp = setup(_solid_axes(PerAxis(1.0, 1e9, 1e9), azimuth; meridian = true, shear = 0.5))
     @test _frames_held(cp)
     @test _mirror_count(cp) == 5
     # The cell beside the mirror face is read: refused where the column of
-    # ratio 1e4 is beside it, accepted where it is across the square.
+    # ratio 1e4 is beside it, accepted where it is across the square. The tilt
+    # of 5e-9 in the plane is above the tolerance of the two-point form, so the
+    # square fits gradients under the frames.
     right = _first_face(_column_axes(:right, nothing).mesh, :right)
     caught = @test_throws ArgumentError setup(_column_axes(:right, _turned(ε)))
     @test isapprox(_start_refusal(caught, right, :right), _off_normal(ε, 1e4); rtol = 1e-12)
@@ -1363,12 +1423,14 @@ end
 # A meridian section holds a material whose azimuth is a principal direction
 # of every group of axes sharing a law: the grain along the axis or along r
 # sets up; the grain across the axis is refused by name unless the two axes
-# that leave the azimuth share one law.
+# that leave the azimuth share one law. Every frame it takes has each group's
+# in-plane tensor along r and z, so the section conducts two-point under the
+# frames.
 function _meridian_axes()
     mesh = _axis_mesh(Cylindrical())
     for orientation in (grain_along(2; radial = 1), grain_along(1; radial = 2))
         cp = setup(_axes_problem(mesh, _distinct_axes(), orientation))
-        @test _frames_held(cp)
+        _two_point_frames(cp)
     end
     caught = @test_throws ArgumentError setup(
         _axes_problem(mesh, _distinct_axes(), _ACROSS_AXIS),
@@ -1381,7 +1443,7 @@ function _meridian_axes()
         _message(caught),
     )
     cp = setup(_axes_problem(mesh, _shared_axes((2, 3)), _ACROSS_AXIS))
-    @test _frames_held(cp)
+    _two_point_frames(cp)
 end
 
 @testset "a meridian section refuses a grain across its axis by name and takes a grain along r or z" begin
@@ -1456,7 +1518,8 @@ _gas_axes_problem(material, orientation) = PyrolysisProblem(;
 # with one, a permeability or a gas transfer coefficient per material axis
 # sets up, validates and solves, the gas transport holding the material's
 # frames with the wood's law along each axis, and one zero along every axis
-# sets up with the conduction's frames.
+# sets up with the conduction's frames. The grain lies along the square's
+# sides, so the conduction is two-point under the frames.
 function _per_axis_orientation()
     plain = _axes_problem(_square(), _distinct_axes(), nothing)
     for run in (setup, solve, validate_problem)
@@ -1481,13 +1544,13 @@ function _per_axis_orientation()
         for a = 1:3
             @test getfield(frames.axes[a].components[1], field) === wood[per_axis].axes[a]
         end
-        @test _frames_held(cp)
+        _two_point_frames(cp)
         @test solve(problem).retcode === :Success
     end
     zero_κ =
         _axes_problem(_square(), _distinct_axes(; κ = PerAxis(0.0, 0.0, 0.0)), oriented)
     @test validate_problem(zero_κ)
-    @test _frames_held(setup(zero_κ))
+    _two_point_frames(setup(zero_κ))
 end
 
 @testset "a per-axis material on a mesh of two dimensions is refused without an orientation and sets up with one, its gas transport per material axis included" begin
