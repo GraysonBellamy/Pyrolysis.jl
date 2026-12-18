@@ -85,8 +85,10 @@ changes the inventories, so the ledgers close to the stage solves'
 residuals; in the temperature form, or under any other method, by
 three-point Gauss–Legendre quadrature on the step's interpolant.
 [`conservation_audit`](@ref) closes them against each other. A
-step it cannot account for (one a callback of the caller's ends early)
-leaves its integrals `NaN`.
+step it cannot account for (one a callback of the caller's ends early, or
+one where the residual raises a transport failure at a state the
+integrals read, with a warning the first time) leaves its integrals `NaN`,
+and the ledger is unknown from that step on.
 
 Fields: `mass_outflow` [kg], `energy_inflow` [J], `initial` and `final`
 (each `(energy, mass)`, [J] and [kg]), `steps`.
@@ -114,6 +116,8 @@ mutable struct ConservationRecorder
     species_final::Vector{Float64}
     step_species::Vector{Float64}
     cut_species::Vector{Float64}
+    # Whether a transport failure has left a step's integrals unknown.
+    failed::Bool
 end
 
 ConservationRecorder() = ConservationRecorder(
@@ -131,6 +135,7 @@ ConservationRecorder() = ConservationRecorder(
     NaN,
     Symbol[],
     (Float64[] for _ = 1:7)...,
+    false,
 )
 
 """

@@ -11,12 +11,18 @@ using Pyrolysis.Meshes: n_cells, n_nodes
 using Pyrolysis.States:
     radiation_index, radiation_rows, area_index, lateral_rate_index, velocity_index
 using OrdinaryDiffEq: DiscreteCallback
+using Logging
 
 # The char-layer column of V-CPL-06 with a reaction heat (the energy-ledger
 # test's lumped wall deck): a reactive band low in a hot, gas-permeable matrix
 # gasifies, and the gas diffuses up through the hot layer to leave through a
 # film at the top, carrying its enthalpy out.
-function _column(n)
+function _column(
+    n;
+    top = ConvectiveBC(h = 1000.0, T_inf = 900.0),
+    t_end = 20.0,
+    every = 2.0,
+)
     L = 0.01
     matrix = SolidComponent(
         :matrix,
@@ -42,10 +48,7 @@ function _column(n)
         mesh = uniform_mesh(L, n),
         material = mat,
         bc_set = BoundaryConditionSet(
-            thermal = (
-                top = ConvectiveBC(h = 1000.0, T_inf = 900.0),
-                bottom = ConvectiveBC(h = 1000.0, T_inf = 300.0),
-            ),
+            thermal = (top = top, bottom = ConvectiveBC(h = 1000.0, T_inf = 300.0)),
             mass = (
                 top = AmbientGasBC(GasReservoir(P = 0.0, T = 300.0)),
                 bottom = ImpermeableBC(),
@@ -53,8 +56,8 @@ function _column(n)
         ),
         T_initial = z -> 550.0 + 3e4 * z,
         ξ_initial = [z -> 400.0, band, z -> 0.05],
-        tspan = (0.0, 20.0),
-        output_times = collect(0.0:2.0:20.0),
+        tspan = (0.0, t_end),
+        output_times = collect(0.0:every:t_end),
     )
 end
 
@@ -237,6 +240,84 @@ end
     @test saved.energy.change ≈ audit.energy.change rtol = 1e-12
     # The saving interval's error is the trapezoid's, far above the recorder's.
     @test abs(saved.energy.relative) > abs(audit.energy.relative)
+end
+
+# A failure only the recorder meets: the column's heated top whose flux raises
+# a transport failure in a narrow window about the first Gauss–Legendre node
+# (0.113 of the step) of two fixed steps. The integrator's own evaluations stay
+# outside it: the stages at 0, 0.41, 0.43, 0.64, 0.98 and 1 of the step under
+# Rodas5P, at 0, 0.33, 0.5, 0.62, 0.85 and 1 under KenCarp4, the step's end
+# under FBDF, and the difference in time beside a stage. The recorder reads the
+# interpolant there in the temperature form, and under FBDF in both forms.
+const _STEP = 2.0^-6
+const _FAILING_STEPS = (2, 5)
+_failing_window(t) =
+    any(k -> abs(t - (k + (1 - sqrt(3 / 5)) / 2) * _STEP) < 0.02 * _STEP, _FAILING_STEPS)
+_failing_flux(t) =
+    _failing_window(t) ?
+    throw(Pyrolysis.Physics.TransportFailure(:recorder_test, "flux at t = $t")) : 2e4
+
+@testset "a transport failure at a point the recorder reads leaves the ledger unknown: $(name), $(energy) form" for (
+    name,
+    policy,
+    energy,
+) in (
+    ("Rodas5P", rodas5p_policy(), :temperature),
+    ("KenCarp4", kencarp4_policy(), :temperature),
+    ("FBDF", fbdf_policy(), :temperature),
+    ("FBDF", fbdf_policy(), :enthalpy),
+)
+    options = (;
+        energy_state = energy,
+        integrator_policy = policy,
+        adaptive = false,
+        dt = _STEP,
+        _TOL...,
+    )
+    problem = _column(10; top = HeatFluxBC(_failing_flux), t_end = 8 * _STEP, every = _STEP)
+    plain = Integration.solve(problem; options...)
+    @test plain.retcode === :Success
+    @test plain.statistics.transport_rejections == 0
+    # Before the first failing step the ledger closes.
+    known = ConservationRecorder()
+    short = _column(10; top = HeatFluxBC(_failing_flux), t_end = 2 * _STEP, every = _STEP)
+    @test_logs min_level = Logging.Warn Integration.solve(
+        short;
+        options...,
+        callback = known,
+    )
+    @test known.steps == 2
+    @test isfinite(known.energy_inflow) && isfinite(known.mass_outflow)
+    @test all(isfinite, known.species_production) && all(isfinite, known.species_escape)
+    # One warning, naming the start of the first failing step.
+    rec = ConservationRecorder()
+    warning =
+        (:warn, r"conservation ledger is unknown from t = 0\.03125 on: .*recorder_test")
+    sol = @test_logs warning min_level = Logging.Warn Integration.solve(
+        problem;
+        options...,
+        callback = rec,
+    )
+    @test sol.retcode === :Success
+    @test _digest(sol) == _digest(plain)
+    @test rec.steps == sol.statistics.accepted == 8
+    @test isnan(rec.energy_inflow) && isnan(rec.mass_outflow)
+    @test all(isnan, rec.species_production)
+    @test all(isnan, rec.species_escape)
+    @test all(isfinite, rec.final) && all(isfinite, rec.species_final)
+    audit = conservation_audit(sol, rec)
+    @test audit.method === :recorder
+    @test isfinite(audit.energy.change) && isfinite(audit.mass.change)
+    @test isnan(audit.energy.defect) && isnan(audit.mass.defect)
+    # Passed to a solve again, the recorder starts over: known, and warning again.
+    @test_logs warning min_level = Logging.Warn Integration.solve(
+        problem;
+        options...,
+        callback = rec,
+    )
+    @test isnan(rec.energy_inflow) && rec.steps == 8
+    @test_logs min_level = Logging.Warn Integration.solve(short; options..., callback = rec)
+    @test isfinite(rec.energy_inflow) && rec.steps == 2
 end
 
 # On a fixed mesh an event vents the dead cell's gas and its enthalpy; on a

@@ -257,7 +257,7 @@ function _BoundRecorder(rec::ConservationRecorder, cp::PreparedProblem, crossing
     rec.step_species = zeros(3length(ids))
     rec.cut_species = copy(rec.step_species)
     rec.mass_outflow, rec.energy_inflow, rec.steps = 0.0, 0.0, 0
-    rec.reading, rec.cut = false, NaN
+    rec.reading, rec.cut, rec.failed = false, NaN, false
     t0 = Float64(cp.problem.tspan[1])
     rec.t_done = t0
     rec.initial = rec.final = inventories(cp.u0, t0)
@@ -424,7 +424,11 @@ end
 # Reads the step that just ended, once, before its events: where an event
 # condition first crosses zero inside it, found by bisection on the
 # integrator's interpolant (the one the events locate their roots on), and
-# the step's integrals, whole and up to that crossing.
+# the step's integrals, whole and up to that crossing. A residual that raises
+# a `TransportFailure` at a state the integrals read (a stage or a point of the
+# interpolant, which the integrator's own evaluations need not include)
+# leaves both integrals `NaN`, so that the ledger is unknown from that step
+# on, with a warning the first time.
 function _read_step!(b::_BoundRecorder, d::MethodDerivative, u, t, integrator)
     rec = b.rec
     (t == integrator.t > integrator.tprev) || return nothing
@@ -440,7 +444,16 @@ function _read_step!(b::_BoundRecorder, d::MethodDerivative, u, t, integrator)
         end
         (isnan(rec.cut) || hi < rec.cut) && (rec.cut = hi)
     end
-    _step_integrals!(b, d, integrator, rec.cut)
+    try
+        _step_integrals!(b, d, integrator, rec.cut)
+    catch err
+        err isa TransportFailure || rethrow()
+        fill!(b.whole, NaN)
+        fill!(b.part, NaN)
+        rec.failed ||
+            @warn "integrate(): the conservation ledger is unknown from t = $(integrator.tprev) on: the residual inside the step to t = $t raised $(sprint(showerror, err))"
+        rec.failed = true
+    end
     species = 3:length(b.whole)
     rec.step = (b.whole[1], b.whole[2])
     copyto!(rec.step_species, view(b.whole, species))
