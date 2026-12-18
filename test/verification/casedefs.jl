@@ -316,7 +316,7 @@ if !isdefined(@__MODULE__, :VerificationCase)
     end
 
     """
-        discrete_steady_gas(cp::PreparedProblem) -> (; P, outflow, residual, iterations)
+        discrete_steady_gas(cp::PreparedProblem) -> (; P, p, outflow, residual, iterations)
 
     The steady state of the gas on the set-up problem's discretization: a
     Newton iteration on the mass rows of its gases from `cp.u0`, with the
@@ -329,7 +329,9 @@ if !isdefined(@__MODULE__, :VerificationCase)
     gas does, as an inert isothermal body between reservoirs at its own
     temperature.
 
-    Returns the cell pressures `P` [Pa]; `outflow`, which holds for every
+    Returns the cell pressures `P` [Pa]; the partial pressures `p` [Pa] of the
+    gases in the cells, one row per gas in the material's order of its gases
+    and one column per cell; `outflow`, which holds for every
     boundary tag the outward mass flux of each gas, `fluxes` [kg/(m²·s)],
     averaged over the tag's live faces by their areas (evenly where they have
     none, as on an axis of revolution) as [`get_boundary_exchange`](@ref)
@@ -385,6 +387,7 @@ if !isdefined(@__MODULE__, :VerificationCase)
         tags = Tuple(boundary_tags(topo))
         return (;
             P = copy(ds.P),
+            p = ds.p[collect(gases), :],
             outflow = NamedTuple{tags}(map(through, tags)),
             residual = maximum(abs, view(du, rows)),
             iterations = steps,

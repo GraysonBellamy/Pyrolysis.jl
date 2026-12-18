@@ -1,0 +1,11 @@
+"series","t (s)","|ΔT| (K)","exact"
+"largest over the cells",3.0,2.2737367544323206e-13,
+"largest over the cells",6.0,3.410605131648481e-13,
+"largest over the cells",9.0,4.547473508864641e-13,
+"largest over the cells",12.0,7.958078640513122e-13,
+"largest over the cells",15.0,1.3642420526593924e-12,
+"largest over the cells",18.0,5.4569682106375694e-12,
+"largest over the cells",21.0,6.821210263296962e-13,
+"largest over the cells",24.0,5.002220859751105e-12,
+"largest over the cells",27.0,2.6147972675971687e-12,
+"largest over the cells",30.0,4.774847184307873e-12,

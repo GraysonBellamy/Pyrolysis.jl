@@ -17,7 +17,7 @@ Cost measurements and their provenance are in `matched/timing/`.
 | Directory | Code | What it feeds |
 |---|---|---|
 | `fds/` | FDS 6.11.1 (NIST), run locally on the shipped verification inputs | Supplied-deck outputs and two custom decks; no verification page reads them |
-| `gpyro/` | Gpyro V2 on the MaCFP PMMA deck | V-BO-01 burnout gradient gates |
+| `gpyro/` | Gpyro V2 on the MaCFP PMMA deck, and on V-GT-10c's steady Darcy problem at 2n × n intervals, n = 8 to 64, with its decks | V-BO-01 burnout gradient gates; the Darcy runs are compared with the case's exact series and no verification page reads them |
 | `matched/` | FDS 6.11.1, pinned Gpyro V2 and ThermaKin2Ds 7, native decks and independent time/space refinements | Every cross-code curve and cost on the verification pages; see [mappings and reproduction](matched/README.md); cost at matched accuracy from `matched/timing/` |
 | `macfp/` | MaCFP-2 PMMA community submissions (9 institutions: FDS/Gpyro/ThermaKin/Sierra) | Community predictions; no verification case reads these files |
 | `openfoam/` | OpenFOAM-dev (commit `a953bced`), the finite cylinder of V-HC-08a as a 5° wedge at 20 × 20 and 40 × 40 cells | Cell and probe temperatures with the case directories and a comparison against the exact series; no verification page reads them |
