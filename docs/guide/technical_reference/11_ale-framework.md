@@ -481,11 +481,15 @@ round-off whatever the mesh does.
 ### 11.3.5 Meshes of more than one dimension
 
 The mesh closure is defined on meshes of quadrilaterals and hexahedra as well, and
-`solve` reaches it through `use_ale`, `closure` and `slip` in the thermal subset of
-§1.2.2 (`setup` refuses gas transport, in-depth radiation, the variable cross section,
-the equidistribution correction and deactivation on them, and an orientation on a moving
-mesh, whose material frame would turn with the solid: conduction on a moving mesh is
-isotropic, §7.1.3). Two closures exist there:
+`solve` reaches it through `use_ale`, `closure` and `slip` (§1.2.2). On a moving mesh of
+more dimensions `setup` refuses gas transport ("gas transport on a moving mesh is a
+line's: the mesh has … dimensions"), which it runs on a fixed one (§13.6.1); a material
+whose gas cannot move (every mass condition impermeable and both transport channels
+closed, §9.1.2) keeps its pore gas in its cells and runs. On every mesh of more
+dimensions `setup` also refuses in-depth radiation, the variable cross section, the
+equidistribution correction and deactivation, and on a moving mesh an orientation, whose
+material frame would turn with the solid: conduction on a moving mesh is isotropic
+(§7.1.3). Two closures exist there:
 
 - **`PotentialClosure`**, one multiplier $\phi_i$ per cell: the node velocities of
   minimum discrete norm $\sum_n W_n|\mathbf w_n|^2$, with $W_n$ the node's lumped
@@ -1227,10 +1231,12 @@ The principal limitations and open issues are:
    meridian section the axis nodes' radial component is held and the deformation gradient
    is refused. The potential
    closure without walls is not a model of free shrinkage on several sides, and a moving
-   hexahedral mesh is checked at its corners only (§11.8). Gas transport, in-depth
-   radiation, the variable cross section, the equidistribution correction and
-   deactivation are a line's, and `setup` refuses them elsewhere. Anisotropic conduction
-   is a fixed mesh's: the material's frame is evaluated once, at the faces of the
+   hexahedral mesh is checked at its corners only (§11.8). In-depth radiation, the
+   variable cross section, the equidistribution correction and deactivation are a
+   line's, and gas transport a line's or a fixed mesh's: `setup` refuses gas transport
+   on a moving mesh of more dimensions, and the others on every mesh of more dimensions
+   (§11.3.5). Anisotropic conduction, and gas transport along a material's axes,
+   are a fixed mesh's: the material's frame is evaluated once, at the faces of the
    reference geometry, and does not turn with a moving solid, so `setup` refuses an
    orientation with `use_ale = true` (§7.1.3).
 

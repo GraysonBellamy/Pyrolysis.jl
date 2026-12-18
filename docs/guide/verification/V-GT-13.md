@@ -48,7 +48,7 @@ two solves take the same accepted and rejected steps, and the temperatures
 agree within 1e-8 K, the flux and the pressure within 1e-8. The dusty-gas
 law's interface solve accepts a guess within 2e-10, so the net flux at a
 nearly uniform face holds some 1e-6 of itself and the two solves' steps
-part: c is held to the tolerance, its temperatures within 1e-6 times the
+may part: c is held to the tolerance, its temperatures within 1e-6 times the
 line's largest, the flux and the pressure within 1e-5, each component's mass
 per copy within 1e-4 of the line's largest of that component, and its
 accepted steps within 5 % of the line's. The pores start above the outside

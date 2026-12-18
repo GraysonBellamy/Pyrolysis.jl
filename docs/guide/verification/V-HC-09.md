@@ -90,7 +90,7 @@ hole's radius wide at 16 rings.
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.005685 | 0 | 0.005685 | 1.038 | yes | 3× observed 0.346 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.01673 | 0 | 0.01673 | 2.607 | yes | 3× observed 0.8691 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.39e-13 | 0 | 7.39e-13 | 1e-06 | yes | K; criterion; observed 1.1e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.39e-13 | 0 | 7.39e-13 | 1e-06 | yes | K; criterion; observed 1.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | mesh area's relative error against the chords' (n_θ/2) sin(2π/n_θ)/π − 1 | -4.462e-05 | -4.462e-05 | 2.22e-16 | 1e-12 | yes | criterion; observed 2.2e-16 (n = 8, both energy forms) |
 
 ![V-HC-09a radial_profile](assets/V-HC-09a/V-HC-09a_radial_profile.png)
@@ -129,7 +129,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0004415 | 0 | 0.0004415 | 0.08217 | yes | 3× observed 0.02739 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.006852 | 0 | 0.006852 | 0.8745 | yes | 3× observed 0.2915 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 6.821e-13 | 0 | 6.821e-13 | 1e-06 | yes | K; criterion; observed 9.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 6.821e-13 | 0 | 6.821e-13 | 1e-06 | yes | K; criterion; observed 9.1e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 2.385 | 2.378 | 0.006772 | 0.8643 | yes | K; 3× observed 0.2881 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 0.1927 | 0.1923 | 0.0004134 | 0.07014 | yes | K; 3× observed 0.02338 K (n = 8, both energy forms) |
 
@@ -173,7 +173,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0007265 | 0 | 0.0007265 | 0.1244 | yes | 3× observed 0.04146 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.002374 | 0 | 0.002374 | 0.4062 | yes | 3× observed 0.1354 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.262e-11 | 0 | 1.262e-11 | 1e-06 | yes | K; criterion; observed 7.8e-12 and 2.8e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.262e-11 | 0 | 1.262e-11 | 1e-06 | yes | K; criterion; observed 7.7e-12 and 3.4e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 8.927 | 8.925 | 0.00179 | 0.3603 | yes | K; 3× observed 0.1201 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 2.946 | 2.945 | 0.001246 | 0.2398 | yes | K; 3× observed 0.07993 K (n = 8, both energy forms) |
 
@@ -217,7 +217,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.001451 | 0 | 0.001451 | 0.2719 | yes | 3× observed 0.09063 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.003405 | 0 | 0.003405 | 0.5589 | yes | 3× observed 0.1863 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.705e-13 | 0 | 1.705e-13 | 1e-06 | yes | K; criterion; observed 5.7e-13 and 5.7e-14 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.705e-13 | 0 | 1.705e-13 | 1e-06 | yes | K; criterion; observed 5.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 0.1154 | 0.1143 | 0.001159 | 0.1529 | yes | K; 3× observed 0.05098 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 4.702e-05 | 0.001217 | 0.00117 | 0.2293 | yes | K; 3× observed 0.07644 K (n = 8, both energy forms) |
 
@@ -261,7 +261,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0007161 | 0 | 0.0007161 | 0.132 | yes | 3× observed 0.044 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.001927 | 0 | 0.001927 | 0.3105 | yes | 3× observed 0.1035 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.958e-13 | 0 | 7.958e-13 | 1e-06 | yes | K; criterion; observed 8.5e-13 and 5.7e-14 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.958e-13 | 0 | 7.958e-13 | 1e-06 | yes | K; criterion; observed 7.4e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 1.874 | 1.873 | 0.00117 | 0.2106 | yes | K; 3× observed 0.0702 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 0.3084 | 0.3081 | 0.0002767 | 0.0657 | yes | K; 3× observed 0.0219 K (n = 8, both energy forms) |
 
@@ -304,7 +304,7 @@ _The reference is the package's cylindrical line on the same radial nodes. A pol
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
 | ring–line difference, max \|ring mean − line cell\| over rings and output times | 0.004198 | 0 | 0.004198 | 0.7896 | yes | K; 3× observed 0.2632 K (n = 8, both energy forms) |
-| largest spread within a ring | 4.377e-12 | 0 | 4.377e-12 | 1e-10 | yes | K; criterion; observed 7.4e-13 and 5.1e-13 K (n = 8, temperature and inventory forms) |
+| largest spread within a ring | 4.377e-12 | 0 | 4.377e-12 | 1e-10 | yes | K; criterion; observed 5.7e-13 and 4.0e-13 K (n = 8, temperature and inventory forms) |
 | accepted steps, annulus − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 56 and 72 on both (n = 8, temperature and inventory forms) |
 | rejected steps, annulus − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 0 on both (n = 8, both energy forms) |
 

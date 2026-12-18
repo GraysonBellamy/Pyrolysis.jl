@@ -243,10 +243,12 @@ The order is fixed for correctness:
 
 - **The corrections before the kernels.** The relative-flux kernel reads the
   node corrections.
-- **The gas transport before the thermal boundary.** The surface energy balance
-  of a boundary face reads the face's outward mass fluxes, which feed the
-  blowing models of its convective conditions and the sensible enthalpy the
-  gas carries out at the face temperature (§12.2).
+- **The conduction before the thermal boundary.** A boundary face conducts with
+  the cell's conductivities along the material axes and, off the two-point path,
+  the cell's fitted gradient (§12.2.1), both of which the conduction kernel writes
+  into the contributions. The thermal boundary solves each gas-bearing face's
+  coupled balance itself and writes the face's mass fluxes (§12.2.2); the gas
+  transport kernel writes the interior faces alone.
 - **The closure after the kernels and before the sources.** The strain rates
   are the reactions' alone, read from the mass sources the reaction kernel
   wrote; a manufactured mass source does not move the mesh.
@@ -420,6 +422,7 @@ fixed-signature function wrapper (§15.5.7) and is assembled into one
 | layer times | continuous, on the activation margin (every moving mesh) | sets the layers' equidistribution times (§14.2.2) |
 | thickness stop | continuous, on the live thickness minus `min_thickness` (moving mesh; on more dimensions the smallest extent of a live cell, read at the steps' ends) | ends the solve with outcome `:min_thickness`, on more dimensions with a warning naming the cell (§14.6) |
 | transport domain's end | continuous, on the margin $\mu$ of §9.3.3 (every solve; infinite without gas transport) | ends the solve at the crossing, on its inside, with outcome `:matrix_exhausted` or `:unsupported_endpoint_occupancy` and a warning naming the cell |
+| K-orthogonality end | discrete, every accepted step (every solve; it reads the defect only on a fixed mesh of more dimensions whose gas flux direction changes with the state, `steady_direction` false) | ends the solve at the step's end where the gas transport's K-orthogonality defect exceeds 1°, with outcome `:misaligned` and a warning naming the face and the angle (§13.6.1) |
 | conservation recorders | continuous, never firing (one per `ConservationRecorder` in `callback`) | read each step's end before its events (§16) |
 | progress bar | discrete (`progress = true`) | a read-only observer |
 | the caller's `callback` | as given | a read-only observer: the flag rule follows each discrete callback's `affect!` |
@@ -674,8 +677,11 @@ the residual need care to keep that derivative correct and finite.
   switch of the correction. The derivatives are therefore finite at every real
   state, and they are the physical ones on every physical state.
 - **The surface energy balance.** Each boundary face solves
-  $q_{\rm BC}(T_s)=k(T_s-T_{\rm cell})/d$ by a Newton iteration on the plain
-  values (`solve_boundary_temperature!`, §12.2); one Newton correction at the
+  $q_{\rm BC}(T_s)=k(T_s-T_{\rm cell})/d$ (on a mesh of more dimensions $k$ the
+  normal conductivity and $T_{\rm cell}$ the cell temperature less the share of the
+  cross part, §12.2.1) by a Newton iteration on the plain
+  values (`solve_boundary_temperature!`, §12.2; a face that exchanges gas solves its
+  coupled balance, §12.2.2); one Newton correction at the
   root, evaluated with the dual numbers, carries the implicit-function
   derivative of $T_s$ with respect to the cell state and the face's outward
   mass fluxes. The blowing models are evaluated in that correction from those
@@ -820,10 +826,19 @@ faces where a kernel reads a neighbour's neighbour (the inventory fluxes relativ
 to the mesh, whose face states are reconstructed from two cells upwind; the
 cross-diffusion part of conduction in more dimensions, which reads the
 neighbours' least-squares gradients and, through their transmission images, the
-conductivities of the neighbours' neighbours), one otherwise. The material's frames
+conductivities of the neighbours' neighbours), one otherwise. The gas transport reads
+the two cells of each face alone, on every mesh, and adds no reach. On a fixed mesh of
+more dimensions on the two-point path of §13.7.1 conduction has no cross part, and the
+cell rows reach their face neighbours alone, with gas or without it; off that path,
+where conduction keeps its cross part, they reach the cells within two faces.
+`setup`'s choice of the conduction's form decides it (`jacobian_pattern` reads the
+kernel's type). The material's frames
 change no reach: a frame is a fixed function of the reference position, evaluated once
 per face, and the quadratic fit of a cell beside a held face reads the cells its fit over
 the neighbours reads, the prescribed temperatures being data, not state (§13.6.4).
+`test/multid/test_gas.jl` asserts the pattern of reach 1 and 30 colours on an
+open-sided box of quadrilaterals that moves gas, under each transport law and in both
+energy forms, and of reach 2 and 60 colours on the same box sheared by 0.5°.
 
 - **A cell row** (a mass, the energy state, the history pair) reaches the
   masses, energy states and history pairs of the cells within the reach and, on
@@ -936,7 +951,14 @@ physical domain; the chain-rule regimes of the smooth reaction gates and of
 permeability mixing; the cross section's back-reaction; radial meshes and a
 prescribed mesh velocity; the states after a deactivation; the boundary mass
 flux on the energy row; and a surface absorptivity and an emissivity that depend
-on temperature. `test/jacobian/test_radiative_containment.jl` adds the radiation
+on temperature. `test/multid/test_gas.jl` adds the gas on fixed meshes of more
+dimensions: an open-sided box of quadrilaterals, the same box sheared by 0.5°, a meridian
+section from the axis, a box of hexahedra, the open-sided box of a wood with its
+conductivity, permeability and gas transfer coefficient per material axis, and an annulus
+of that wood under rings about its centre, under the lumped law, the lumped law with
+Darcy flow and the dusty-gas law, in both energy forms, at the start, mixed, hot,
+negative-mass, near-vacuum and emptied-cell states, with the colored Jacobian equal to
+the reference to $10^{-10}$ per entry. `test/jacobian/test_radiative_containment.jl` adds the radiation
 rows with diffuse, collimated and cone heaters, mirror and open backs, on fixed and
 moving meshes, and their allocations. The interfaces of a problem are covered beside
 their kernels: a finite contact conductance and a seal at physical and trial states
@@ -1111,12 +1133,13 @@ checked against the dense forward-mode reference.
 
 ## 15.16 Limitations and open issues
 
-- **A thermal subset on meshes of more dimensions.** The layout, the pattern,
+- **Meshes of more dimensions.** The layout, the pattern,
   the coloring, the residual and the integration handle `Mesh{2}` and `Mesh{3}`
   meshes, planar and, on quadrilaterals, meridian sections, fixed or moving in the
-  configurations of §1.2.2, but gas transport,
-  in-depth radiation, the variable cross section, the equidistribution correction
-  and deactivation are a line's, anisotropic conduction is a fixed mesh's, and one
+  configurations of §1.2.2, but in-depth radiation, the variable cross section, the
+  equidistribution correction and deactivation are a line's, gas transport and
+  anisotropic conduction are a fixed mesh's, the gas flux is two-point and refused on
+  a mesh skewed by more than 1° against the transport's tensors (§13.6.1), and one
   verification case covers hexahedral meshes, fixed (V-HC-13). `setup` checks the potential closure's rank on the dense sweep
   operator (`rank_check`), whose cost grows with the cube of the cell count and
   bounds the size of a moving mesh it builds in reasonable time.
@@ -1126,8 +1149,9 @@ checked against the dense forward-mode reference.
 - **Jacobian cost.** One Jacobian costs one dual-number residual per batch of up
   to 24 colors. The color count grows with the number of components and with
   the relative fluxes of a correction ($5N_C$ against $3N_C$), and on meshes of
-  more dimensions the second-neighbour terms make it larger; it is measured, not
-  assumed.
+  more dimensions off the two-point path the second-neighbour terms of conduction's
+  cross part make it larger (60 colours against 30 on the open-sided gas box of
+  §15.11 sheared by 0.5°); it is measured, not assumed.
 - **The union structure only grows.** `StructuredKLU` factors afresh at each
   growth of its union, so the first steps of a solve, and any step at which a
   fresh entry comes to count, carry a fresh factorization, and an entry that

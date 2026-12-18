@@ -192,7 +192,11 @@ The solution at the saved times:
   `NaN` in a deactivated cell; empty on a mesh of more dimensions
 - `boundary_T`: per boundary tag, the area-weighted surface temperature of
   its faces at every saved time [K]; after cells beyond a tag's faces are
-  deactivated, of the face bounding the live cells on that side. On the axis
+  deactivated, of the face bounding the live cells on that side. At an
+  adiabatic or symmetry face, the temperature through which the cell
+  conducts nothing: the cell's own less the cross part of the conducted flux
+  over the face's conductance, the cell's own where there is no cross part
+  (on a line, and where the conduction is two-point). On the axis
   of a meridian section, whose faces have no area, the plain mean over its
   faces, which is the mean temperature of the cells on the axis, each at its
   centre

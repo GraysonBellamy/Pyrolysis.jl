@@ -82,6 +82,7 @@ Conventions:
 | $\mathcal B_i$ | Emissive power of cell *i*, $\sigma\tilde T_i^4$ at its trial temperature (§8.3.2) | W·m⁻² |
 | $b_1,\dots,b_6$ | Coefficients of the saturation curve of water, (6.12) | – |
 | $C_i$ | Heat-capacity sum of cell *i*, $\sum_j m_{j,i} c_{p,j}(\tilde T_i)$ at the trial temperature, smoothly floored at $C_{\text{floor},i}$ | J·K⁻¹ |
+| $\mathbf C_{i,f}$, $c_{i,a}$ | Tensor of a gas transport coefficient of cell *i* at face *f* (a wall coefficient, the molecular resistance or the Darcy mobility) under the material's frames on a mesh of more dimensions, $\sum_a c_{i,a}\mathbf p_a\mathbf p_a^{\mathsf T}$, with $c_{i,a}$ the cell's coefficient along material axis $a$; the face's interface law reads $\hat{\mathbf n}\cdot\mathbf C_{i,f}\hat{\mathbf n}=\sum_a c_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$ (§9.6) | as the coefficient |
 | $C_{\text{floor},i}$ | Capacity floor of cell *i*, $\rho c_{p,\text{floor}} V_i(0)$ (§5.4.3, §13.10.4) | J·K⁻¹ |
 | $C_{\text{reg},i}$ | Regularizing capacity of the extended caloric relation: zero while the cell's guaranteed heat capacity is at least $2C_{\text{floor},i}$, rising to $C_{\text{floor},i}$ as that capacity vanishes (§5.4.3, §13.10.4, §16.4) | J·K⁻¹ |
 | $c_{r,i}$ | Lineage coefficient of reaction *r* in cell *i*: its reference as a fraction of the cell's initial condensed mass (§6.5.5) | – |
@@ -90,7 +91,7 @@ Conventions:
 | $c_{p,\text{ref}}$ | Mass-weighted heat capacity of a cell at its initial temperature, the scale of its enthalpy-row tolerance (§13.10.5, §15.5.6) | J·kg⁻¹·K⁻¹ |
 | $c$, $c_n$ | Node correction of a moving mesh, $c = w - v_s$: the mesh velocity relative to the solid's (overload C1) | m·s⁻¹ |
 | $D_{AB}$, $D_j$, $D_{k,\infty}$ | Binary diffusion coefficient (Chapman–Enskog, §5.10); $D_{k,\infty}$ of species *k* into the free stream (pooling film, §12.3.3) | m²·s⁻¹ |
-| $D_f$, $a_o$, $a_n$ | Conductivity an interior face adds to its gas enthalpy flux, $\max(0, a_o - k_f, a_n - k_f)$; the heat-capacity flux leaving the owner or the neighbour through the face times its center-to-face distance (§7.4.2) | W·m⁻¹·K⁻¹ |
+| $D_f$, $a_o$, $a_n$ | Conductivity an interior face adds to its gas enthalpy flux, $\max(0, a_o - k_f, a_n - k_f)$, $k_f$ the face conductivity of conduction from the two sides' conductivities along the face normal; the heat-capacity flux leaving the owner or the neighbour through the face times its center-to-face distance (§7.4.2) | W·m⁻¹·K⁻¹ |
 | $\mathcal{D}$ | Set of dead cells that merge into the receiver *k* in one deactivation event, outermost first (§14.3.3, §16.7) | – |
 | $d$, $d_L$, $d_R$, $d_o$, $d_n$, $d_{LR}$ | Distance from cell center to face (left/right, owner/neighbour) / between adjacent cell centers (overload D1) | m |
 | $d_m$, $d_H$, $d_m^{\text{rel}}$, $d_H^{\text{rel}}$ | Mass and energy defects of the conservation audit, and each over the largest term of its balance (§16.3.3, §16.5.4; overload D1) | kg; J; – |
@@ -159,7 +160,7 @@ Conventions:
 | $\dot m_g$, $\dot m''$, $\dot m''_k$ | Outward gas mass flux at the surface ($\dot m''$ in the blowing models, $\dot m''_k$ of species *k*; §12.3.3) | kg·m⁻²·s⁻¹ |
 | $\dot m_{\text{out}}$ | Outflow rate of the live region, positive leaving, $\sum_{f\in\mathcal{F}_{\text{live}}} \sum_j F_{j,f} A_f$ (§16.3.2) | kg·s⁻¹ |
 | $\dot M_{j,i}$ | Face-flux part of the mass rate of component *j* in cell *i*, $-\sum_f s_{if} A_f F_{j,f}$ | kg·s⁻¹ |
-| $\text{mob}_i$, $\text{mob}_f$ | Gas mobility $\kappa/\mu$ of cell *i*; interface fluxes use each half-cell mobility (§5.13.2, §9.6; overload M1) | m²·Pa⁻¹·s⁻¹ |
+| $\text{mob}_i$, $\text{mob}_f$ | Gas mobility $\kappa/\mu$ of cell *i*; interface fluxes use each half-cell mobility, under the material's frames on a mesh of more dimensions the cell's mobility along the face normal (§5.13.2, §9.6; overload M1) | m²·Pa⁻¹·s⁻¹ |
 | $N_j$, $n_j$ | Species mass flux and molar flux relative to the skeleton | kg·m⁻²·s⁻¹; mol·m⁻²·s⁻¹ |
 | $N_C$ (`NC`) | Number of chemical components (type parameter) | – |
 | $N_R$ (`NR`) | Number of reactions (type parameter) | – |
@@ -288,6 +289,7 @@ Conventions:
 | $\theta_1$, $\theta_2$ | Polar angles from the face normal bounding a cone heater, `Cone(θ₁, θ₂)` (§8.4.2; overload A2) | rad |
 | $\Theta$ | Wedge angle of a meridian section: the cross-section measure $A$ of a cylindrical mesh of quadrilaterals, in $(0,2\pi]$, $2\pi$ by default (§13.2.6) | rad |
 | $\kappa$ ($\kappa_j$, $\kappa_{\text{eff}}$) | Permeability (Darcy) of component *j* / of the cell's mixture | m² |
+| $\kappa_a$, $\lambda_a$ | Permeability and gas transfer coefficient along material axis $a\in\{1,2,3\}$: a component's per-axis entry (`PerAxis`, §4.4.11); of cell *i* ($\kappa_{i,a}$, $\lambda_{i,a}$), its components' entries along $a$ mixed by the material's rule (§5.6, §5.7, §9.3.1) | m²; m²·s⁻¹ |
 | $\kappa_s$ | Solid absorption coefficient (FDS; compare effective $\alpha_{\text{eff}}$, not mass-specific $\alpha_j$) | m⁻¹ |
 | $\Lambda$ | Face buoyancy of the pooling film relative to the hot free stream, $[1 - (M_{\text{face}}/T_s)(T_{\infty}/M_{\infty})]/(1 - T_{\infty}/T_s)$ (§12.3.3; overload B1) | – |
 | $\Lambda_c$, $\Lambda_w$ | Centre and width of the pooling factor's logistic switch in $\Lambda$ (`PoolingFilm` keywords `Λc`, `Λw`, defaults 0.383, 0.102; §12.3.3) | – |
@@ -453,13 +455,16 @@ Conventions:
 | Conditioning of the gradient fit at and below which the regularization is full | — | 10⁻⁶ | – | `GRADIENT_SPAN` |
 | Conditioning of the gradient fit at and above which the regularization vanishes | — | 10⁻⁴ | – | `GRADIENT_SUPPORT` |
 | Relative normal conductivity of an insulating neighbour in the gradient fit | — | 10⁻¹² | – | `INSULATING_NEIGHBOUR` |
-| Tolerance of the principal-direction tests under the material's frames: of a mirror face's normal for each group's projector $\mathbf B_g$ (absolute) and for the tensor at the start (relative to $\lvert\mathbf K\hat{\mathbf n}\rvert$), and of the azimuth of a meridian section for each group's projector (absolute) | — | 10⁻⁸ | – | `MIRROR_PRINCIPAL_TOLERANCE` |
+| Tolerance of the principal-direction tests under the material's frames: of a mirror face's normal for each group's projector $\mathbf B_g$ (absolute) and for the tensor at the start (relative to $\lvert\mathbf K\hat{\mathbf n}\rvert$), and of the azimuth of a meridian section for each group's projector (absolute); and of a pooling film's face normal along the mesh's last coordinate direction, $\hat n_D\ge1-10^{-8}$ | — | 10⁻⁸ | – | `MIRROR_PRINCIPAL_TOLERANCE` |
 | Tolerance of a frame's orthonormality, on every entry of $\mathbf Q^{\mathsf T}\mathbf Q-\mathbf I$ | — | 10⁻⁸ | – | `FRAME_TOLERANCE` |
+| Largest turn of the material's frame between the two cells of a face where gas moves, as the sine of the angle a group of axes turns | — | $\sin 50°$ | – | `FRAME_TURN` |
+| Tolerance of an aligned face: the sine of the angle between each group's $\sum_{a\in g}\mathbf p_a(\mathbf p_a\cdot\hat{\mathbf n})$, or $\mathbf C\hat{\mathbf n}$, and the line of the flux; and the share of a tensor's largest coefficient along the axes at and below which $\lvert\mathbf C\hat{\mathbf n}\rvert$ carries no flux along the normal | — | 10⁻¹⁰ | – | `ALIGNED_TOLERANCE` |
+| Largest K-orthogonality defect of the gas transport, at the start and, where the flux's direction changes with the state, at every accepted state | — | 1° | rad | `GAS_ORTHOGONALITY_TOLERANCE` |
 | Floor of a centre-to-face distance, fraction of its reference value | — | 10⁻⁸ | – | `DISTANCE_FLOOR_FRACTION` |
 | Floor of a cell volume, fraction of its initial value | — | 10⁻⁸ | – | `VOLUME_FLOOR_FRACTION` |
 | Length floor of a collapsed face or cell, fraction of the reference length $L_{\text{ref}}$ | — | 10⁻⁸ | – | `LENGTH_FLOOR_FRACTION` |
 | Floor of a face area in the relative velocity of a meridian section, fraction of its reference area | — | 10⁻⁸ | – | `AREA_FLOOR_FRACTION` |
-| Smooth floor of the cell conductivity read by the gas transport and the gas-bearing boundary | — | 10⁻⁶ | W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` |
+| Smooth floor of the conductivity the gas transport and the gas-bearing boundary read, a cell's or its conductivity along the face normal | — | 10⁻⁶ | W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` |
 | Half-width of the clamp band of $\bar{\chi}_c$ | — | 10⁻³ | – | `LATERAL_CLAMP_WIDTH` |
 | Deactivation threshold | $\varepsilon_m$ | 10⁻² | – | `solve(...; threshold)` |
 | Near-threshold band under a moving correction | $\varepsilon_{\text{band}}$ | 0.1 | – | `CORRECTION_BAND` |
@@ -511,7 +516,11 @@ below is authoritative; writers must use the disambiguating subscript/context.
   $K$ (Gpyro V2 permeability) appears only in comparison text and is mapped to $\kappa$.
   $K_{\text{pc}}$ (label pc) is the exchange rate of a phase change (§6.7.3) and $K_j$ a
   species wall diffusivity; neither is a permeability. The bold $\mathbf K$
-  ($\mathbf K_{i,f}$) is the conductivity tensor of a cell at a face (§7.1.3).
+  ($\mathbf K_{i,f}$) is the conductivity tensor of a cell at a face (§7.1.3), and
+  the bold $\mathbf C$ ($\mathbf C_{i,f}$) the tensor of one of its gas transport
+  coefficients, the permeability's among them through the mobility (§9.6); a face is
+  K-orthogonal where $\mathbf K\hat{\mathbf n}$, or for the gas transport each
+  $\mathbf C\hat{\mathbf n}$, lies along the line its flux is taken along.
 
 - **α — A5 [absorption vs. conversion vs. absorptivity].** $\alpha$ (or $\alpha_{\text{eff}}$) =
   **volumetric absorption coefficient** (m⁻¹); $\alpha_j$ = mass-basis absorption

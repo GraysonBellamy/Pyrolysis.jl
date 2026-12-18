@@ -11,7 +11,8 @@ swells, both the available pore volume and the resistance to transport change.
 Pyrolysis.jl describes this coupled process by storing the mass of each gas in
 every cell that holds gas (a region may hold none, §12.8.4), calculating its
 pressure from the available pore volume and
-temperature, and using pressure differences to determine transport. The
+temperature, and using pressure differences to determine transport, on a line
+and on fixed meshes of two and three dimensions (§9.6). The
 material selects one of two pore-transport laws. `LumpedTransfer()`, the
 default, represents transfer through the matrix with a common effective
 coefficient. `DustyGas(...)` resolves resistance from collisions with pore
@@ -24,8 +25,7 @@ through the transport laws and their material coefficients, to mass and energy
 exchange at the surface. It then develops the finite-volume face equations,
 their numerical evaluation, and the checks used to integrate and verify the
 coupled system. The closing comparison (§9.12) explains how these choices
-relate to the reference solvers. Mobile pore transport is currently supported
-in one dimension.
+relate to the reference solvers.
 
 ![Bulk and intrinsic pore gas densities, wall and molecular friction, Darcy flow, skeleton motion, and continuous species exchange through an optional film to a complete reservoir state.](../../assets/figures/12_gas_transport.svg)
 
@@ -145,6 +145,18 @@ superficial: it is volume flow per bulk area. Multiplying it by the intrinsic
 pore density $\rho_j^g$ therefore gives mass flow per bulk area. Using the
 bulk concentration $\xi_j$ in this term would miss the factor $1/\phi$.
 
+A permeability given per material axis (§4.4.11) makes the Darcy velocity on a mesh of
+more dimensions
+
+$$
+\mathbf v_D=-\frac1\mu\sum_{a=1}^{3}\kappa_a\,\hat{\mathbf e}_a(\hat{\mathbf e}_a\cdot\nabla P),
+$$
+
+$\kappa_a$ the mixture's permeability along material axis $a$ and $\hat{\mathbf e}_a$ that
+axis at the position (the problem's orientation, §7.1.3): a tensor permeability whose
+principal axes are the material's, as the conductivity of §7.1.1 is. A line takes the
+entry along its own axis.
+
 ### 9.2.1 Lumped transfer
 
 `LumpedTransfer()` uses a single superficial transfer coefficient $\Lambda$
@@ -160,7 +172,10 @@ $$
 The first term moves a species down its own partial-pressure gradient. The
 second moves the mixture down the total-pressure gradient. These drives can
 reinforce or oppose one another; equal total pressures do not imply zero
-species exchange when the compositions differ.
+species exchange when the compositions differ. A transfer coefficient given per
+material axis is a tensor in the same way: on a mesh of more dimensions the first term
+is $-\frac{M_j}{RT}\sum_a\lambda_a\,\hat{\mathbf e}_a(\hat{\mathbf e}_a\cdot\nabla p_j)$,
+one tensor shared by every gas.
 
 The connection to concentration diffusion follows by substituting the pore
 equation of state:
@@ -228,7 +243,8 @@ virgin wood in a wet deck stands for this flux, as a constant: $5\times10^{-7}$ 
 suits about 10–12 % moisture and is two to four times low at 15–20 %. Along the grain
 the coefficient is 50–100 times larger at 5 % and 2–4 times larger at 30 % (Siau 1984),
 so the end grain of a small block vents more than its one-dimensional path across the
-grain does. The LEMTA blocks dried along the grain lose the measured water at ten times
+grain does, a path that a fixed section with $\lambda$ given per material axis carries
+(§9.6). The LEMTA blocks dried along the grain lose the measured water at ten times
 the across-grain coefficient, Siau's ratio near 20 % moisture, and fall short at the
 across-grain value by as much as the blocks dried across it (§18.6.3); the drying is set
 by $\lambda$ in both directions, not by the permeability. A
@@ -295,6 +311,14 @@ it is this **total species flux** that must remain continuous along a path,
 including across a change in material. The way that requirement determines a
 face state is developed in §9.6.
 
+A permeability given per material axis reaches the dusty-gas law twice. Its Darcy
+mobility is per axis as in §9.2, and where the pore diameter is the capillary one of
+§9.3.2 that diameter is formed along each axis from that axis's mixed permeability, so the
+wall coefficients $K_j$ differ between the axes as $\sqrt{\kappa_a}$; an explicit pore
+diameter gives the same $K_j$ along every axis. The resistance factor $\eta$, of the
+scalar tortuosity and porosity, is the same along every axis. On a mesh of more
+dimensions each face reads every coefficient along its normal (§9.6).
+
 ## 9.3 Transport properties as the material changes
 
 ### 9.3.1 Coefficients of the condensed matrix
@@ -325,7 +349,11 @@ $\lambda$ data; $\kappa$ defaults to zero. Both may be given per material axis
 (`PerAxis`, §4.4.11), and the column then uses their entries along its line's axis.
 Membership in $\mathcal T$ follows those entries: a liquid whose permeability is zero
 along the line's axis and positive across it, with no $\lambda$, takes no part in the
-transport of a column along that axis and does in one across it. In wet wood the virgin component's
+transport of a column along that axis and does in one across it. On a mesh of more
+dimensions under the material's frame (§7.1.3), the coefficients along each axis are mixed
+with the membership and the weights of the material along that axis, so such a liquid takes
+part in the transport along the axes where its permeability is positive and not along the
+others, and a face reads the results along its normal (§9.6). In wet wood the virgin component's
 $\lambda$ stands for the bound-water diffusion along the column, across the grain or along
 it, with the measured sizes
 of §9.2.1; the char's is its own. For either coefficient $a_j$, the mixture
@@ -457,7 +485,12 @@ open_surface = AmbientGasBC(reservoir)
 
 `AmbientGasBC` connects the adjacent pore half-cell to this reservoir through
 the mass film of §9.4.2, by default the twin of the face's convective
-condition. Pressure, temperature and composition may depend on time. Mole
+condition. Pressure, temperature and composition may depend on time and,
+given as `AtFace`, on the position of the face as well, a function $f(\mathbf x,t)$
+of the face centre (§12.7.5). Every boundary tag takes its own mass condition, on a mesh
+of more dimensions as on a line: an open side of a section is a reservoir face as the
+exposed top is, and a reservoir whose pressure varies along a side holds its value at
+each face's centre. Mole
 fractions are named, nonnegative and must sum to one; unknown species with
 nonzero fractions are rejected. An explicit vacuum,
 `GasReservoir(P=0.0, T=300.0)`, may omit composition. Chapter 12 gives the
@@ -557,14 +590,20 @@ besides the free stream unless `volatiles` lumps them. It also requires a
 reservoir of the free-stream gas alone, a face whose only convective
 condition carries the model, and $\mathrm{Le}=1$ on the `AnalogyFilm`. An
 explicit `MassTransferFilm` is rejected on such a face, since it would leave
-the gas exchange without the $\psi$ the heat exchange applies.
+the gas exchange without the $\psi$ the heat exchange applies. The model is that
+of an apparatus's upward sample face, and on a mesh of more dimensions `setup`
+accepts it only on a tag whose every face looks along the mesh's last coordinate
+direction, $\hat n_D\ge1-10^{-8}$ (`MIRROR_PRINCIPAL_TOLERANCE`): "the pooling film of
+:… is the model of an apparatus's upward sample face: on a mesh of … dimensions it
+applies on a flat tag that looks along the last coordinate direction, and the face …
+does not".
 
 The free stream is one gas. Air tracked as one component, with a `GasSpecies`
 of its own as the free stream, is accepted; air written as nitrogen and
 oxygen is refused by the reservoir check. Supporting a free stream of several
 species, as oxidative tests with oxygen-dependent kinetics need, would take a
 free stream described as a mixture (its species and reservoir fractions) with
-mixture properties wherever the model now reads one gas: $c_{p,\infty}$ by
+mixture properties wherever the model reads one gas: $c_{p,\infty}$ by
 mass fraction and $k_\infty$ by Wilke's rule in $B_\Gamma$ and
 $\alpha_{\text{th},\infty}$, the reservoir's mean molar mass as $M_\infty$ in
 $\Lambda$ (the film's molar conductance already uses it), each free-stream
@@ -573,14 +612,15 @@ diffusivity into the mixture by Blanc's law. The reservoir check and the
 closure without a solved film would then admit the whole set. The
 one-conductance film already carries several reservoir species, with oxygen
 and nitrogen at one diffusivity, and oxygen consumed at or below the face
-enters against the outflow as nitrogen does now. The constants $\mathcal{G}$,
+enters against the outflow as nitrogen does. The constants $\mathcal{G}$,
 $n_D$ and the switch were measured under a nitrogen purge; air's molar mass
 differs from nitrogen's by 3 %, and whether they carry over is for the chamber
 CFD to establish.
 
 Whether the composition condition is felt depends on two ratios of the last
 half-cell, of width $d$, to the film. Below a face Péclet number
-$m\,d/(\rho_g\lambda)$ of one the wall term dominates the half-cell flux, so
+$m\,d/(\rho_g\lambda)$ of one ($d$ and $\lambda$ along the face normal on a mesh of more
+dimensions) the wall term dominates the half-cell flux, so
 the surface composition sets the species split of the exit flux; and the
 ratio of the interior conductance $\rho_g\lambda/d$ to the film conductance
 $g$ decides whether the surface composition follows the reservoir (ratio
@@ -621,7 +661,8 @@ For the hydraulic condition, $P_s-P_\infty=R_h f$. The required `flow` choice
 is `:darcy_velocity` or `:mass`, with respective resistance units Pa s/m or
 Pa m² s/kg. Darcy velocity and total mass flux are distinct quantities because
 the latter includes the wall/molecular contribution. The resistance is a
-constant or a law of the surface temperature, like a film conductance: a
+constant, a law of the surface temperature, like a film conductance, or an `AtFace`
+function of position and time: a
 Darcy skin of thickness $\delta_s$ and permeability $K_s$ has
 $R_h=\mu(T)\,\delta_s/(\rho_gK_s)$. A bare ceramic-fibre board under a cone
 sample ($K_s\approx10^{-10}$ m², $\delta_s\approx13$ mm) gives
@@ -630,8 +671,9 @@ unsealed back face is at ambient pressure for practical purposes. Likewise, a
 zero total-pressure gradient can still permit counterdiffusion; it does not
 impose impermeability. A nonzero prescribed gradient and a prescribed species
 flux have no counterpart in cone or thermal-analysis tests; they serve
-verification. Mass conditions select one closure per boundary and do not add
-with `+`.
+verification. Mass conditions select one closure per boundary tag and do not add
+with `+`; a prescribed gradient, flux or composition may also be an `AtFace` function
+of position and time (§12.7.5).
 
 `ImpermeableBC` on the back face represents an intact foil. The standard foil
 wrap is not a gas seal at the pressures pyrolysis generates: pyrolysis gas
@@ -648,7 +690,7 @@ also an upper bound wherever the grain lies parallel to the heated face:
 softwood is $5\times10^{2}$ to $8\times10^{4}$ times more permeable along the
 grain than across it (Comstock 1970), so the virgin zone vents to the specimen
 edges unless they are gas-tight, a path the one-dimensional model does not
-have. When
+have and a fixed section open at its edges, the grain along it, does (§9.6). When
 pressure is compared with measurements, a leaky back is represented by
 `ConvectivePressureBC` with a board or leak resistance rather than by
 `ImpermeableBC`.
@@ -737,11 +779,70 @@ separate pressure-work/internal-energy-storage formulation.
 
 ## 9.6 Conservative fluxes between cells
 
-The continuum laws must now be converted into one flux through each mesh
-face. A face between unlike cells represents two paths in series: from the
-left cell centre to the interface, then from the interface to the right cell
-centre. Each half retains its own temperature, transport coefficients and
-centre-to-face distance $d_L$ or $d_R$.
+The continuum laws give one flux through each mesh face. A face between unlike
+cells represents two paths in series: from the left cell centre to the interface,
+then from the interface to the right cell centre. Each half retains its own
+temperature, transport coefficients and centre-to-face distance $d_L$ or $d_R$.
+
+**Meshes of two and three dimensions.** The face law is the line's on every mesh: one
+kernel (`GasTransportKernel`) with one interface law serves lines, planar sections,
+meridian sections and meshes of hexahedra, each face read by its area, its unit normal
+$\hat{\mathbf n}$ (from the owner, the left cell, to the neighbour) and its two cells.
+The distances $d_L$ and $d_R$ are measured from each cell centre to the face along the
+normal (`center_to_face_distance`), and each side enters the law with its transport
+coefficients along the normal. Where a cell has one set of coefficients, a scalar
+material or one gas transport law and one conductivity law along every material axis,
+it is the derived state's at every face. Under the material's frames (§4.4.11, §7.1.3)
+each coefficient $c$ of the law, the wall coefficient $K_j$ of every gas, the molecular
+resistance $\eta$ and the Darcy mobility $\kappa/\mu$, and the conductivity the
+upwinding switch of §7.4.2 reads, is the cell's value along the normal,
+
+$$
+\hat{\mathbf n}\cdot\mathbf C_{i,f}\hat{\mathbf n}=\sum_{a=1}^{3}c_{i,a}\,(\mathbf p_a\cdot\hat{\mathbf n})^2,
+\qquad
+\mathbf C_{i,f}=\sum_{a=1}^{3}c_{i,a}\,\mathbf p_a\mathbf p_a^{\mathsf T},
+$$
+
+$c_{i,a}$ the cell's coefficient along material axis $a$, from the material along that
+axis at the cell's positive-part concentrations, trial temperature and porosity
+(`axis_coefficients`), and $\mathbf p_a$ the axis's part in the mesh's directions at
+the face, which both cells of the face share; the weights $(\mathbf p_a\cdot\hat{\mathbf n})^2$
+sum to one (`axis_weights`), and the conductivity is floored after the sum (§5.5).
+Every coefficient of the law is non-negative along each axis, so its value along the
+normal lies, to the frame's tolerance, between its smallest and its largest value along
+the axes. A boundary
+face that exchanges gas is the half path from its cell centre to the face (§9.4,
+§12.2.1), with its coefficients and its distance along the normal in the same way.
+
+The flux the law gives between the two cell centres is the two-point flux along the
+line that joins them. It is the continuum law's flux through the face where, on each
+side, $\mathbf C_{i,f}\hat{\mathbf n}$ of every coefficient lies along that line (for a
+boundary face, the line from the cell centre to the face centre): the mesh is then
+K-orthogonal for the gas transport. Elsewhere the flux that a gradient along the face
+drives through it is not represented: the flux has no cross part. The K-orthogonality
+defect is the angle between $\mathbf C_{i,f}\hat{\mathbf n}$ and the line, and what a face
+drops is at most its tangent times the flux a tangential gradient of the same size would
+drive along the normal, 1.7 % at 1°. The defect of a face is the largest over its sides and over the
+tensors of the Darcy mobility and of the first gas's wall coefficient, which hold every
+direction the law has: under the lumped law every gas has the one transfer coefficient,
+and under the dusty-gas law every gas's wall coefficient is one geometry factor times a
+constant while the molecular resistance is the same along every axis. A side whose
+$\lvert\mathbf C_{i,f}\hat{\mathbf n}\rvert$ is at most $10^{-10}$ of its largest
+coefficient along the axes carries nothing along the normal and has no defect
+(`ALIGNED_TOLERANCE`). The faces read are those that carry gas: the interior faces
+between live cells that are not closed to gas, and the boundary faces under a reservoir,
+a hydraulic resistance or a pressure gradient whose cell holds gas (`exchanging_faces`;
+a prescribed `MassFluxBC` is not a two-point flux and is not read). With one set of coefficients per cell every tensor is a multiple
+of the identity and the defect is the angle between the normal and the line, a property
+of the mesh; under the frames it can change with the state, where two groups of axes of
+different transport laws have parts along the normal that are not parallel
+(`steady_direction`). A box of rectangles or of hexahedra and a meridian section of
+rectangles, under one set of coefficients per cell or under a frame whose axes lie along
+the mesh's directions, have no defect at any state. `setup` refuses a problem whose
+largest defect at the start is above 1°, and where the defect changes with the state the
+solve ends at the first accepted step past 1° with outcome `:misaligned` (the report
+and the refusal: §13.2.2, §13.6.1). Where gas moves under the frames, a frame that
+turns by more than 50° between the two cells of a face is refused (§7.1.3).
 
 Introduce nonnegative interface partial pressures $p_j^*$. They are chosen to
 satisfy
@@ -754,7 +855,20 @@ n_{j,R}(\boldsymbol p^*,\boldsymbol p_R)
 $$
 
 for every gas species, where each half-path flux includes both wall/molecular
-transfer and Darcy advection. The interface thermal state is
+transfer and Darcy advection. Each half's Darcy flux carries its donor's composition and
+temperature at the half's own mean pressure, the left half's donor being the left cell
+and the right half's the interface for a flow from left to right (§9.7.2). For one ideal
+gas at one temperature, without wall transfer, the two halves are then the exact
+isothermal fluxes $\kappa(P_{\mathrm{up}}^2-P_{\mathrm{down}}^2)/(2\mu RTd)$ in series, and
+the face passes
+
+$$
+n_f=\frac{P_L^2-P_R^2}{2RT\,\bigl(d_L\mu/\kappa_L+d_R\mu/\kappa_R\bigr)},
+$$
+
+the exact isothermal flux through the two halves, and otherwise the pressure-driven flux
+is second order (§9.7.2); on a mesh of more dimensions $\kappa_L/\mu$ and
+$\kappa_R/\mu$ are the two sides' mobilities along the normal. The interface thermal state is
 
 $$
 T^*=\frac{d_RT_L+d_LT_R}{d_L+d_R}.
@@ -774,7 +888,8 @@ $$
 
 The denominator is the sum of the two half-cell resistances. This recovers
 the familiar series-resistance construction, including distance weighting on
-a nonuniform mesh. The full constitutive law requires the more general
+a nonuniform mesh; on a mesh of more dimensions $K_{j,L}$ and $K_{j,R}$ are the two
+sides' wall coefficients along the normal and $d_L$, $d_R$ the distances along it. The full constitutive law requires the more general
 flux-matching equations because its mechanisms can exchange their roles
 along the path. For example, a wall-only layer followed by a Darcy-only layer
 can transmit gas: each half has a conducting mechanism, and their total
@@ -782,12 +897,12 @@ species fluxes can match. Averaging the two mechanisms separately would lose
 that path.
 
 Once the interface state is found, the kernel forms a single mass-flux vector
-$J_{j,f}=M_jn_{j,f}$. For a face oriented from left to right, its contribution
-to the left cell is $-A_fJ_{j,f}$ and to the right cell $+A_fJ_{j,f}$. The
+$J_{j,f}=M_jn_{j,f}$ along the face normal. Its contribution to the face's owner,
+the left cell, is $-A_fJ_{j,f}$ and to its neighbour $+A_fJ_{j,f}$. The
 shared enthalpy flux is assembled with the same signs. This construction is
 implemented in `src/Physics/interface_transport.jl` and
-`src/Kernels/gas_transport.jl`; the next two sections explain how the half-path
-laws and interface states are evaluated reliably.
+`src/Kernels/gas_transport.jl`, with the coefficients along the normal in
+`src/Kernels/gas_orientation.jl`; its evaluation is that of §9.7 and §9.8.
 
 **Faces closed to gas.** Two kinds of interior face carry no gas, and the kernel
 skips them: the faces of an interface declared sealed between two regions
@@ -796,7 +911,7 @@ holds no gas. There $J_{j,f}=0$ and no gas enthalpy crosses; conduction still do
 through the conductivity of §7.1.2, with the contact resistance across an interface
 of finite contact conductance. Across an open interface of finite contact
 conductance the gas flux crosses as on any face, and the added conductivity of
-§7.4.2 reads the series face conductivity. A cell that holds no gas is closed at its boundary
+§7.4.2 reads the series face conductivity (such an interface is a line's, §1.2.2). A cell that holds no gas is closed at its boundary
 faces as well (§12.4), so it neither stores nor passes gas: a region holding gas meets
 one holding none only across a sealed interface, which the problem's constructor
 enforces. An open interface in perfect contact is an ordinary face.
@@ -897,7 +1012,11 @@ A closed channel can leave an interface pressure or composition physically
 unobservable. Such an equation is replaced by an explicit choice of that
 quantity, as in the closed-boundary example of §9.4.2. This distinguishes an
 undetermined state with zero observable flux from a failed solve of an active
-transport path.
+transport path. A face of which exactly one half passes no gas at all, every wall
+coefficient and the mobility of that half zero (a cell whose matrix is closed along the
+face's normal), passes none: the dusty-gas law answers it before any local solve, the
+flux being the closed half's from the open cell's state, zero with the derivatives of its
+coefficients, and the interface pressures the open cell's.
 
 Acceptance requires more than a small residual: the local Jacobian must be
 finite and nonsingular, the pressure correction must be resolved, and the two
@@ -1037,7 +1156,14 @@ $$
 As the material evolves, the proposed-state error norm also propagates
 thermal, condensed-mass and geometry errors through the current pore equation
 of state. This accounts for pressure sensitivity to both the gas inventory
-and the volume that contains it.
+and the volume that contains it. A cell's pore volume $W$ is its volume less the volume
+its condensed components hold, the volume read from the mesh's geometry on every mesh:
+at the proposed node positions where the mesh moves, the reference volume where it is
+fixed. Neither budget lies below the share of the pressure that the round-off of $W$
+leaves unresolved: none where no node moves, and on a moving mesh of any dimension
+$16\,\mathrm{eps}(r)\,A_{\max}/W$ of the pressure (`PORE_VOLUME_ROUNDOFF`), $r$ the largest
+magnitude of a coordinate of the cell's nodes and $A_{\max}$ its largest face area, the volume that face
+sweeps when its nodes move by the spacing of the numbers at $r$ (§13.10.5).
 
 The smooth positive part used to evaluate gas properties follows the same
 current-state scale,
@@ -1101,11 +1227,22 @@ composition of such a deck are not physical quantities.
 
 ## 9.11 Reading and verifying the transport solution
 
-The diagnostics follow the same sequence as the model: stored pore state,
-exchange at the boundary, then the integrated species balance.
 `sol.gas.porosity`, `sol.gas.pressure`, `sol.gas.partial_pressure`,
 `sol.gas.intrinsic_density` and `get_gas_composition` read the saved pore
-states. Gas arrays follow the species ordering in `sol.gas.species`.
+states. Gas arrays follow the species ordering in `sol.gas.species`. These
+cell arrays, and the face arrays `sol.gas.peclet` and `sol.gas.numerical_diffusion`, are a line's; on a mesh of more dimensions
+they are empty, and the pore state of every cell is read from the solution's
+snapshots: `snapshot(sol, k)` holds the pore pressure `P` [Pa], the porosity `φ` and
+the partial pressures `p` [Pa] ($N_C\times n_{\text{cells}}$, zero for a condensed
+component) of the derived state the residual reads at the kept state, on a line from
+the saved arrays. They are `NaN` in a dead cell and in every cell of a material without
+gas, so two snapshots are compared field by field with `isequal`. `probe` reads them
+as `:P`, `:φ`, `:p` and `:pj`, and `write_vtk` writes them as the cell arrays `P`,
+`phi` and `p_<gas>`. On every mesh `sol.gas.pressure_min` and `sol.gas.pressure_max`
+hold the smallest and the largest pore pressure over the live cells at each saved time
+[Pa], and `sol.gas.orthogonality` the K-orthogonality defect of the gas transport at
+each saved time [rad], the largest over the faces that carry gas (§9.6): zero on a line
+with gas transport and `NaN` without gas transport.
 
 `get_boundary_exchange(sol, tag)` returns current-area averaged outward
 species fluxes, surface pressures, Darcy velocity, carried enthalpy, heat,
@@ -1116,8 +1253,8 @@ live-boundary fields are `NaN`. The reported velocity is Darcy velocity,
 the boundary half cell's $(\kappa/\mu)\,\Delta P/d$, the velocity at the half's mean
 pressure; total mass or molar flow must be obtained from the species fluxes.
 
-`sol.gas.peclet` and `sol.gas.numerical_diffusion` (faces × saved times) give every
-interior face's cell Péclet number and the conductivity the face adds to its gas
+`sol.gas.peclet` and `sol.gas.numerical_diffusion` (faces × saved times, on a line)
+give every interior face's cell Péclet number and the conductivity the face adds to its gas
 enthalpy flux over the face conductivity (§7.4.2); they are `NaN` on boundary faces and
 beside dead cells. `numerical_diffusion` is zero wherever conduction outweighs the gas
 flux and the face is second-order accurate; a positive value marks a face the mesh does
@@ -1140,6 +1277,10 @@ as their limiting behavior:
 | V-GT-03 | Integrated single- and two-layer pressure potentials, including changes in the conducting mechanism. |
 | V-GT-04 | Graham's binary flux relation and its logarithmic continuum integral. |
 | V-GT-09 | Passive trace species in that isobaric binary: the exponential steady trace profile and flux, the multicomponent Graham relation, a trace scaled by $10^{-12}$ staying proportional to its twin and an absent species staying absent. |
+| V-GT-10 | Steady Darcy flow of a uniformly produced gas through a rectangle whose permeability is given per material axis, at ratios 1, 1000 and 10 between the axes, against the exact series of $u=p^2$: pressures at second order, each coefficient reaching the faces it belongs to; under a grain tilted by 0.0833°, which turns $\mathbf K\hat{\mathbf n}$ up to 0.75° off the normal, each side's outflow misses the cross flux the two-point form leaves out, has no order, and is held to 2 % of itself at every resolution. |
+| V-GT-11 | The same on the meridian section of a cylinder, its permeability along the axis 1000, 1 and 10 times the radial, against the radial parabola and the Bessel series: pressures at second order, no flux through the faces on the axis, and the axial permeability absent from a flow that has no axial part. |
+| V-GT-12 | Two gases carried obliquely by a uniform Darcy flow across a square, a linear $u$ that the two-point Darcy flux holds exactly: the sharp front between them, which the upwind composition smears over a layer of width $\sqrt{hL}$, converging at order 1/2. |
+| V-GT-13 | Boxes and meridian sections that move gas, under the lumped law with and without Darcy flow and under the dusty-gas law, against their line: within $10^{-8}$ under the lumped law, and within the integrator's tolerance under the dusty-gas law. |
 
 Further checks compare the reduced friction evaluation with high-precision
 full matrices, evaluate vacuum and strong-coupling references from the
@@ -1341,7 +1482,9 @@ fluxes in `src/Physics/constitutive_transport.jl` and
 The verification cases provide a separate kind of evidence. V-GT-01–04
 (§9.11) test our transport against analytical solutions and integrated
 constitutive laws; V-GT-05 tests nonisothermal wall resistance, and V-GT-06
-tests coupled mass and energy transport with a thermal film. Their case
+tests coupled mass and energy transport with a thermal film, and V-GT-10–13 test the
+transport on planar and meridian sections against exact series, a sharp front and the
+line (§9.11). Their case
 definitions are in `test/verification/cases/`. The high-precision friction
 checks in `test/physics/test_transport_constitutive.jl` independently test
 the reduced constitutive evaluator. These checks verify the implemented laws;
@@ -1349,7 +1492,12 @@ they are not matched runs of the three external solvers.
 
 Numerical agreement between the complete gas-transport models is **not
 established** by the retained reference datasets. The pinned Gpyro V2
-GT-07/08 runs check the specified diffusion and Darcy reductions. The
+GT-07/08 runs check the specified diffusion and Darcy reductions. Gpyro V2's
+solution of the steady Darcy problem of V-GT-10c, a rectangle whose permeability along
+$x$ is ten times that along $z$, on four grids, is recorded with the decks that produced
+it and compared there with the same exact series the case uses, each code at its own
+points (`test/verification/reference/gpyro/README.md`, its `vgt10c` section); no page
+reads it and nothing is gated on it. The
 ThermaKin2Ds 7 GT-01 and GT-07a/b runs check sealed and film-bounded
 diffusion; its volume-fraction law has no pressure or Darcy term, so GT-02–06
 and GT-08 have no ThermaKin2Ds counterpart. No gas-transport case is compared

@@ -190,7 +190,7 @@ function _verification_case_vhc12()
                     exact = 0.0,
                     error = r.steady.residual,
                     tol = 1e-8,
-                    comment = "criterion; observed 6.1e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms)",
+                    comment = "criterion; observed 6.5e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms)",
                 ),
             ],
         )

@@ -62,7 +62,7 @@ from 16 to 32.
 | heat flow out through the end z = H at 3000 s, relative error | 4.568 | 4.569 | 0.0002735 | 0.0513 | yes | W, net flux × area over the full turn; 3× observed 0.0171 (n = 8, both energy forms) |
 | heat flow in through the inner wall at 3000 s, relative error | 6.073 | 6.074 | 0.0002228 | 0.04176 | yes | W, net flux × area over the full turn; 3× observed 0.01392 (n = 8, both energy forms) |
 | steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖ | 3.148e-10 | 0 | 3.148e-10 | 0.001 | yes | criterion; observed 1.2e-9 and 1.2e-9 (n = 8, temperature and enthalpy forms) |
-| steady state's energy-row residual / the start's | 4.701e-12 | 0 | 4.701e-12 | 1e-08 | yes | criterion; observed 6.1e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms) |
+| steady state's energy-row residual / the start's | 4.701e-12 | 0 | 4.701e-12 | 1e-08 | yes | criterion; observed 6.5e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms) |
 
 ![V-HC-12 convergence](assets/V-HC-12/V-HC-12_convergence.png)
 

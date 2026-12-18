@@ -81,7 +81,12 @@ where a live cell reaches the end of the declared transport domain
 [`transport_margin`](@ref), with a warning naming the cell: outcome
 `:matrix_exhausted` when its matrix occupancy reaches `blend[2]` of a model
 without an endpoint, `:unsupported_endpoint_occupancy` when it leaves what the
-endpoint supports. With `deactivation`, cells are deactivated in events
+endpoint supports. On a fixed mesh of two or three dimensions whose gas flux
+direction at a face depends on the state ([`Kernels.steady_direction`](@ref)),
+it ends with `:Terminated` and outcome `:misaligned` at the first accepted
+state where the K-orthogonality defect of the gas transport
+([`Kernels.gas_orthogonality`](@ref)) exceeds 1°, which `setup` held it to at
+the start, with a warning naming the face and the angle. With `deactivation`, cells are deactivated in events
 ([`deactivate!`](@ref)): an event is located inside the
 step at the first time a live cell reaches its threshold (the first root of
 [`threshold_margin`](@ref)) and applied at the interpolated state

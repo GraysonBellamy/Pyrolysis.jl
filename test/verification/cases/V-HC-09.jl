@@ -322,7 +322,7 @@ function _verification_case_vhc09a()
         observed = (
             L2 = 0.3460,
             Linf = 0.8691,
-            steadiness = "1.1e-13 and 1.1e-13",
+            steadiness = "1.7e-13 and 1.1e-13",
             area = "2.2e-16",
         ),
         # warm CI rung and QoIs 0.7-0.8 s; with the spot checks 27.9 and 31.4 s
@@ -458,7 +458,7 @@ function _verification_case_vhc09f()
                 exact = 0.0,
                 error = d.spread,
                 tol = 1e-10,
-                comment = "K; criterion; observed 7.4e-13 and 5.1e-13 K (n = 8, temperature and inventory forms)",
+                comment = "K; criterion; observed 5.7e-13 and 4.0e-13 K (n = 8, temperature and inventory forms)",
             ),
             step_count(
                 "accepted steps, annulus − line",
@@ -579,7 +579,7 @@ for (label, p, frac, observed) in (
         (
             L2 = 2.739e-2,
             Linf = 0.2915,
-            steadiness = "9.7e-13 and 1.1e-13",
+            steadiness = "9.1e-13 and 1.1e-13",
             hole_first = 0.2881,
             hole_mid = 2.338e-2,
         ),
@@ -591,7 +591,7 @@ for (label, p, frac, observed) in (
         (
             L2 = 4.146e-2,
             Linf = 0.1354,
-            steadiness = "7.8e-12 and 2.8e-13",
+            steadiness = "7.7e-12 and 3.4e-13",
             hole_first = 0.1201,
             hole_mid = 7.993e-2,
         ),
@@ -603,7 +603,7 @@ for (label, p, frac, observed) in (
         (
             L2 = 9.063e-2,
             Linf = 0.1863,
-            steadiness = "5.7e-13 and 5.7e-14",
+            steadiness = "5.7e-13 and 1.1e-13",
             hole_first = 5.098e-2,
             hole_mid = 7.644e-2,
         ),
@@ -615,7 +615,7 @@ for (label, p, frac, observed) in (
         (
             L2 = 4.400e-2,
             Linf = 0.1035,
-            steadiness = "8.5e-13 and 5.7e-14",
+            steadiness = "7.4e-13 and 1.1e-13",
             hole_first = 7.020e-2,
             hole_mid = 2.190e-2,
         ),

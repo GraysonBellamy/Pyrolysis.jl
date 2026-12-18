@@ -678,7 +678,9 @@ function _closed_faces(topo, mask, material)
 end
 
 # The kernels in assembler order: reactions, phase changes, gas transport
-# (whose boundary mass fluxes the surface balance reads), in-depth radiation, conduction, the
+# (the interior faces; the thermal boundary writes the boundary faces' mass
+# fluxes), in-depth radiation, conduction (whose cell gradients and
+# conductivities along the material axes the thermal boundary reads), the
 # thermal boundary, and under a correction the inventory fluxes relative to
 # the mesh. `frames` holds the material's frames at the faces where its
 # conductivity differs between its axes (`FaceFrames`), `nothing` otherwise

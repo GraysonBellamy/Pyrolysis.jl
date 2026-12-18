@@ -1,6 +1,6 @@
 "qoi","value","exact","error","tol","within_tol","comment"
 "L² cell-temperature error at t_end",0.001451406401356803,0.0,0.001451406401356803,0.27189,true,"3× observed 0.09063 K (n = 8, both energy forms)"
 "L∞ cell-temperature error at t_end",0.0034053940724447784,0.0,0.0034053940724447784,0.5589,true,"3× observed 0.1863 K (n = 8, both energy forms)"
-"steadiness, max |T(t_end) − T(0.8 t_end)|",1.7053025658242404e-13,0.0,1.7053025658242404e-13,1.0e-6,true,"K; criterion; observed 5.7e-13 and 5.7e-14 K (n = 8, temperature and inventory forms)"
+"steadiness, max |T(t_end) − T(0.8 t_end)|",1.7053025658242404e-13,0.0,1.7053025658242404e-13,1.0e-6,true,"K; criterion; observed 5.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms)"
 "hole's error, max |T − T_disc| over the first ring, against the closed form at its centre radius",0.11543332955915275,0.11427389291989384,0.0011594366392589095,0.15294,true,"K; 3× observed 0.05098 K (n = 8, both energy forms)"
 "hole's error, max |T − T_disc| over the ring nearest r_o/2, against the closed form at its centre radius",4.702074875240214e-5,0.0012170113913723929,0.0011699906426199907,0.22931999999999997,true,"K; 3× observed 0.07644 K (n = 8, both energy forms)"

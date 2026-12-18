@@ -481,7 +481,9 @@ results = parameter_sweep(problem, [120, 60, 30, 15];
 
 The fixed `output_times` make the saved series of every resolution share one time
 base, so curves compare element by element (`examples/convergence_douglas_fir.jl`,
-§14.3, builds its problem the same way inside its own `build_and_solve(n_cells)`).
+§14.3, builds each resolution's problem whole in its `build_and_solve(n)`, by
+`douglas_fir_line(n; t_end, output_times)` of `examples/douglas_fir_deck.jl`, on one
+fixed list of output times).
 Since `T_initial` and `ξ_initial` are functions of position, they carry over to
 any mesh unchanged.
 

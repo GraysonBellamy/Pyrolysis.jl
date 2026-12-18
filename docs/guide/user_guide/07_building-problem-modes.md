@@ -89,9 +89,10 @@ declared coefficient `λ = 1e-6` specifies superficial wall transport through
 the illustrative porous solid (§7.5).
 
 `orientation` is the frame of the material's three axes on a mesh of two or three
-dimensions, which a material whose conductivity is given per axis (`PerAxis`, §3.3.4)
-needs there: a 3 × 3 matrix, a function of the position returning one,
-`grain_along(d; radial)` or `rings_about(pith; grain = 3)` (§6.8.5). A line takes none,
+dimensions, which a material whose conductivity, permeability or transfer coefficient is
+given per axis (`PerAxis`, §3.3.4) needs there: a 3 × 3 matrix, a function of the
+position returning one, `grain_along(d; radial)` or `rings_about(pith; grain = 3)`
+(§6.8.5). A line takes none,
 its material running along the axis its mesh declares, and the constructor refuses one
 (`a line takes no orientation: its material runs along the axis its mesh declares,
 line_mesh(x; material_axis)`). The problem's display names it (`Orientation:
@@ -269,7 +270,10 @@ skip them, and a board with no pores, like the one above, is a supported substra
 crosses a face beside one of its cells, and a boundary face of one of its cells takes its
 thermal condition alone, whatever its mass condition. A region that holds gas and one that
 holds none meet only across a sealed interface: without one the constructor refuses the
-regions, naming the `Contact(…; gas = :sealed)` to declare.
+regions, naming the `Contact(…; gas = :sealed)` to declare. A seal being supported on a
+line only (`an interface with a finite contact conductance or a seal is supported on a
+line only`, from `setup`), on a mesh of two or three dimensions a region that holds gas
+cannot meet one that holds none.
 
 Regions that hold different components are refused with `deactivation = true`, under a
 `PrescribedCorrection` and with external mass sources (`sources`, §8.11); under any other
@@ -309,18 +313,19 @@ nothing is dispatched on during the integration. The choices:
 |---|---|---|---|
 | Mesh motion | `use_ale` keyword | fixed (`false`), moving (`true`) | fixed |
 | Radiation | `radiation_model` keyword | `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER` | `SURFACE_ABSORPTION` |
-| Gas transport | material model and complete mass conditions | `LumpedTransfer` or `DustyGas`; EOS for every gas-bearing material, including sealed gas | from the problem |
+| Gas transport | material model and complete mass conditions | `LumpedTransfer` or `DustyGas`; EOS for every gas-bearing material, including sealed gas; on a mesh of two or three dimensions gas moves on a fixed mesh alone (§6.8.4) | from the problem |
 | Cross section | the material's `lateral_shrinkage_law` | fixed, variable | fixed |
 | Energy state | `energy_state` keyword | `:temperature`, `:enthalpy` | `:temperature` |
 | Deactivation | `deactivation` keyword | off, on | off |
 | Mesh correction | `correction` keyword, or installed | none, equidistribution | from the problem |
 | Material axis | the line's `material_axis` | the material along that axis, where a property is given per axis (`PerAxis`, §3.3.4) | none declared |
 | Mesh closure (two or three dimensions) | `closure` and `slip` keywords | `:potential`, one multiplier per cell, with slip walls; `:balance`, a single column of cells | `:potential` |
-| Orientation (two or three dimensions, fixed mesh) | the problem's `orientation` | the frame of the material's axes at every face; conduction along the axes where the material's conductivity laws differ between them, isotropic otherwise (§6.8.5) | none: isotropic conduction |
+| Orientation (two or three dimensions, fixed mesh) | the problem's `orientation` | the frame of the material's axes at every face; conduction along the axes where the material's conductivity laws differ between them, gas transport along them where its permeability or transfer coefficient laws do, isotropic otherwise (§6.8.5) | none: isotropic conduction and gas transport |
+| Conduction form (two or three dimensions, fixed mesh) | the mesh, the orientation and the material | two-point where every face that carries heat or gas is aligned with the transport; a gradient fit per cell otherwise (§6.8.4) | from the problem |
 
 Three choices are made at solve time (mesh motion, radiation, energy state), with the closure
-of a mesh of two or three dimensions (§6.8), four follow from
-the problem (gas transport, cross section, material axis, orientation), and deactivation and the correction combine
+of a mesh of two or three dimensions (§6.8), five follow from
+the problem (gas transport, cross section, material axis, orientation, the conduction's form), and deactivation and the correction combine
 both: you turn deactivation on, and `setup` installs the correction where the mesh moves and a
 layer can burn out (§7.3.3). The coordinate system and the cross-section measure are the
 mesh's (§6.4). A combination the implementation does not support is refused with an
@@ -345,8 +350,9 @@ state and the residual, and how to inspect what `setup` built.
   dimensions the pinned faces stay at rest and the closure of §8.7 gives the velocities.
   This lets the domain shrink as the
   solid is consumed (charring, ablation) or expand (swelling, intumescence) without a
-  moving-boundary equation. Every component, pore gas included, rides the mesh; the gas
-  moves relative to it through its transport flux. Each solid's and liquid's bulk density
+  moving-boundary equation. Every component, pore gas included, rides the mesh; on a line
+  the gas moves relative to it through its transport flux, while a moving mesh of two or
+  three dimensions moves no gas (§6.8.4). Each solid's and liquid's bulk density
   must be a constant, and the initial concentrations should fill every cell,
   `Σ ξ_j/ρ_j = 1` over the solids and liquids (§3.2.2): the mesh integrates the volume
   change from the initial volumes.
@@ -550,7 +556,10 @@ pressure tolerance; it cannot be inferred from the numerical floor.
 
 The single conservative face flux matches total species flow through the two
 half paths. Wall-only and Darcy-only layers may therefore conduct in series.
-Gas transport remains limited to one dimension when gases can move.
+On a fixed mesh of two or three dimensions every face takes the same law along its
+normal, each half with its cell's coefficients along the normal and its distance to the
+face along it, the coefficients of a per-axis material in the frame of the face; gas
+transport on a moving mesh of two or three dimensions is refused (§6.8.4).
 
 ---
 
@@ -641,8 +650,8 @@ temperature, which leaves exactly the exchange term above. Where the gas flux ou
 conduction across a cell (for constant heat capacities, a cell Péclet number above 2), the
 face also adds just enough conduction that gas flow cannot create a hot or cold spot; there
 the face is upwind and first-order accurate, elsewhere second order. The solution saves, on
-every interior face, the cell Péclet number (`sol.gas.peclet`) and that added conductivity
-over the face conductivity (`sol.gas.numerical_diffusion`); a positive value marks a face the
+every interior face of a line, the cell Péclet number (`sol.gas.peclet`) and that added
+conductivity over the face conductivity (`sol.gas.numerical_diffusion`); a positive value marks a face the
 mesh does not resolve, and refining the mesh there restores second order (Technical
 Reference §7.4.2). The gas that leaves through a boundary outflow carries surface enthalpy, while inflow carries its specified
 incoming enthalpy with the control-surface heat conversion of §5.4. On a moving mesh under a
@@ -781,19 +790,18 @@ span and, for a condition with `AtFace` parameters, at each face of its tag
 
 A material with a property per material axis (`PerAxis`, §3.3.4) is validated
 along the axis the problem's line declares, and on a mesh of two or three
-dimensions along the first axis of the problem's orientation (the conduction
-reads all three, §6.8.5); the component constructors have checked every axis's
-entries already (§3.3.4). It is refused on a line that declares
+dimensions along the first axis of the problem's orientation (the conduction and
+the gas transport read all three, §6.8.5); the component constructors have checked
+every axis's entries already (§3.3.4). It is refused on a line that declares
 none (`component :wood of material wood has a property per material axis, and the
-line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`), on a
+line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`), and on a
 mesh of more dimensions whose problem gives no orientation (`component :wood of
 material wood has a property per material axis, and on a mesh of more than one
 dimension the problem gives the material's orientation: PyrolysisProblem(...;
-orientation = ...)`), and there where a permeability or gas transfer coefficient
-per axis is not zero along every axis (`component :wood of material wood has a
-permeability per material axis, and gas transport is a line's: the mesh has more
-than one dimension`). The orientation itself is evaluated and checked by `setup`,
-at every face (§6.8.5).
+orientation = ...)`). The orientation itself is evaluated and checked by `setup`,
+at every face (§6.8.5), which also checks the transport support along each material
+axis that lies in the mesh's directions (§3.3.4) and the alignment of the faces with
+the gas transport (§6.8.4).
 
 The regions and interfaces of a problem (§7.1.4) are checked when the problem
 is built, before validation: the constructor refuses a cell in no region (`cell
@@ -928,7 +936,9 @@ than the deactivation threshold, so a burnout solve of it would get no correctio
     chosen at solve time;
   - *gas transport* (none, lumped or dusty-gas transport) and the *cross section* (fixed or
     variable) follow from the material: its gas components and transfer coefficients, the
-    mass conditions, the component permeabilities `κ`, and its `lateral_shrinkage_law`;
+    mass conditions, the component permeabilities `κ`, and its `lateral_shrinkage_law`; on
+    a mesh of two or three dimensions gas moves on a fixed mesh alone, and there the
+    conduction's form follows from the alignment of the faces with the transport;
   - *deactivation* is a keyword, and on a moving mesh `setup` installs the equidistribution
     correction when a layer can burn out.
 - The choices fix the rows of the state (masses and energy per cell; positions and

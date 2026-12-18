@@ -155,7 +155,7 @@ function _verification_case_vhc11f()
                 exact = 0.0,
                 error = d.spread,
                 tol = 1e-10,
-                comment = "K; criterion; observed 1.1e-12 and 1.0e-12 K (n = 8, temperature and enthalpy forms)",
+                comment = "K; criterion; observed 1.1e-12 and 8.0e-13 K (n = 8, temperature and enthalpy forms)",
             ),
             QoIResult(
                 name = "outer ring's conversion of wood at t_end, inside (0.2, 0.9)",

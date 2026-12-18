@@ -353,8 +353,11 @@ end
 
 Match total molar species flux through two half cells. Coefficients contain
 `K` (gas species only), `t` and Darcy `mob`. The common interface temperature
-is `(dr*Tl+dl*Tr)/(dl+dr)`. The lumped and pure-gas cases have an analytic
-positive quadratic root. Where exactly one half conducts no gas (every wall
+is `(dr*Tl+dl*Tr)/(dl+dr)`. Each half's Darcy flux carries its donor's
+composition at the half's mean pressure, a downstream end below vacuum taken
+at zero: the isothermal viscous flux of an ideal gas through the half,
+`mob (P_up² − P_down²)/(2 R T d)`. The lumped and pure-gas cases have an
+analytic positive quadratic root. Where exactly one half conducts no gas (every wall
 coefficient and the mobility zero), the face passes none: the flux is the
 closed half's from the open cell's state, zero with the derivatives of its
 coefficients, and the interface pressure is the open cell's. Other cases use

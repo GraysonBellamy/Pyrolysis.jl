@@ -60,7 +60,7 @@ The full keyword set, with defaults, is:
 | `dtmin` | `1e-12` | Minimum step [s]; §8.3 |
 | `dtmax` | `Inf` | Maximum step [s]; §8.3 |
 | `energy_state` | `:temperature` | Energy variable per cell, `:temperature` or `:enthalpy`; §8.6 |
-| `use_ale` | `false` | Moving mesh; §8.7 |
+| `use_ale` | `false` | Moving mesh (on a mesh of two or three dimensions, refused where gas moves, §6.8.4); §8.7 |
 | `min_thickness` | `1e-6` | End a moving-mesh solve when the live thickness falls below it [m] (on a mesh of two or three dimensions the smallest extent of a live cell); §8.7, §8.9 |
 | `correction` | `nothing` → by rule | Mesh correction (`NoCorrection()`, `EquidistributionCorrection(...)`, `PrescribedCorrection(w)`); §8.7, Chapter 10 |
 | `lagrangian` | `nothing` → the layer interfaces (and the interface and mask nodes of §7.1.4 under a correction) | Node ids that always move with the solid; §8.7 |
@@ -382,7 +382,14 @@ bit-identical results.
 The Jacobian of the residual is assembled by **colored sparse forward-mode
 automatic differentiation** on a sparsity pattern built from the mesh
 connectivity (`ColoredJacobian`): every row reads its cell, its faces and the
-neighbours they touch, the pattern holds exactly those entries, a greedy
+cells within one face of it, or within two where a kernel reads a neighbour's
+neighbour (on a mesh of two or three dimensions whose faces are not all aligned
+with the transport, the conduction, whose cross part reads the neighbours'
+fitted gradients, §6.8.4; under a correction, the relative fluxes, which
+reconstruct a face's state from two cells upwind). On a line without a
+correction, and on a fixed mesh of two or three dimensions whose faces are
+aligned with the transport, gas transport included, a cell's rows reach its face
+neighbours alone. The pattern holds exactly those entries, a greedy
 column coloring groups columns that have no row in common, and one
 dual-number evaluation of the residual per batch of up to 24 colors fills the
 matrix (the two dense rows of a variable cross section are assembled from
@@ -709,7 +716,10 @@ transfer and the event.
 domain test's residuals, ends the solve when the domain test gave up, applies
 the Newton-failure step cap and the policy's flag rule), the deactivation
 events (`deactivation`), the layer-time event of the equidistribution
-correction (moving mesh), the thickness stop (moving mesh), the readers of any
+correction (moving mesh), the thickness stop (moving mesh), the end of the
+transport domain (§7.5.2), the K-orthogonality check of a gas transport whose
+flux direction changes with the state (fixed mesh of two or three dimensions,
+§6.8.4), the readers of any
 conservation recorders, the progress bar (`progress = true`), your callback,
 and last a recorder of the accepted state, which on a mesh of two or three
 dimensions also records the solution's outputs (§8.12). You supply only the last
@@ -873,7 +883,9 @@ solution's series (`solution.t`, `surface_T`, `mass_loss_rate`, the per-tag
 series, `extras` and `probes`), read as on a line: a spacing `Δ` gives the start,
 every `t₀ + kΔ` in the span and the end; a vector gives its times inside the
 span, and the start only if it lists it; `Float64[]` gives the start and every
-accepted step. The state the solve ends on is always recorded, and no time
+accepted step. The series include `solution.gas`'s exchange per tag and, at each
+time, the extremes of the pore pressure and the K-orthogonality defect of the gas
+transport (§6.8.4). The state the solve ends on is always recorded, and no time
 twice. At each time the observer takes the state a line's solve would save
 there (the step's interpolant inside it, the step's end state at its end),
 evaluates the residual once, in a definition and a workspace of its own, and
@@ -975,21 +987,22 @@ Common return codes:
 | `retcode` | Meaning | Typical response |
 |---|---|---|
 | `:Success` | Integrated to `tspan[2]` | — |
-| `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature |
+| `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's flux direction more than 1° off the line of a face's two-point flux on a mesh of two or three dimensions (`:misaligned`, §6.8.4) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature; for `:misaligned`, align the mesh with the material's axes |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
 | `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3) | Read the warning that names the cell or the node; check the problem before lowering `dtmin` |
 
 `succeeded(solution)` is `true` for `:Success` and for `:Terminated` with the
-outcome `:burned_out` or `:min_thickness`; it is `false` for `:interior`, for
-`:Failure`, and for a termination by your own callback. `completed(solution)`
-is the strict test, `:Success` only. A failed solve ends on the last state it
+outcome `:burned_out` or `:min_thickness`; it is `false` for `:interior`, for the
+other outcomes of `:Terminated`, for `:Failure`, and for a termination by your own
+callback. `completed(solution)` is the strict test, `:Success` only. A failed solve ends on the last state it
 accepted, which is saved.
 
 `solution.statistics` holds the solve's counters: `accepted` and `rejected`
 steps, `rhs_evaluations`, `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections`, `largest_constraint_residual` and `invocations` (the
-deactivation callback's invocations that deactivated cells).
+`domain_rejections`, `transport_rejections` (the step proposals rejected because
+a face's transport solve failed, §5.5), `largest_constraint_residual` and
+`invocations` (the deactivation callback's invocations that deactivated cells).
 `solution.solve_time` is the wall time in seconds. For `:Failure`,
 `:MaxIters` or `:DtLessThanMin`, see the troubleshooting guidance in
 Chapter 15.

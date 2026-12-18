@@ -83,7 +83,7 @@ _The rings are centred on the pith: every face's normal is a principal direction
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0004086 | 0 | 0.0004086 | 0.08079 | yes | 3× observed 0.02693 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.0008239 | 0 | 0.0008239 | 0.1589 | yes | 3× observed 0.05298 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 5.684e-13 | 0 | 5.684e-13 | 1e-06 | yes | K; criterion; observed 6.8e-13 and 3.4e-13 K (n = 8, temperature and enthalpy forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 5.684e-13 | 0 | 5.684e-13 | 1e-06 | yes | K; criterion; observed 5.7e-13 and 2.3e-13 K (n = 8, temperature and enthalpy forms) |
 
 ![V-HC-11a convergence](assets/V-HC-11a/V-HC-11a_convergence.png)
 
@@ -117,7 +117,7 @@ _The m = 4 field curves most in the outer ring, where the largest error sits: th
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.006776 | 0 | 0.006776 | 1.233 | yes | 3× observed 0.4109 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.0227 | 0 | 0.0227 | 3.348 | yes | 3× observed 1.116 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.39e-13 | 0 | 7.39e-13 | 1e-06 | yes | K; criterion; observed 6.3e-13 and 4.5e-13 K (n = 8, temperature and enthalpy forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.39e-13 | 0 | 7.39e-13 | 1e-06 | yes | K; criterion; observed 4.0e-13 and 4.5e-13 K (n = 8, temperature and enthalpy forms) |
 
 ![V-HC-11b convergence](assets/V-HC-11b/V-HC-11b_convergence.png)
 
@@ -293,7 +293,7 @@ _The reference is the package's cylindrical line on the same radial nodes, along
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
 | ring–line difference, max \|ring mean − line cell\| over rings and output times | 0.01733 | 0 | 0.01733 | 3.279 | yes | K; 3× observed 1.093 K (n = 8, both energy forms) |
-| largest spread within a ring | 1.035e-11 | 0 | 1.035e-11 | 1e-10 | yes | K; criterion; observed 1.1e-12 and 1.0e-12 K (n = 8, temperature and enthalpy forms) |
+| largest spread within a ring | 1.035e-11 | 0 | 1.035e-11 | 1e-10 | yes | K; criterion; observed 1.1e-12 and 8.0e-13 K (n = 8, temperature and enthalpy forms) |
 | outer ring's conversion of wood at t_end, inside (0.2, 0.9) | 0.634 | 0.55 | 0.08405 | 0.35 | yes | criterion: the outer ring chars partly, so the run mixes the components; observed 0.4929 (n = 8, both energy forms) |
 | accepted steps, annulus − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 147 and 189 on both (n = 8, temperature and enthalpy forms) |
 | rejected steps, annulus − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 0 on both (n = 8, both energy forms) |

@@ -60,7 +60,8 @@ on the **solid** volume-fraction basis; its construction is the subject of §5 (
 Properties & Mixing Rules). The state mapping evaluates it once per cell, at the cell's
 positive-part concentrations and trial temperature, and keeps it both as it is and smoothly
 floored at $10^{-6}$ W·m⁻¹·K⁻¹: conduction reads the unfloored value on every mesh, the
-gas transport the floored one (§5.5). Only its *face value* enters here.
+gas transport the floored one, under the material's frames the conductivity along the face
+normal floored after the sum over the axes (§5.5). Only its *face value* enters here.
 
 On a mesh of two or three dimensions a material whose conductivity is given per material
 axis (§4.4.11) conducts anisotropically under the problem's orientation,
@@ -206,7 +207,7 @@ overwrites another's, and a face beyond the live cells carries nothing. The inte
 conduction and the boundary conditions are thus separated by face, and the colored Jacobian
 (§15) differentiates both with the rest of the residual.
 
-On a mesh of more than one dimension (the thermal subset of §1.2.2; §13) a cell's
+On a mesh of more than one dimension (§1.2.2, §13) a cell's
 conductivity at a face is a tensor $\mathbf K_{i,f}$. Where the material has one
 conductivity law along every axis in every component, a scalar material among them, it is
 $k_i\mathbf I$, $k_i$ the cell's effective conductivity, unfloored, the same at every face.
@@ -243,7 +244,11 @@ the frame of that face: where their conductivities along the axes are equal, so 
 tensors at the face, whatever the frame does between the two cells. The kernels hold the
 frames' rows in the mesh's directions face by face, with the material along each axis
 (`FaceFrames`, attached to the conduction kernel by `with_frames` and shared with the
-thermal boundary kernel).
+thermal boundary kernel). Where gas moves (§9.6), the gas transport kernel and the
+gas-bearing boundary faces hold a table of the same frames and materials, without the
+table of faces held at a prescribed temperature, and form each cell's transport coefficients and its conductivity along
+the face normal from it in the same way, $\sum_a c_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$
+(`gas_orientation.jl`).
 
 `setup` checks the frame at every face, whatever the material: a 3 × 3 matrix of finite
 real numbers with every entry of $\mathbf Q^{\mathsf T}\mathbf Q-\mathbf I$ at most
@@ -271,18 +276,32 @@ are those of the same problem with the scalar material and no orientation. A mat
 whose axes have equal values under distinct law objects takes the frames: its rows are
 those of one conductivity per cell to round-off, except beside a held face, whose cells'
 gradients the frames fit to second order, and the tests of a mirror face treat its axes
-as distinct, so a symmetry plane oblique to them is refused.
+as distinct, so a symmetry plane oblique to them is refused. Where gas moves, the axes are
+also grouped by gas transport law, two axes in one group where every condensed component
+has the same permeability law and the same gas transfer coefficient law along both,
+compared with `===` (`transport_groups`). The gas transport holds the frames where either
+grouping has more than one group, the conductivity's included, since its upwinding switch
+reads the conductivity along the normal (§7.4.2); a material of one group in both
+transports gas with one set of coefficients per cell, the derived state's.
 
 A frame is evaluated at faces and shared by a face's two cells, so an orientation
 describes a continuous field of axes. Two layers whose axes differ meeting at a face both
 conduct through it in the one frame evaluated there: a layered material whose axes change
-between layers is not represented on a mesh of two or three dimensions.
+between layers is not represented on a mesh of two or three dimensions. Where gas moves
+under the frames, `setup` refuses a frame that jumps across a face: for every group of
+axes of the conductivity and the transport laws, the projector of the group evaluated at
+the two cell centres of each interior face may differ by at most $\sqrt2\sin50°$ in the
+Frobenius norm (`FRAME_TURN`), the difference a group turned by 50° reaches ("the
+orientation turns by more than 50° between the two cells of the face …: a frame is shared
+by the two cells of a face, so two layers whose axes differ cannot meet at one"). A ring
+field on eight cells about its pith turns 45° and passes; two layers whose axes differ
+turn 90°.
 
 On a meridian section (§13.2.6) the frame's components are in $(r,z,\theta)$ at each face
 and the body is one of revolution: a material or a load that varies with the angle about
 the axis is outside what the section represents. Under the frames `setup` requires the
-azimuth to be a principal direction of every group $g$ of axes that share a law, at every
-face: the coupling of the section to the azimuth,
+azimuth to be a principal direction of every group $g$ of axes that share a conductivity
+law or, where gas moves, a gas transport law, at every face: the coupling of the section to the azimuth,
 $\bigl\lvert\sum_{a\in g}\mathbf p_a\,(\hat{\mathbf e}_a)_3\bigr\rvert$, is at most $10^{-8}$
 (`MIRROR_PRINCIPAL_TOLERANCE`), or the problem is refused ("the material is not symmetric
 about the axis at the face … of :…: a meridian section holds a material whose frame has the
@@ -362,6 +381,30 @@ of the harmonic face tensor $\mathbf K_f=c_f\mathbf M$, $c_f$ the series mean (7
 $c_o$ and $c_n$. As either side's normal conductivity vanishes, $a_f$ and $\mathbf b_f$
 vanish with it: no floor gives an insulating cell a heat leak.
 
+**The two-point form.** On a fixed mesh of more than one dimension whose every face is
+K-orthogonal whatever the state, the cross part vanishes at every face and conduction
+takes its two-point form (`TwoPoint`, `with_two_point`). `setup` tests each face that can
+carry heat or gas (not a face of zero area, on the axis of a meridian section, nor a
+boundary face of a tag both adiabatic and impermeable): for every group $g$ of material
+axes that share a conductivity law and, where gas moves, a gas transport law, the vector
+$\sum_{a\in g}\mathbf p_a(\mathbf p_a\cdot\hat{\mathbf n})$, $\hat{\mathbf n}$ itself
+without an orientation, is zero or lies along the line the face's flux is taken along (the
+two cell centres of an interior face, the cell centre and the face centre of a boundary
+face) to $10^{-10}$ in the sine of the angle (`ALIGNED_TOLERANCE`, `_aligned`). Then
+$\mathbf K_{i,f}\hat{\mathbf n}=\sum_g k_{i,g}\sum_{a\in g}\mathbf p_a(\mathbf p_a\cdot\hat{\mathbf n})$
+lies along that line for every set of conductivities, and the flux is
+$q_f=-a_f(T_n-T_o)/\delta$, with $a_i=\hat{\mathbf n}\cdot\mathbf K_{i,f}\hat{\mathbf n}$ and
+$a_f$ their guarded series mean (7.2a); no cell fits a gradient, `setup` builds no mirror
+table and holds no faces under the frames, and a boundary face conducts
+$k_n(T_s-T_i)/d$ with no cross part. A box of rectangles or hexahedra and a meridian
+section of rectangles take this form with one conductivity per cell, or under a frame
+whose axes lie along the mesh's directions or normal to its plane; a skewed mesh, or a
+frame turned in the plane of the mesh, does not. Every fixed problem that passes the test
+takes it, with gas transport or without, and a cell's rows then reach its face neighbours
+alone in the Jacobian's pattern (§15.11). The test is of the frames and the geometry
+alone, whereas the K-orthogonality the gas transport reports and refuses is read with the
+coefficients at a state (§9.6).
+
 **Gradients.** The cell gradients are least-squares fits over the live face neighbours
 (§13.6.4), each neighbour $j$ of cell $i$ taken at its *transmission image* through the shared
 face $f$,
@@ -435,16 +478,22 @@ $\mathbf t=\mathbf K_{i,f}\hat{\mathbf n}-k_n(\mathbf x_f-\mathbf x_i)/d$, tange
 face, into a boundary cell from its own tensor at the face, under the frames in the frame of
 the boundary face, and its fitted gradient (§12); where $k_n$ vanishes the face conducts
 nothing and its temperature is the cell's (a prescribed temperature stays prescribed). On a
-line $\mathbf d$ is along the normal and the cross part vanishes identically. The faces on
+line $\mathbf d$ is along the normal and the cross part vanishes identically, as it does in
+the two-point form. A boundary face that exchanges gas conducts the same: its surface
+balance (§9.5, §12.2.1) reads $k_n$, smoothly floored at `CONDUCTIVITY_FLOOR`, and the cell
+temperature $T_i-\mathbf t\cdot\nabla T_i\,d/k_n$, so that it conducts
+$k_n(T_s-T_i)/d+\mathbf t\cdot\nabla T_i$ as the thermal condition alone does (at a held
+face under the frames with $\mathbf G_s$ in place of $\nabla T_i$). The faces on
 the axis of a meridian section, of zero area, and the faces of a symmetry tag take no
-condition: they are adiabatic, the boundary kernel writing zero flux and the cell's
-temperature as the face's (§12.7.6), and they differ from an adiabatic face of a tag the set
+condition: they are adiabatic, the boundary kernel writing zero flux and, as the face's
+temperature, the one through which the cell conducts nothing, $T_i-\mathbf t\cdot\nabla T_i\,d/k_n$,
+the cell's own where the cross part is zero (on a line and in the two-point form; §12.7.6), and they differ from an adiabatic face of a tag the set
 does not name only by the mirror datum in the fit. Element death on a mesh of more
 dimensions exposes the faces between live and dead cells, which take the condition of the
 exposed tag (§14.5).
 
-**Held faces under the frames.** A boundary face of a tag whose condition is a prescribed
-temperature, a bare `DirichletThermalBC` (not a member of a combined condition, §12.3.6)
+**Held faces under the frames.** Off the two-point form, a boundary face of a tag whose
+condition is a prescribed temperature, a bare `DirichletThermalBC` (not a member of a combined condition, §12.3.6)
 uniform over its tag or an `AtFace` function of position and time (§12.7.5), conducts
 under the frames
 
@@ -784,7 +833,9 @@ mass flux, each with the face temperature of its own flux:
   a_i=(d_o+d_n)\,\frac{\sum_jF_{j,f}\bigl[h_j(T_f)-h_j(T_i)\bigr]}{T_n-T_o},
   $$
 
-  with $k_f$ the face conductivity of conduction (7.1), across an interface of finite
+  with $k_f$ the face conductivity (7.1) of the two cells' floored conductivities along
+  the face normal, under the material's frames $\sum_a k_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$
+  floored after the sum (§5.5, §7.1.3), across an interface of finite
   contact conductance the series conductivity with the contact resistance (§7.1.2). $a_o$ and $a_n$ are the
   heat-capacity flux leaving the owner and the neighbour through the face times their
   center-to-face distances, from the enthalpy secants between $T_f$ and the cell
@@ -826,7 +877,9 @@ The construction has four properties:
    the neighbour's at $(k_f+D_f-a_n)(T_o-T_n)/(d_o+d_n)$, conduction and gas transport
    together; $D_f$ keeps both coefficients nonnegative, so a cell at a temperature maximum
    is never heated across a face and a cell at a minimum never cooled, whatever the species
-   fluxes, their directions and the compositions. The inventory form has the same rates
+   fluxes, their directions and the compositions. On a mesh of more dimensions it holds
+   in the two-point form of §7.1.3; elsewhere the cross part of the transmission flux
+   reads the neighbours' gradients and is not monotone (§7.1.3, §7.9). The inventory form has the same rates
    where the partial derivatives of its extended caloric relation are the enthalpies and the
    heat capacity: every changing inventory at or above its mass scale $\delta_i$ and the
    capacity switch inactive (§5.4.3, §13.10.4). The property covers conduction and gas
@@ -837,13 +890,16 @@ The construction has four properties:
 
 **Accuracy.** Where $a_o$ and $a_n$ do not exceed $k_f$, $D_f$ is zero and the flux is the
 linear interpolation, second-order accurate. With constant heat capacities this is a cell
-Péclet number $\mathrm{Pe}_f=(d_o+d_n)\lvert C\rvert/k_f$ up to 2 on equal half cells; with
+Péclet number $\mathrm{Pe}_f=(d_o+d_n)\lvert C\rvert/k_f$ up to 2 on equal half cells,
+the distances $d_o$, $d_n$ taken along the face normal and $k_f$ formed from the
+conductivities along it; with
 temperature-dependent ones the secants decide, and counterflowing species whose heat
 capacities vary differently can need $D_f>0$ even where $C$ vanishes at $T_f$. Where the gas flux dominates, $D_f$
 grows with it, conduction no longer reaches the upstream cell across the face, and the face
 is upwind: the gas arrives at the upstream cell's enthalpy, and the flux is first order there.
-`face_peclet` evaluates $\mathrm{Pe}_f$ and $D_f/k_f$, and every solution saves them on each
-interior face as `sol.gas.peclet` and `sol.gas.numerical_diffusion` (§9.11); a positive
+`face_peclet` evaluates $\mathrm{Pe}_f$ and $D_f/k_f$ on every mesh, and every solution on a
+line saves them on each interior face as `sol.gas.peclet` and `sol.gas.numerical_diffusion`
+(§9.11); a positive
 `numerical_diffusion`, not $\mathrm{Pe}_f$, is what marks a face the mesh does not resolve.
 
 **Derivatives.** The secant limit and the branch of $D_f$ read primal values, so every
@@ -974,17 +1030,23 @@ rather than skipped (§15.2). The sequence is:
 3. **Reset** (`reset!`): every face flux and cell source of the contributions is zeroed.
 4. **The kernels**, in assembler order (`_kernels`, `src/Integration/setup.jl`), each adding
    its face fluxes and cell sources:
-   1. the **reactions** (if the material has any): the mass sources $\omega_{j,i}V_i$ and the
-      reaction heat $Q_{\text{rxn},i}V_i$ (§7.5.1, §6);
+   1. the **reactions** and the **phase changes** (if the material has any): the mass
+      sources $\omega_{j,i}V_i$ and the heats $Q_{\text{rxn},i}V_i$ and
+      $Q_{\text{pc},i}V_i$ (§7.5.1, §6);
    2. the **gas transport** (if gas can move): the interior gas mass fluxes, the enthalpy
-      they carry at the face temperature (7.14) and the face's added conduction, and the
-      outward mass fluxes of the boundary faces (§9, §7.4.2);
+      they carry at the face temperature (7.14) and the face's added conduction (§9,
+      §7.4.2); under the material's frames it first writes every live cell's transport
+      coefficients and conductivity along the three axes (`axis_transport`), from which it
+      forms each face's coefficients along the normal (§9.6);
    3. the **radiative transfer** (`RADIATIVE_TRANSFER`): the residuals of the radiation
       rows and every cell's radiative source (§7.5.2, §8);
    4. **conduction**: the interior conductive fluxes (7.1) (and, in more dimensions, the
-      cells' least-squares gradients, §7.1.3);
+      cells' least-squares gradients off the two-point form, and under the material's
+      frames the cells' conductivities along the axes, `axis_conductivity`, §7.1.3);
    5. the **thermal boundary**: the surface energy balance of every live boundary face, its
-      conducted flux and the enthalpy its outward mass fluxes carry at $T_s$ (§7.4.3, §12);
+      conducted flux and the enthalpy its outward mass fluxes carry at $T_s$; on a tag that
+      exchanges gas the balance is solved together with the face's gas exchange, whose
+      outward mass fluxes it writes (§7.4.3, §9.4, §12);
    6. under a correction, the **relative fluxes**: every component's mass flux at the
       relative velocity, the enthalpy it carries, and the conversion-history pair (§11.6).
 5. **The mesh closure** (`closure_rows!`, on a moving mesh): the cell strain rates
@@ -1006,15 +1068,20 @@ The dependencies that *fix* the order are:
    contributions of the kernels before it), never the state vector, so the mapping runs first
    and once.
 2. **Corrections → kernels.** The relative-flux kernel reads the node corrections.
-3. **Gas transport → thermal boundary.** The surface balance of a boundary face reads the
-   face's outward mass fluxes, which feed the blowing models of its convective conditions, and
-   the face's energy flux carries the sensible enthalpy of those fluxes at the solved $T_s$
-   (§7.4.3).
+3. **Gas exchange within the thermal boundary.** The surface balance of a boundary face
+   reads the face's outward mass fluxes, which feed the blowing models of its convective
+   conditions, and the face's energy flux carries the sensible enthalpy of those fluxes at
+   the solved $T_s$ (§7.4.3). The thermal boundary kernel writes those fluxes itself,
+   solving a gas-exchanging face's species and energy balances together (§12.2.1), or
+   writing a prescribed `MassFluxBC` before its balance; the gas transport writes the
+   interior faces alone.
 4. **Thermal boundary → relative fluxes.** The blowing models must see the gas-transport
    fluxes of the face alone, not the relative fluxes of the mesh motion (§7.4.3).
-5. **Conduction → thermal boundary** (more dimensions). The boundary kernel reads the
-   least-squares cell gradients the conduction kernel computes, for the cross part of the
-   boundary flux (§7.1.3).
+5. **Conduction → thermal boundary** (more dimensions). The boundary kernel, its
+   gas-exchanging faces included, reads the least-squares cell gradients the conduction
+   kernel computes, for the cross part of the boundary flux, and under the material's
+   frames the cells' conductivities along the axes (§7.1.3). In the two-point form it reads
+   the conductivities along the axes alone: no cell has a gradient there.
 6. **Reactions → closure.** The strain rates are the reactions' alone, read from the mass
    sources the reaction kernel wrote; a manufactured mass source, added after the closure,
    does not move the mesh.
@@ -1047,7 +1114,9 @@ The kernels write into a pre-allocated buffer of contributions (`Contributions{N
 | `r_velocity` | $D\cdot n_{\text{nodes}}$ | residuals of the node-velocity rows (moving mesh) | those of the rows (§11.3) |
 | `r_multiplier` | $n_{\text{cells}}$ | residuals of the closure multipliers (potential closure, more dimensions) | those of the rows (§11.3.5) |
 | `F_carried`, `S_carried` | $2\times n_{\text{faces}}$, $2\times n_{\text{cells}}$ | flux and source of the conversion-history pair (variable cross section) | $\text{kg}\,\text{m}^{-2}\text{s}^{-1}$, $\text{kg}\,\text{s}^{-1}$ |
-| `gradient` | $D\times n_{\text{cells}}$ | least-squares cell temperature gradients (more dimensions) | $\text{K}\,\text{m}^{-1}$ |
+| `gradient` | $D\times n_{\text{cells}}$ | least-squares cell temperature gradients (more dimensions; unwritten and unread in the two-point form) | $\text{K}\,\text{m}^{-1}$ |
+| `axis_conductivity` | $3\times n_{\text{cells}}$, or no rows | unfloored conductivity of every cell along each material axis, written by conduction and read by the thermal boundary where they hold the material's frames | $\text{W}\,\text{m}^{-1}\text{K}^{-1}$ |
+| `axis_transport` | $3(N_g+3)\times n_{\text{cells}}$, or no rows | per axis the wall coefficient of each of the $N_g$ gases, the molecular resistance, the Darcy mobility and the unfloored conductivity of every cell, written and read by the gas transport where it holds the material's frames (`transport_rows`) | those of the coefficients |
 | `rates`, `heats`, `species` | $N_R$, $N_R$, $N_C$ | per-cell scratch of the reaction kernel | $\text{kg}\,\text{m}^{-3}\text{s}^{-1}$, $\text{J}\,\text{kg}^{-1}$, $\text{kg}\,\text{m}^{-3}\text{s}^{-1}$ |
 
 The cell properties the kernels read are the fields of the derived state (§5.13.2).

@@ -22,15 +22,20 @@ solid, and lumped or dusty-gas transport through a shared pore state.
 - Colored sparse automatic-differentiation Jacobian on a pattern built from
   the mesh connectivity, and a stiff Rosenbrock integrator by default
 - A conservation recorder and an audit that closes mass and energy
-- Planar and axisymmetric (r–z) two-dimensional conduction and reactions,
-  without gas transport, on a fixed mesh or a moving one (a slab between slip
-  walls, a single column, a prescribed mesh velocity), with symmetry planes,
-  polar cross-sections (annuli and sectors), and snapshots, probes, profiles
-  and contours
-- Conduction along a material's axes on fixed meshes of two and three
-  dimensions: one conductivity per axis (`PerAxis`), mixed axis by axis, in a
-  frame the problem gives, uniform, a function of position or growth rings
-  about a pith (`grain_along`, `rings_about`)
+- Planar and axisymmetric (r–z) two-dimensional conduction and reactions, on a
+  fixed mesh or a moving one (a slab between slip walls, a single column, a
+  prescribed mesh velocity), with symmetry planes, polar cross-sections (annuli
+  and sectors), and snapshots, probes, profiles and contours
+- Gas transport on fixed meshes of two and three dimensions: the lumped or
+  dusty-gas law of the line through every face, each cell's coefficients taken
+  along the face's normal, gas exchange through any boundary tag, and a mesh
+  refused where its faces carry the gas more than 1° off the line between their
+  cell centres
+- Conduction and gas transport along a material's axes on fixed meshes of two
+  and three dimensions: one conductivity, permeability and gas transfer
+  coefficient per axis (`PerAxis`), mixed axis by axis, in a frame the problem
+  gives, uniform, a function of position or growth rings about a pith
+  (`grain_along`, `rings_about`)
 - Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Installation

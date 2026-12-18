@@ -5,8 +5,9 @@ through-thickness coordinate `z` into the finite-volume cells whose component ma
 energy the solver integrates. A full solve runs on a **line**: a one-dimensional mesh of
 cells stacked along `z`, together with a coordinate system and a cross-section measure
 that turn node positions into face areas and cell volumes; a mesh of two
-dimensions, a planar section or the meridian section of an axisymmetric body, runs a
-thermal subset (§6.8). The mesh holds geometry and
+dimensions (a planar section, the meridian section of an axisymmetric body or a polar
+cross-section) or of hexahedra runs conduction and reactions, and on a fixed mesh gas
+transport (§6.8). The mesh holds geometry and
 nothing else. It carries no component count and no initial state: the problem's
 `T_initial` and `ξ_initial` are evaluated at the cell centres when `setup` builds the
 problem the integrator runs (Chapter 7). This chapter shows how to create meshes (uniform,
@@ -320,7 +321,8 @@ ball = uniform_mesh(0.01, 40; coordinates = Spherical())   # the whole sphere, 4
 
 Conduction, reactions, gas transport, surface absorption and the moving mesh are
 implemented in every coordinate system of a line; on a mesh of two dimensions either
-coordinate system runs the thermal subset of §6.8. Deactivation is not refused on a radial line, but
+coordinate system runs conduction, reactions, surface absorption and the moving mesh, and
+gas transport on a fixed mesh (§6.8.4). Deactivation is not refused on a radial line, but
 the burnout path of Chapter 10 is verified on planar decks only. Two models need planar
 coordinates and are refused with an `ArgumentError` otherwise: radiative transfer
 (`radiation_model = RADIATIVE_TRANSFER`) and the variable cross section (§6.4.3).
@@ -762,14 +764,15 @@ sol.boundary_area[:outer]           # the chords' length times the depth [m²]
 sol.boundary_position[:outer].mean  # NaN: the circle closes on itself
 ```
 
-### 6.8.4 The thermal subset
+### 6.8.4 What runs on these meshes
 
-`solve` runs a **thermal subset** on a mesh of quadrilaterals, planar or a meridian
-section: conduction, isotropic or, on a fixed mesh, along the axes of a material whose
+`solve` runs on a mesh of quadrilaterals, planar or a meridian section, and on a mesh of
+hexahedra: conduction, isotropic or, on a fixed mesh, along the axes of a material whose
 conductivity is given per axis under the problem's orientation (§6.8.5), the material's
 reactions, per-tag thermal conditions (a tag the `BoundaryConditionSet` does not name is
-adiabatic) and symmetry tags (§5.1.1). The mesh is fixed, or it moves with
-`use_ale = true` in one of three configurations:
+adiabatic) and symmetry tags (§5.1.1), and on a fixed mesh gas transport, with a mass
+condition on any tag (§5.3). The mesh is fixed, or it moves with `use_ale = true` in one
+of three configurations:
 
 - **a slab between slip walls with one free surface**, under the potential closure
   (`closure = :potential`, the default): one multiplier per cell, the node velocities of
@@ -794,29 +797,88 @@ The potential closure without slip walls runs as well, but it is not a model of 
 shrinking freely on several sides: it moves the free nodes by the velocity of least norm,
 which no mechanics of the body decides.
 
-*Thermal* means that no gas moves. `setup` refuses gas transport on these meshes, so a
-gas-bearing material runs only where its gas cannot move (every mass condition
-impermeable, no transfer coefficient or permeability), and the gas a reaction produces
-stays in its cell, at the cell's temperature. On a fixed mesh and on a mesh that moves with
-the solid no mass crosses a boundary: `sol.boundary_outflow` is zero on every tag, and
+**Gas transport.** On a fixed mesh (`use_ale = false`, the default) a gas-bearing
+material moves its gas as on a line, under its `LumpedTransfer` or `DustyGas` law (§7.5):
+one conservative flux of each gas through each interior face between live cells, from the
+line's interface law with each cell's coefficients along the face's normal and its
+distance to the face along it, the gas carrying its enthalpy across the face; and through
+each face of a tag under an open mass condition, by the surface solve of §5.4 (§5.11.6 opens
+a section on three sides). The flux of an interior face is taken along the line between
+its two cell centres, and that of a boundary face along the line from its cell's centre to
+the face's centre. It is the flux along the face's normal where the coefficients carry the
+gas along that line: the face is then K-orthogonal for the gas, as Technical Reference
+§13.9.7 says of conduction. `setup` measures at the start, at every interior face between
+live cells that carries gas and every boundary face under a reservoir, a hydraulic
+resistance or a pressure gradient, the angle between the direction `K n` in which the
+tensors of the Darcy mobility and of the wall transfer coefficient carry gas through the
+face and that line, the largest over the face's two sides (a side whose tensor carries
+nothing along the normal adds none). It refuses the problem where the largest angle
+exceeds 1° (`the mesh is not aligned with the gas transport: at the face … of :… the flux
+direction K n lies …° off the line the two-point flux is taken along (at most 1° is
+accepted; mean …° over … faces)`), and logs one above `1e-8` rad (`setup(): the gas
+transport is K-orthogonal to within …° (face …; mean …° over … faces)`). An isotropic
+material on a mesh of rectangles, boxes, a meridian section of rectangles or an annulus,
+and a material whose axes follow the mesh's directions there (`grain_along` along them,
+rings about the centre of an annulus), have no angle beyond round-off; skewed or distorted
+cells, or a per-axis material's frame turned against the mesh, have one. The part of the
+flux the two-point form leaves out does not vanish as the mesh is refined: at 1° it is at
+most `tan 1° = 1.7 %` of the flux a pressure gradient of the same size would drive along
+the normal, and V-GT-10d, whose faces lie up to 0.75° off, holds each side's outflow
+within 2 % of the exact one at every resolution, without an order.
+
+Where the direction of `K n` changes with the state, under a frame that puts axes of
+different transport laws at an angle to a face, `solve` reads the angle at every accepted
+step: the first accepted state where it exceeds 1° ends the solve with return code
+`:Terminated`, outcome `:misaligned` and a warning naming the time, the face and the angle
+(§8.14). `sol.gas.orthogonality` holds the largest angle at each saved time [rad], and
+`sol.gas.pressure_min` and `sol.gas.pressure_max` the extremes of the pore pressure (§9).
+
+A moving mesh moves no gas: `setup` refuses gas transport there (`gas transport on a
+moving mesh is a line's: the mesh has 2 dimensions`), so a gas-bearing material runs on a
+moving mesh only where its gas cannot move (every mass condition impermeable or a
+prescribed flux of zero, no transfer coefficient or permeability), and the gas a reaction
+produces stays in its cell, at the cell's temperature. On a mesh that moves with the solid
+no mass then crosses a boundary: `sol.boundary_outflow` is zero on every tag, and
 `sol.mass_loss_rate` is zero where the mesh has a surface tag and `NaN` where it has none.
 Under a prescribed mesh velocity the mesh moves over the solid, every component crosses a
 moving boundary face with it, and the outflow is not zero.
 
-`setup` refuses on these meshes what is a line's alone: gas transport, in-depth radiation,
-the variable cross section, the equidistribution correction, threshold deactivation, an
-interface with a finite contact conductance or a seal, and a permeability or gas
-transfer coefficient per material axis that is not zero along every axis (§15.2.3). It
-refuses a property per material axis (`PerAxis`) where the problem gives no orientation,
-an orientation on a moving mesh, a frame that is not a 3 × 3 matrix of finite real
-numbers with orthonormal columns at some face, or is undefined there (a ring orientation
-on its pith's line; §6.8.5), and a symmetry tag of a moving mesh that is not normal to a
-coordinate axis (§5.1.1); under an orientation it refuses a face that takes the mirror
-datum, of a symmetry tag or of the axis, whose normal is not a principal direction of the
-material's frame there or across which the conductivities at the start turn the flux off
-the normal (§5.1.1). On a meridian section it refuses as well a material whose frame does
-not keep the azimuth a principal direction (§6.8.5), a condition or a symmetry
-declaration on the axis, and `deformation`, whose rows take a planar velocity gradient.
+**Faces aligned with the transport.** On a fixed mesh whose every face that carries heat
+or gas is K-orthogonal whatever the state, the conduction takes its two-point form. The
+test is made once, at `setup`, on the frames: at every face, for each group of material
+axes that share their conductivity law or, where gas moves, their transport laws
+(§6.8.5), the face's normal projected on the group's axes (their parts in the mesh's
+directions) is zero or lies along the line of the face's two-point flux, to `1e-10`;
+adiabatic impermeable boundary faces and the axis's faces, which carry nothing, are not
+read. On such a mesh no cell fits a temperature gradient, a face conducts with its two
+cells' conductivities along its normal alone, a boundary face with its cell's `n·K·n`,
+and the Jacobian's cell rows reach their face neighbours alone (§8.5). Every fixed problem
+whose faces are aligned takes this form, whether gas moves or not; elsewhere, and on any
+moving mesh, the conduction fits each cell a least-squares gradient and adds the cross
+part it reads (§5.1.1, Technical Reference §13.6.4).
+
+`setup` refuses on these meshes what is a line's alone: in-depth radiation, the variable
+cross section, the equidistribution correction, threshold deactivation and gas transport
+on a moving mesh (`… is a line's: the mesh has 2 dimensions`), and an interface with a
+finite contact conductance or a seal (`an interface with a finite contact conductance or a
+seal is supported on a line only`; §15.2.3). Where gas moves it refuses a face more than
+1° off the line of its two-point flux at the start, an orientation that turns by
+more than 50° between the two cells of an interior face (`the orientation turns by more
+than 50° between the two cells of the face …: a frame is shared by the two cells of a
+face, so two layers whose axes differ cannot meet at one`; §6.8.5), and, whatever the
+gas, a `PoolingFilm` on a tag whose faces do not all look along the mesh's last
+coordinate direction (§5.3.3). It refuses a property per material axis (`PerAxis`) where
+the problem gives no orientation, an orientation on a moving mesh, a frame that is not a
+3 × 3 matrix of finite real numbers with orthonormal columns at some face, or is
+undefined there (a ring orientation on its pith's line; §6.8.5), and a symmetry tag of a
+moving mesh that is not normal to a coordinate axis (§5.1.1); under an orientation it
+refuses, whichever form the conduction takes, a face of a symmetry tag or of the axis
+whose normal is not a principal direction of the material's frame there or across which
+the conductivities at the start turn the flux off the normal (§5.1.1). On a meridian
+section it refuses as well a material whose frame does not keep the azimuth a principal
+direction of the axes that share a conductivity law or, where gas moves, a transport law
+(§6.8.5), a condition or a symmetry declaration on the axis, and `deformation`, whose rows
+take a planar velocity gradient.
 The areas, volumes, masses, energies and flows of a mesh of two dimensions are those of
 its cross-section measure (§6.4.1): per metre of depth on a planar mesh of the default
 depth, of the whole body of revolution on a meridian section of the full turn.
@@ -829,15 +891,18 @@ On a moving meridian section a proposal with a node whose radius lies below minu
 position tolerance is rejected as well, and the outcome `:invalid_cell` then names the node
 and its radius. `box_mesh` and `cell_mesh` refuse a cell that fails the corner test. The
 thickness stop reads the smallest extent of a live cell (§8.7), a length of the section on
-a meridian section. Meshes of hexahedra run on the same code, one verification case
-covering them, the steady conduction of a per-axis material under a turned frame on
-distorted hexahedra (V-HC-13); their corner test is necessary but not sufficient, since
-a trilinear cell can fold inside with every corner positive. A material's phase changes
-(§4.14) and regions that hold different components (§7.1.4) are not refused on a mesh
-of two dimensions, planar, meridian or polar, either: they run on the same code, without
-a test or a verification case on such a mesh.
+a meridian section. Meshes of hexahedra run on the same code, gas transport on a fixed
+one included, one verification case covering them, the steady conduction of a per-axis
+material under a turned frame on distorted hexahedra (V-HC-13), and the test suite their
+gas transport's Jacobian; their corner test is necessary but not sufficient, since a
+trilinear cell can fold inside with every corner positive. A material's phase changes
+(§4.14) run on these meshes as on a line, the Douglas fir section of §5.11.6, whose
+moisture dries under the heater while its gas moves, being a test of the suite's full
+tier. Regions that hold different components (§7.1.4) are not refused on a mesh of two
+dimensions, planar, meridian or polar, either: they run on the same code, without a test
+or a verification case on such a mesh.
 
-The verification suite checks the subset (Technical Reference §18.2): on planar meshes a
+The verification suite checks these meshes (Technical Reference §18): on planar meshes a
 rectangle cooled on two sides, isotropic and with four times the conductivity along `x`
 as along `z` under `grain_along(1; radial = 2)` (V-HC-06a/b), a box of columns against
 its line (V-HC-07) and a per-axis conductivity under a frame turned by 30° on a distorted
@@ -853,10 +918,21 @@ annulus about its centre at radial-to-tangential conductivity ratios of 4 and 1/
 quarter sector whose pith lies outside it and on an annulus whose pith lies off its
 centre (V-HC-11a to e), with a reacting per-axis material on the ring-oriented annulus
 against the cylindrical line (V-HC-11f); on hexahedra a per-axis conductivity under a
-turned frame on distorted cells at its steady state (V-HC-13).
+turned frame on distorted cells at its steady state (V-HC-13). Its gas cases: the steady
+Darcy flow of a gas produced uniformly in a rectangle, isotropic and with the permeability
+along `x` ten and a thousand times that along `z`, against its series, and with the grain
+tilted to put the faces up to 0.75° off their flux line (V-GT-10a to d); the steady Darcy
+flow through a cylinder on its meridian section, isotropic and with the axial permeability
+ten and a thousand times the radial one, against its Bessel series (V-GT-11a to c); a
+species front carried obliquely across a square by a uniform Darcy flow, the mixing the
+upwind composition adds converging at order one half (V-GT-12); and boxes and meridian
+sections that pyrolyse and move gas under each transport law against their line
+(V-GT-13a to e).
 
 The solution of such a solve keeps its fields as snapshots and its series per boundary tag
-(§8.12, §9.2); `probe`, `line_profile`, `boundary_distribution` and `contour` read the
+(§8.12, §9.2), the pore pressure, the porosity and the partial pressures among the fields
+of a gas-bearing material (`:P`, `:φ`, `:p`, `:pj`) and each tag's gas exchange in
+`sol.gas.boundary`; `probe`, `line_profile`, `boundary_distribution` and `contour` read the
 fields at points, along segments, on boundary faces and at level sets (§9.4), on a meridian
 section in its `(r, z)` plane, and `write_vtk` writes the snapshots for ParaView, a
 meridian section as a flat mesh to revolve there (§11.6). Technical Reference §1.2.2,
@@ -864,8 +940,9 @@ meridian section as a flat mesh to revolve there (§11.6). Technical Reference �
 
 ### 6.8.5 The orientation of a material
 
-A material whose conductivity is given per material axis (`PerAxis`, §3.3.4) conducts on
-a mesh of two or three dimensions along its axes, in a frame the problem carries,
+A material whose conductivity, permeability or gas transfer coefficient is given per
+material axis (`PerAxis`, §3.3.4) conducts and passes gas on a mesh of two or three
+dimensions along its axes, in a frame the problem carries,
 `PyrolysisProblem(...; orientation)`. At every position the frame is a 3 × 3 matrix whose
 columns are the three material axes in the order of `PerAxis`'s entries (for wood the
 grain, the radial and the tangential axis), each written in the mesh's directions
@@ -918,14 +995,24 @@ cells of a face form their tensors with the frame of that face (Technical Refere
 §7.1.3). An axis along the direction the mesh does not resolve conducts nothing across
 the section: the grain of a log's cross-section enters none of its fluxes. A boundary
 face conducts with its cell's tensor in the frame of the face, `n·K·n` normal to it (the
-`surface_conductivity` series, §9.2) and a part along the face read with the cell's
-gradient. At a face held at a prescribed temperature (`DirichletThermalBC`) the cells
-beside it fit their gradients to a quadratic field, the prescribed temperature at the
-face's centre and at its nodes among the data, where those data determine one (a column
-one cell wide or a box two cells wide does not, and the fit passes smoothly to the
-linear one there); the face's flux reads the derivative of the prescribed temperature
-along the face in place of the cell's gradient, so a prescribed temperature given as
-`AtFace` must accept dual numbers (§5.9).
+`surface_conductivity` series, §9.2) and, where the cells fit gradients (§6.8.4), a part
+along the face read with the cell's gradient. There, at a face held at a prescribed
+temperature (`DirichletThermalBC`) the cells beside it fit their gradients to a
+quadratic field, the prescribed temperature at the face's centre and at its nodes among
+the data, where those data determine one (a column one cell wide or a box two cells wide
+does not, and the fit passes smoothly to the linear one there); the face's flux reads the
+derivative of the prescribed temperature along the face in place of the cell's gradient,
+so a prescribed temperature given as `AtFace` must accept dual numbers (§5.9).
+
+Where gas moves, each cell's permeability and gas transfer coefficient are mixed along
+each axis in the same way, and each of a face's two cells enters the interface law of the
+gas transport (§7.5) with each of its coefficients `c` along the face's normal,
+`n·C n = Σₐ cₐ (eₐ·n)²` in the frame of that face: its wall transfer coefficients, the
+molecular resistance of the dusty-gas law, its Darcy mobility `κₐ/μ` and the conductivity
+the gas transport's upwinding reads (§7.7), floored after the sum. A boundary face that
+exchanges gas reads its cell's coefficients along its normal in the same frame. The
+direction in which such a tensor carries gas, `C n`, is the one `setup` measures against
+the line of the face's two-point flux (§6.8.4).
 
 **Which laws are one.** The axes are grouped by conductivity law, the laws compared as
 objects: two axes share a law where every component has the same law along both. Equal
@@ -938,8 +1025,13 @@ one conductivity per cell (a `PerAxis` property still needs an orientation on th
 meshes). Any other takes the oriented kernels, so a per-axis material
 whose axes compute equal values under distinct function objects, three anonymous
 functions of one formula say, takes them too: it conducts as the isotropic kernels do,
-to round-off, except that the cells beside a held face fit their gradients to second
-order. To state one law on two axes, pass the same object twice:
+to round-off, except that where the cells fit gradients those beside a held face fit
+theirs to second order. Where gas moves the axes are grouped by gas transport law in the
+same way (`transport_groups`): two axes share one where every condensed component has
+the same permeability law and the same transfer coefficient law along both, compared
+with `===`, whatever the transport model reads of them; a material with one such law
+along every axis gives each cell one set of gas transport coefficients, as an isotropic
+one does. To state one law on two axes, pass the same object twice:
 
 ```julia
 using Pyrolysis
@@ -952,13 +1044,16 @@ material = Material(name = :wood, components = (wood,))
 conductivity_groups(ntuple(a -> along_axis(material, a), 3))   # [[1], [2, 3]]
 ```
 
-The groups decide what a face that takes the mirror datum (§5.1.1) and a meridian
-section require of the frame.
+The conductivity's groups decide what a face that takes the mirror datum requires of the
+frame (§5.1.1); with the transport's groups, where gas moves, they decide what a meridian
+section requires, whether the faces are aligned with the transport (§6.8.4) and how far
+the frame may turn across a face.
 
 **A meridian section** holds a material symmetric about its axis: the azimuth must be a
-principal direction of each group of axes that share a law, to an absolute `1e-8` at
-every face. The grain may run along `z` (`grain_along(2; radial = 1)`, or
-`rings_about((0.0, 0.0); grain = 2)`, the same axes up to the sign of the tangential one)
+principal direction of each group of axes that share a conductivity law or, where gas
+moves, a transport law, to an absolute `1e-8` at every face. The grain may run along `z`
+(`grain_along(2; radial = 1)`, or `rings_about((0.0, 0.0); grain = 2)`, the same axes up
+to the sign of the tangential one)
 or along `r` (`grain_along(1; radial = 2)`); a frame that turns axes of different laws
 between the section and the azimuth is refused (`the material is not symmetric about the
 axis at the face … of :…: a meridian section holds a material whose frame has the
@@ -970,14 +1065,20 @@ principal there as well (§5.1.1), which the frames above keep.
 cells, so the orientation must be continuous across the material: where it jumps, two
 layers whose axes differ say, a face on the jump gives both of its cells the frame the
 orientation returns at its centre. A layered material whose axes change from one layer
-to the next is not supported on meshes of two or three dimensions.
+to the next is not supported on meshes of two or three dimensions. Where gas moves,
+`setup` compares the frames at the two cell centres of every interior face, group by
+group of the axes that share a law, and refuses an orientation that turns by more than
+50° between them (`the orientation turns by more than 50° between the two cells of the
+face …: a frame is shared by the two cells of a face, so two layers whose axes differ
+cannot meet at one`): rings about a pith turn 45° between neighbours on a ring of eight
+cells around it, and two layers whose axes differ turn 90°.
 
 **A fixed mesh.** An orientation needs `use_ale = false`, the default, whatever the
 material (`an orientation needs a fixed mesh (use_ale = false): on a moving mesh the
 material's frame turns with the solid`): a moving mesh of two or three dimensions
 conducts isotropically, and a `PerAxis` property, which needs an orientation there, runs
-on a fixed one only. No gas moves on these meshes either (§6.8.4), so a per-axis `κ` or
-`λ` must be zero along every axis.
+on a fixed one only. Gas moves on a fixed mesh alone as well (§6.8.4), with a per-axis
+permeability or transfer coefficient or without.
 
 A cross-section of a log, its growth rings centred on its pith at the origin, heated
 over half of its outer circle: the annulus of §6.8.3, its insulated hole standing for the
@@ -1079,14 +1180,18 @@ probe(sol, :T, (0.019, 0.001); snapshot = k)   # beside the side, at the mid-pla
   `w = v_s + c`, the correction installed by `setup` for burnout (§7.3.3, Chapter 10).
 - Meshes of quadrilaterals and hexahedra (`box_mesh`, `cell_mesh`), the meridian sections
   of axisymmetric bodies (`coordinates = Cylindrical()`, the faces on `r = 0` tagged
-  `:axis`) and polar cross-sections (`annulus_mesh`, `sector_mesh`) run a thermal subset
-  through `solve`: conduction and reactions, fixed or moving between slip walls, as a
-  single column or under a prescribed velocity, their extensive outputs for the mesh's
-  cross-section measure (§6.8).
-- On a fixed mesh of two or three dimensions a material whose conductivity is given per
-  axis conducts along its axes in the frame of the problem's `orientation`, a 3 × 3
-  matrix, a function of the position, `grain_along(d; radial)` or `rings_about(pith;
-  grain)`, evaluated at every face (§6.8.5).
+  `:axis`) and polar cross-sections (`annulus_mesh`, `sector_mesh`) run through `solve`:
+  conduction and reactions, fixed or moving between slip walls, as a single column or
+  under a prescribed velocity, and gas transport on a fixed mesh whose faces carry the gas
+  within 1° of the line between the cell centres, with a mass condition on any tag; their
+  extensive outputs are for the mesh's cross-section measure (§6.8, §6.8.4).
+- On a fixed mesh whose faces are aligned with the transport the conduction takes its
+  two-point form, no cell fitting a gradient (§6.8.4).
+- On a fixed mesh of two or three dimensions a material whose conductivity, permeability
+  or transfer coefficient is given per axis conducts and passes gas along its axes in the
+  frame of the problem's `orientation`, a 3 × 3 matrix, a function of the position,
+  `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated at every face
+  (§6.8.5).
 
 For the finite-volume discretization built on the mesh, see Technical Reference §13; for the
 moving mesh and the geometric conservation law, Technical Reference §11; for how the mesh

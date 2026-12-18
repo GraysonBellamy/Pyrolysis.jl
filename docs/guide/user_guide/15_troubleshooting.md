@@ -28,7 +28,8 @@ accepted. Read how it ended before changing anything.
 
 Two fields say how a solve ended: `retcode`, the integrator's return code as a
 `Symbol`, and `outcome`, which an event sets when it ends the solve (the
-deactivation, the thickness stop, the end of the transport domain), and the
+deactivation, the thickness stop, the end of the transport domain, the gas
+transport's K-orthogonality defect past 1°), and the
 domain test when the integrator stopped while it was rejecting a gas-bearing
 cell or, on a moving mesh of two or three dimensions, a cell that is not valid
 (on a meridian section also a node at negative radius).
@@ -37,7 +38,7 @@ cell or, on a moving mesh of two or three dimensions, a cell that is not valid
 sol = solve(problem; use_ale = true, deactivation = true)
 
 sol.retcode        # :Success, :Terminated, :Failure, :DtLessThanMin, :MaxIters, …
-sol.outcome        # :none, :burned_out, :min_thickness, :interior, :matrix_exhausted, …
+sol.outcome        # :none, :burned_out, :min_thickness, :interior, :matrix_exhausted, :misaligned, …
 succeeded(sol)     # :Success, or :Terminated by a complete burnout or the thickness stop
 completed(sol)     # :Success only: the solve reached tspan[2]
 ```
@@ -45,7 +46,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `retcode` | Meaning | Typical cause | See |
 |---|---|---|---|
 | `:Success` | reached `tspan[2]` | — | — |
-| `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a fixed mesh, a cell below the deactivation threshold inward of a live one (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7 |
+| `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a fixed mesh, a cell below the deactivation threshold inward of a live one (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); on a mesh of two or three dimensions, the gas transport's K-orthogonality defect past 1° at an accepted state (`:misaligned`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7, below |
 | `:Failure` | the solve's own checks ended it | more than 50 consecutive proposals rejected on a constraint residual; an inadmissible state, or no consistent node velocities, after a deactivation event; an inadmissible state accepted by a fixed-step solve | §15.3, §15.4.4 |
 | `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`) | §15.3.2, §15.8.1 |
 | `:MaxIters` | the step count reached `maxiters` (default `1_000_000`) | a step size that collapsed long before the end | §15.3 |
@@ -58,12 +59,31 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `:min_thickness` | on a moving mesh, the thickness fell below `min_thickness`: on a line the distance from the back node to the outermost live node, on a mesh of two or three dimensions the smallest extent of a live cell (the warning names the cell) | `true` |
 | `:interior` | a cell below its threshold lies beneath live cells it cannot leave through, a cavity | `false` |
 | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | a cell reached the end of its transport domain (§7.5.2, §10.7) | `false` |
+| `:misaligned` | on a mesh of two or three dimensions, an accepted state at which the gas transport's K-orthogonality defect (§9.3) lies above 1°: the solve ends at the first such step, with a warning naming the face and the angle | `false` |
 | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the integrator stopped while the domain test was rejecting a gas-bearing cell (§8.3) | `false` |
 | `:invalid_cell` | on a moving mesh of two or three dimensions, the integrator stopped while the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance (§8.3, §15.8.1) | `false` |
 
 `succeeded(sol)` is the test to use for a burnout run, which normally ends with
 `:Terminated`; `completed(sol)` is the strict test that the solve reached the
 end of its time span.
+
+**A solve that ends `:misaligned`.** On a fixed mesh of two or three dimensions the
+two-point gas flux between two cell centres is the flux through their face only where
+the transport coefficients carry gas along the line between them (§9.3). `setup` holds
+the defect to 1° at the start; where it depends on the state, because the coefficients
+along axes of different transport laws change in different ratios and the frame turns
+those axes off the face normals, the solve watches it at every accepted step and ends
+at the first one past 1°, the state there saved:
+
+```text
+solve(): the solve ends at t = …, where the gas transport's flux direction lies …° off the line of the two-point flux at the face … (:misaligned; at most 1° is accepted)
+```
+
+`sol.gas.orthogonality` shows how the defect grew up to there. The remedy is the one
+for `setup`'s refusal (§15.2.3): a frame whose axes of different transport laws lie
+along the face normals (a grain along a coordinate direction of a `box_mesh`,
+`grain_along`, or rings about an annulus's centre, `rings_about`), or a mesh whose faces
+follow the frame.
 
 ### 15.1.2 The solver statistics
 
@@ -93,6 +113,8 @@ solve time.
 | `solve(): cell i is below its threshold beneath live cells it cannot leave through at t = …; the solve ends with outcome :interior` | a cavity: on a fixed mesh an emptied cell roofed by one that holds its material, on a moving mesh a run of porous cells whose gap is wide | §15.4.2 |
 | `solve(): the state after deactivating cell(s) at t = … is inadmissible` | an event left the receiver outside its tolerances; `:Failure` | §15.4.4 |
 | `solve(): no consistent node velocities after deactivating cell(s) at t = …` | the mesh closure has no solution after an event; `:Failure` | §15.4.4 |
+| `solve(): the solve ends at t = …, where the gas transport's flux direction lies …° off the line of the two-point flux at the face … (:misaligned; at most 1° is accepted)` | on a mesh of two or three dimensions the K-orthogonality defect of the gas transport passed 1° at an accepted state; `:Terminated`, outcome `:misaligned` | §15.1.1 |
+| `setup(): the gas transport is K-orthogonal to within …° (face …; mean …° over … faces)` (an `@info`) | the defect at the start lies above `1e-8` rad and within 1° | §9.3 |
 | `setup(): the reservoir of the :tag mass condition does not name :vapour, the vapour of phase change :name, so the face is a perfectly dry sink for it …` | a wet material's `AmbientGasBC` or `ConvectivePressureBC` whose reservoir leaves the vapour out | give its mole fraction, `RH * WATER_SATURATION(T∞) / P`, or zero for a dry ambient (§5.3.2) |
 | `setup(): the pore vapour :vapour starts off equilibrium with the liquid of phase change :name, farthest in cell i: … It relaxes in about 1/K = … s` | the initial vapour of some cell lies more than 1 % from equilibrium with its water | start it with `equilibrium_vapour_concentration` (§4.14.3), or accept the relaxation |
 
@@ -186,24 +208,27 @@ a combination it does not implement:
 | `… which a prescribed mesh velocity would move over the solid` | the same interfaces or regions under a `PrescribedCorrection` | another correction |
 | `under a correction the nodes of the interfaces with a finite contact conductance or a seal, and between regions that hold different components, move with the solid: lagrangian lacks […]` | an explicit `lagrangian` list without those nodes under a correction | leave `lagrangian` at its default or add the nodes |
 | `an interface with a finite contact conductance or a seal is supported on a line only` | such an interface on a mesh of more dimensions | a line |
-| `gas transport is a line's: the mesh has 2 dimensions`, and the same of `in-depth radiation`, `the variable cross section`, `deactivation` and `the equidistribution correction` | one of these on a mesh of two or three dimensions, which runs the thermal subset of §6.8 (a gas-bearing material whose gas can move: a mass condition that is not impermeable, or a transfer coefficient or permeability) | a line, or the thermal subset: impermeable conditions and no transport coefficients, `SURFACE_ABSORPTION`, no lateral law, no deactivation, no correction but `PrescribedCorrection` |
+| `gas transport on a moving mesh is a line's: the mesh has 2 dimensions`, and the same of `in-depth radiation`, `the variable cross section`, `deactivation` and `the equidistribution correction` | one of these on a mesh of two or three dimensions: gas transport with `use_ale = true` (a gas-bearing material whose gas can move: a mass condition that is neither impermeable nor a zero `MassFluxBC`, or a transfer coefficient or permeability that is not zero), `RADIATIVE_TRANSFER`, a lateral law, deactivation, a correction other than `PrescribedCorrection` | for gas transport a fixed mesh (`use_ale = false`), on which it runs (§6.8); otherwise a line, or `SURFACE_ABSORPTION`, no lateral law, no deactivation, no correction but `PrescribedCorrection` |
+| `the mesh is not aligned with the gas transport: at the face … of :… the flux direction K n lies …° off the line the two-point flux is taken along (at most 1° is accepted; mean …° over … faces)` | on a fixed mesh of two or three dimensions, gas transport whose coefficients, at the start, carry gas through some face more than 1° off the line its two-point flux is taken along, between the two cell centres of an interior face or the cell centre and the face centre of a boundary face under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC` (§9.3): a mesh whose faces are not normal to the lines between the centres (distorted quadrilaterals of `cell_mesh`), or under an orientation a frame that turns axes of different transport laws off the face normals | a mesh whose faces are normal to those lines (`box_mesh`, `annulus_mesh`), and a frame whose axes lie along the faces' normals (`grain_along` on a box, `rings_about` the centre of an annulus), or a mesh whose faces follow the frame; a defect above `1e-8` rad and within 1° is reported by an `@info` |
+| `the pooling film of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions it applies on a flat tag that looks along the last coordinate direction, and the face … does not` | a `PoolingFilm` (the `blowing` of a tag's `ConvectiveBC`) on a tag of a mesh of two or three dimensions with a face whose outward normal is not the last coordinate direction (a side, the bottom, a curved tag) | the pooling film on the upward tag alone; on the other tags another blowing model (`CouetteFilm`, `PropertyRatioFilm`) or none |
+| `the orientation turns by more than 50° between the two cells of the face …: a frame is shared by the two cells of a face, so two layers whose axes differ cannot meet at one` | where gas moves, under an orientation whose conductivity or transport laws differ between axes, a frame that turns those axes by more than 50° between the two cell centres of an interior face: two layers whose axes differ, or rings about a pith whose neighbouring cell centres lie more than 50° apart about it (eight cells around a pith turn 45°) | a frame that turns gradually from cell to cell, more cells about the pith or a pith off the mesh; two layers whose axes differ do not meet where gas moves |
+| `active series κ channel can change support of zero-coefficient component(s) … in cell …; specify a continuous physical mixing closure or an explicit support event (along material axis 2)`, and the same of the `λ` channel | a series mixture (or `WEIGHTED` with `β < 1`) of `κ` or `λ` in which a component of zero coefficient can appear in or vanish from a cell (§15.5); under an orientation on a mesh of two or three dimensions, where the material's laws differ between its axes, it is checked along each material axis that has a part in the mesh's directions at some face, and the message names the axis, so a `PerAxis` coefficient zero along one axis is checked there | a parallel mixture of that channel, a coefficient that is not zero along that axis, or a barrier that persists |
 | `` `slip` applies to meshes of two or three dimensions`` (and the same of `history` and `deformation`); `a line's mesh moves by its balance rows: give no closure` | `slip`, `setup`'s `history` or `deformation`, or a `closure` other than `:balance`, on a line | drop them: a line moves by its balance rows |
 | `closure must be :potential or :balance, got :…` | another `closure` on a mesh of two or three dimensions | `:potential` or `:balance` (§8.7) |
 | `the balance rows on more than one dimension need a single column of cells` | `closure = :balance` on a mesh of more than one column | the potential closure, with `slip` walls (§8.7) |
 | `the axis :axis takes no boundary condition: its faces have no area` | a thermal or mass condition on the `:axis` of a meridian section | drop it: the axis is adiabatic and impermeable, and its cells take the mirror datum (§5.1.1) |
 | `the axis :axis is a symmetry line of the mesh: it is not declared one` | `:axis` among the set's `symmetry` tags on a meridian section | drop it from `symmetry` |
-| `the face … of :x takes the mirror datum, but its normal is not a principal direction of the material's frame there` | under an orientation, a face of a symmetry tag, or of the axis of a meridian section, whose normal is not a principal direction of each group of the material's axes that share a conductivity law, at the face's centre (§5.1.1) | a frame with an axis along the normal there (on the axis, the radial direction), or no symmetry tag there |
+| `the face … of :x takes the mirror datum, but its normal is not a principal direction of the material's frame there` | under an orientation, a face of a symmetry tag, or of the axis of a meridian section, whose normal is not a principal direction of each group of the material's axes that share a conductivity law, at the face's centre (§5.1.1), whichever form the conduction takes, the two-point form of a mesh aligned with the transport included (§11.2.1) | a frame with an axis along the normal there (on the axis, the radial direction), or no symmetry tag there |
 | `the face … of :x takes the mirror datum, but at the start the material's conductivities turn the flux through it off its normal: the tangential part is … of the flux, above 1.0e-8` | under an orientation, a frame within `1e-8` of principal at such a face whose cell's conductivities, at the initial temperature and composition, differ enough between the axes to turn the flux off the normal by more than `1e-8` of it | a frame with an axis exactly along the normal there, such as `grain_along` gives on a plane normal to a coordinate direction |
 | `an orientation needs a fixed mesh (use_ale = false): on a moving mesh the material's frame turns with the solid` | an `orientation` with `use_ale = true`, whatever the material | `use_ale = false`; on a moving mesh no orientation and an isotropic material (§6.8.5) |
 | `face …, tagged :…: the orientation at … is not a 3 × 3 matrix of material axes`; `face …, tagged :…: the orientation at … holds a value that is not a finite real number`; `face …, tagged :…: the material axes at … are not orthonormal: an entry of QᵀQ − I reaches …, above 1.0e-8` | an orientation whose frame at that face's centre is not a 3 × 3 matrix, holds a value that is not a finite real number, or has columns that are not orthonormal to `1e-8` in every entry of `QᵀQ − I` | a 3 × 3 matrix of unit, mutually orthogonal columns, the material axes in the mesh's directions (§6.8.5); the frame is used as given, not orthonormalised |
 | `face …, tagged :…: the ring orientation is undefined on the pith's line, at …: no direction points away from it`; `face …, tagged :…: the pith (…) has 2 coordinates, the position … has 3` | `rings_about` with a face centred on the pith's line where that line meets the section in a point (`grain = 3` on a mesh of two dimensions) or runs through a mesh of hexahedra; a pith of two coordinates on hexahedra | a pith off every face centre (in the hole of an annulus, or outside the mesh); on a meridian section from its axis `rings_about((0.0, 0.0); grain = 2)`; a pith of three coordinates on hexahedra |
-| `the material is not symmetric about the axis at the face … of :…: a meridian section holds a material whose frame has the azimuth as a principal direction (a body with the grain across its axis is a planar section)` | on a meridian section, a frame whose azimuth is not a principal direction of each group of the material's axes that share a conductivity law, at some face (to an absolute `1e-8`) | the grain along `z` or along `r` (`grain_along(2; radial = 1)`, `rings_about((0.0, 0.0); grain = 2)`, `grain_along(1; radial = 2)`); a grain across the axis on a planar section (§6.8.5) |
+| `the material is not symmetric about the axis at the face … of :…: a meridian section holds a material whose frame has the azimuth as a principal direction (a body with the grain across its axis is a planar section)` | on a meridian section, a frame whose azimuth is not a principal direction of each group of the material's axes that share a conductivity law or, where gas moves, a transport law, at some face (to an absolute `1e-8`) | the grain along `z` or along `r` (`grain_along(2; radial = 1)`, `rings_about((0.0, 0.0); grain = 2)`, `grain_along(1; radial = 2)`); a grain across the axis on a planar section (§6.8.5) |
 | `the symmetry tag :x is not normal to a coordinate axis: a symmetry face of a moving mesh must be` | a symmetry tag of a moving mesh whose faces are not all normal to one coordinate axis | a fixed mesh, or a symmetry plane normal to a coordinate axis |
 | `the balance rows hold the symmetry tag :x only on a lateral side of the column or where its nodes are pinned` | `closure = :balance` with a symmetry tag on an end of the column whose nodes move | pin the tag's faces (`pinned`), or the potential closure |
 | `the deformation gradient's rows take a planar velocity gradient: the mesh is axisymmetric` | `setup(...; deformation = true)` on a meridian section | a planar mesh, or no deformation gradient |
 | `the regions hold different components, and external mass sources would add mass to components a cell does not hold` | a `VolumetricSources` mass source with masks | no mass source |
 | `component :x of material m has a property per material axis, and the line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`; `component :x of material m has a property per material axis, and on a mesh of more than one dimension the problem gives the material's orientation: PyrolysisProblem(...; orientation = ...)` | a `PerAxis` property on a line built without `material_axis`, or on a mesh of more dimensions whose problem gives no `orientation` | `line_mesh(x; material_axis = 1, 2 or 3)` (or the same keyword of `uniform_mesh`, `stretched_mesh`); on more dimensions `PyrolysisProblem(...; orientation)` (§6.8.5) |
-| `component :x of material m has a permeability per material axis, and gas transport is a line's: the mesh has more than one dimension`, and the same of the `gas transfer coefficient` | a per-axis `κ` or `λ` that is not zero along every axis, on a mesh of two or three dimensions | zero along every axis there, where no gas moves; or a line |
 | `gas :x is produced from the solids (reactions …) and is the vapour of phase change :y, so whether it is dry pyrolysis gas is ambiguous` | a lateral-shrinkage law on a material whose pyrolysis water and moisture vapour are one species | split it into one species per origin (§4.14.1) |
 
 `integrate`, which `solve` calls next, refuses an inadmissible initial state ("a
@@ -273,7 +298,12 @@ The constructors reject a deck before a problem exists:
   (`the symmetry tag :left takes no condition: a symmetry plane is adiabatic and
   impermeable`).
 - **Material.** `gas_viscosity` must be positive and finite at 200, 300, 500,
-  800, 1200 and 1800 K.
+  800, 1200 and 1800 K. Under `DustyGas` with the capillary pore diameter
+  `sqrt(32τκ/φ)` (no `pore_diameter` and no `capillary_regularization`), the permeability
+  of the components that take part in the transport must be mixed by `CARMAN_KOZENY`, be
+  zero in every one of them, or be a positive constant in every one of them, a `PerAxis`
+  permeability a positive constant along each of its three axes:
+  `capillary pore diameter may cross κ=0: specify pore_diameter or capillary_regularization`.
 - **Reaction.** The order `n ≥ 0`, `gate_width > 0`, one yield per product, yields
   `≥ 0` summing to one.
 - **Phase change.** `PhaseChange` needs at least one sorbent with a positive weight,
@@ -314,7 +344,7 @@ smallest factor, when
   whose Jacobian determinant is not positive at a corner, §15.8.1), a node of a
   meridian section whose radius lies below minus its position tolerance, or a
   non-positive cross-section area;
-- under **lumped gas transport** transport, a live cell's porosity
+- under **lumped gas transport**, a live cell's porosity
   `1 − Σⱼ mⱼ/(ρⱼ(T) V)` lies outside `[0, 1]` by more than the skeletal volume of
   its mass tolerances;
 - an **algebraic row's** scaled residual exceeds one: the node-velocity balance
@@ -438,9 +468,16 @@ tail's void under live cells closes while its gap is thin and is reported by
 ### 15.4.3 A step pinned on a thin cell
 
 A moving-mesh deck can take a run of steps near `1e-10` s on a sub-micron cell at a low
-porosity, at a very tight `pressure_tolerance` and `reltol`. The pore volume is a
-difference of node positions, so a pressure tolerance below `P eps(z)/(φ h)` cannot be
-met. The error norm stops the pressure budget at that round-off, so the step recovers;
+porosity, at a very tight `pressure_tolerance` and `reltol`. On a moving mesh the pore
+volume is a difference of node positions, resolved no better than a few units in the
+last place of the positions: the pressure-error norm takes as unresolved, in each cell,
+the share `16 eps(r) A_max/W` of its pressure: the volume its largest face, of area
+`A_max`, sweeps when its nodes move by 16 units in the last place of `r`, the largest
+coordinate of the cell's nodes, over its pore volume `W` (`PORE_VOLUME_ROUNDOFF`,
+§16.13.6; on a line `16 eps(z)/(φ h)`), on a mesh of any dimension; on a fixed mesh,
+where no node moves, the share is zero. A pressure tolerance below
+`16 eps(r) A_max P/W` cannot be met, and
+the error norm stops the pressure budget at that round-off, so the step recovers;
 what remains is the cost of the events and of the thin cells' gas. Where a deck still
 crawls, raise `threshold`, which lets the cell leave thicker, or `reltol`, or
 `pressure_tolerance`.
@@ -587,9 +624,12 @@ test rejects anything below that. Small negative values of that order in
   `enabled = false` the factor is one, an absent reactant reacts at the rate of
   a base-scale concentration, and the admissibility check is the only guard
   (§4.10; Technical Reference §6.3).
-- **Upwind advection.** The Darcy flux carries the upwind cell's composition at the half
-  cell's mean pressure: second order in the pressure, first order and diffusive in a
-  composition gradient, and stable (Technical Reference §9).
+- **Upwind advection.** The Darcy flux of each half cell, on a line as through every face
+  of a mesh of two or three dimensions, carries the upwind cell's composition at that
+  half cell's own mean pressure, the mean of its two end pressures: exact for one
+  isothermal ideal gas, otherwise second order in the relative pressure change across a
+  cell, first order and diffusive in a composition gradient, and stable (Technical
+  Reference §9).
 - **A reactant initialized at zero.** A reaction consumes only what `ξ_initial`
   seeds; check that every reactant a scheme needs starts with mass.
 
@@ -713,7 +753,7 @@ A flux given as a function of time (`RadiativeFluxBC(t -> 25e3 * (1 - exp(-t / 1
 is evaluated at every residual evaluation. `solve` has no list of times the
 integrator must step to, so a flux feature shorter than the steps the error
 test would take across it (a short pulse) can be stepped over: bound the step
-with `dtmax` (§15.12.1). Under `RADIATIVE_TRANSFER` the radiation rows' tolerances
+with `dtmax` (§15.13.1). Under `RADIATIVE_TRANSFER` the radiation rows' tolerances
 scale with the largest radiation arriving over the time span, sampled at 101 times,
 or with `σT⁴` of the hottest initial cell if that is larger.
 
@@ -721,17 +761,28 @@ or with `σT⁴` of the hottest initial cell if that is larger.
 
 ## 15.10 Gas pressure and surface-solve diagnostics
 
-Use `sol.gas.pressure` and `sol.gas.porosity` for current pore states,
-`get_boundary_exchange(sol,tag)` for signed species exchange and local residuals,
-and `gas_species_audit(sol,recorder)` to separate generation, escape, ingress
-and vented species. Do not rebuild boundary fluxes from initial cell widths.
+Use `sol.gas.pressure` and `sol.gas.porosity` for current pore states on a line, and on
+a mesh of two or three dimensions the snapshots' `P`, `φ` and `p` (`snapshot`, `probe`,
+`line_profile`, `contour`, §9.4) with `sol.gas.pressure_min` and `pressure_max` at every
+saved time; `get_boundary_exchange(sol,tag)` for signed species exchange and local
+residuals, on every tag; and `gas_species_audit(sol,recorder)` to separate generation,
+escape, ingress and vented species. Do not rebuild boundary fluxes from initial cell
+widths. On a mesh of two or three dimensions `sol.gas.orthogonality` is the angle by
+which the two-point flux at the worst face may miss the direction the transport
+coefficients carry gas (§9.3): `setup` holds it to 1° at the start, and a solve whose
+defect passes 1° ends `:misaligned` (§15.1.1).
 
 A local `TransportFailure` identifies an unresolved interface or surface root.
 Raised on a step's intermediate states, it rejects the step, which is retried
 smaller; `sol.statistics.transport_rejections` counts these. A solve that stops
 after one warns with the failure reason. Check coefficient support, complete
 reservoir data, physical pore volume and the reported failure reason. Very strong nearly isobaric coupling may exceed
-Float64 pressure resolution. A failed root is not an accepted boundary flux.
+Float64 pressure resolution. A failed root is not an accepted boundary flux. A hydraulic
+resistance (`ConvectivePressureBC`) on a face whose permeability along its normal is
+very large, as where a grain permeable along it ends at the face, is such a case: at
+`1e-10` m² the surface solve's residual stalls above its tolerance of `2e-12` and raises
+the failure at most states, on a line as on a mesh of two dimensions (§5.5); a reservoir
+with a film (`AmbientGasBC`) on that face keeps off it.
 Pressure-aware error control tracks proposed temperature and pore geometry;
 validate solution accuracy against a tighter solve, particularly during shrinkage.
 
@@ -817,7 +868,7 @@ progress bar unless `progress = true`.
 
 ## 15.13 Performance
 
-### 15.12.1 Checklist
+### 15.13.1 Checklist
 
 Work top to bottom; each item is cheap to try and the early ones dominate.
 
@@ -864,9 +915,9 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    evaluation when `solve` reconstructs the fields. `progress = true` draws a
    progress bar at the cost of one update per accepted step.
 8. **Parallelise sweeps** (§15.11) and **keep one Julia session for many solves**
-   (§15.12.2).
+   (§15.13.2).
 
-### 15.12.2 Compilation and precompile workloads
+### 15.13.2 Compilation and precompile workloads
 
 Integrator code is shared across problems with the same solver configuration.
 Kernels and colored Jacobians compile for concrete material, boundary,
@@ -880,6 +931,14 @@ radiation, deactivation, lumped and dusty gas, and both energy formulations.
 Separate first-call compilation from warmed timing, and compare complete
 solves at matched temperature, pressure and species accuracy. The pressure
 error budget and local nonlinear work are part of that comparison.
+
+The workloads are lines; a mesh of two dimensions that moves gas compiles its own
+residual and Jacobian at its first solve, the longer the more components and the more
+material axes its laws distinguish. A small box of a few components with a per-axis
+permeability takes about 40 s to its first solve; the Douglas fir section of
+`examples/douglas_fir_deck.jl` (fourteen components, §14.3) compiles its first residual
+and Jacobian for about 2 to 3 minutes isotropic and about 8.5 to 10 minutes with its
+grain. Later solves of the same types in the same session reuse that code.
 
 ---
 

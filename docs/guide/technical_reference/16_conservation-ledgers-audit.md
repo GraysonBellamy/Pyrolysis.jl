@@ -289,7 +289,9 @@ kind:
    failure the ledger exists to expose.
 3. **External sources.** The volumetric sources of the `sources` keyword (the
    manufactured sources of the verification driver, §18.2) add mass the ledger
-   does not count; the audit of such a solve is off by their integral.
+   does not count; the audit of such a solve is off by their integral, which appears
+   in its defect. `gas_species_audit`, whose production integrates the cells' mass
+   sources, books a source of a gas in that gas's production and closes it (§9.11).
 
 ---
 
@@ -541,9 +543,12 @@ out, $|d_H^\mathrm{rel}|\le10^{-6}$ in both energy forms and a mass defect of at
 most $10^{-8}$ of the inventory; across deactivation events, on fixed and moving
 meshes, in the temperature form a fall of both defects by more than tenfold from
 `reltol = 1e-6` to `1e-8` and $|d_H^\mathrm{rel}|\le10^{-6}$ at the tighter tolerance,
-and in the inventory form relative defects of at most $10^{-12}$ at both; and on a venting
+and in the inventory form relative defects of at most $10^{-12}$ at both; on a venting
 column whose cross section shrinks, relative defects of at most $10^{-7}$ (mass)
-and $10^{-6}$ (energy) with the outflow integrated at the current face area.
+and $10^{-6}$ (energy) with the outflow integrated at the current face area; and on a
+box of quadrilaterals whose gas leaves through its top and its two sides, under each
+transport law in the inventory form, relative defects of at most $10^{-6}$ of the mass,
+the energy and each gas (`test/outputs/test_conservation.jl`, its full tier).
 
 ### 16.5.5 Why it closes — and what it does *not* prove
 
@@ -898,7 +903,8 @@ The following are the known gaps of the ledger. They are caveats on
 
 1. **External sources are outside the ledger.** The volumetric mass and
    energy sources of the `sources` keyword are not in its rates; an audit of a
-   solve that uses them is off by their integral.
+   solve that uses them is off by their integral, which its defect shows. The species
+   audit of the gases books a gas source as production (§16.3.4).
 2. **Steps it cannot account for.** A step that a callback of the caller's
    ends early, at a time no event condition the recorder knows crosses zero,
    leaves the recorder's integrals `NaN`, and the audit with them.

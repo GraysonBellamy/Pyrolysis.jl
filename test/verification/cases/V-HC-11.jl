@@ -253,7 +253,7 @@ push!(
         (
             L2 = 2.693e-2,
             Linf = 5.298e-2,
-            steadiness = "6.8e-13 and 3.4e-13",
+            steadiness = "5.7e-13 and 2.3e-13",
             # warm CI rung and QoIs 0.3-1.0 s; with the spot check 56.6 and
             # 56.7 s for a (temperature, enthalpy form), the 16- and 32-ring
             # solves compiling, 10.8-17.1 s for b and e
@@ -272,7 +272,7 @@ push!(
         (
             L2 = 0.4109,
             Linf = 1.116,
-            steadiness = "6.3e-13 and 4.5e-13",
+            steadiness = "4.0e-13 and 4.5e-13",
             # warm CI rung and QoIs 0.3-1.0 s; with the spot check 56.6 and
             # 56.7 s for a (temperature, enthalpy form), the 16- and 32-ring
             # solves compiling, 10.8-17.1 s for b and e

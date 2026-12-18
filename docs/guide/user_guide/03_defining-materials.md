@@ -98,7 +98,9 @@ Darcy flow. Neither coefficient is inferred from gas loading.
 a material whose conductivity and permeability depend on the direction, as wood's do
 along and across the grain; a line then declares the axis it runs along, and on a
 mesh of two or three dimensions the problem gives the frame of the material's axes,
-its `orientation` (§3.3.4, §6.8.5). Every other property takes one value.
+its `orientation`, under which the conductivity, the permeability and the transfer
+coefficient each keep their three values, mixed axis by axis (§3.3.4, §6.8.5). Every
+other property takes one value.
 
 `ε` accepts a temperature law; `absorptivity` sets a constant incident-radiation
 absorptivity, with `nothing` applying Kirchhoff's relation. `α` is the mass-based
@@ -449,14 +451,17 @@ apply to the entries along the line's axis as to any scalar property. The soluti
 the problem as you built it (`along.problem.material` is the per-axis material).
 
 On a mesh of two or three dimensions the problem gives the frame of the material's axes
-at every position, `PyrolysisProblem(...; orientation)` (§6.8.5), and the conductivity
-keeps its three entries: each cell's conductivity along each axis is mixed from its
-components' by the material's rule (§3.5), axis by axis, a component with one value
-giving it to every axis, and the flux through a face is formed from the three in the
-frame at that face. `setup` works on the material along its first axis for everything
-else (`along_axis(material, 1)`). No gas moves on such a mesh (§6.8.4), so a per-axis
-`κ` or `λ` must be zero along every axis there; the deck above, whose wood has a
-positive permeability, runs on a line only.
+at every position, `PyrolysisProblem(...; orientation)` (§6.8.5), and the conductivity,
+the permeability and the gas transfer coefficient keep their three entries: each cell's
+value along each axis is mixed from its components' by the material's rule (§3.5), axis
+by axis, a component with one value giving it to every axis, and the flux through a face
+is formed in the frame at that face: the conduction from each cell's tensor
+`Σₐ kₐ eₐ eₐᵀ`, the gas transport from each cell's coefficients along the face's normal,
+`Σₐ cₐ (eₐ·n)²` of its values `cₐ` along the axes `eₐ` of that frame (§6.8.5).
+`setup` works on the material along its first axis for everything else
+(`along_axis(material, 1)`). The material above, whose wood has a positive permeability
+along every axis, is therefore accepted on a fixed mesh of two dimensions under an
+orientation as on a line; §5.11.6 runs a planar section of a wood with its grain along it.
 
 What is refused, with an `ArgumentError`:
 
@@ -471,11 +476,8 @@ What is refused, with an `ArgumentError`:
   more than one dimension whose problem gives no orientation (`component :wood of
   material wood has a property per material axis, and on a mesh of more than one
   dimension the problem gives the material's orientation: PyrolysisProblem(...;
-  orientation = ...)`), even where the entries are one law, and on such a mesh a
-  per-axis permeability or transfer coefficient that is not zero along every axis
-  (`component :wood of material wood has a permeability per material axis, and gas
-  transport is a line's: the mesh has more than one dimension`, and the same of the
-  `gas transfer coefficient`), by `validate_problem`, `setup` and `solve`;
+  orientation = ...)`), even where the entries are one law, by `validate_problem`,
+  `setup` and `solve`;
 - an orientation on a line (`a line takes no orientation: its material runs along the
   axis its mesh declares, line_mesh(x; material_axis)`), by `PyrolysisProblem`;
 - evaluating a per-axis property itself: `wood.thermal_conductivity(300.0)` throws, so
@@ -483,7 +485,13 @@ What is refused, with an `ArgumentError`:
 
 A liquid's membership in the gas-transport matrix follows the entries along the line:
 a liquid with no `λ` whose permeability is zero along the grain and positive across it
-takes no part in the transport of a column along the grain.
+takes no part in the transport of a column along the grain. On a mesh of two or three
+dimensions the membership is decided along each material axis, for the coefficients
+along that axis: such a liquid weights the mixing of the coefficients across the grain
+and not of those along it. The transport-matrix occupancy that ends the transport domain
+(§7.5.2) is the one along the first axis, and the check of a mixing rule's transport
+support runs along each material axis that lies in the mesh's directions at some face,
+its refusal naming the axis (`… (along material axis 2)`).
 
 ---
 
@@ -984,7 +992,7 @@ transport channel is valid; an omitted required coefficient is an error.
 | `ε` (emissivity) | `0.9` | `0.95` | `0.0` |
 | `absorptivity` (surface absorptivity) | `nothing` (Kirchhoff) | `nothing` (Kirchhoff) | n/a |
 | `α` (absorption) | `0.0` | `0.0` | `0.0` |
-| `λ` (superficial matrix transfer) | explicit under lumped transport | `nothing`; declaring it (or `κ`) joins the transport matrix | not a gas input |
+| `λ` (superficial matrix transfer) | explicit under lumped transport | `nothing`; declaring it (or a nonzero `κ`) joins the transport matrix, along each material axis by the entries along it (§3.3.4) | not a gas input |
 | `κ` (permeability) | `0.0` | `0.0` | n/a (no field) |
 | one value per material axis (`PerAxis`) | `k`, `κ`, `λ` | `k`, `κ`, `λ` | none |
 | `ρ_intrinsic` | `= ρ` | `= ρ` | n/a |

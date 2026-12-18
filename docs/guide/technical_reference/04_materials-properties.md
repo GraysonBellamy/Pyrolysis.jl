@@ -540,28 +540,48 @@ its three axes as well, and mix each cell's conductivity along every axis separa
 the material's own rule (Chapter 5), into the conductivities $k_{i,1}$, $k_{i,2}$,
 $k_{i,3}$ from which they form each face's tensor; the conductivity the derived state
 holds, that of the material along the first axis, is the one along that axis, and those
-kernels do not read it (§5.5). A material with one law along every axis conducts with
-one conductivity per cell, as a scalar material does (§7.1.3). The prepared problem and
-the solution keep the problem as given, with its per-axis material. A box of columns
-along one material axis under a frame aligned with its mesh, and a meridian section
-uniform along one coordinate, reproduce to round-off the line along the axis their flux
-runs along (`test/multid/test_reduction.jl`). A material with a per-axis law is refused,
-the message naming the component, on a line that declares no axis ("component :wood of
-material wood has a property per material axis, and the line declares no material axis:
-line_mesh(x; material_axis = 1, 2 or 3)"), on a mesh of more than one dimension without
-an orientation ("…, and on a mesh of more than one dimension the problem gives the
-material's orientation: PyrolysisProblem(...; orientation = ...)"), and there with a
-permeability or a gas transfer coefficient per axis that is not identically zero, since
-gas transport is a line's ("component :wood of material wood has a permeability per
-material axis, and gas transport is a line's: the mesh has more than one dimension").
-A conductivity that is not positive along some axis is refused by the component's
-constructor as a scalar one is (§4.4).
+kernels do not read it (§5.5). Where gas moves on such a mesh (§9.6) and the
+conductivity, the permeability or the gas transfer coefficient law differs between two
+axes in some component, the gas transport kernel and the gas-bearing boundary faces hold
+the three materials too: each cell's transport coefficients (the wall coefficients of its
+gases, the molecular resistance and the Darcy mobility $\kappa/\mu$) and its
+conductivity are mixed along every axis separately, by the material's own rule, into
+$c_{i,1}$, $c_{i,2}$, $c_{i,3}$ (`axis_coefficients`), and a face reads each along its
+normal, $\sum_a c_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$ (§9.6); the gas transport
+coefficients the derived state holds are, like its conductivity, those along the first
+axis, which those kernels do not read. The axes are grouped by gas transport law as they
+are by conductivity law: two axes are in one group where every condensed component has
+the same permeability law and the same gas transfer coefficient law along both, compared
+with `===` (`transport_groups`, beside `conductivity_groups`, §7.1.3), whichever of them
+the transport model reads. A material with one law along every axis conducts with one
+conductivity per cell, and transports gas with one set of coefficients per cell, as a
+scalar material does (§7.1.3). The prepared problem and the solution keep the problem as
+given, with its per-axis material. A box of columns along one material axis under a frame
+aligned with its mesh, and a meridian section uniform along one coordinate, reproduce to
+round-off the line along the axis their flux runs along, with gas moving or not, and so
+does a box of hexahedra moving gas (`test/multid/test_reduction.jl`). A material with a
+per-axis law is refused, the message naming the component, on a line that declares no
+axis ("component :wood of material wood has a property per material axis, and the line
+declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)"), and on a mesh of
+more than one dimension without an orientation ("…, and on a mesh of more than one
+dimension the problem gives the material's orientation: PyrolysisProblem(...; orientation
+= ...)"). Under an orientation the check of the transport support (§9.3.1) runs on the
+material along each axis that has a part in the mesh's directions at some face, and its
+message names the axis ("… (along material axis 2)"). A conductivity that is not
+positive along some axis is refused by the component's constructor as a scalar one is
+(§4.4). Under `DustyGas` without a pore diameter or a capillary regularization, the
+transport matrix's permeabilities are accepted where each is a positive constant along
+every axis, or each is identically zero, as scalar ones are (§9.3.2); under
+`CARMAN_KOZENY` the permeability is the closure's, one value on every axis, and the
+per-axis entries are not read (§5.7.2).
 
 > **Implementation note.** `PerAxis` is in `src/Materials/property_functions.jl`,
-> `along_axis`, `per_axis` and `conductivity_groups` in `src/Materials/materials.jl`,
+> `along_axis`, `per_axis`, `conductivity_groups` and `transport_groups` in
+> `src/Materials/materials.jl`,
 > `resolve_axis` in `src/Problem/pyrolysis_problem.jl`, `grain_along`, `rings_about` and
-> `material_frame` in `src/Problem/orientation.jl`, and the kernels' table of frames
-> (`FaceFrames`) in `src/Kernels/orientation.jl`.
+> `material_frame` in `src/Problem/orientation.jl`, the kernels' table of frames
+> (`FaceFrames`) in `src/Kernels/orientation.jl`, and the gas transport's coefficients
+> along the axes (`axis_coefficients`, `axis_weights`) in `src/Kernels/gas_orientation.jl`.
 
 ---
 
@@ -698,7 +718,9 @@ parameters and component order and scalar laws only, and `per_axis(material)` sa
 whether it has a per-axis law. A line's solve uses the material along the line's axis;
 on a mesh of two or three dimensions under an orientation the solve uses the material
 along the first axis, and where its conductivity law differs between two axes the
-conduction kernels use the material along each of the three (§4.4.11, §7.1.3).
+conduction kernels use the material along each of the three, as the gas transport
+kernels do where gas moves and its conductivity, permeability or gas transfer
+coefficient law differs between two axes (§4.4.11, §7.1.3, §9.6).
 
 The `depletion_limiter` field carries the material's own `DepletionLimiter`
 (defaults `threshold = 1.0` kg·m⁻³, `join = 1.0`, `base_scale = 1e-8` kg·m⁻³,

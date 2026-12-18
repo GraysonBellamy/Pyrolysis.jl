@@ -1,9 +1,10 @@
 # 12. Boundary and Initial Conditions
 
 This chapter specifies how Pyrolysis.jl closes the coupled energy, species, and
-gas-pressure equations at the boundary faces of the 1D column ($z=0$
-substrate, tagged `:bottom` by default; $z=L$ exposed surface, tagged `:top` by
-default) and how it seeds the initial state. It derives the surface energy balance and the Newton iteration
+gas-pressure equations at the boundary faces of the mesh, tag by tag (on a line the
+$z=0$ substrate, tagged `:bottom` by default, and the $z=L$ exposed surface, tagged
+`:top` by default; on a mesh of more dimensions every boundary tag the generator or
+the caller gives) and how it seeds the initial state. It derives the surface energy balance and the Newton iteration
 that solves for the surface temperature $T_s$ in a cell-centered
 finite-volume scheme, and the closed forms of the adiabatic, prescribed-flux and
 prescribed-temperature faces; documents every concrete thermal, mass, pressure, and
@@ -18,9 +19,10 @@ material emissivity evaluated from the boundary cell, and the common energy
 control surface for incoming/outgoing gas and thermal-film heat (§9.5).
 
 This chapter conforms to the unified nomenclature of §2, Nomenclature, and uses
-the binding sign conventions: an interior face flux is positive in the $+z$
-direction (bottom$\to$top), and a boundary face flux is positive along the
-face's **outward** normal, at both ends of the column; each face flux leaves its
+the binding sign conventions: an interior face flux is positive along the face
+normal, from its owner cell to its neighbour (on a line in the $+z$ direction,
+bottom$\to$top), and a boundary face flux is positive along the
+face's **outward** normal, on every boundary face; each face flux leaves its
 owner cell and enters its neighbour, so a positive boundary flux removes the
 quantity from the domain; and for heats of reaction $h>0$ is endothermic
 with $Q_{\text{rxn}}=-\sum_r h_r r_r$. In this chapter the index $i$ denotes the
@@ -100,7 +102,16 @@ normal of the remaining live cell. Assembly applies that orientation explicitly.
 ### 12.2.1 Signed energy balance
 
 Heat $q_s$ is positive into the material and species fluxes are positive
-outward. Conduction uses $k(T_s-T_{cell})/d$ with current face distance.
+outward. Conduction uses $k(T_s-T_{cell})/d$ with the current centre-to-face
+distance $d$ along the normal (§13.2.3). On a line $k$ is the cell's conductivity
+and $T_{cell}$ its temperature. On a mesh of more dimensions $k=\hat{\mathbf n}\cdot\mathbf K\hat{\mathbf n}$
+is the normal conductivity of the cell's tensor at the face (§7.1.3), and the cross
+part $\chi=\mathbf t\cdot\nabla T_i$ of the flux the face conducts into its cell is
+folded into the cell temperature, $T_{cell}=T_i-\chi d/k$, so that the balance conducts
+$k(T_s-T_i)/d+\chi$ as the thermal condition alone does; on the two-point path of a
+K-orthogonal fixed mesh $\chi=0$ (§13.7.1). A face that exchanges gas conducts in the
+same way, its $k$ smoothly floored at $10^{-6}$ W·m⁻¹·K⁻¹ (`CONDUCTIVITY_FLOOR`); a
+gas-free face whose $k$ vanishes conducts nothing and takes its cell's temperature.
 For a wall thermal film, its heat correlation equals this conductive flux.
 The sensible enthalpy the outgoing gas carries, $\sum_g J_g h_g(T_s)$, cancels
 between the gas and solid sides of the surface, both evaluating it at $T_s$
@@ -169,9 +180,14 @@ $p(\mathbf x_f,t)$, given as `AtFace` (§12.7.5).
 
 Perfect insulation: $q_{\text{BC}}=0$, $dq_{\text{BC}}/dT_s=0$. The surface energy
 balance reduces to $q_{\text{cond}}=0$, hence $T_s=T_{\text{cell}}$ — the surface
-floats to the adjacent cell temperature with zero conduction across the face.
+floats to the temperature through which the cell conducts nothing across the face.
 A bare `AdiabaticBC` is applied in closed form, without the Newton solve: the
-outward energy flux is zero and the face temperature is the cell temperature.
+outward energy flux is zero and the face temperature is $T_i-\chi d/k$ (§12.2.1), the
+one a zero `HeatFluxBC` takes. On a line, and on the two-point path of a K-orthogonal
+fixed mesh (§13.7.1), $\chi=0$ and it is the cell's temperature; elsewhere on a mesh of
+more dimensions it departs from the cell's by the cross part, where the line from the
+cell centre to the face centre is not along the normal. A face of a symmetry tag
+(§12.7.6) reports its temperature by the same rule.
 Typical for the substrate face in a cone-calorimeter idealization with a
 well-insulated back. (`boundary_energy_flux`, `src/Kernels/thermal_boundary.jl`.)
 
@@ -184,8 +200,10 @@ is applied in closed form: the balance $q(t) = k\,(T_s-T_{\text{cell}})/d$ is li
 so the outward energy flux is $-q(t)$ and the face temperature is
 
 $$
-T_s = T_{\text{cell}} + \frac{q(t)\,d}{k}.
+T_s = T_{\text{cell}} + \frac{q(t)\,d}{k},
 $$
+
+with $T_{\text{cell}}=T_i-\chi d/k$ on a mesh of more dimensions (§12.2.1).
 
 (On a 1 cm slab of 10 cells with $k=0.2$ W·m⁻¹·K⁻¹ and the surface cell at 490 K,
 `HeatFluxBC(3e4)` gives $T_s = 565$ K $= 490 + 3\times10^4\cdot 5\times10^{-4}/0.2$
@@ -219,8 +237,10 @@ q_{\text{BC}} = h_{\text{conv}}(t)\,\bigl(T_\infty(t) - T_s\bigr),
 \frac{dq_{\text{BC}}}{dT_s} = -h_{\text{conv}}(t).
 $$
 
-Both $h_{\text{conv}}$ and $T_\infty$ may be constants or functions of $t$
-(evaluated through `evaluate_param`). The flux is positive (heating) when
+Both $h_{\text{conv}}$ and $T_\infty$ may be constants, functions of $t$, or `AtFace`
+functions of the face position and $t$ (§12.7.5), evaluated through `evaluate_param`;
+the analogy film of the face's mass condition reads the coefficient bound at that face
+(§12.4). The flux is positive (heating) when
 $T_\infty>T_s$ and negative (cooling) otherwise, so for a hot surface in a cool
 ambient this is a convective loss. Because the derivative is the constant
 $-h_{\text{conv}}$, the contribution to the Newton residual is linear and exactly
@@ -317,7 +337,14 @@ insulation ring warms the purge gas at the face edge and lowers the heat
 exchange there without changing the gas exchange; $n_D=0.6$, measured 0.58,
 between the surface-renewal exponent 1/2 and the Chilton–Colburn 2/3; and
 $\psi_0=0.577$, $\Lambda_c=0.383$, $\Lambda_w=0.102$, fitted to 43 runs.
-$\mathcal{G}$ and the switch belong to the apparatus, as $h$ does. `volatiles`
+$\mathcal{G}$ and the switch belong to the apparatus, as $h$ does, and so does the face:
+the model is that of the flow over the apparatus's upward sample face. On a mesh of
+more dimensions `setup` applies a pooling film only on a tag whose every face looks
+along the mesh's last coordinate direction, the outward normal's last component at
+least $1-10^{-8}$, and refuses it elsewhere ("the pooling film of :… is the model of an
+apparatus's upward sample face: on a mesh of … dimensions it applies on a flat tag that
+looks along the last coordinate direction, and the face … does not"); on a line either
+end may carry it. `volatiles`
 gives the outflow as one lumped `GasSpecies`, whose molar mass and diffusivity
 stand for every gas component other than the free stream in $M_{\text{face}}$
 and in the film. The empirical extensions of the film balances are the
@@ -465,7 +492,9 @@ constraint:
    $44\,000$ W·m⁻² inward: outward flux $-44\,000$ W·m⁻².) The saved solution reports
    $T_{\text{bc}}$ as the surface temperature and the conducted flux as the net
    surface flux. On a mesh of more dimensions the conducted flux carries the cross part
-   of §7.1.3, read with the cell's gradient; under the material's frames it reads the
+   of §7.1.3 (none on the two-point path of a K-orthogonal fixed mesh, §13.7.1, where
+   $k$ is the normal conductivity alone), read with the cell's gradient; under the
+   material's frames it reads the
    derivative of the prescribed temperature along the face in its place, and the cell's
    gradient is fitted to second order (§7.1.3, §13.6.4).
 2. **Nested inside a `CombinedThermalBC`**, in the Newton solve
@@ -553,6 +582,16 @@ solves no surface composition (`solved_surface_fractions` returns `nothing` ther
 A tag may therefore span cells that hold gas and cells that do not, its open faces
 exchanging and its closed ones not.
 
+These conditions apply on every boundary tag of a mesh, as the thermal conditions do:
+one gas binding per tag (§12.7.3), a tag the set does not name being impermeable. On a
+fixed mesh of more dimensions the sides of a box, the circles of an annulus and the
+outer face of a meridian section exchange gas as the end of a line does, each face
+through the half path from its cell's centre over the centre-to-face distance along the
+normal, its parameters bound at the face (§12.7.5). Under the material's frames each
+transport coefficient of the boundary cell is its coefficient along the face normal,
+$\sum_a c_a(\mathbf p_a\cdot\hat{\mathbf n})^2$ over the material axes (§13.7.2), and the
+face conducts as §12.2.1 states.
+
 ---
 
 ## 12.5 Pressure-gradient and hydraulic-resistance boundaries
@@ -560,8 +599,8 @@ exchanging and its closed ones not.
 `NeumannPressureBC(gradient=...,T=...,mole_fractions=...)` sets the outward
 pressure gradient [Pa/m] and provides the species composition and incoming
 energy state. The surface pressure is the cell pressure plus gradient times
-the current half-cell distance, and physical accepted pressures must be
-nonnegative.
+the current centre-to-face distance along the normal, and physical accepted
+pressures must be nonnegative.
 
 `ConvectivePressureBC(reservoir;resistance=...,flow=:darcy_velocity,film=AnalogyFilm())`
 solves $P_s-P_\infty=R_h f$. The flow is Darcy velocity [m/s] or total mass
@@ -668,8 +707,10 @@ a condition with face parameters at each face of its tag (§12.7.5).
 
 The thermal boundary kernel holds one patch per boundary tag of the mesh, with
 the condition `thermal_condition(bc_set, tag)`, and, for a material with gas, one
-gas binding per tag with `mass_condition(bc_set, tag)`. Setup binds the gas
-species names and molar masses once. Boundary patches follow the live face of
+gas binding per tag with `mass_condition(bc_set, tag)`, on every mesh. Setup binds the gas
+species names and molar masses once and, where the gas transport reads the material's
+frames (§13.7.2), the frames and the material along each axis, from which each face of the
+tag takes its coefficients along its normal. Boundary patches follow the live face of
 each tag after deactivation; flux orientation is converted to the stored
 mesh-face orientation before the row scatter.
 
@@ -756,15 +797,19 @@ right-hand side is then the finite difference of §15.5.1, not zero.
 tags of planes the solution is even across, a half domain's mid-plane for one. Such a tag
 takes no condition: `thermal_condition` and `mass_condition` return `AdiabaticBC()` and
 `ImpermeableBC()` for it, as for a tag the set does not name, so the thermal boundary
-kernel writes zero flux through its faces and the cell's temperature as each face's. What
-it adds is in the gradient fits: on a mesh of two or three dimensions every cell with a face
-of the tag takes its mirror neighbour's datum $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$,
-with no right-hand side (§7.1.3, §13.6.4). The mirror image of the cell across the plane has
+kernel writes zero flux through its faces and, as each face's temperature, the one through
+which the cell conducts nothing (§12.3.1): the cell's own on the two-point path of a
+K-orthogonal fixed mesh (§13.7.1), where no cross part is formed. What it adds is in the
+gradient fits, where the conduction fits gradients (off the two-point path): on a mesh of
+two or three dimensions every cell with a face of the tag takes its mirror neighbour's
+datum $\hat{\mathbf n}\hat{\mathbf n}^{\mathsf T}$, with no right-hand side (§7.1.3,
+§13.6.4). The mirror image of the cell across the plane has
 the cell's temperature and, where $\hat{\mathbf n}$ is a principal direction of the cell's
 tensor at the face, the cell's tensor, so the datum is the one the full domain's neighbour
 across the plane would give, and the half domain's rows are the full domain's. With one
 conductivity per cell every direction is principal. Under the material's frames `setup`
-therefore requires each face's normal to be a principal direction of the frame there,
+therefore requires, in either form of the conduction, each face's normal to be a principal
+direction of the frame there,
 of the in-plane projector of every group of axes that share a conductivity law within
 the absolute tolerance $10^{-8}$, and of the tensor at the start within $10^{-8}$ of
 $\lvert\mathbf K_{i,f}\hat{\mathbf n}\rvert$, and refuses the problem otherwise, naming the
@@ -784,9 +829,10 @@ vectors exactly zero and the normal of its edge, $(-1,0)$, all finite with finit
 derivatives (§13.2.6). It takes no condition: `setup` refuses a set that names the axis
 tag under `thermal` or `mass`, or as a symmetry tag, the axis being a symmetry line of the
 mesh already. The thermal boundary kernel keeps the axis faces under the adiabatic closed
-form, zero flux and the cell's temperature as the face's, so no surface balance is solved
+form, zero flux and the face temperature of §12.3.1, so no surface balance is solved
 there and every flux times the zero area is exactly zero. The cells on the axis take the
-mirror datum in their fits; under the material's frames the radial direction must be a
+mirror datum in their fits where the conduction fits gradients; under the material's
+frames the radial direction must be a
 principal direction at the axis faces, of every group's projector and of the tensor at
 the start, by the tests and tolerances of a symmetry face, and the azimuth one at every
 face of the section (§7.1.3). The relative fluxes of a moving meridian section carry
@@ -795,8 +841,9 @@ held at zero (§11.3.5).
 
 **What the axis reports.** `sol.boundary_area[:axis]` is zero at every time, and the
 per-tag means over the axis take the plain mean of its faces (§12.9.1): `boundary_T[:axis]`
-is the mean temperature of the cells on the axis, each at its centre, at $r=\Delta r/2$ on a
-rectangle rather than on the axis, from which it differs by $T''\Delta r^2/8$ for a field
+is the mean of the axis faces' temperatures (§12.3.1), on rectangles the mean temperature
+of the cells on the axis, each at its centre, at $r=\Delta r/2$ rather than on the axis,
+from which it differs by $T''\Delta r^2/8$ for a field
 even in $r$. `boundary_distribution(sol, :axis; snapshot)` gives those cells' temperatures
 face by face, each with zero `area`, and `boundary_position[:axis]` reads $-0$. The surface
 series divide by the surface's area, so `solve` and `series_tags` refuse `surface = :axis`;
@@ -953,8 +1000,11 @@ are in perfect contact and open, as are the faces of an interface with
 $h=\infty$ and `gas = :open`, whose kernels take the plain path. A region that
 holds gas and one that holds none meet only across a sealed interface: the
 constructor refuses them otherwise, naming the `Contact(…; gas = :sealed)` to
-declare. A finite conductance and a seal are supported on a line, and refused with
-deactivation and under a prescribed mesh velocity.
+declare. A finite conductance and a seal are supported on a line only, and refused there
+with deactivation and under a prescribed mesh velocity; on a mesh of more dimensions
+`setup` refuses them ("an interface with a finite contact conductance or a seal is
+supported on a line only"), so there a region that holds gas meets no region that holds
+none.
 
 A problem rebuilt from the fields of another passes `regions = problem.regions`
 and `interfaces = problem.interfaces` in place of `ξ_initial`. Its mesh already
@@ -1089,9 +1139,28 @@ snapshot's masses) are those of the mesh's cross-section measure: of its depth o
 planar mesh, 1 m by default, and of its wedge on a meridian section, the full turn by
 default, whose areas are those of surfaces of revolution (§13.2.5, §13.2.6).
 
-**Without gas transport.** Gas transport is refused on a mesh of more dimensions
-(§1.2.2), so a gas a reaction produces stays in its cell and stores its heat there. On a
-fixed mesh and on a mesh that moves with the solid no mass crosses a boundary face:
+**The gas monitors.** On a fixed mesh of more dimensions the gas crosses the faces of
+the tags whose mass conditions let it (§12.4), and `boundary_outflow`, `mass_loss_rate`
+and the per-tag exchange series read it as on a line. The gas diagnostics `sol.gas`
+(`src/Outputs/gas_diagnostics.jl`) hold on every mesh the per-tag series
+`sol.gas.boundary[tag]` (the species fluxes, the surface partial pressures, the Darcy
+velocity, the carried enthalpy, heat and energy, and the surface solve's residual and
+iterations), the species ledger's inventories, production, escape and ingress (§9.11),
+and three series per saved time: `pressure_min` and `pressure_max`, the smallest and the
+largest pore pressure of the derived state over the live cells [Pa], `NaN` where the
+material holds no gas, and `orthogonality`, the largest K-orthogonality defect of the
+faces that carry gas [rad] (§13.6.1), zero on a line with gas transport and `NaN`
+without it. The per-cell and per-face arrays (the porosity, the pressures and the
+fractions of every cell, `peclet` and `numerical_diffusion` of every face) are
+a line's and are empty on a mesh of more dimensions; there the pore pressure `P`, the
+porosity `φ` and the partial pressures `p` of every cell are a snapshot's, `NaN` in a
+dead cell and in every cell of a material without gas, so that two snapshots are
+compared field by field with `isequal`.
+
+**Without gas transport** (a material without gas, one whose gas cannot move, and every
+moving mesh of more dimensions, where `setup` refuses gas transport, §11.3.5) a gas a
+reaction produces stays in its cell and stores its heat there. On a fixed mesh and on a
+mesh that moves with the solid no mass then crosses a boundary face:
 `boundary_outflow` is zero on every tag and `mass_loss_rate` zero where the mesh has a
 surface tag (`NaN` where it has none). Under a prescribed mesh velocity the relative
 fluxes carry every component through a boundary face the mesh crosses, at $-\mathbf w$
@@ -1231,7 +1300,11 @@ choices.
 
 Mass films assume isobaric transport with one common diffusivity. Their
 conductance follows from the face's convective coefficient by the heat–mass
-analogy, or is explicit data, a constant or temperature law. A hydraulic
+analogy, or is explicit data, a constant, a temperature law or an `AtFace` function
+of the face position and time. Mass conditions and films apply on every boundary tag
+of a mesh, one closure per tag, their parameters bound and validated face by face
+(§12.4, §12.7.5); on a mesh of more dimensions a pooling film applies only on a tag
+that looks along the last coordinate direction (§12.3.3). A hydraulic
 resistance specifies whether it relates Darcy velocity or mass flux to the
 pressure drop. A single surface temperature represents
 LTE at the wall; incoming enthalpy uses the complete reservoir state.

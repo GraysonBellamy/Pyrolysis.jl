@@ -152,6 +152,14 @@ and `|lost|`. With the [`ConservationRecorder`](@ref) that observed the solve,
 from its start to its end over the accepted steps; without one, from the
 first to the last saved state by the trapezoid over the saved states, whose
 error is the saving interval's. `method` names which.
+
+The closures are the model's: reactions and phase changes keep the total
+mass, and the rates book what crosses the faces and the heat and formation
+terms of the live cells. An external source given to the solve
+([`VolumetricSources`](@ref)) is booked only through the enthalpy its mass
+brings: its mass, and its temperature rate, appear in `defect`.
+[`gas_species_audit`](@ref) books a mass source of a gas as that gas's
+production.
 """
 function conservation_audit(
     sol::PyrolysisSolution,

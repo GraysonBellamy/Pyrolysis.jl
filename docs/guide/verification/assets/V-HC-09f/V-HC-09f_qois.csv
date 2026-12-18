@@ -1,5 +1,5 @@
 "qoi","value","exact","error","tol","within_tol","comment"
 "ring–line difference, max |ring mean − line cell| over rings and output times",0.004197648386366382,0.0,0.004197648386366382,0.7896,true,"K; 3× observed 0.2632 K (n = 8, both energy forms)"
-"largest spread within a ring",4.376943252282217e-12,0.0,4.376943252282217e-12,1.0e-10,true,"K; criterion; observed 7.4e-13 and 5.1e-13 K (n = 8, temperature and inventory forms)"
+"largest spread within a ring",4.376943252282217e-12,0.0,4.376943252282217e-12,1.0e-10,true,"K; criterion; observed 5.7e-13 and 4.0e-13 K (n = 8, temperature and inventory forms)"
 "accepted steps, annulus − line",0.0,NaN,0.0,0.5,true,"must be equal; observed 56 and 72 on both (n = 8, temperature and inventory forms)"
 "rejected steps, annulus − line",0.0,NaN,0.0,0.5,true,"must be equal; observed 0 on both (n = 8, both energy forms)"

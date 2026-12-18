@@ -140,7 +140,7 @@ sol.boundary_area[:top]            # the top's area for the mesh's depth, 1 m by
 sol.boundary_heat_flux[:top].net   # its area-weighted applied flux [W/m²]
 
 k = length(snapshot_times(sol))    # the last snapshot, at 60 s
-s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active)
+s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active, P, φ, p)
 probe(sol, :T, (0.0105, 0.0095); snapshot = k)                      # the cell's temperature
 probe(sol, :T, (0.0105, 0.0095); snapshot = k, interpolate = true)  # with its gradient
 lp = line_profile(sol, :T, (0.0, 0.0095), (0.02, 0.0095); n = 41, snapshot = k)
@@ -152,6 +152,17 @@ lines = contour(sol, :T, 320.0; snapshot = k)   # the 320 K isotherm, as polylin
 
 With `WriteVTK` loaded, `write_vtk(sol, "out/slab")` writes the same snapshots for
 ParaView (§11.6).
+
+The slab holds no gas, so its snapshots' pore pressure `P`, porosity `φ` and partial
+pressures `p` are `NaN` in every cell. A solve that moves gas on a fixed mesh of two or
+three dimensions keeps the same outputs, its pore state among them: each snapshot's `P`
+[Pa], `φ` and `p` [Pa] (§9.4), which `probe` and `line_profile` read as `:P`, `:φ`, `:p`
+or `:pj`, `contour` as `:P`, `:φ` or `:pj`, and `write_vtk` as `:P`, `:φ` and `:p`;
+every tag's outflow and exchange series, the sides' as the top's (§9.2,
+`get_boundary_exchange`); the species ledger of `gas_species_audit` (§9.8); and in
+`solution.gas` the smallest and the largest pore pressure and the K-orthogonality defect
+at each saved time (§9.3). Its
+`solution.gas` arrays per cell and per face are empty, as are `T`, `ξ` and `m`.
 
 ---
 
@@ -184,11 +195,11 @@ cells and nodes are empty and the fields are those of `solution.snapshots` (§9.
 | `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)`, each `(n_t,)` | Area-weighted mean, least and greatest signed coordinate `x_f·n̄` of the tag's live face centres along `n̄`, its area-weighted mean outward normal at the reference positions [m]: on a meridian section the radius of a side, the height of an end and `-0.0` on `:axis`; `NaN` for a tag whose faces close on themselves, such as the circles of a full annulus |
 | `surface`, `back` | `Symbol` or `nothing` | — | The boundary tags whose faces the surface and the back series read; `nothing` for none |
 | `extras` | `SolutionExtras` | — | Secondary series (§9.3) |
-| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers) and the assembled boundary exchange per tag (`get_boundary_exchange`); on more dimensions the cell and face arrays are empty and the per-tag exchange remains |
+| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers), the assembled boundary exchange per tag (`get_boundary_exchange`), and the extremes of the pore pressure and the K-orthogonality defect at each saved time (§9.3); on more dimensions the cell and face arrays are empty, the per-tag exchange and the three series remain, and the pore state is the snapshots' (§9.4) |
 | `snapshots` | `SnapshotStore` or `nothing` | — | On a mesh of two or three dimensions the kept states (§8.12, §9.4); `nothing` on a line |
 | `probes` | `Dict{Symbol,NamedTuple}` | per name, `(; point, cell, coordinates, T, ξ)`; `T` `(n_t,)`, `ξ` `(NC, n_t)` | The probes of `solve` (§9.1); empty on a line |
 | `events` | `Vector{DeactivationEvent}` | — | The deactivation events, in order (§9.3) |
-| `outcome` | `Symbol` | — | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
+| `outcome` | `Symbol` | — | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`, and on a mesh of two or three dimensions `:misaligned`, the gas transport's K-orthogonality defect above 1°, §15.1.1) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
 | `retcode` | `Symbol` | — | The integrator's return code |
 | `solve_time` | `Float64` | — | Wall time of the solve [s] |
 | `statistics` | `SolverStatistics` | — | The solver's counters (§9.3) |
@@ -268,9 +279,17 @@ A few points worth internalizing:
   section an area is that of the tag's surface of revolution within the wedge and a flow
   the wedge's. The axis of a meridian section reports an area of zero, a `boundary_T` that
   is the plain mean of the temperatures of the cells on the axis (each at its centre, half
-  a cell from the axis), and a position of `-0.0`. On a mesh of more than one dimension the
-  gas stays in its cell, so the outflow is zero except under a prescribed mesh velocity
-  (§6.8.4).
+  a cell from the axis), and a position of `-0.0`. On a fixed mesh of more than one
+  dimension gas leaves through the faces of every tag whose mass condition passes it,
+  the sides as the top (§5.3), and under a prescribed mesh velocity the inventories cross
+  the faces the mesh moves over.
+
+- **The face temperature of an adiabatic face is the one through which its cell conducts
+  nothing.** `boundary_T` and `boundary_distribution` report, at an adiabatic face and
+  at a face of a symmetry tag, the temperature at which the flux the face conducts into
+  its cell, the part read with the cell's gradient included (§6.8.5), is zero. On a
+  line, and on the two-point path of a fixed mesh aligned with the transport (§11.2.1),
+  where no face reads the cell's gradient, that is the temperature of its cell.
 
 - **On a line the outermost live node is that of its last face.** `z`,
   `correction_velocity` and `extras.thickness_history` read the nodes in order, from the
@@ -338,8 +357,8 @@ name, the wedge angle cancelling.
 | `live_energy` | J | Energy of the live cells (§9.8) |
 | `mass_outflow` | kg·s⁻¹ | Mass outflow of the live region through its boundary faces, every tag included whatever `outflow` names |
 | `energy_rate` | W | Enthalpy rate of the live region (§9.8) |
-| `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line); the mirror datum of a symmetry or axis face (§5.1.1) counts in a fit, so a cell of a column one cell wide that such a face closes is not regularized |
-| `gradient_support` | – | Smallest normalized determinant of the live cells' gradient fits, 1 for neighbours spread evenly over every direction (meshes of more dimensions; NaN on a line) |
+| `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line and on the two-point path of §11.2.1, which fits no gradient); the mirror datum of a symmetry or axis face (§5.1.1) counts in a fit, so a cell of a column one cell wide that such a face closes is not regularized |
+| `gradient_support` | – | Smallest normalized determinant of the live cells' gradient fits, 1 for neighbours spread evenly over every direction (meshes of more dimensions; NaN on a line and on the two-point path) |
 
 For a top condition of incident radiation, re-radiation and convection, the surface
 decomposition closes as `net = absorbed − reradiation − convection`, and the surface
@@ -371,6 +390,22 @@ Mind the meaning of `solution.extras.gas_generation_rate`: it is the *volumetric
 production of the live cells, **not** the mass-loss rate through the surface. The mass
 leaving the sample is `solution.mass_loss_rate` (per
 current area) and `extras.MLR_gauge` (per initial area); §9.5 says which to use.
+
+`solution.gas` holds three series of the same kind, one value per saved time, on every
+mesh:
+
+| `gas` key | Units | Meaning |
+|---|---|---|
+| `pressure_min`, `pressure_max` | Pa | Smallest and largest pore pressure of the live cells; `NaN` for a material without gas |
+| `orthogonality` | rad | The K-orthogonality defect of the gas transport: over the faces that carry gas (the interior faces between live cells, a sealed one excepted, and the boundary faces under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC`), the largest angle between the direction in which a cell's transport coefficients carry gas through a face (`C n`, with `C` each tensor the transport law reads, of the Darcy mobility and of the wall transfer, formed in the frame of the face, §6.8.5) and the line its two-point flux is taken along, between the two cell centres or between the cell centre and the face centre; 0 on a line with gas transport, `NaN` where no gas moves |
+
+Without an orientation, or where the material's transport laws are the same along every
+axis, `C n` lies along the normal and the defect is the angle between each face's normal
+and that line, a property of the mesh. `setup` refuses a problem whose defect at the start
+lies above 1° (§15.2.3). Where the direction of `C n` at some face depends on the ratio of
+the coefficients along axes of different transport laws (a frame that turns such axes off
+the face normals), the defect changes with the state, and the solve ends at the first
+accepted step past 1° with outcome `:misaligned` (§15.1.1).
 
 ### The deactivation events
 
@@ -517,16 +552,23 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
 §9.1 has an example of each function.
 
 - **`snapshot(sol, k)`** maps the kept state `k` through the state mapping to the
-  NamedTuple `(; t, T, ξ, m, x, cell_centers, active)`: the time, the cell temperatures
-  [K], the concentrations [kg/m³] and the component masses [kg, for the mesh's
-  cross-section measure in two dimensions: those of the cells' rings within the wedge on a
-  meridian section] (`NC × n_cells`), the node positions and the cell centres as `SVector`s [m],
-  and which cells are live (`T` and `ξ` are `NaN` in a cell that is not).
+  NamedTuple `(; t, T, ξ, m, x, cell_centers, active, P, φ, p)`: the time, the cell
+  temperatures [K], the concentrations [kg/m³] and the component masses [kg, for the
+  mesh's cross-section measure in two dimensions: those of the cells' rings within the
+  wedge on a meridian section] (`NC × n_cells`), the node positions and the cell centres as
+  `SVector`s [m], which cells are live, and the pore state the residual reads at that
+  state: the pore pressure `P` [Pa], the porosity `φ` and the partial pressures `p` [Pa]
+  (`NC × n_cells`, zero for a condensed component). `T`, `ξ`, `P`, `φ` and `p` are `NaN`
+  in a cell that is not live, and `P`, `φ` and `p` in every cell of a material without
+  gas; since `NaN == NaN` is false, compare two snapshots field by field with `isequal`.
   `snapshot_times(sol)` gives the times. On a line `snapshot(sol, k)` collects saved time
-  `k`'s columns in the same tuple, and `snapshot_times(sol)` is `sol.t`.
+  `k`'s columns in the same tuple, the pore state from `sol.gas` (`pressure`, `porosity`,
+  `partial_pressure`), and `snapshot_times(sol)` is `sol.t`.
 - **`probe(sol, field, point; snapshot, interpolate = false)`** reads `field` (`:T`, `:ξ`
-  or `:ξj`, `:m` or `:mj`) at `point`, `D` coordinates of the reference mesh, in snapshot
-  `snapshot`. The point is located once, by its cell and its local coordinates in it
+  or `:ξj`, `:m` or `:mj`, `:P`, `:φ`, `:p` or `:pj`) at `point`, `D` coordinates of the
+  reference mesh, in snapshot `snapshot`; `:ξ`, `:m` and `:p` give a vector over the
+  components, and `:P`, `:φ`, `:p` and `:pj` are `NaN` where the material holds no gas.
+  The point is located once, by its cell and its local coordinates in it
   (Newton's method on the cell's map), and a point in no cell is refused. The value is
   the cell's; with `interpolate = true` it adds the cell's least-squares gradient over its
   live face neighbours' centres times the offset from the cell's centre to the point's
@@ -540,7 +582,7 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
 - **`line_profile(sol, field, a, b; n = 50, snapshot, interpolate = false)`** probes `n`
   points evenly spaced from `a` to `b`, ends included, and returns `(; distance, points,
   values)`: the distance of each from `a` [m], the points, and the values (a vector, or
-  for `:ξ` and `:m` a matrix with one column per point).
+  for `:ξ`, `:m` and `:p` a matrix with one column per point).
 - **`boundary_distribution(sol, tag; snapshot)`** evaluates the residual once at the
   snapshot's state and returns, per live face of `tag`, `(; t, faces, center, area, T,
   heat_flux, mass_flux)`: the snapshot's time, the faces, their centres [m] and areas [m²,
@@ -551,8 +593,9 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
   (`boundary_T`, `boundary_heat_flux`, `boundary_mass_flux`), and where the tag's faces have
   no area, as on the axis, their plain means.
 - **`contour(sol, field, level; snapshot)`** is the level set `field = level` of a scalar
-  cell field (`:T`, `:ξj` or `:mj`) on a mesh of two dimensions, a vector of polylines of
-  the snapshot's positions [m]. The field is carried to each node as the mean, over the
+  cell field (`:T`, `:ξj`, `:mj`, `:P`, `:φ` or `:pj`) on a mesh of two dimensions, a
+  vector of polylines of the snapshot's positions [m]. The field is carried to each node
+  as the mean, over the
   live cells around it, of the cell's value plus its least-squares gradient times the
   offset to the node, so a linear field's node values are exact wherever those cells' fits
   span every direction; each quadrilateral is cut by marching squares, a saddle resolved by
@@ -576,13 +619,15 @@ cross section changes (a lateral-shrinkage law) or for cone-gauge comparison.
 
 1. **`solution.mass_loss_rate`**: the mass leaving through every boundary face (or
    through the tags `solve`'s `outflow` names), per unit
-   *current* area `A(t)` of the surface faces [kg·m⁻²·s⁻¹]. The back face contributes only
-   when its mass condition passes gas (zero for the default impermeable holder); the
-   strictly surface-face flux is `solution.extras.surface_mass_flux`. With a constant cross
-   section this is the MLR. On a line heated at both ends, both ends' outflow counts, per
-   unit area of the one end the `surface` keyword names. On a mesh of two dimensions the
-   cross-section measure cancels from it: on a meridian section the rate is per m² of the
-   surface of revolution of the surface faces, whatever the wedge angle.
+   *current* area `A(t)` of the surface faces [kg·m⁻²·s⁻¹]. A tag other than the surface
+   contributes only when its mass condition passes gas (the back face nothing under the
+   default impermeable holder); the strictly surface-face flux is
+   `solution.extras.surface_mass_flux`. With a constant cross section this is the MLR. On a
+   line heated at both ends, both ends' outflow counts, per unit area of the one end the
+   `surface` keyword names. On a mesh of two dimensions the open sides' outflow counts in
+   the same way, per unit area of the surface faces, and `boundary_outflow` separates the
+   tags (§9.2); the cross-section measure cancels from the rate: on a meridian section it
+   is per m² of the surface of revolution of the surface faces, whatever the wedge angle.
 
 2. **`solution.extras.MLR_gauge`**: the same mass per unit *initial* area `A₀`, the
    cone-calorimeter "gauge" convention: `MLR_gauge = mass_loss_rate · A(t)/A₀`. Under a
@@ -814,6 +859,14 @@ equals their sensible enthalpy `Σⱼ mⱼ hⱼ(T)` away from empty cells and is
 deactivation event conserves. On a moving mesh a merge loses nothing; on a fixed mesh the
 vented gas and its enthalpy are the `lost` terms, so the ledger still closes.
 
+The mass ledger books what crosses the faces of the live region and what deactivation
+takes out; the reactions and phase changes keep the total mass. An external mass source
+given to `solve` (`sources = VolumetricSources(…)`, the verification hook of §8.11) adds
+mass inside the cells, which that ledger does not book, so the source's mass appears in
+its defect (the energy ledger books the enthalpy that mass carries, not an external
+temperature source); `gas_species_audit` books a gas source as the gas's production and
+closes it.
+
 **With a recorder** (`method = :recorder`), the integrals are taken over every accepted
 step, up to the time where an event ends a step early, and the inventories are recorded
 at the start and after every step. In the inventory form (`energy_state = :enthalpy`)
@@ -933,7 +986,7 @@ solution.boundary_position[:top].mean[i]    # the tag's position along its outwa
 solution.surface, solution.back # the tags the surface and back series read (:top, :bottom)
 solution.events                 # deactivation events
 solution.retcode                # :Success / :Terminated / :Failure / ...
-solution.outcome                # :none / :burned_out / :interior / :min_thickness / ...
+solution.outcome                # :none / :burned_out / :interior / :min_thickness / :misaligned / ...
 solution.statistics             # accepted, rejected, jacobians, ..., invocations
 solution.solve_time             # wall-clock [s]
 
@@ -947,6 +1000,10 @@ solution.extras.deactivation_times        # one time per deactivated cell [s]
 solution.extras.gas_generation_rate       # volumetric gas production [kg/(m²·s)]
 solution.extras.surface_heat_flux_net     # net surface flux [W/m²]
 
+# gas series (every mesh):
+solution.gas.pressure_min, solution.gas.pressure_max  # pore-pressure extremes of the live cells [Pa]
+solution.gas.orthogonality                # K-orthogonality defect of the gas transport [rad]
+
 # Accessors (exported by `using Pyrolysis`):
 get_profile(solution, :T, i)              # field at one time index (:T, :ξ, :ξj, :m, :mj, :z), a line's
 solution(t)                               # fields at continuous t, a line's
@@ -954,9 +1011,9 @@ succeeded(solution), completed(solution)  # finished / reached tspan[2]
 conservation_audit(solution, recorder)    # mass and energy closures
 
 # Two or three dimensions (§9.4):
-snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k; their times
+snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k (P, φ, p among them); their times
 solution.probes[:name].T                              # a probe's cell temperature at each output time
-probe(solution, :T, point; snapshot = k)              # a field at a reference point
+probe(solution, :T, point; snapshot = k)              # a field at a reference point (:P, :φ, :pj the pore state)
 line_profile(solution, :T, a, b; n = 50, snapshot = k)  # along a segment
 boundary_distribution(solution, :top; snapshot = k)   # per face of a tag
 contour(solution, :T, level; snapshot = k)            # a level set, as polylines (2D)

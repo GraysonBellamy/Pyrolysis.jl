@@ -115,28 +115,28 @@ function _verification_case_vhc07()
                 value = maximum(d.ΔT),
                 error = maximum(d.ΔT),
                 tol = 1e-8,
-                comment = "K; observed 2.0e-12 and 4.5e-12 K",
+                comment = "K; observed 2.4e-12 and 6.1e-12 K",
             ),
             QoIResult(
                 name = "largest |surface T_box − surface T_line|",
                 value = maximum(abs.(b.surface_T .- l.surface_T)),
                 error = maximum(abs.(b.surface_T .- l.surface_T)),
                 tol = 1e-8,
-                comment = "K; observed 2.3e-12 and 3.3e-12 K",
+                comment = "K; observed 2.3e-12 and 3.4e-12 K",
             ),
             QoIResult(
                 name = "largest spread across the columns",
                 value = d.spread,
                 error = d.spread,
                 tol = 1e-10,
-                comment = "K; observed 1.7e-12 and 2.3e-12 K",
+                comment = "K; observed 1.1e-12 and 3.4e-12 K",
             ),
             QoIResult(
                 name = "largest |box energy / 4 − line energy| / line energy",
                 value = energy,
                 error = energy,
                 tol = 1e-12,
-                comment = "live energy, every output time; observed 1.3e-15",
+                comment = "live energy, every output time; observed 1.8e-15",
             ),
         ]
     end

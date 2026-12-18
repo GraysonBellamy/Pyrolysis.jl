@@ -98,9 +98,19 @@ has no Jacobian keyword, and an unknown keyword is a Julia `MethodError`.
 `setup` builds the pattern once from the connectivity alone
 (`jacobian_pattern(cp.def)`): a cell's rows reach the masses, energy and
 history of the cells within one face of it (two where a kernel reads a
-neighbour's neighbour: the relative fluxes of the equidistribution
-correction, whose face states are reconstructed from two cells upwind) and,
-on a moving mesh, the positions of their nodes; a node's velocity row reaches
+neighbour's neighbour: the relative fluxes of a correction, whose face states
+are reconstructed from two cells upwind, and on a mesh of two or three
+dimensions the conduction's part along the faces, which reads the neighbours'
+least-squares gradients) and, on a moving mesh, the positions of their nodes.
+On a fixed mesh of two or three dimensions aligned with the transport, where
+at every face that carries heat or gas the conductivity, and the gas transport
+coefficients where gas moves, carry the flux along the line the two-point flux
+is taken along whatever the state (a `box_mesh` or an `annulus_mesh` of an
+isotropic material, or of one under a frame whose axes lie along the faces'
+normals, as `grain_along` gives on a box and `rings_about` the annulus's centre
+on the annulus), the conduction takes its two-point form: no cell fits
+a gradient, and the cell rows reach their face neighbours alone, one face, gas
+or none. Elsewhere on such meshes they reach two. A node's velocity row reaches
 its cell's other node, the cell's masses and energy (through the strain
 rate) and, under the correction, what the corrections of the cell's nodes
 read; a radiation row reaches its own family at its face and at the next face
@@ -355,7 +365,7 @@ Two extensions ship:
 | Extension | Trigger (`using ...`) | Attaches | Optional dependency |
 |---|---|---|---|
 | `PyrolysisPlotsExt` | `Plots` (or `RecipesBase`) | `plot(sol; kind = ...)` recipes | `RecipesBase` |
-| `PyrolysisVTKExt` | `WriteVTK` | the method of `write_vtk(sol, path; fields = (:T, :ξ, :m))` | `WriteVTK` |
+| `PyrolysisVTKExt` | `WriteVTK` | the method of `write_vtk(sol, path; fields = (:T, :ξ, :m))`, which also takes `:P`, `:φ` and `:p` | `WriteVTK` |
 
 ```julia
 using Pyrolysis, Plots
@@ -376,8 +386,12 @@ positions with cell data, and a time index `<path>.pvd` that lists them; it
 returns the paths written. The arrays are named in ASCII, one per component
 (by its index where the component's name is not ASCII): `T` [K], `xi_<component>`
 [kg/m³] and `m_<component>` [kg; for the mesh's cross-section measure in two
-dimensions], with an array `active` (1 for a live cell, 0 for a dead one); `fields`
-chooses among `:T`, `:ξ` and `:m`. Each file's field data name the mesh:
+dimensions], and of the snapshot's pore state (§9.4) `P` [Pa], `phi` and one
+`p_<gas>` [Pa] per gas component, with an array `active` (1 for a live cell, 0 for a
+dead one); `fields` chooses among `:T`, `:ξ` and `:m`, written by default, and `:P`,
+`:φ` and `:p`. `T`, `xi_*`, `P`, `phi` and `p_*` are `NaN` in a dead cell; a material
+without gas has `P` and `phi` `NaN` in every cell and no `p_*`. Each file's field data
+name the mesh:
 `coordinates`, the coordinate system's name (`Planar`, or `Cylindrical` for a
 meridian section), and `cross_section`, its measure (the depth [m] of a planar mesh
 of quadrilaterals, the wedge angle [rad] of a meridian section, 1 for hexahedra).
@@ -388,6 +402,7 @@ using Pyrolysis, WriteVTK
 sol = solve(problem)                # a problem on a mesh of two or three dimensions
 write_vtk(sol, "out/slab")          # out/slab.pvd and out/slab_<k>.vtu; open the .pvd in ParaView
 write_vtk(sol, "out/slab_T"; fields = (:T,))
+write_vtk(sol, "out/slab_gas"; fields = (:T, :P, :φ, :p))   # with the pore state
 ```
 
 A meridian section is written as it is solved, a flat mesh with its positions
@@ -559,12 +574,17 @@ Symbols reached through `Internal` are not part of the stable public API and
 may move or change between minor releases; prefer the top-level exports in
 production code. The meshes of two and three dimensions (`box_mesh`,
 `cell_mesh`, and the polar `annulus_mesh` and `sector_mesh`) and their closure
-(`PotentialClosure`) run a thermal subset through `solve` (§6.8);
+(`PotentialClosure`) run through `solve` (§6.8): conduction, reactions and phase
+changes on a fixed or a moving mesh, and gas transport on a fixed one;
 `Pyrolysis.Meshes.axis_faces(topology)` lists the axis faces of a meridian
-section; gas transport, radiative transfer, the variable cross
+section; gas transport on a moving mesh, radiative transfer, the variable cross
 section, the equidistribution correction and deactivation are refused there,
 and element death (`Pyrolysis.Deactivation.element_death!`) is a building block
-`solve` does not call.
+`solve` does not call. The K-orthogonality report of the gas transport on such a
+mesh is `Pyrolysis.Kernels.gas_orthogonality`, over the interior faces and the
+boundary faces `Pyrolysis.Kernels.exchanging_faces` lists (§9.3), and the
+two-point conduction of a mesh aligned with the transport is
+`Pyrolysis.Kernels.TwoPoint` (§11.2.1).
 
 ### 11.9.2 Reading a set-up problem
 

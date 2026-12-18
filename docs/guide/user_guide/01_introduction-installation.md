@@ -21,9 +21,9 @@ justifies the mathematics.
 Pyrolysis.jl solves the coupled heat-transfer, reaction-kinetics, and
 gas-transport equations governing a one-dimensional (through-thickness) slab of
 decomposing material; on meshes of two dimensions (a planar section, the
-meridian section of an axisymmetric body, or a polar cross-section) the same
-`solve` runs a thermal subset, conduction and reactions without gas transport
-(§6.8). You
+meridian section of an axisymmetric body, or a polar cross-section) and of
+hexahedra the same `solve` runs conduction, reactions and, on a fixed mesh,
+gas transport (§6.8). You
 describe the composition by the per-component mass
 concentrations `ξ_j` (kg/m³) and the temperature `T` (K); the integrator carries,
 per cell, the component masses and an energy state (the temperature by default,
@@ -83,18 +83,24 @@ run, then compare the same physical observable.
 
 To set expectations up front, the model does **not** support:
 
-- Gas transport, in-depth radiation, burnout and lateral shrinkage in two or
-  three dimensions — a mesh of more than one dimension runs a thermal subset
-  only: conduction and reactions, on a fixed mesh or in three moving
-  configurations, planar and axisymmetric (r–z) 2D verified and 3D running on
-  the same code, its steady conduction alone verified (V-HC-13; §6.8). An
-  axisymmetric solve holds a body, a material and loads that are symmetric
-  about the axis: nothing that varies around it, and a material conducting
-  along its axes only in a frame that keeps the azimuth a principal direction
+- In-depth radiation, burnout and lateral shrinkage in two or three
+  dimensions, and gas transport on a moving mesh of two or three dimensions —
+  a mesh of more than one dimension runs conduction and reactions, on a fixed
+  mesh or in three moving configurations, and gas transport on a fixed mesh
+  whose faces carry the gas along the line between the cell centres to within
+  1° (§6.8.4); planar and axisymmetric (r–z) 2D are verified, and 3D runs on
+  the same code, its steady conduction alone verified by a case (V-HC-13;
+  §6.8). An axisymmetric solve holds a body, a material and loads that are
+  symmetric about the axis: nothing that varies around it, and a material
+  conducting or passing gas along its axes only in a frame that keeps the
+  azimuth a principal direction (§6.8.5).
+- Conduction and gas transport along a material's axes on a moving mesh of
+  two or three dimensions (an orientation needs a fixed mesh), and on any
+  such mesh a layered material whose axes change from one layer to the next
   (§6.8.5).
-- Conduction along a material's axes on a moving mesh of two or three
-  dimensions (an orientation needs a fixed mesh), and on any such mesh a
-  layered material whose axes change from one layer to the next (§6.8.5).
+- An interface with a contact resistance or a seal on a mesh of more than one
+  dimension (§6.8.4), and so there a region that holds gas meeting one that
+  holds none (§7.1.4).
 - A full two-temperature gas phase (the pore gas shares the matrix temperature
   and stores sensible heat at it — see Technical Reference §3).
 - Multi-reactant reactions — each reaction has one reactant by construction;
@@ -118,17 +124,17 @@ To set expectations up front, the model does **not** support:
 | 1D condensed-phase heat conduction | Always on | TR §7 |
 | Multi-component materials (solid / liquid / gas) | `SolidComponent`, `LiquidComponent`, `GaseousComponent` | TR §4 |
 | Temperature-dependent properties | `LinearProperty`, `PolynomialProperty`, `TableProperty`, … | TR §4 |
-| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, conduction along the material's axes in a frame that may turn from face to face (growth rings about a pith) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
+| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, conduction and gas transport along the material's axes in a frame that may turn from face to face (growth rings about a pith) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
 | Multi-step Arrhenius kinetics | A tuple of `Reaction`s on the `Material` | TR §6 |
 | Moisture: two-way evaporation, condensation and sorption toward equilibrium | A tuple of `PhaseChange`s on the `Material`, with `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid` or `ActivityFunction` | UG 4.14, TR §6.7 |
 | Effective (mixture) properties, mixing rules | `MixingSpec`, `MaterialMixing` | TR §5 |
 | Surface absorption / radiative transfer in the solid | `solve(...; radiation_model = …)` + `RadiativeFluxBC`, `RadiativeBC` | TR §8 |
-| Pressure-driven gas transport | Set `κ > 0` on a solid/liquid component | TR §9 |
+| Pressure-driven gas transport, on a line or a fixed mesh of two or three dimensions | Set `κ > 0` on a solid/liquid component | TR §9, UG 6.8.4 |
 | Volume change, swelling, intumescence | Bulk density `ρ` of the condensed components (a light product swells) | TR §10 |
 | Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
 | Planar, cylindrical, or spherical geometry on a line; planar or axisymmetric (r–z) on a mesh of two dimensions | `coordinates` and `cross_section` keywords of the mesh constructors | UG 6.4, UG 6.8 |
-| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, isotropic or, on a fixed mesh, along a material's axes under an orientation; polar cross-sections; symmetry planes | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, TR §1.2.2 |
+| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, and gas transport on a fixed mesh, isotropic or, on a fixed mesh, along a material's axes under an orientation; polar cross-sections; symmetry planes; gas exchange through any boundary tag | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, UG 5.11.6, TR §1.2.2 |
 | Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
 | Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
@@ -576,7 +582,8 @@ A couple of practical notes you will encounter later in the guide:
   not types you pick. `setup` decides them from the material (a permeable
   component selects gas transport, a `lateral_shrinkage_law` the
   cross-section rows), from the problem (on a mesh of two or three dimensions
-  its `orientation`) and from the `solve` keywords (`use_ale`,
+  its `orientation`, and on a fixed one whether its faces are aligned with the
+  transport, §6.8.4) and from the `solve` keywords (`use_ale`,
   `radiation_model`, `energy_state`, `deactivation`, and on a mesh of two or
   three dimensions `closure` and `slip`) (UG 7).
 - Symbols reached through `Internal` or a submodule are **not** part of the stable
@@ -602,7 +609,7 @@ with:
 | `examples/07_douglas_fir_cone.jl` | Douglas fir, 12 mm, at 75 kW/m²: five-step kinetics, the two-way phase change of the moisture on the CAST spruce isotherm with its vapour starting in equilibrium and a humid ambient, gas transport with background pore air, surface absorption, a moving mesh |
 | `examples/08_gas_transport.jl` | Lumped and dusty-gas transport with a finite reservoir film |
 | `examples/08_pressure_treated_wood_cone.jl` | Pressure-treated wood with multi-step Arrhenius kinetics, transcribed from ThermaKin with its one-way drying step |
-| `examples/convergence_douglas_fir.jl` | Grid-convergence study (uses `Distributed`) |
+| `examples/convergence_douglas_fir.jl` | Grid-convergence study of the Douglas fir line at 50 kW/m² (uses `Distributed`); it includes the deck `examples/douglas_fir_deck.jl`, which defines the Douglas fir material and the problems built on it (`douglas_fir_line`, the planar section `douglas_fir_section` of §5.11.6, the solve keywords `DOUGLAS_FIR_SOLVE`) and runs nothing itself |
 | `examples/export_results_csv.jl` | Writes a solution's series and profiles to CSV files |
 
 The subdirectories hold larger studies: `inverse_analysis/` (fitting white-pine

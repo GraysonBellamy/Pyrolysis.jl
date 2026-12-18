@@ -56,9 +56,10 @@ physical picture is a slab in a cone calorimeter, a TGA/DSC/MCC sample idealized
 thin film, or a charring/intumescing solid. The transverse plane is not resolved; all
 lateral effects (lateral shrinkage, swelling of the cross-section) are folded into the
 scalar area $A(t)$ via the law of §3.6 and §10. A mesh of two dimensions resolves a
-second coordinate for the thermal subset of §1.2.2, a planar section or the meridian
-section $(r,z)$ of a body of revolution (§13.2.5, §13.2.6); its cross-section measure,
-the depth or the wedge angle, is a constant of the mesh.
+second coordinate (§1.2.2), a planar section or the meridian section $(r,z)$ of a body
+of revolution (§13.2.5, §13.2.6); it exchanges heat through each of its boundary tags
+under that tag's conditions, and gas as well where it is fixed (§9.4, §12.7), and its
+cross-section measure, the depth or the wedge angle, is a constant of the mesh.
 
 The condensed phase is a **multi-component, multi-reaction mixture**. Each component
 $j \in \{1,\dots,N_C\}$ is one of three phases — solid, liquid, or gas — encoded at
@@ -640,7 +641,11 @@ $\phi=1-\sum_{S\cup L}\xi_j/\rho_{i,j}(T)$ and
 $p_j=\xi_jRT/(M_j\phi)$ define the intrinsic pore state. The gas EOS is
 algebraic; gas storage remains in the evolved species inventories. It is
 evaluated even with impermeable boundaries and zero transport coefficients.
-For lumped transfer, $J_j^D=-\Lambda M_j\nabla p_j/(RT)$.
+For lumped transfer, $J_j^D=-\Lambda M_j\nabla p_j/(RT)$. With the gas transfer
+coefficient given per material axis (§4.4.11), on a mesh of more dimensions under the
+material's frame $\hat{\mathbf e}_a$, the flux is
+$\mathbf J_j^D=-\frac{M_j}{RT}\sum_a\lambda_a\,\hat{\mathbf e}_a(\hat{\mathbf e}_a\cdot\nabla p_j)$,
+$\lambda_a$ the coefficient along axis $a$ (§9.2.1).
 
 ### 3.4.2 Physical and trial pore states
 
@@ -655,7 +660,10 @@ pressure-aware controller and current gas guard scale are described in §9.10.
 
 ## 3.5 Gas-phase momentum: Darcy's law
 
-Both gas models include $v_D=-\kappa\nabla P/\mu$ and transport each species
+Both gas models include $v_D=-\kappa\nabla P/\mu$, under a permeability given per
+material axis on a mesh of more dimensions
+$\mathbf v_D=-\frac1\mu\sum_a\kappa_a\,\hat{\mathbf e}_a(\hat{\mathbf e}_a\cdot\nabla P)$
+(§9.2), and transport each species
 with its intrinsic density $\rho_j^g=\xi_j/\phi$. Each half cell carries the donor's
 composition and temperature at the half's mean pressure (§9.7.2). $\kappa=0$ closes this mechanism;
 wall transfer can still conduct. Material interfaces match total species flux
@@ -861,7 +869,7 @@ This is the contract that makes the residual a *pure function* of the state.
 | Gas advective flux | donor composition at the half cell's mean pressure × Darcy velocity | $\frac{P_{up}+\max(P_{down},0)}{2P_{up}}\,p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
 | Pressure $P$ | ideal gas in pores | $N(\xi,T)/\varphi$ | §9 |
 | Porosity $\varphi$ | intrinsic density | $1-\sum_{S/L}\xi_j/\rho_{i,j}$, smoothly floored at $10^{-12}$ where divided by | §5 |
-| Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$, interface pressure from total species-flux continuity | §9 |
+| Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$ along the face normal, interface pressure from total species-flux continuity | §9 |
 | Effective $k_{\mathrm{eff}},\lambda_{\mathrm{eff}},\kappa_{\mathrm{eff}},\varepsilon_{\mathrm{eff}},a_{\mathrm{eff}},\alpha_{\mathrm{eff}}$ | mixing rules | parallel/series/weighted/Bruggeman/Carman–Kozeny | §5 |
 | Volume-change rate $\theta$ | condensed-volume continuity | $\sum_{S\cup L}\omega_j/\rho_j$, constant $\rho_j$, reaction and phase-change sources only | §10 |
 | Node velocity $w$ | balance rows | $0=A_{i+1}(w-c)_{i+1}-A_i(w-c)_i-(\theta_i-\theta_A)V_i$, $0 = w_1$ | §11.3.2, (11.9)–(11.10) |
@@ -1009,9 +1017,11 @@ regimes. The most important, with the section that quantifies or discusses each:
   $(1/r)\,\partial_r(r\,k_r\,\partial_rT)+\partial_z(k_z\,\partial_zT)$ included
   ($k_r=k_z=k$ for an isotropic material; distinct for a material conducting per axis
   under an orientation whose axes lie along $r$ and $z$, §7.1.3), on a fixed mesh or,
-  isotropic, one that moves in the configurations of §11.3.5 (§13.2.6); a shrinking
+  isotropic, one that moves in the configurations of §11.3.5 (§13.2.6), and on a fixed
+  mesh that of gas transport; a shrinking
   axisymmetric sample with gas transport, deactivation or a variable cross section is
-  not represented, those being a line's (§1.2.2). The functional form of
+  not represented, gas transport being a fixed mesh's and the other two a line's
+  (§1.2.2). The functional form of
   $\mathrm{law}(\chi)$ is user-supplied and largely empirical; a first-principles
   closure (e.g. percolation-based) is an open question (§10). Cross-section collapse is
   excluded only by requiring the law to be positive on $[-10^{-3}, 1+10^{-3}]$.

@@ -5,4 +5,4 @@
 "heat flow out through the end z = H at 3000 s, relative error",4.56802521924507,4.569274950516224,0.0002735075662306471,0.0513,true,"W, net flux × area over the full turn; 3× observed 0.0171 (n = 8, both energy forms)"
 "heat flow in through the inner wall at 3000 s, relative error",6.073145207221834,6.074498387600535,0.00022276413497177028,0.04176,true,"W, net flux × area over the full turn; 3× observed 0.01392 (n = 8, both energy forms)"
 "steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.14771922161166e-10,0.0,3.14771922161166e-10,0.001,true,"criterion; observed 1.2e-9 and 1.2e-9 (n = 8, temperature and enthalpy forms)"
-"steady state's energy-row residual / the start's",4.701173013381571e-12,0.0,4.701173013381571e-12,1.0e-8,true,"criterion; observed 6.1e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms)"
+"steady state's energy-row residual / the start's",4.701173013381571e-12,0.0,4.701173013381571e-12,1.0e-8,true,"criterion; observed 6.5e-14 and 1.9e-13 (n = 8, temperature and enthalpy forms)"
