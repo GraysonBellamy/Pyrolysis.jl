@@ -25,6 +25,8 @@ using ..Physics:
     interface_flux,
     lumped_interface_flux,
     pore_half_flux,
+    _pore_half_flux,
+    _total_pressure_difference,
     bounded_transport_root,
     implicit_transport_root,
     primal,

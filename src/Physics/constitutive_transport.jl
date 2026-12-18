@@ -244,3 +244,9 @@ end
         ),
     )
 end
+
+# Σ left − total, `total` a total pressure, rounded once.
+@inline function _total_pressure_difference(left::StaticVector{N}, total) where {N}
+    z=zero(left[1]+total)
+    return _exact_sum(SVector{N+1}(ntuple(j->j<=N ? left[j]+z : -total+z, Val(N+1))))
+end

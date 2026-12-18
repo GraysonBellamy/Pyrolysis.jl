@@ -240,6 +240,12 @@ end
 @inline _surface_pressure(bc::Union{AmbientGasBC,ConvectivePressureBC}, data, t) = data.Pr
 @inline _surface_pressure(bc::NeumannPressureBC, data, t) =
     sum(data.pl)+data.d*evaluate_param(bc.gradient, t)
+# The total-pressure difference `Σpl − Ps` across the boundary half cell,
+# rounded once; under a prescribed gradient it is `−d ∂P/∂n` itself.
+@inline _surface_pressure_drop(::Union{AmbientGasBC,ConvectivePressureBC}, data, Ps, t) =
+    _total_pressure_difference(data.pl, Ps)
+@inline _surface_pressure_drop(bc::NeumannPressureBC, data, Ps, t) =
+    -data.d*evaluate_param(bc.gradient, t)
 
 @inline function _surface_data(
     film,
@@ -286,7 +292,21 @@ end
     # A wall heat film places the gas in LTE at the physical surface.
     # Direct exchange without that film retains the incoming reservoir state.
     Tdonor=_has_thermal_film(thermal) ? Tt : data.Tin
-    half=pore_half_flux(data.pl, ps, data.Ttrial, Tdonor, Tpath, data.d, K, coeff.t, mob)
+    # The surface partial pressures sum to `Ps` only up to the rounding of `x`:
+    # the total-pressure difference is taken from `Ps` itself.
+    half=_pore_half_flux(
+        data.pl,
+        ps,
+        data.Ttrial,
+        Tdonor,
+        Tpath,
+        data.d,
+        K,
+        coeff.t,
+        mob,
+        data.pl-ps,
+        _surface_pressure_drop(bc, data, Ps, t),
+    )
     N=half.n .* bound.masses
     NC=n_components(material)
     J=ntuple(j->begin

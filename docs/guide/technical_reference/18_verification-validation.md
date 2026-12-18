@@ -1139,7 +1139,7 @@ its temperatures within $10^{-6}$ of the line's largest, its flux and pressure w
 $10^{-5}$, each component's mass per copy within $10^{-4}$ of the line's largest of it,
 and its accepted steps within 5 %. In both energy forms every member, c included, takes
 the same accepted and rejected steps as its line; the temperatures agree within
-$2.9\times10^{-10}$ K in a, b, d and e and within $1.1\times10^{-12}$ of the line's largest
+$3.5\times10^{-10}$ K in a, b, d and e and within $1.1\times10^{-12}$ of the line's largest
 in c, and the flux and the pressure within $8.3\times10^{-11}$ of the line's largest. The
 pores start above the outside pressure because at that pressure the start is a
 knife-edge: the last bit of the cell under the heated face decides the sign of the first

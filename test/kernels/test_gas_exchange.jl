@@ -1,10 +1,11 @@
 using Test, Pyrolysis, StaticArrays, ForwardDiff
-using Pyrolysis.Materials: R_GAS
+using Pyrolysis.Materials: R_GAS, trial_temperature, positive_part
 using Pyrolysis.Assembly: residual!, buffers
 using Pyrolysis.States: mass_index, energy_index, derive!
 using Pyrolysis.Meshes: n_faces
+using Pyrolysis.Properties: transport_coefficients
 using Pyrolysis.Kernels:
-    find_kernel, ThermalBoundaryKernel, _boundary_cell, _exchange_conduction
+    find_kernel, ThermalBoundaryKernel, _boundary_cell, _exchange_conduction, _outward
 using Pyrolysis.BoundaryConditions: molar_film_flux
 using Pyrolysis.Physics: TransportFailure
 using Pyrolysis.ColoredJacobian:
@@ -196,6 +197,136 @@ end
         end
     end
 end
+
+# The top face's reported Darcy velocity with what forms it: the outward sign,
+# the half-cell length, the cell's mobility κ/μ at the half-path temperature as
+# the face reads it, the cell's and the surface's partial pressures.
+function boundary_darcy_terms(cp, ds, c)
+    topo=cp.def.setup.topology
+    kernel=find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    f=n_faces(topo)
+    i, d=_boundary_cell(kernel, ds, topo, f)
+    material=cp.def.setup.material
+    Tpath=(ds.T_trial[i]+trial_temperature(c.T_face[f]))/2
+    κ=transport_coefficients(ntuple(j->ds.ξ⁺[j, i], 3), Tpath, material, ds.φ[i]).κ
+    return (;
+        f,
+        d,
+        kernel,
+        σ = _outward(topo, f, i),
+        mob = κ/material.gas_viscosity(Tpath),
+        pl = ds.p[2:3, i],
+        ps = c.p_surface[2:3, f],
+        v = c.darcy_velocity[f],
+    )
+end
+# A sum of a few pressures, exact in 256-bit precision.
+exact_sum(p) = sum(big.(p))
+
+# The surface partial pressures `Ps x` sum to the surface pressure `Ps` only up
+# to the rounding of the normalized mole fractions `x`. The Darcy velocity of
+# the boundary half cell is `mob (Σpl − Ps)/d` with the drop rounded once from
+# the cell's partial pressures and `Ps`, at states where `Σ(Ps x) ≠ Ps`: a
+# solved mass film (`x` solved), a hydraulic resistance under either flow (`x`
+# the reservoir's (0.7, 0.3) at the solved `Ps`). `v` is formed as
+# `(mob ΔP)/d`, two roundings, so it lies within 2 eps of the value formed
+# here; the drop from the partial pressures, `Σ(pl − ps)`, lies 1e3 times that
+# far or more from ΔP. Under a prescribed gradient the velocity is
+# `−mob ∂P/∂n`, three roundings, and exactly zero at a zero gradient, where the
+# pore gas and the boundary's composition exchange by counter-diffusion alone.
+function darcy_velocity_rounded_once()
+    @testset "a gas boundary's Darcy velocity is mob (Σpl − Ps)/d, the drop rounded once: $(energy) form" for energy in
+                                                                                                              (
+        :temperature,
+        :enthalpy,
+    )
+        film=GasReservoir(P = 1e5, T = 500.0, mole_fractions = (a = 0.4, b = 0.6))
+        hydraulic=GasReservoir(P = 1e5, T = 500.0, mole_fractions = (a = 0.7, b = 0.3))
+        for (P, κ, mass) in (
+            (1e5+0.5, 1e-12, AmbientGasBC(film; film = MassTransferFilm(1e-3))),
+            (
+                1e5+10.0,
+                1e-10,
+                ConvectivePressureBC(hydraulic; resistance = 1e6, flow = :darcy_velocity),
+            ),
+            (
+                1e5+10.0,
+                1e-10,
+                ConvectivePressureBC(hydraulic; resistance = 1e4, flow = :mass),
+            ),
+        )
+            cp, ds, c, du=exchange_snapshot(gas_problem(; P, κ, mass); energy)
+            b=boundary_darcy_terms(cp, ds, c)
+            @test c.surface_residual[b.f]<2e-12
+            Ps=mass isa ConvectivePressureBC ?
+               positive_part(c.surface_pressure_raw[b.f], b.kernel.pressure_tolerance) : 1e5
+            @test sum(b.ps)!=Ps
+            ΔP=Float64(exact_sum(b.pl)-big(Ps))
+            ΔPps=Float64(exact_sum(b.pl)-exact_sum(b.ps))
+            @test abs(ΔPps-ΔP)>1e3*2eps()*abs(ΔP)
+            @test b.v≈b.σ*b.mob*ΔP/b.d rtol=2eps()
+        end
+        for G in (0.0, 100.0, -100.0, 1e4)
+            bc=NeumannPressureBC(
+                gradient = G,
+                T = 500.0,
+                mole_fractions = (a = 0.4, b = 0.6),
+            )
+            cp, ds, c, du=exchange_snapshot(gas_problem(; κ = 1e-12, mass = bc); energy)
+            b=boundary_darcy_terms(cp, ds, c)
+            if G==0
+                @test b.v==0
+                @test c.F_mass[2, b.f]*c.F_mass[3, b.f]<0
+            else
+                @test b.v≈-b.σ*b.mob*G rtol=2eps()
+            end
+        end
+    end
+end
+darcy_velocity_rounded_once()
+
+# A drop of 0.010 to 0.022 Pa on 1e5 Pa through a permeable cell (κ = 1e-8 m²)
+# whose Darcy flux carries the film's scale (g = 1e-3 kg/(m² s)), pore gas and
+# reservoir of nearly opposite compositions. One ulp of the surface pressure
+# (1.5e-11 Pa) is about 1e-9 of the drop: a drop formed from the surface
+# partial pressures moves by that much as the composition unknowns move by ulps, and
+# the composition rows sit on a floor of 3e-12 to 2e-11, above the solve's
+# tolerance 2e-12. Formed from the surface pressure, it does not move with the
+# composition, and the surface solve converges to its tolerance at the film's
+# root.
+function surface_solve_at_small_drop()
+    @testset "the surface solve converges at a drop of a hundredth of a pascal: $(energy) form" for energy in
+                                                                                                    (
+        :temperature,
+        :enthalpy,
+    )
+        g=1e-3
+        res=GasReservoir(P = 1e5, T = 500.0, mole_fractions = (a = 0.05, b = 0.95))
+        Y∞=[0.05*0.028, 0.95*0.044]
+        Y∞./=sum(Y∞)
+        for δ in (0.010, 0.014, 0.018, 0.022)
+            cp, ds, c, du=exchange_snapshot(
+                gas_problem(;
+                    P = 1e5+δ,
+                    κ = 1e-8,
+                    x = (0.95, 0.05),
+                    mass = AmbientGasBC(res; film = MassTransferFilm(g)),
+                );
+                energy,
+            )
+            f=n_faces(cp.def.setup.topology)
+            @test c.surface_residual[f]<2e-12
+            @test all(isfinite, du)
+            @test c.darcy_velocity[f]>0
+            N=c.F_mass[2:3, f]
+            Ys=c.p_surface[2:3, f] .* [0.028, 0.044]
+            Ys./=sum(Ys)
+            m=sum(N)
+            @test N≈Ys*m+m/expm1(m/g)*(Ys-Y∞) rtol=1e-8 atol=1e-13
+        end
+    end
+end
+surface_solve_at_small_drop()
 
 @testset "assembled wall-only / Darcy-only layers transmit total flux" begin
     a=SolidComponent(:wall; ρ = 500.0, φ = 0.5, c = 1000.0, k = 0.2, λ = 1e-5, κ = 0.0)
