@@ -2690,3 +2690,42 @@ end
 @testset "a cell that starts outside the transport domain along a material axis is refused" begin
     _domain_start_along_axes()
 end
+
+# The liquid closed along material axis 3 alone, the depth of the planar
+# section under `grain_along(1; radial = 2)`: that axis has no part in the
+# mesh's directions at any face, its coefficients enter no flux, and the
+# domain is not read along it. Along both axes of the plane the liquid is part
+# of the matrix and holds a twentieth of each cell, so the top right cell,
+# which ends the solve at ln 1.5 where the liquid is closed along an axis of
+# the plane, stays inside its domain: the margin at the start is
+# (0.05 + 1.5 blend[2] − blend[2])/blend[2] = 50.5, read along axis 1 alone,
+# and the solve runs to the end of its span without a warning, the solid
+# decaying as exp(−t) past blend[2].
+function _domain_out_of_plane(energy)
+    corner = _corner_cell()
+    cp = setup(_liquid_square(3); use_ale = false, energy_state = energy)
+    check = DomainCheck(cp)
+    @test length(check.materials) == 1
+    margin, cell = domain_margin(check, cp.u0)
+    @test cell == corner
+    @test abs(margin - 50.5) <= 1e-9
+    logger = Test.TestLogger(min_level = Logging.Warn)
+    sol = with_logger(() -> integrate(cp), logger)
+    @test isempty(logger.logs)
+    @test sol.retcode === :Success
+    @test sol.t[end] == 1.0
+    q = snapshot(sol, length(sol.t)).ξ[1, corner] / 100.0
+    @test isapprox(q, 1.5 * _DOMAIN_END * exp(-1.0); rtol = 1e-6)
+end
+
+@testset "the transport domain is not read along a material axis normal to the plane: $(energy) form" for energy in
+                                                                                                          (
+    :temperature,
+    :enthalpy,
+)
+    _domain_out_of_plane(energy)
+end
+
+@testset "a cell outside the transport domain only along a material axis normal to the plane sets up" begin
+    @test _setup_message(_liquid_square(3; start = 0.5)) == ""
+end

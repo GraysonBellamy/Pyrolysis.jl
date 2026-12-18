@@ -372,8 +372,8 @@ the axis the problem's line declares (`material_axis`, §16.3.1), and on a mesh 
 or three dimensions the material along the first axis of the problem's `orientation`,
 the conduction, gas transport and thermal boundary kernels reading the conductivity,
 the permeability and the gas transfer coefficient along each axis (§6.8.5) and the
-transport domain read as well along each axis whose transport-matrix membership differs
-from the first's (§3.3.4). They refuse
+transport domain read as well along each axis in the mesh's directions whose
+transport-matrix membership differs from the first's (§3.3.4). They refuse
 a material with a per-axis property on a line that declares none and on a mesh of more
 dimensions whose problem gives no orientation.
 `Pyrolysis.Materials.conductivity_groups(axes)`, `axes` the material along each of its
@@ -1206,8 +1206,8 @@ across which the conductivities at the start turn the flux off the normal by mor
 `1e-8` of it, a pooling film on a tag whose faces do not all look along the mesh's last
 coordinate direction, under an orientation a series mixture whose support can change
 along a material axis in the mesh's directions (the message naming the axis) and a cell
-that holds gas starting outside its transport domain along a material axis whose
-transport-matrix membership differs from the first axis's, and where
+that holds gas starting outside its transport domain along a material axis in the
+mesh's directions whose transport-matrix membership differs from the first axis's, and where
 gas moves a K-orthogonality defect of the gas transport above 1° at the start
 (`the mesh is not aligned with the gas transport: …`) and an orientation that turns by
 more than 50° between the two cells of an interior face; on a meridian section a

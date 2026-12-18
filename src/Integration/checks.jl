@@ -272,26 +272,47 @@ function DomainCheck(cp; max_consecutive::Int = MAX_CONSTRAINT_REJECTIONS)
         Ref(false),
         Ref((Inf, 0)),
         DerivedState{Float64}(layout, def.setup, copy(cp.ws.T_warm)),
-        domain_materials(cp.problem.material, def.setup.material, def.setup.topology),
+        domain_materials(
+            cp.problem.material,
+            def.setup.material,
+            def.setup.topology,
+            _gas_frames(def.kernels),
+        ),
     )
 end
 
+# The gas transport's table of frames at the faces: `nothing` where gas does
+# not move or each cell has one set of coefficients.
+function _gas_frames(kernels)
+    transport = find_kernel(GasTransportKernel, kernels)
+    return transport === nothing ? nothing : transport.frames
+end
+
 """
-	domain_materials(given, material, topology) -> Tuple
+	domain_materials(given, material, topology, frames = nothing) -> Tuple
 
 The materials along which a cell's transport domain is read
 ([`transport_domain`](@ref)): `material`, the set-up material, and on a mesh of
 more than one dimension the material along each axis of `given`, the problem's
-material ([`along_axis`](@ref)), whose transport-matrix membership
-([`participates_in_transport`](@ref)) differs from that of every material
-before it. Each axis mixes its coefficients over its own members, so the
-domain ends where it ends along any axis.
+material ([`along_axis`](@ref)), whose coefficients enter a flux and whose
+transport-matrix membership ([`participates_in_transport`](@ref)) differs from
+that of every material before it. Each axis mixes its coefficients over its own
+members, so the domain ends where it ends along any such axis. `frames` is the
+gas transport's table of frames at the faces: an axis normal to the mesh's
+directions at every face (the depth of a planar section along a material axis)
+carries a weight of zero at every face, its coefficients enter no flux, and the
+domain is not read along it; without a table, along all three.
 """
-function domain_materials(given::Material, material::Material, topology::MeshTopology)
+function domain_materials(
+    given::Material,
+    material::Material,
+    topology::MeshTopology,
+    frames = nothing,
+)
     topology isa MeshTopology{1} && return (material,)
     members(m) = map(participates_in_transport, m.components)
     out = Any[material]
-    for a = 1:3
+    for a in _flux_axes(frames)
         along = along_axis(given, a)
         any(m -> members(m) == members(along), out) || push!(out, along)
     end

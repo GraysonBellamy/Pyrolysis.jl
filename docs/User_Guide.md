@@ -2038,8 +2038,9 @@ dimensions the membership is decided along each material axis, for the coefficie
 along that axis: such a liquid weights the mixing of the coefficients across the grain
 and not of those along it. The transport domain (§7.5.2) follows each axis's membership
 too: a cell's transport-matrix occupancy is read along the first axis and along each
-axis whose membership differs from it, the solve ends where the domain ends along any of
-them, and `setup` refuses a cell that holds gas and starts outside it along such an axis
+axis in the mesh's directions at some face whose membership differs from it (an axis
+normal to the plane of a planar section enters no flux and is not read), the solve ends
+where the domain ends along any of them, and `setup` refuses a cell that holds gas and starts outside it along such an axis
 (`cell …: matrix_exhausted along material axis 2, matrix occupancy …, skeletal occupancy
 …; supply applicable endpoint data or stay in the declared matrix domain`).
 The check of a mixing rule's transport support runs along each material axis that lies
@@ -12699,7 +12700,7 @@ a combination it does not implement:
 | `the pooling film of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions it applies on a flat tag that looks along the last coordinate direction, and the face … does not` | a `PoolingFilm` (the `blowing` of a tag's `ConvectiveBC`) on a tag of a mesh of two or three dimensions with a face whose outward normal is not the last coordinate direction (a side, the bottom, a curved tag) | the pooling film on the upward tag alone; on the other tags another blowing model (`CouetteFilm`, `PropertyRatioFilm`) or none |
 | `the orientation turns by more than 50° between the two cells of the face …: a frame is shared by the two cells of a face, so two layers whose axes differ cannot meet at one` | where gas moves, under an orientation whose conductivity or transport laws differ between axes, a frame that turns those axes by more than 50° between the two cell centres of an interior face: two layers whose axes differ, or rings about a pith whose neighbouring cell centres lie more than 50° apart about it (eight cells around a pith turn 45°) | a frame that turns gradually from cell to cell, more cells about the pith or a pith off the mesh; two layers whose axes differ do not meet where gas moves |
 | `active series κ channel can change support of zero-coefficient component(s) … in cell …; specify a continuous physical mixing closure or an explicit support event (along material axis 2)`, and the same of the `λ` channel | a series mixture (or `WEIGHTED` with `β < 1`) of `κ` or `λ` in which a component of zero coefficient can appear in or vanish from a cell (§15.5); under an orientation on a mesh of two or three dimensions, where the material's laws differ between its axes, it is checked along each material axis that has a part in the mesh's directions at some face, and the message names the axis, so a `PerAxis` coefficient zero along one axis is checked there | a parallel mixture of that channel, a coefficient that is not zero along that axis, or a barrier that persists |
-| `cell …: matrix_exhausted along material axis 2, matrix occupancy …, skeletal occupancy …; supply applicable endpoint data or stay in the declared matrix domain`, and the same with `unsupported_endpoint_occupancy` | under an orientation on a mesh of two or three dimensions, a cell that holds gas and starts outside its transport domain along a material axis whose transport-matrix membership differs from the first axis's: a liquid that takes part in the matrix along one axis and not along another (§3.3.4) | an `endpoint` that supports the cell's occupancies (§7.5.2), or a start inside the domain along every axis |
+| `cell …: matrix_exhausted along material axis 2, matrix occupancy …, skeletal occupancy …; supply applicable endpoint data or stay in the declared matrix domain`, and the same with `unsupported_endpoint_occupancy` | under an orientation on a mesh of two or three dimensions, a cell that holds gas and starts outside its transport domain along a material axis in the mesh's directions whose transport-matrix membership differs from the first axis's: a liquid that takes part in the matrix along one axis and not along another (§3.3.4) | an `endpoint` that supports the cell's occupancies (§7.5.2), or a start inside the domain along every axis |
 | `` `slip` applies to meshes of two or three dimensions`` (and the same of `history` and `deformation`); `a line's mesh moves by its balance rows: give no closure` | `slip`, `setup`'s `history` or `deformation`, or a `closure` other than `:balance`, on a line | drop them: a line moves by its balance rows |
 | `closure must be :potential or :balance, got :…` | another `closure` on a mesh of two or three dimensions | `:potential` or `:balance` (§8.7) |
 | `the balance rows on more than one dimension need a single column of cells` | `closure = :balance` on a mesh of more than one column | the potential closure, with `slip` walls (§8.7) |
@@ -13825,8 +13826,8 @@ the axis the problem's line declares (`material_axis`, §16.3.1), and on a mesh 
 or three dimensions the material along the first axis of the problem's `orientation`,
 the conduction, gas transport and thermal boundary kernels reading the conductivity,
 the permeability and the gas transfer coefficient along each axis (§6.8.5) and the
-transport domain read as well along each axis whose transport-matrix membership differs
-from the first's (§3.3.4). They refuse
+transport domain read as well along each axis in the mesh's directions whose
+transport-matrix membership differs from the first's (§3.3.4). They refuse
 a material with a per-axis property on a line that declares none and on a mesh of more
 dimensions whose problem gives no orientation.
 `Pyrolysis.Materials.conductivity_groups(axes)`, `axes` the material along each of its
@@ -14659,8 +14660,8 @@ across which the conductivities at the start turn the flux off the normal by mor
 `1e-8` of it, a pooling film on a tag whose faces do not all look along the mesh's last
 coordinate direction, under an orientation a series mixture whose support can change
 along a material axis in the mesh's directions (the message naming the axis) and a cell
-that holds gas starting outside its transport domain along a material axis whose
-transport-matrix membership differs from the first axis's, and where
+that holds gas starting outside its transport domain along a material axis in the
+mesh's directions whose transport-matrix membership differs from the first axis's, and where
 gas moves a K-orthogonality defect of the gas transport above 1° at the start
 (`the mesh is not aligned with the gas transport: …`) and an orientation that turns by
 more than 50° between the two cells of an interior face; on a meridian section a

@@ -490,8 +490,9 @@ dimensions the membership is decided along each material axis, for the coefficie
 along that axis: such a liquid weights the mixing of the coefficients across the grain
 and not of those along it. The transport domain (§7.5.2) follows each axis's membership
 too: a cell's transport-matrix occupancy is read along the first axis and along each
-axis whose membership differs from it, the solve ends where the domain ends along any of
-them, and `setup` refuses a cell that holds gas and starts outside it along such an axis
+axis in the mesh's directions at some face whose membership differs from it (an axis
+normal to the plane of a planar section enters no flux and is not read), the solve ends
+where the domain ends along any of them, and `setup` refuses a cell that holds gas and starts outside it along such an axis
 (`cell …: matrix_exhausted along material axis 2, matrix occupancy …, skeletal occupancy
 …; supply applicable endpoint data or stay in the declared matrix domain`).
 The check of a mixing rule's transport support runs along each material axis that lies

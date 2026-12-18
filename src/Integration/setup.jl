@@ -929,19 +929,25 @@ function _check_mirror_conduction(frames::FaceFrames, mirror, topo, g0, T0, ξ0)
     return nothing
 end
 
+# The material axes whose coefficients enter a flux: with a table of frames,
+# each axis that has a part in the mesh's directions at some face (an axis
+# normal to the plane everywhere carries a weight of zero at every face, and
+# its coefficients enter no flux); without one, all three.
+_flux_axes(::Nothing) = (1, 2, 3)
+_flux_axes(frames::FaceFrames) =
+    Tuple(a for a = 1:3 if any(P -> norm(P[:, a]) > ALIGNED_TOLERANCE, frames.frame))
+
 # The transport-support check on a mesh of more than one dimension under an
 # orientation, on the material as the kernels mix it: with a table of frames,
-# along each material axis that has a part in the mesh's directions at some
-# face (an axis normal to the plane everywhere carries a weight of zero at
-# every face, and its coefficients enter no flux), the message naming the
-# axis; without one (every law the same along the three axes) on `material`.
+# along each material axis whose coefficients enter a flux (`_flux_axes`), the
+# message naming the axis; without one (every law the same along the three
+# axes) on `material`.
 _validate_transport_support_axes(::Nothing, material, ξ0; kw...) =
     validate_transport_support(material, ξ0; kw...)
 function _validate_transport_support_axes(frames::FaceFrames, material, ξ0; kw...)
-    for (a, along) in enumerate(frames.axes)
-        any(P -> norm(P[:, a]) > ALIGNED_TOLERANCE, frames.frame) || continue
+    for a in _flux_axes(frames)
         try
-            validate_transport_support(along, ξ0; kw...)
+            validate_transport_support(frames.axes[a], ξ0; kw...)
         catch e
             e isa ArgumentError || rethrow()
             throw(ArgumentError(string(e.msg, " (along material axis ", a, ")")))
@@ -951,14 +957,16 @@ function _validate_transport_support_axes(frames::FaceFrames, material, ξ0; kw.
 end
 
 # A gas-bearing cell starts inside its transport domain along each material
-# axis whose transport-matrix membership differs from the set-up material's
-# (`domain_materials`), as the problem's validation holds it along the set-up
-# material; `held` the components each cell holds (`nothing`: every one).
-function _check_domain_axes(given::Material, material::Material, ξ0, T0, held)
+# axis whose coefficients enter a flux under the gas transport's frames
+# (`_flux_axes`) and whose transport-matrix membership differs from the
+# set-up material's (`domain_materials`), as the problem's validation holds it
+# along the set-up material; `held` the components each cell holds
+# (`nothing`: every one).
+function _check_domain_axes(given::Material, material::Material, ξ0, T0, held, frames)
     has_gas(material) || return nothing
     gas = findfirst(is_gas, material.components)
     members(m) = map(participates_in_transport, m.components)
-    for a = 1:3
+    for a in _flux_axes(frames)
         along = along_axis(given, a)
         members(along) == members(material) && continue
         for i in axes(ξ0, 2)
@@ -1549,7 +1557,7 @@ function setup(
         moving_support = !(correction isa NoCorrection),
         held,
     )
-    oriented && _check_domain_axes(given.material, material, ξ0, T0, held)
+    oriented && _check_domain_axes(given.material, material, ξ0, T0, held, gas_frames)
     _check_pooling_faces(problem.bc_set, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)

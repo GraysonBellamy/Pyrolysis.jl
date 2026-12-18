@@ -568,8 +568,8 @@ dimension the problem gives the material's orientation: PyrolysisProblem(...; or
 = ...)"). Under an orientation the check of the transport support (§9.3.1) runs on the
 material along each axis that has a part in the mesh's directions at some face, and its
 message names the axis ("… (along material axis 2)"). The transport domain is read along
-the first axis and along each other axis whose transport-matrix membership differs from
-it (§9.3.3): a cell that holds gas and starts outside it along such an axis is refused
+the first axis and along each other such axis whose transport-matrix membership differs
+from it (§9.3.3): a cell that holds gas and starts outside it along such an axis is refused
 ("cell …: … along material axis …, matrix occupancy …, skeletal occupancy …; supply
 applicable endpoint data or stay in the declared matrix domain"). A conductivity that is not
 positive along some axis is refused by the component's constructor as a scalar one is

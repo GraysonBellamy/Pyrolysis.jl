@@ -460,11 +460,13 @@ with $s_i$ the skeletal occupancy and $s_{\max}$ the endpoint's
 `max_skeletal_occupancy`. On a line $q_i$ is read along the line's axis. On a mesh of
 more dimensions under an orientation each axis mixes its coefficients over its own
 members of $\mathcal T$ (§9.3.1), and a cell's term is the smallest of those read on the
-material along the first axis and on the material along each other axis whose
-membership differs from those before it (`domain_materials`): the domain ends where it
-ends along any axis, the solve's warning naming the cell with its occupancies along
-that axis, and `setup` refuses a cell that holds gas and starts outside it along any
-axis (§4.4.11). $\mu$ is continuous in the state and negative
+material along the first axis and on the material along each other axis that has a
+part in the mesh's directions at some face and whose membership differs from those
+before it (`domain_materials`; an axis normal to the plane of a planar section carries a
+weight of zero at every face, and its coefficients enter no flux): the domain ends where
+it ends along any such axis, the solve's warning naming the cell with its occupancies
+along that axis, and `setup` refuses a cell that holds gas and starts outside it along
+any such axis (§4.4.11). $\mu$ is continuous in the state and negative
 exactly where the domain has ended (§15.5.3). The domain's end is a property of
 the material and its transport model that no tolerance moves, so it is located
 rather than rejected, and the saved state lies on the inside of the root. The implementation of these mixture and
