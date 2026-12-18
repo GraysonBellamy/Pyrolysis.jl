@@ -5,8 +5,23 @@ using Pyrolysis.Integration:
     kencarp4_policy,
     rodas5p_policy,
     fbdf_policy,
-    default_linear_solver
+    default_linear_solver,
+    PressureErrorDual,
+    PressureErrorTag,
+    PORE_VOLUME_ROUNDOFF,
+    _pore_roundoff,
+    _condensed_volume
 using Pyrolysis.States: mass_index, energy_index, position_index, area_index
+using Pyrolysis.States:
+    dimension,
+    is_moving,
+    has_chi,
+    holds_gas,
+    energy_state,
+    TemperatureState,
+    invert_caloric,
+    n_components
+using Pyrolysis.Meshes: n_cells, n_nodes, geometry!, MeshGeometry, shell_volume, face_area
 using Pyrolysis.Materials: R_GAS, DepletionLimiter
 
 function pressure_fixture(; cells = 3)
@@ -158,4 +173,347 @@ end
             @test maximum(abs.(sol.gas.pressure .- tight.gas.pressure))<20ptol
         end
     end
+end
+
+# The norm reads the cell volumes of the proposed state: on a fixed mesh the
+# reference's, on a moving one those of the proposed node positions, with the
+# share of the pore volume round-off leaves unresolved. A wood pyrolysing into
+# a gas beside air, its gas moving by `model` (`:lumped`, `:darcy`, `:dusty`),
+# or held in its pores (`closed`).
+function norm_wood(model; closed = false)
+    λ, κ, transport=if closed
+        0.0, 0.0, LumpedTransfer()
+    elseif model===:lumped
+        1e-5, 0.0, LumpedTransfer()
+    elseif model===:darcy
+        1e-6, 1e-13, LumpedTransfer()
+    else
+        0.0,
+        1e-13,
+        DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
+    end
+    virgin=SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = (0.10, 1e-4),
+        ε = 0.9,
+        λ = λ,
+        κ = κ,
+    )
+    char=SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 3λ,
+        κ = 10κ,
+    )
+    gas=GaseousComponent(:gas; M = 0.06, c = 1800.0, k = 0.03)
+    air=GaseousComponent(:air; M = 0.029, c = 1000.0, k = 0.026)
+    rxn=Reaction(
+        :pyrolysis,
+        1=>(2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(
+        name = :wood,
+        components = (virgin, char, gas, air),
+        reactions = (rxn,),
+        gas_transport = transport,
+    )
+end
+const NORM_MODELS = (:lumped, :darcy, :dusty)
+norm_heated() =
+    RadiativeFluxBC(5e4)+RadiativeBC(T_inf = 300.0)+ConvectiveBC(h = 10.0, T_inf = 300.0)
+# Temperature and concentrations graded along `s` of the position.
+norm_problem(mesh, material, thermal, mass, s) = PyrolysisProblem(
+    mesh = mesh,
+    material = material,
+    bc_set = BoundaryConditionSet(; thermal, mass),
+    T_initial = x->600.0+2e4*s(x),
+    ξ_initial = [x->450.0-1e4*s(x), x->15.0+1e3*s(x), x->0.5+20s(x), x->0.4],
+    tspan = (0.0, 1.0),
+)
+# A stretched line heated on top, exchanging gas with air there.
+norm_line(model; kw...) = norm_problem(
+    stretched_mesh(0.01, 8, 1.1; kw...),
+    norm_wood(model),
+    (top = norm_heated(), bottom = AdiabaticBC()),
+    (
+        top = AmbientGasBC(
+            GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,)),
+        ),
+        bottom = ImpermeableBC(),
+    ),
+    z->z,
+)
+# A planar box and a meridian section holding a closed gas, heated on top.
+norm_closed(mesh) = norm_problem(
+    mesh,
+    norm_wood(:lumped; closed = true),
+    (top = norm_heated(), bottom = AdiabaticBC()),
+    (top = ImpermeableBC(), bottom = ImpermeableBC()),
+    x->x[end],
+)
+norm_box() =
+    box_mesh(collect(range(0.0, 0.04; length = 5)), collect(range(0.0, 0.01; length = 4)))
+# Graded, so that no two cells share a volume.
+norm_graded_box() = box_mesh([0.0, 0.007, 0.016, 0.027, 0.04], [0.0, 0.002, 0.005, 0.01])
+norm_meridian() = box_mesh(
+    collect(range(0.0, 0.02; length = 5)),
+    collect(range(0.0, 0.01; length = 7));
+    coordinates = Cylindrical(),
+)
+
+# The pressure-error ratio of one cell: each gas against its share of the
+# budget, and their sum against the whole, neither below the unresolved share.
+function norm_cell(norm, m, T, W, unresolved, reltol)
+    ref=norm.cp.def.setup.reference
+    ng=length(norm.gas)
+    worst=0.0
+    sumerror=0.0
+    P=0.0
+    for k = 1:ng
+        p=m[norm.gas[k]]*R_GAS*T/(norm.masses[k]*W)
+        ep=abs(ForwardDiff.partials(p)[1])
+        pj=max(ForwardDiff.value(p), 0.0)
+        isfinite(ep)||return Inf
+        worst=max(worst, ep/max(ref.pressure_tolerance/ng+reltol*pj, unresolved*pj))
+        sumerror+=ep
+        P+=pj
+    end
+    return max(worst, sumerror/max(ref.pressure_tolerance+reltol*P, unresolved*P))
+end
+# The norm with each cell's volume `volume(i, x, A)` from the proposed node
+# positions `x` and cross section `A`, and its unresolved share
+# `roundoff(i, x, A, W)`.
+function norm_with(volume, roundoff, norm, u, uprev, scaled_error, abstol, reltol)
+    def=norm.cp.def
+    setup=def.setup
+    layout=def.layout
+    NC=n_components(setup.material)
+    ud=copy(norm.state)
+    for j in eachindex(u)
+        e=scaled_error[j]*(abstol[j]+reltol*max(abs(u[j]), abs(uprev[j])))
+        ud[j]=ForwardDiff.Dual{PressureErrorTag}(u[j], e)
+    end
+    D=dimension(layout)
+    x=[
+        is_moving(layout) ? ud[position_index(layout, nd, k)] :
+        PressureErrorDual(setup.reference.positions[D*(nd-1)+k]) for nd = 1:n_nodes(layout)
+        for k = 1:D
+    ]
+    A=has_chi(layout) ? ud[area_index(layout)] :
+      PressureErrorDual(setup.reference.cross_section)
+    worst=0.0
+    for i = 1:n_cells(layout)
+        layout.mask[energy_index(layout, i)]||continue
+        holds_gas(setup.mask, i)||continue
+        m=ntuple(j->ud[mass_index(layout, i, j)], Val(NC))
+        T=if energy_state(layout) isa TemperatureState
+            ud[energy_index(layout, i)]
+        else
+            first(
+                invert_caloric(
+                    setup.caloric,
+                    setup.laws,
+                    ud[energy_index(layout, i)],
+                    m,
+                    i,
+                    norm.cp.ws.derived.T_warm[i],
+                ),
+            )
+        end
+        W=volume(i, x, A)-_condensed_volume(setup.material.components, m, T, 1, zero(T))
+        ForwardDiff.value(W)>0&&ForwardDiff.value(T)>0||return Inf
+        unresolved=roundoff(i, x, A, ForwardDiff.value(W))
+        worst=max(worst, norm_cell(norm, m, T, W, unresolved, reltol))
+    end
+    return worst
+end
+# A fixed mesh: the volumes `geometry!` gives at the reference positions.
+function norm_by_geometry(norm, args...)
+    setup=norm.cp.def.setup
+    g=MeshGeometry{PressureErrorDual}(setup.topology)
+    geometry!(
+        g,
+        PressureErrorDual.(setup.reference.positions),
+        PressureErrorDual(setup.reference.cross_section),
+        setup.topology,
+    )
+    return norm_with((i, x, A)->g.cell_volume[i], (i, x, A, W)->0.0, norm, args...)
+end
+# A moving line: the proposed volume of each cell from its two nodes, and the
+# round-off of the face at the larger one; `volume` and `roundoff` scale them.
+function norm_by_nodes(norm, args...; volume = 1.0, roundoff = 1.0)
+    topo=norm.cp.def.setup.topology
+    V(i, x, A) = begin
+        n0, n1=topo.cells[i].nodes
+        shell_volume(topo.coordinates, x[n0], x[n1], A)*volume
+    end
+    R(i, x, A, W) = begin
+        n0, n1=topo.cells[i].nodes
+        r=max(abs(ForwardDiff.value(x[n0])), abs(ForwardDiff.value(x[n1])))
+        roundoff*PORE_VOLUME_ROUNDOFF*eps(r)*face_area(
+            topo.coordinates,
+            r,
+            ForwardDiff.value(A),
+        )/W
+    end
+    return norm_with(V, R, norm, args...)
+end
+# A state off the start: masses and energy rows moved by up to 3 %.
+norm_state(cp) = cp.u0 .* (1 .+ 0.03 .* sin.(1:length(cp.u0)))
+
+@testset "the pressure-error norm on a fixed mesh reads the reference volumes" begin
+    decks=(
+        ("line", model->norm_line(model; coordinates = Cylindrical())),
+        ("box", model->norm_closed(norm_graded_box())),
+        ("meridian section", model->norm_closed(norm_meridian())),
+    )
+    for (name, build) in decks, model in NORM_MODELS, energy in (:temperature, :enthalpy)
+        cp=setup(build(model); energy_state = energy)
+        norm=PressureErrorNorm(cp)
+        u=norm_state(cp)
+        e=0.3 .* sin.(1:length(u))
+        a=pressure_error(norm, u, cp.u0, e, cp.abstol, cp.reltol)
+        @test a>0
+        @test a==norm_by_geometry(norm, u, cp.u0, e, cp.abstol, cp.reltol)
+    end
+end
+
+@testset "the pressure-error norm of a moving line is the line's own" begin
+    n, equal, seen=0, 0, 0
+    for kw in ((;), (; coordinates = Cylindrical()), (; coordinates = Spherical())),
+        model in NORM_MODELS,
+        energy in (:temperature, :enthalpy)
+
+        cp=setup(norm_line(model; kw...); use_ale = true, energy_state = energy)
+        norm=PressureErrorNorm(cp)
+        L=cp.def.layout
+        for s = 1:4
+            # Nodes moved by up to 0.5 %.
+            u=copy(cp.u0)
+            for nd = 2:(n_cells(L)+1)
+                u[position_index(L, nd, 1)]*=1-1e-3*s*(1+0.3*sin(nd))
+            end
+            e=0.3 .* sin.(s .* (1:length(u)))
+            a=pressure_error(norm, u, cp.u0, e, cp.abstol, cp.reltol)
+            b=norm_by_nodes(norm, u, cp.u0, e, cp.abstol, cp.reltol)
+            n+=1
+            equal+=a==b
+            seen+=b!=norm_by_nodes(
+                norm,
+                u,
+                cp.u0,
+                e,
+                cp.abstol,
+                cp.reltol;
+                volume = 1+eps(),
+            )
+        end
+    end
+    @test equal==n==72
+    # The comparison sees a volume one unit in the last place larger.
+    @test seen==n
+end
+
+@testset "the pore round-off term of a moving mesh" begin
+    # A moving line: the term at the face of the larger node, the cell's larger.
+    n, equal, seen, smallest=0, 0, 0, 0
+    for kw in ((;), (; coordinates = Cylindrical()), (; coordinates = Spherical()))
+        cp=setup(norm_line(:darcy; kw...); use_ale = true)
+        topo=cp.def.setup.topology
+        ref=cp.def.setup.reference
+        g=MeshGeometry{PressureErrorDual}(topo)
+        A=PressureErrorDual(ref.cross_section)
+        x=PressureErrorDual.(ref.positions .* (1 .+ 1e-3 .* sin.(1:length(ref.positions))))
+        geometry!(g, x, A, topo)
+        coords=topo.coordinates
+        for i = 1:n_cells(topo)
+            W=0.37*ForwardDiff.value(g.cell_volume[i])
+            r0, r1=(abs(ForwardDiff.value(x[nd])) for nd in topo.cells[i].nodes)
+            r=max(r0, r1)
+            want=PORE_VOLUME_ROUNDOFF*eps(r)*face_area(coords, r, ForwardDiff.value(A))/W
+            got=_pore_roundoff(true, g, topo, i, W)
+            n+=1
+            equal+=got==want
+            seen+=got!=want*(1+eps())
+            if coords isa Cylindrical
+                low=PORE_VOLUME_ROUNDOFF*eps(r)*face_area(
+                    coords,
+                    min(r0, r1),
+                    ForwardDiff.value(A),
+                )/W
+                smallest+=got!=low
+            end
+            @test _pore_roundoff(false, g, topo, i, W)==0
+        end
+    end
+    @test equal==n==24
+    @test seen==n
+    # The term of the smaller face differs in every cell of the cylindrical line.
+    @test smallest==8
+    # A moving box holding a closed gas: the term is the largest face's, far
+    # below the pressure's budget.
+    cp=setup(
+        norm_problem(
+            norm_box(),
+            norm_wood(:lumped; closed = true),
+            (
+                top = norm_heated(),
+                bottom = AdiabaticBC(),
+                left = ConvectiveBC(h = 10.0, T_inf = 300.0),
+                right = ConvectiveBC(h = 10.0, T_inf = 300.0),
+            ),
+            (
+                top = ImpermeableBC(),
+                bottom = ImpermeableBC(),
+                left = ImpermeableBC(),
+                right = ImpermeableBC(),
+            ),
+            x->x[end],
+        );
+        use_ale = true,
+    )
+    s=cp.def.setup
+    topo=s.topology
+    ref=s.reference
+    L=cp.def.layout
+    norm=PressureErrorNorm(cp)
+    g=MeshGeometry{PressureErrorDual}(topo)
+    geometry!(
+        g,
+        PressureErrorDual.(ref.positions),
+        PressureErrorDual(ref.cross_section),
+        topo,
+    )
+    equal, smallest, ratio=0, 0, 0.0
+    for i = 1:n_cells(topo)
+        m=ntuple(j->cp.u0[mass_index(L, i, j)], n_components(L))
+        T=cp.T0[i]
+        W=ref.volume[i]-ForwardDiff.value(
+            _condensed_volume(s.material.components, m, T, 1, 0.0),
+        )
+        got=_pore_roundoff(true, g, topo, i, W)
+        r=maximum(
+            abs(ForwardDiff.value(x)) for nd in topo.cells[i].nodes for
+            x in g.node_position[nd]
+        )
+        Amax=maximum(ForwardDiff.value(g.face_area[f]) for f in topo.cells[i].faces)
+        Amin=minimum(ForwardDiff.value(g.face_area[f]) for f in topo.cells[i].faces)
+        equal+=got==PORE_VOLUME_ROUNDOFF*eps(r)*Amax/W
+        smallest+=got!=PORE_VOLUME_ROUNDOFF*eps(r)*Amin/W
+        P=sum(m[norm.gas[k]]*R_GAS*T/(norm.masses[k]*W) for k in eachindex(norm.gas))
+        ratio=max(ratio, got*P/(ref.pressure_tolerance+cp.reltol*P))
+    end
+    @test equal==smallest==n_cells(topo)==12
+    @test 0<ratio<1e-8
 end

@@ -23,8 +23,14 @@ conductance the series conductivity of [`face_conductivity`](@ref) (`contact`,
 the faces' contact resistances, or `nothing`). `sealed` marks the faces that
 carry no gas, those of sealed interfaces and those beside a cell that holds no
 gas ([`ComponentMask`](@ref)), or is `nothing`.
+
+Each side of a face enters the interface law with its transport coefficients
+and its floored conductivity as the face reads them through `frames`, which is
+`nothing`: a cell has one set, the derived state's, at each of its faces. The
+flux between two cell centres is the flux along the face normal wherever the
+normal lies along the line of centres.
 """
-struct GasTransportKernel{M,NC,NG,I,L,S,C,O} <: Kernel
+struct GasTransportKernel{M,NC,NG,I,L,S,C,O,A} <: Kernel
     model::M
     gas::NTuple{NC,Bool}
     indices::I
@@ -33,6 +39,7 @@ struct GasTransportKernel{M,NC,NG,I,L,S,C,O} <: Kernel
     masses::S
     contact::C
     sealed::O
+    frames::A
 end
 function GasTransportKernel(
     model::GasTransport,
@@ -43,6 +50,7 @@ function GasTransportKernel(
     laws::CaloricLaws;
     contact::Union{Nothing,Vector{Float64}} = nothing,
     sealed::Union{Nothing,Vector{Bool}} = nothing,
+    frames = nothing,
 ) where {NC}
     indices=gas_component_indices(material.components)
     d=[
@@ -59,6 +67,7 @@ function GasTransportKernel(
         typeof(masses),
         typeof(contact),
         typeof(sealed),
+        typeof(frames),
     }(
         model,
         map(is_gas, material.components),
@@ -68,6 +77,7 @@ function GasTransportKernel(
         masses,
         contact,
         sealed,
+        frames,
     )
 end
 
@@ -76,6 +86,16 @@ end
     K=SVector{NG}(ntuple(k->ds.K[indices[k], i], Val(NG)))
     return p, (K = K, t = ds.molecular_resistance[i], mob = ds.mob[i])
 end
+
+# The guarded partial pressures of cell `i` and its transport coefficients as
+# face `f` reads them, and its floored conductivity there: the cell's own
+# where the kernel holds no frames. `c` is the contributions buffer, or
+# `nothing` outside a residual evaluation.
+@inline _face_pore(::Nothing, c, kernel, ds, f, i) = _cell_pore(ds, i, kernel.indices)
+@inline _face_conductivity(::Nothing, c, kernel, ds, f, i) = ds.k[i]
+
+# The coefficients along the material axes into the buffer: none without frames.
+@inline _axis_transport!(c, ::Nothing, kernel, ds, topo) = nothing
 
 # The partial pressures an interior face reads. The lumped law is linear in
 # them, so it takes the signed inventories: exact at every nonnegative mass,
@@ -109,11 +129,11 @@ end
 # The kernel's species mass fluxes through the interior face `f` between the
 # live cells `o` and `nb` [kg/(m² s)], with the two floored center-to-face
 # distances.
-@inline function _face_mass_flux(kernel::GasTransportKernel, ds, topo, f, o, nb)
+@inline function _face_mass_flux(kernel::GasTransportKernel, c, ds, topo, f, o, nb)
     d_o=smooth_floor(center_to_face_distance(ds.geometry, topo, f, o), kernel.d_floor[f])
     d_n=smooth_floor(center_to_face_distance(ds.geometry, topo, f, nb), kernel.d_floor[f])
-    guarded_l, cl=_cell_pore(ds, o, kernel.indices)
-    guarded_r, cr=_cell_pore(ds, nb, kernel.indices)
+    guarded_l, cl=_face_pore(kernel.frames, c, kernel, ds, f, o)
+    guarded_r, cr=_face_pore(kernel.frames, c, kernel, ds, f, nb)
     pl=_face_pressures(kernel.model, kernel, ds, o, guarded_l)
     pr=_face_pressures(kernel.model, kernel, ds, nb, guarded_r)
     flux=_gas_face_flux(
@@ -149,6 +169,7 @@ const SECANT_RESOLUTION = 1e-11
 # enthalpies at the face temperature `T_f`, `z` the zero of the flux's type.
 @inline function _added_conductivity(
     kernel::GasTransportKernel{M,NC,NG},
+    c,
     ds,
     F,
     h,
@@ -163,7 +184,14 @@ const SECANT_RESOLUTION = 1e-11
     T_o, T_n=ds.T[o], ds.T[nb]
     Δ=T_n-T_o
     d=d_o+d_n
-    k_f=face_conductivity(kernel.contact, f, ds.k[o], ds.k[nb], d_o, d_n)
+    k_f=face_conductivity(
+        kernel.contact,
+        f,
+        _face_conductivity(kernel.frames, c, kernel, ds, f, o),
+        _face_conductivity(kernel.frames, c, kernel, ds, f, nb),
+        d_o,
+        d_n,
+    )
     a_o, a_n=z, z
     if abs(primal(Δ))>SECANT_RESOLUTION*max(abs(primal(T_o)), abs(primal(T_n)))
         for k = 1:NG
@@ -196,15 +224,16 @@ function contribute!(
     c::Contributions{NC},
     kernel::GasTransportKernel{M,NC,NG},
     ds::DerivedState{NC},
-    topo::MeshTopology{1},
+    topo::MeshTopology,
     material,
     t,
 ) where {M,NC,NG}
+    _axis_transport!(c, kernel.frames, kernel, ds, topo)
     @inbounds for f = 1:n_faces(topo)
         o, nb=topo.faces[f].cells
         (nb==0 || !(ds.active[o] && ds.active[nb])) && continue
         _sealed(kernel.sealed, f) && continue
-        F, d_o, d_n=_face_mass_flux(kernel, ds, topo, f, o, nb)
+        F, d_o, d_n=_face_mass_flux(kernel, c, ds, topo, f, o, nb)
         Ts=(d_n*ds.T[o]+d_o*ds.T[nb])/(d_o+d_n)
         h=component_enthalpies(kernel.laws, Ts, kernel.gas)
         q=zero(eltype(c.F_energy))
@@ -213,7 +242,7 @@ function contribute!(
             c.F_mass[j, f]+=F[k]
             q+=F[k]*h[j]
         end
-        D, _=_added_conductivity(kernel, ds, F, h, Ts, f, o, nb, d_o, d_n, zero(q))
+        D, _=_added_conductivity(kernel, c, ds, F, h, Ts, f, o, nb, d_o, d_n, zero(q))
         primal(D)>0 && (q+=D*(ds.T[o]-ds.T[nb])/(d_o+d_n))
         c.F_energy[f]+=q
     end
@@ -243,17 +272,18 @@ none.
 function face_peclet(
     kernel::GasTransportKernel{M,NC,NG},
     ds,
-    topo::MeshTopology{1},
+    topo::MeshTopology,
     f,
 ) where {M,NC,NG}
     o, nb=topo.faces[f].cells
     (nb==0 || !(ds.active[o] && ds.active[nb])) && return (peclet = NaN, diffusion = NaN)
     _sealed(kernel.sealed, f) &&
         return (peclet = zero(eltype(ds.T)), diffusion = zero(eltype(ds.T)))
-    F, d_o, d_n=_face_mass_flux(kernel, ds, topo, f, o, nb)
+    F, d_o, d_n=_face_mass_flux(kernel, nothing, ds, topo, f, o, nb)
     T_f=(d_n*ds.T[o]+d_o*ds.T[nb])/(d_o+d_n)
     h=component_enthalpies(kernel.laws, T_f, kernel.gas)
-    D, k_f=_added_conductivity(kernel, ds, F, h, T_f, f, o, nb, d_o, d_n, zero(T_f))
+    D, k_f =
+        _added_conductivity(kernel, nothing, ds, F, h, T_f, f, o, nb, d_o, d_n, zero(T_f))
     s=component_enthalpy_slopes(kernel.laws, T_f)
     C=zero(T_f)
     for k = 1:NG

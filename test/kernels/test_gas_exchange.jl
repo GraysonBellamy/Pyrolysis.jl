@@ -1,9 +1,10 @@
 using Test, Pyrolysis, StaticArrays, ForwardDiff
 using Pyrolysis.Materials: R_GAS
 using Pyrolysis.Assembly: residual!, buffers
-using Pyrolysis.States: mass_index, energy_index
+using Pyrolysis.States: mass_index, energy_index, derive!
 using Pyrolysis.Meshes: n_faces
-using Pyrolysis.Kernels: find_kernel
+using Pyrolysis.Kernels:
+    find_kernel, ThermalBoundaryKernel, _boundary_cell, _exchange_conduction
 using Pyrolysis.BoundaryConditions: molar_film_flux
 using Pyrolysis.Physics: TransportFailure
 using Pyrolysis.ColoredJacobian:
@@ -246,6 +247,77 @@ end
     @test reference>0
     @test c.F_mass[3, 2]≈reference rtol=1e-13
     @test du[mass_index(cp.def.layout, 1, 3)]≈-du[mass_index(cp.def.layout, 2, 3)] rtol=1e-14
+end
+
+# On a line a face's normal is ±1 and the conduction has no cross part, so a
+# gas-bearing face conducts with the cell's floored conductivity and its own
+# temperature, value and derivatives, wherever the floor acts or not.
+struct ExchangeConductionTag end
+@testset "a line's gas-bearing face conducts with the cell's floored conductivity and temperature" begin
+    res=GasReservoir(P = 1e5, T = 300.0, mole_fractions = (a = 0.4, b = 0.6))
+    dusty=DustyGas(
+        tortuosity = 2.0,
+        D_ref = 2e-5,
+        T_ref = 300.0,
+        P_ref = 1e5,
+        pore_diameter = 1e-6,
+    )
+    # A value and its derivatives.
+    parts(x) = (ForwardDiff.value(x), ForwardDiff.partials(x))
+    for (model, κ) in ((LumpedTransfer(), 0.0), (LumpedTransfer(), 1e-12), (dusty, 1e-12)),
+        energy in (:temperature, :enthalpy)
+
+        cp=setup(
+            gas_problem(;
+                model,
+                κ,
+                P = 1.2e5,
+                mass = AmbientGasBC(res),
+                thermal = ConvectiveBC(h = 20.0, T_inf = 300.0),
+            );
+            energy_state = energy,
+        )
+        layout=cp.def.layout
+        topo=cp.def.setup.topology
+        kernel=find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+        patch=only(p for p in kernel.patches if p.tag===:top)
+        f=only(patch.faces)
+        n=length(cp.u0)
+        # The exposed cell holds no mass: its conductivity is the floor's.
+        emptied=copy(cp.u0)
+        for j = 1:3
+            emptied[mass_index(layout, 2, j)]=-1e-6*cp.u0[mass_index(layout, 2, j)]
+        end
+        states=(
+            ("physical", copy(cp.u0)),
+            ("trial", cp.u0 .* (1 .+ 0.03 .* sin.(1:n))),
+            ("emptied", emptied),
+        )
+        for (name, u) in states,
+            v in (
+                u,
+                [ForwardDiff.Dual{ExchangeConductionTag}(u[j], sin(j), cos(j)) for j = 1:n],
+            )
+
+            ds, c=buffers(cp.ws, cp.def, eltype(v))
+            derive!(ds, v, layout, cp.def.setup)
+            i, d=_boundary_cell(kernel, ds, topo, f)
+            k, Tcell=_exchange_conduction(kernel, patch.bc, c, ds, topo, f, i, d)
+            @test parts(k)==parts(ds.k[i])
+            @test parts(Tcell)==parts(ds.T[i])
+            name=="emptied"&&@test ForwardDiff.value(ds.k_physical[i])==0
+        end
+        # The face's record reads the same conductivity and temperature.
+        for (name, u) in states[1:2]
+            residual!(zero(u), u, cp.def, 0.0, cp.ws)
+            ds, c=buffers(cp.ws, cp.def, Float64)
+            i, d=_boundary_cell(kernel, ds, topo, f)
+            st=kernel.states[f]
+            @test st.k_eff==ds.k[i]
+            @test st.T_cell==ds.T[i]
+            @test st.q_conducted==ds.k[i]*(st.T_surface-ds.T[i])/d
+        end
+    end
 end
 
 @testset "the analogy film is the twin of the convective film" begin

@@ -20,6 +20,7 @@ using ..BoundaryConditions: BoundaryState, solve_boundary_temperature!
 using ..Properties:
     guarded_harmonic_mean, FACE_MEAN_GUARD, transport_coefficients, closed_transport_channel
 using ..Properties: conductivity_of_fractions, mixing_volume_fractions
+using ..States: CONDUCTIVITY_FLOOR
 using ..Physics:
     interface_flux,
     lumped_interface_flux,

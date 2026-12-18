@@ -397,6 +397,17 @@ end
     )
 end
 
+# The conductivity of boundary face `f`'s cell `i` normal to the face,
+# smoothly floored, and the cell temperature the face's balance reads: the
+# cell's own less the cross part of the conducted flux over the face's
+# conductance, so that the balance conducts
+# `k (T_s − T_cell)/d + t·∇T_cell` as the thermal condition alone does.
+@inline function _exchange_conduction(kernel, thermal, c, ds, topo, f, i, d)
+    k_n, χ=_boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
+    k=smooth_floor(k_n, CONDUCTIVITY_FLOOR)
+    return k, ds.T[i]-χ*d/k
+end
+
 coupled_gas_boundary(bound::GasBoundaryBinding, thermal, data, material, laws, t, rad) =
     _coupled_gas_boundary(
         _resolve_film(bound.film, thermal),
@@ -536,6 +547,7 @@ function _exchange_patch!(
     t,
 ) where {B<:Union{AmbientGasBC,NeumannPressureBC,ConvectivePressureBC},I,NG}
     i, d=_boundary_cell(kernel, ds, topo, f)
+    k, Tcell=_exchange_conduction(kernel, thermal, c, ds, topo, f, i, d)
     pl, _=_cell_pore(ds, i, bound.indices)
     res=_boundary_reservoir(bound.bc, material, t)
     x∞=SVector{NG}(ntuple(k->res.x[bound.indices[k]], Val(NG)))
@@ -546,9 +558,9 @@ function _exchange_patch!(
         ξ = ntuple(j->ds.ξ⁺[j, i], Val(n_components(material))),
         φ = ds.φ[i],
         Ttrial = ds.T_trial[i],
-        Tcell = ds.T[i],
+        Tcell = Tcell,
         d = d,
-        k = ds.k[i],
+        k = k,
         ε = ds.ε[i],
         a = ds.a[i],
         Pr = res.P,
@@ -584,9 +596,9 @@ function _exchange_patch!(
         st=kernel.states[f]
         st.T_surface=s.Ts
         st.q_applied=s.qsurf
-        st.q_conducted=ds.k[i]*(s.Ts-ds.T[i])/d
+        st.q_conducted=k*(s.Ts-Tcell)/d
         st.T_cell=ds.T[i]
-        st.k_eff=ds.k[i]
+        st.k_eff=k
         st.Δz_half=d
         st.converged=true
         st.iterations=s.iterations
