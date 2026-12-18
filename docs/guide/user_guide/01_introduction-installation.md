@@ -437,9 +437,10 @@ Pkg.test("Pyrolysis")
 ```
 
 The whole suite takes a while. The environment variable `PYROLYSIS_TEST_GROUP`
-runs one part of it (`jacobian`, `multid`, `burnout`, `outputs`, `other`,
-`domains`, or `all`, the default), and `PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
-spot checks (the Development page of the documentation).
+runs one part of it (`jacobian`, `multid`, `kernels`, `burnout`, `outputs`,
+`other`, `domains`, or `all`, the default), and `PYROLYSIS_TEST_FAST=1` skips the
+verification cases' convergence spot checks and the module suites' longest solves
+(the Development page of the documentation).
 
 For a real end-to-end check, run the minimal example in §1.8 — completing it
 with `retcode == :Success` is the strongest confirmation that conduction,
