@@ -389,7 +389,7 @@ end
                 flow=bc.flow===:darcy_velocity ? s.v : m
                 return (s.rawPs-data.Pr-R*flow)/pscale
             elseif thermal isa DirichletThermalBC
-                return (s.Ts-evaluate_param(thermal.T, t))/Tscale
+                return S((s.Ts-evaluate_param(thermal.T, t))/Tscale)
             else
                 return (data.k*(s.Ts-data.Tcell)/data.d-s.qsurf)/heatscale
             end

@@ -252,6 +252,9 @@ end
     return left, right
 end
 
+# Whether a half cell with coefficients `c` passes no species at all.
+@inline _conducts_no_gas(c) = primal(c.mob)==0 && all(K->primal(K)==0, c.K)
+
 @inline _blocked_species(cl, cr, j) =
     primal(cl.K[j])==0 && primal(cr.K[j])==0 && primal(cl.mob)==0 && primal(cr.mob)==0
 
@@ -299,8 +302,12 @@ end
 Match total molar species flux through two half cells. Coefficients contain
 `K` (gas species only), `t` and Darcy `mob`. The common interface temperature
 is `(dr*Tl+dl*Tr)/(dl+dr)`. The lumped and pure-gas cases have an analytic
-positive quadratic root. Other cases use a scaled, nonnegative local solve
-and the implicit-function derivative; failures are explicit.
+positive quadratic root. Where exactly one half conducts no gas (every wall
+coefficient and the mobility zero), the face passes none: the flux is the
+closed half's from the open cell's state, zero with the derivatives of its
+coefficients, and the interface pressure is the open cell's. Other cases use
+a scaled, nonnegative local solve and the implicit-function derivative;
+failures are explicit.
 """
 function interface_flux(
     pl::StaticVector{N},
@@ -341,6 +348,17 @@ function interface_flux(
             pr,
         )
         return (n = n, p = p, iterations = 0, residual = 0.0)
+    end
+    # A closed half beside an open one: the open half carries no flux, so the
+    # interface stands at the open cell's state, and the closed half's flux
+    # from there is zero with the derivatives of its coefficients.
+    closedl, closedr=_conducts_no_gas(cl), _conducts_no_gas(cr)
+    if closedl!=closedr
+        half =
+            closedr ? pore_half_flux(pl, pr, Ts, Tr, Tr, dr, cr.K, cr.t, cr.mob) :
+            pore_half_flux(pl, pr, Tl, Ts, Tl, dl, cl.K, cl.t, cl.mob)
+        p=convert(typeof(half.n), closedr ? pl : pr)
+        return (n = half.n, p = p, iterations = 0, residual = 0.0)
     end
     l, r=map(primal, pl), map(primal, pr)
     tl, tr, dL, dR=primal(Tl), primal(Tr), primal(dl), primal(dr)

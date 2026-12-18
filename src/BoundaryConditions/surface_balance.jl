@@ -327,7 +327,8 @@ end
     T_inf = evaluate_param(bc.T_inf, t)
     # h ≤ 0 leaves the blowing parameter undefined; the flux is then
     # ≤ 0·(T_inf − T_s) anyway, so apply no correction rather than divide by zero.
-    χ = h > zero(h) ? blowing_ratio(bc.blowing, face, h, T_inf) : one(T_s)
+    # The ratio of 1 takes the face's type, as every blowing model's ratio does.
+    χ = h > zero(h) ? blowing_ratio(bc.blowing, face, h, T_inf) : one(face.T_s)
     q = h * χ * (T_inf - T_s)
     dq_dT = -h * χ
     return q, dq_dT

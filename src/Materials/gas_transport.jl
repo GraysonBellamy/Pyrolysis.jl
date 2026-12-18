@@ -154,6 +154,12 @@ end
 
 has_gas(material) = any(is_gas, material.components)
 
+# Whether a permeability law is one positive number, on every axis of a law
+# given per material axis.
+_positive_constant(p::ConstantProperty) = p(300.0) > 0
+_positive_constant(p::PerAxis) = all(_positive_constant, p.axes)
+_positive_constant(p) = false
+
 function _validate_transport_inputs(components, model, mixing)
     any(is_gas, components) || return nothing
     model isa NoGasTransport && throw(
@@ -184,7 +190,7 @@ function _validate_transport_inputs(components, model, mixing)
         safe =
             mixing.κ.rule == CARMAN_KOZENY ||
             all(identically_zero, laws) ||
-            (!isempty(laws) && all(p -> p isa ConstantProperty && p(300.0) > 0, laws))
+            (!isempty(laws) && all(_positive_constant, laws))
         safe || throw(
             ArgumentError(
                 "capillary pore diameter may cross κ=0: specify pore_diameter or capillary_regularization",

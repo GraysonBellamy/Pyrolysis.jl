@@ -244,3 +244,143 @@ end
     # method of the residual.
     @test length(methods(residual!)) == 1
 end
+
+# A wood that exchanges gas through its faces (a pyrolysis gas and air under
+# the lumped law), on a graded line of eight cells, under every thermal
+# condition alone and combined beside each way gas crosses a face: through the
+# analogy film, in direct contact with a reservoir, under a hydraulic
+# resistance; the Jacobian of each allocates nothing.
+function _exchanging_wood()
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = (0.10, 1e-4),
+        ε = 0.9,
+        λ = 1e-5,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        λ = 3e-5,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(name = :wood, components = (wood, char, gas, air), reactions = (rxn,))
+end
+
+_reservoir_air() = GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,))
+_film() = AmbientGasBC(_reservoir_air())
+_direct() = AmbientGasBC(
+    GasReservoir(P = 1.1e5, T = 300.0, mole_fractions = (gas = 0.3, air = 0.7));
+    film = nothing,
+)
+_resistance() = ConvectivePressureBC(_reservoir_air(); resistance = 5e7, flow = :mass)
+_heated() =
+    RadiativeFluxBC(5e4) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+_side() = ConvectiveBC(h = 10.0, T_inf = 300.0)
+_radiative() = RadiativeBC(T_inf = 300.0)
+
+const _exchanging_conditions = (
+    ("one tag, convective, radiative and a flux, film", _heated(), _film()),
+    ("one tag, convective alone, film", _side(), _film()),
+    ("one tag, convective alone, direct", _side(), _direct()),
+    ("one tag, radiative alone, direct", _radiative(), _direct()),
+    ("one tag, convective and radiative, film", _side() + _radiative(), _film()),
+    ("one tag, adiabatic, direct", AdiabaticBC(), _direct()),
+    ("one tag, a flux alone, direct", HeatFluxBC(1e4), _direct()),
+    ("one tag, held, direct", DirichletThermalBC(700.0), _direct()),
+    ("one tag, convective alone, resistance", _side(), _resistance()),
+    (
+        "one tag, convective with Couette blowing, film",
+        ConvectiveBC(h = 10.0, T_inf = 300.0, blowing = CouetteFilm()),
+        _film(),
+    ),
+    (
+        "one tag, convective with a coefficient of time, film",
+        ConvectiveBC(h = t -> 10.0, T_inf = 300.0),
+        _film(),
+    ),
+    ("one tag, held, film", DirichletThermalBC(700.0), _film()),
+)
+const _exchanging_pairs = (
+    (
+        "two tags, convective each, film and direct",
+        (_side(), _side()),
+        (_film(), _direct()),
+    ),
+    (
+        "two tags, combined each, film",
+        (_heated(), _side() + _radiative()),
+        (_film(), _film()),
+    ),
+    ("two tags, three conditions each, film", (_heated(), _heated()), (_film(), _film())),
+)
+
+_exchanging_line(thermal, mass) = PyrolysisProblem(
+    mesh = stretched_mesh(0.01, 8, 1.1),
+    material = _exchanging_wood(),
+    bc_set = BoundaryConditionSet(; thermal, mass),
+    T_initial = z -> 600.0 + 2e4 * z,
+    ξ_initial = [z -> 450.0 - 1e4 * z, z -> 15.0 + 1e3 * z, z -> 0.5 + 20z, z -> 0.4],
+    tspan = (0.0, 1.0),
+)
+
+# Allocations of one residual and one colored Jacobian after warm-up, measured
+# inside a function that takes the prepared problem.
+function _exchanging_allocations(cp)
+    u = copy(cp.u0)
+    du = similar(u)
+    J = jac_prototype(cp.jacobian)
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    jacobian!(J, cp.jacobian, u, 0.0)
+    jacobian!(J, cp.jacobian, u, 0.0)
+    r = @allocated residual!(du, u, cp.def, 0.0, cp.ws)
+    j = @allocated jacobian!(J, cp.jacobian, u, 0.0)
+    return r, j
+end
+
+@testset "allocations of a line exchanging gas: $(energy) form" for energy in (
+    :temperature,
+    :enthalpy,
+)
+    for (name, thermal, mass) in _exchanging_conditions
+        @testset "$name" begin
+            problem = _exchanging_line(
+                (top = thermal, bottom = AdiabaticBC()),
+                (top = mass, bottom = ImpermeableBC()),
+            )
+            cp = setup(problem; use_ale = false, energy_state = energy)
+            r, j = _exchanging_allocations(cp)
+            @test r == 0
+            @test j == 0
+        end
+    end
+    for (name, thermal, mass) in _exchanging_pairs
+        @testset "$name" begin
+            problem = _exchanging_line(
+                (top = thermal[1], bottom = thermal[2]),
+                (top = mass[1], bottom = mass[2]),
+            )
+            cp = setup(problem; use_ale = false, energy_state = energy)
+            r, j = _exchanging_allocations(cp)
+            @test r == 0
+            @test j == 0
+        end
+    end
+end

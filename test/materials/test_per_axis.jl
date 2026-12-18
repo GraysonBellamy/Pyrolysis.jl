@@ -31,7 +31,7 @@ const _K_ACROSS = CallableProperty(T -> 0.12 + 1e-4 * (T - 300))
 const _KAPPA = (1e-13, 1e-16, 2e-16)
 const _LAMBDA = (1.5e-5, 1.5e-6, 1.2e-6)
 
-function _wood(k, κ, λ)
+function _wood(k, κ, λ; gas_transport = LumpedTransfer())
     wood = SolidComponent(
         :wood,
         ρ = 450.0,
@@ -64,6 +64,7 @@ function _wood(k, κ, λ)
                 yields = (0.25, 0.75),
             ),
         ),
+        gas_transport = gas_transport,
     )
 end
 
@@ -211,6 +212,57 @@ end
     along = solve(_deck(m, uniform_mesh(0.01, 20; material_axis = 1)); use_ale = ale)
     across = solve(_deck(m, uniform_mesh(0.01, 20; material_axis = 2)); use_ale = ale)
     @test maximum(abs, along.T .- across.T) > 1
+end
+
+# The dusty-gas law with the pore diameter its capillary model takes from the
+# permeability.
+const _DUSTY = DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = _P0)
+
+@testset "a per-axis permeability under the dusty-gas law's capillary diameter, $energy form" for energy in
+                                                                                                  (
+    :temperature,
+    :enthalpy,
+)
+    m = _wood(
+        PerAxis(_K_ALONG, _K_ACROSS, _K_ACROSS),
+        PerAxis(_KAPPA...),
+        PerAxis(_LAMBDA...);
+        gas_transport = _DUSTY,
+    )
+    for axis in (1, 2)
+        a = setup(
+            _deck(m, uniform_mesh(0.01, 20; material_axis = axis));
+            energy_state = energy,
+        )
+        scalar = _wood(
+            axis == 1 ? _K_ALONG : _K_ACROSS,
+            _KAPPA[axis],
+            _LAMBDA[axis];
+            gas_transport = _DUSTY,
+        )
+        b = setup(_deck(scalar, uniform_mesh(0.01, 20)); energy_state = energy)
+        warm = a.u0 .* (1 .+ 0.2 .* sin.(1:length(a.u0)))
+        for u in (a.u0, warm)
+            ra, rb = zero(u), zero(u)
+            Pyrolysis.Assembly.residual!(ra, u, a.def, 1.0, a.ws)
+            Pyrolysis.Assembly.residual!(rb, u, b.def, 1.0, b.ws)
+            @test any(!iszero, ra)
+            @test ra == rb
+        end
+    end
+    # A law of temperature on one axis may cross κ = 0.
+    @test occursin(
+        "capillary pore diameter may cross κ=0: specify pore_diameter or " *
+        "capillary_regularization",
+        _message(
+            () -> _wood(
+                _K_ALONG,
+                PerAxis(1e-13, (1e-16, 1e-19), 2e-16),
+                _LAMBDA[1];
+                gas_transport = _DUSTY,
+            ),
+        ),
+    )
 end
 
 @testset "the line keeps its axis" begin

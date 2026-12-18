@@ -171,6 +171,144 @@ const _exchange=(
     residual!(du, cp.u0, def, 0.0, ws)
     @test (@allocated residual!(du, cp.u0, def, 0.0, ws))==0
 end
+
+# A wood under the dusty-gas law whose pore diameter follows from its
+# permeability (no diameter given), on a graded line of eight cells.
+function _capillary_line(thermal, mass)
+    virgin = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = (0.10, 1e-4),
+        ε = 0.9,
+        κ = 1e-13,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        κ = 1e-12,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    material = Material(
+        name = :wood,
+        components = (virgin, char, gas, air),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+        gas_transport = DustyGas(
+            tortuosity = 2.0,
+            D_ref = 2e-5,
+            T_ref = 300.0,
+            P_ref = 101325.0,
+        ),
+    )
+    return PyrolysisProblem(
+        mesh = stretched_mesh(0.01, 8, 1.1),
+        material = material,
+        bc_set = BoundaryConditionSet(thermal = thermal, mass = mass),
+        tspan = (0.0, 1.0),
+    )
+end
+
+_heated() =
+    RadiativeFluxBC(5e4) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+_air(P = 101325.0, T = 300.0) = GasReservoir(P = P, T = T, mole_fractions = (air = 1.0,))
+const _emptied_exchanges = (
+    film = (
+        thermal = (top = _heated(), bottom = AdiabaticBC()),
+        mass = (top = AmbientGasBC(_air()), bottom = ImpermeableBC()),
+    ),
+    resistance = (
+        thermal = (top = _heated(), bottom = AdiabaticBC()),
+        mass = (
+            top = ConvectivePressureBC(_air(); resistance = 5e7, flow = :mass),
+            bottom = NeumannPressureBC(
+                gradient = -1e5,
+                T = 320.0,
+                mole_fractions = (air = 1.0,),
+            ),
+        ),
+    ),
+    direct = (
+        thermal = (top = _heated(), bottom = ConvectiveBC(h = 5.0, T_inf = 350.0)),
+        mass = (
+            top = AmbientGasBC(
+                GasReservoir(P = 1.1e5, T = 300.0, mole_fractions = (gas = 0.3, air = 0.7));
+                film = nothing,
+            ),
+            bottom = ConvectivePressureBC(
+                GasReservoir(P = 9e4, T = 350.0, mole_fractions = (gas = 0.1, air = 0.9));
+                resistance = 1e9,
+                flow = :darcy_velocity,
+                film = MassTransferFilm(0.02),
+            ),
+        ),
+    ),
+)
+
+@testset "a dusty-gas line whose exposed cell holds no condensed matter ($energy, $exchange)" for energy in
+                                                                                                  (
+        :temperature,
+        :enthalpy,
+    ),
+    exchange in keys(_emptied_exchanges)
+
+    conditions = _emptied_exchanges[exchange]
+    cp = setup(_capillary_line(conditions.thermal, conditions.mass); energy_state = energy)
+    def, ws, cj = cp.def, cp.ws, cp.jacobian
+    L = def.layout
+    s = def.setup
+    V = s.reference.volume
+    n = n_cells(L)
+    # A reacting profile, then the exposed cell's masses minus a thousandth of
+    # it: the face below that cell has one half with no wall coefficient and no
+    # mobility beside one that conducts.
+    u = copy(cp.u0)
+    for i = 1:n
+        m = ntuple(
+            j ->
+                (
+                    450.0 * (0.4 + 0.5i / n),
+                    20.0 + 60.0i / n,
+                    0.3 + 0.2i / n,
+                    0.6 - 0.3i / n,
+                )[j] * V[i],
+            4,
+        )
+        for j = 1:4
+            u[mass_index(L, i, j)] = m[j]
+        end
+        u[energy_index(L, i)] =
+            energy_state_value(energy_state(L), s, 450.0 + 300.0i / n, m, i)
+    end
+    top = s.topology.faces[only(boundary_faces(s.topology, :top))].cells[1]
+    for j = 1:4
+        u[mass_index(L, top, j)] *= -1e-3
+    end
+    du = zero(u)
+    residual!(du, u, def, 0.0, ws)
+    @test all(isfinite, du)
+    Jd = dense_jacobian(def, ws, u, 0.0)
+    @test all(isfinite, Jd)
+    @test isempty(missing_entries(Jd, cj.pattern))
+    J = jacobian!(jac_prototype(cj), cj, u, 0.0)
+    @test compare_entries(Matrix(J), Jd; rtol = 1e-11).passed
+end
 # A two-cell column holding trace gas in one cell: the mass is a tenth of the
 # guard's width, so the guarded pressure is three percent of the true one.
 function _trace_column(model)

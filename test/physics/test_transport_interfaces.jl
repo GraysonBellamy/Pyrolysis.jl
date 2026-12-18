@@ -67,3 +67,72 @@ end
         end
     end
 end
+
+# A face of the dusty-gas law beside a cell that holds no condensed matter: one
+# half has every wall coefficient and its mobility zero, the other conducts.
+const _OPEN_P = SVector(66197.0, 97313.0)
+const _OPEN_C = (K = SVector(3.10e-4, 4.46e-4), t = 0.307, mob = 8.99e-9)
+const _DL, _DR = 4.8094209666147379e-4, 4.3722008787406771e-4
+
+@testset "a closed half beside an open one passes no gas" begin
+    # Whatever the last bits of the two distances, in either cell order, the
+    # flux is an exact zero and the interface stands at the open cell's state.
+    vacant=SVector(0.0, 0.0)
+    exact=0
+    evaluated=0
+    for (Tr, tr) in ((750.0, 0.199), (3000.0, 0.0176)),
+        a = -6:6,
+        b = -6:6,
+        swap in (false, true)
+
+        dl, dr=_DL+a*eps(_DL), _DR+b*eps(_DR)
+        closed=(K = SVector(0.0, 0.0), t = tr, mob = 0.0)
+        f =
+            swap ? interface_flux(vacant, _OPEN_P, Tr, 712.5, dr, dl, closed, _OPEN_C) :
+            interface_flux(_OPEN_P, vacant, 712.5, Tr, dl, dr, _OPEN_C, closed)
+        evaluated+=1
+        exact+=all(==(0.0), f.n)&&f.p==_OPEN_P
+    end
+    @test evaluated==676
+    @test exact==676
+    # The closed cell holds gas of its own.
+    closed=(K = SVector(0.0, 0.0), t = 0.199, mob = 0.0)
+    f=interface_flux(
+        _OPEN_P,
+        SVector(2.0e4, 5.0e4),
+        712.5,
+        750.0,
+        _DL,
+        _DR,
+        _OPEN_C,
+        closed,
+    )
+    @test all(==(0.0), f.n)
+    @test f.p==_OPEN_P
+end
+
+@testset "a closed half's flux derivative is the local solve's limit" begin
+    # The flux through a half whose coefficients are s times (3e-4, 4e-4, 9e-9):
+    # its derivative in s at the closed half against the local solve's flux
+    # over s as s falls, which approaches it in proportion to s.
+    for (pr, slope, steps) in (
+        (SVector(0.0, 0.0), 5.0, (1e-4, 1e-5, 1e-6, 1e-7)),
+        (SVector(2.0e4, 5.0e4), 2.0, (1e-4, 1e-5, 1e-6)),
+    )
+        flux(s) = interface_flux(
+            _OPEN_P,
+            pr,
+            712.5,
+            750.0,
+            _DL,
+            _DR,
+            _OPEN_C,
+            (K = s*SVector(3e-4, 4e-4), t = 0.199, mob = s*9e-9),
+        ).n
+        d=ForwardDiff.derivative(flux, 0.0)
+        @test all(>(0), d)
+        for s in steps
+            @test maximum(abs, flux(s) ./ s .- d)/maximum(abs, d)≤slope*s
+        end
+    end
+end
