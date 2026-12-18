@@ -86,6 +86,24 @@ PYROLYSIS_SMOKE=1 julia --project=examples examples/06_cone_calorimeter.jl
   `examples/inverse_analysis/data/` (committed). Smoke: every scenario over 20 s.
   `PYROLYSIS_SMOKE=1 julia --project=examples examples/inverse_analysis/plot_diagnostics.jl`
 
+The Douglas fir deck of `convergence_douglas_fir.jl` lives in
+`douglas_fir_deck.jl`, which loads with Pyrolysis alone and defines no run of
+its own: `douglas_fir_material(; grain)`, the fourteen-component wood with the
+phase change of its moisture; `douglas_fir_line(n_cells)`, the 12 mm line at
+50 kW/m²; `douglas_fir_section(nx, ny; sides, grain)`, the same deck on a
+fixed planar section 5 cm wide and 12 mm deep, its sides open to the ambient
+air (convective and re-radiating, exchanging gas through the analogy film) or
+sealed, the wood isotropic or with its grain along the section
+(`grain_along(1; radial = 2)`; along the grain the six solids' gas transfer
+coefficient is ten times and their permeability a thousand times what they
+carry across it); and `DOUGLAS_FIR_SOLVE`, the solve keywords beside `use_ale`.
+The test suite builds its Douglas fir section from it.
+
+```julia
+include("examples/douglas_fir_deck.jl")
+solution = solve(douglas_fir_section(20, 10; grain = true); DOUGLAS_FIR_SOLVE..., use_ale = false)
+```
+
 ## Optimizer script
 
 - **`inverse_analysis/inverse_white_pine.jl`** — recovers white-pine component

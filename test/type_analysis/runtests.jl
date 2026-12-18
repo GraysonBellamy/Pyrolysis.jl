@@ -23,8 +23,11 @@ off its centre, and a waved meridian section from the axis with the grain
 along the axis, and a gas-bearing material under a frame on a fixed planar
 mesh whose conductivity, permeability and transfer coefficient per material
 axis hold laws of different types along its axes, its gas moving under the
-lumped law with Darcy flow and under the dusty-gas law; in both energy forms.
-Reports are limited to the package's own modules.
+lumped law with Darcy flow and under the dusty-gas law, and the Douglas fir
+section of `examples/douglas_fir_deck.jl`, fourteen components with a phase
+change, its gas transfer coefficient and permeability per material axis under
+the grain along the section, open at both sides; in both energy forms. Reports
+are limited to the package's own modules.
 """
 
 using Test
@@ -35,6 +38,8 @@ using Pyrolysis.Assembly: residual!
 using Pyrolysis.ColoredJacobian: jac_prototype, jacobian!
 using Pyrolysis.Closures: EquidistributionCorrection
 using Pyrolysis.Integration: setup
+
+include(joinpath(@__DIR__, "..", "..", "examples", "douglas_fir_deck.jl"))
 
 function _load_jet()
     try
@@ -622,6 +627,10 @@ const _configurations = (
             ),
         ),
         options = (;),
+    ),
+    douglas_fir_section = (
+        problem = () -> douglas_fir_section(4, 2; grain = true, t_end = 1.0),
+        options = (use_ale = false, radiation_model = SURFACE_ABSORPTION),
     ),
 )
 
