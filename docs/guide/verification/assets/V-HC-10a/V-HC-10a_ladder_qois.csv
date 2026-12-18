@@ -1,8 +1,8 @@
 "n_cells","qoi","value","exact","error","tol","within_tol"
 20,"accepted steps, box − line",0.0,NaN,0.0,0.5,true
 20,"rejected steps, box − line",0.0,NaN,0.0,0.5,true
-20,"largest |T_box − T_line| over cells and output times",3.296918293926865e-12,NaN,3.296918293926865e-12,1.0e-8,true
-20,"largest |surface T_box − surface T_line|",2.1600499167107046e-12,NaN,2.1600499167107046e-12,1.0e-8,true
-20,"largest |back T_box − back T_line|",9.094947017729282e-13,NaN,9.094947017729282e-13,1.0e-8,true
-20,"largest spread across the uniform direction",1.3642420526593924e-12,NaN,1.3642420526593924e-12,1.0e-10,true
-20,"largest |box energy / 2 − line energy| / line energy",1.9540739074427112e-15,NaN,1.9540739074427112e-15,1.0e-12,true
+20,"largest |T_box − T_line| over cells and output times",1.4779288903810084e-12,NaN,1.4779288903810084e-12,1.0e-8,true
+20,"largest |surface T_box − surface T_line|",1.0231815394945443e-12,NaN,1.0231815394945443e-12,1.0e-8,true
+20,"largest |back T_box − back T_line|",7.958078640513122e-13,NaN,7.958078640513122e-13,1.0e-8,true
+20,"largest spread across the uniform direction",1.7053025658242404e-12,NaN,1.7053025658242404e-12,1.0e-10,true
+20,"largest |box energy / 2 − line energy| / line energy",1.8728987972584267e-15,NaN,1.8728987972584267e-15,1.0e-12,true

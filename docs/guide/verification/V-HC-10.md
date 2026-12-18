@@ -58,11 +58,11 @@ _The reference is the line's solve of the same problem; both solves start with a
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, box − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 111 and 160 on both |
 | rejected steps, box − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 2 and 3 on both |
-| largest \|T_box − T_line\| over cells and output times | 3.297e-12 | — | 3.297e-12 | 1e-08 | yes | observed 3.3e-12 and 4.2e-12 K |
-| largest \|surface T_box − surface T_line\| | 2.16e-12 | — | 2.16e-12 | 1e-08 | yes | observed 2.2e-12 and 3.1e-12 K |
-| largest \|back T_box − back T_line\| | 9.095e-13 | — | 9.095e-13 | 1e-08 | yes | observed 9.1e-13 and 1.0e-12 K |
-| largest spread across the uniform direction | 1.364e-12 | — | 1.364e-12 | 1e-10 | yes | observed 1.4e-12 and 2.2e-12 K |
-| largest \|box energy / 2 − line energy\| / line energy | 1.954e-15 | — | 1.954e-15 | 1e-12 | yes | live energy, every output time; observed 2.0e-15 and 6.4e-16 |
+| largest \|T_box − T_line\| over cells and output times | 1.478e-12 | — | 1.478e-12 | 1e-08 | yes | observed 3.3e-12 and 4.2e-12 K |
+| largest \|surface T_box − surface T_line\| | 1.023e-12 | — | 1.023e-12 | 1e-08 | yes | observed 2.2e-12 and 3.1e-12 K |
+| largest \|back T_box − back T_line\| | 7.958e-13 | — | 7.958e-13 | 1e-08 | yes | observed 9.1e-13 and 1.0e-12 K |
+| largest spread across the uniform direction | 1.705e-12 | — | 1.705e-12 | 1e-10 | yes | observed 1.4e-12 and 2.2e-12 K |
+| largest \|box energy / 2 − line energy\| / line energy | 1.873e-15 | — | 1.873e-15 | 1e-12 | yes | live energy, every output time; observed 2.0e-15 and 6.4e-16 |
 
 ![V-HC-10a surface_T_history](assets/V-HC-10a/V-HC-10a_surface_T_history.png)
 
@@ -87,11 +87,11 @@ _The reference is the line's solve of the same problem; both solves start with a
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, box − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 103 and 153 on both |
 | rejected steps, box − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 2 and 3 on both |
-| largest \|T_box − T_line\| over cells and output times | 1.819e-12 | — | 1.819e-12 | 1e-08 | yes | observed 1.8e-12 and 2.3e-12 K |
-| largest \|surface T_box − surface T_line\| | 1.364e-12 | — | 1.364e-12 | 1e-08 | yes | observed 1.4e-12 and 1.1e-12 K |
-| largest \|back T_box − back T_line\| | 7.958e-13 | — | 7.958e-13 | 1e-08 | yes | observed 8.0e-13 and 4.5e-13 K |
-| largest spread across the uniform direction | 1.592e-12 | — | 1.592e-12 | 1e-10 | yes | observed 1.6e-12 and 2.0e-12 K |
-| largest \|box energy / (π ρ₂²) − line energy\| / line energy | 1.616e-15 | — | 1.616e-15 | 1e-12 | yes | live energy, every output time; observed 1.6e-15 and 1.4e-15 |
+| largest \|T_box − T_line\| over cells and output times | 1.364e-12 | — | 1.364e-12 | 1e-08 | yes | observed 1.8e-12 and 2.3e-12 K |
+| largest \|surface T_box − surface T_line\| | 1.023e-12 | — | 1.023e-12 | 1e-08 | yes | observed 1.4e-12 and 1.1e-12 K |
+| largest \|back T_box − back T_line\| | 4.547e-13 | — | 4.547e-13 | 1e-08 | yes | observed 8.0e-13 and 4.5e-13 K |
+| largest spread across the uniform direction | 7.958e-13 | — | 7.958e-13 | 1e-10 | yes | observed 1.6e-12 and 2.0e-12 K |
+| largest \|box energy / (π ρ₂²) − line energy\| / line energy | 1.606e-15 | — | 1.606e-15 | 1e-12 | yes | live energy, every output time; observed 1.6e-15 and 1.4e-15 |
 
 ![V-HC-10b surface_T_history](assets/V-HC-10b/V-HC-10b_surface_T_history.png)
 

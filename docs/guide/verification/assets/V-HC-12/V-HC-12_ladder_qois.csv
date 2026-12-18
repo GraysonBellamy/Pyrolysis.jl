@@ -1,29 +1,29 @@
 "n_cells","qoi","value","exact","error","tol","within_tol"
-8,"L² cell-temperature error at 3000 s",0.9686523484868982,0.0,0.9686523484868982,2.9061,true
+8,"L² cell-temperature error at 3000 s",0.9686523484868312,0.0,0.9686523484868312,2.9061,true
 8,"L∞ cell-temperature error at 3000 s",2.9291672359410086,0.0,2.9291672359410086,8.786999999999999,true
-8,"heat flow out through the outer wall at 3000 s, relative error",1.4988082530798645,1.505223437084312,0.004261947991504853,0.012786,true
-8,"heat flow out through the end z = H at 3000 s, relative error",4.491142431209556,4.569274950516224,0.01709954427186326,0.0513,true
+8,"heat flow out through the outer wall at 3000 s, relative error",1.4988082530798752,1.505223437084312,0.004261947991497773,0.012786,true
+8,"heat flow out through the end z = H at 3000 s, relative error",4.491142431209565,4.569274950516224,0.017099544271861316,0.0513,true
 8,"heat flow in through the inner wall at 3000 s, relative error",5.989950684010683,6.074498387600535,0.01391846671034326,0.04176,true
-8,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",1.2007089870093634e-9,0.0,1.2007089870093634e-9,0.001,true
-8,"steady state's energy-row residual / the start's",6.082569520363737e-14,0.0,6.082569520363737e-14,1.0e-8,true
-16,"L² cell-temperature error at 3000 s",0.24795893832972202,0.0,0.24795893832972202,2.9061,true
+8,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",1.2008288293093694e-9,0.0,1.2008288293093694e-9,0.001,true
+8,"steady state's energy-row residual / the start's",6.51703877181845e-14,0.0,6.51703877181845e-14,1.0e-8,true
+16,"L² cell-temperature error at 3000 s",0.24795893832984006,0.0,0.24795893832984006,2.9061,true
 16,"L∞ cell-temperature error at 3000 s",0.8337542345004749,0.0,0.8337542345004749,8.786999999999999,true
-16,"heat flow out through the outer wall at 3000 s, relative error",1.5035808211392236,1.505223437084312,0.0010912771516966503,0.012786,true
-16,"heat flow out through the end z = H at 3000 s, relative error",4.549393667133104,4.569274950516224,0.004351080554010918,0.0513,true
-16,"heat flow in through the inner wall at 3000 s, relative error",6.052974488212154,6.074498387600535,0.0035433212777397603,0.04176,true
-16,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",1.0078103285094475e-9,0.0,1.0078103285094475e-9,0.001,true
-16,"steady state's energy-row residual / the start's",2.4475414224148294e-13,0.0,2.4475414224148294e-13,1.0e-8,true
-32,"L² cell-temperature error at 3000 s",0.06236356149099976,0.0,0.06236356149099976,2.9061,true
-32,"L∞ cell-temperature error at 3000 s",0.22161360413116427,0.0,0.22161360413116427,8.786999999999999,true
-32,"heat flow out through the outer wall at 3000 s, relative error",1.504810273531915,1.505223437084312,0.000274486526197913,0.012786,true
-32,"heat flow out through the end z = H at 3000 s, relative error",4.5642818607172,4.569274950516224,0.0010927531945653466,0.0513,true
-32,"heat flow in through the inner wall at 3000 s, relative error",6.069092134236707,6.074498387600535,0.0008899917357561252,0.04176,true
-32,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",8.192362198876802e-10,0.0,8.192362198876802e-10,0.001,true
-32,"steady state's energy-row residual / the start's",1.1050476952728917e-12,0.0,1.1050476952728917e-12,1.0e-8,true
-64,"L² cell-temperature error at 3000 s",0.015614444494958737,0.0,0.015614444494958737,2.9061,true
+16,"heat flow out through the outer wall at 3000 s, relative error",1.503580821139211,1.505223437084312,0.0010912771517050588,0.012786,true
+16,"heat flow out through the end z = H at 3000 s, relative error",4.54939366713307,4.569274950516224,0.0043510805540183045,0.0513,true
+16,"heat flow in through the inner wall at 3000 s, relative error",6.052974488212159,6.074498387600535,0.003543321277738883,0.04176,true
+16,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",1.0070052926822369e-9,0.0,1.0070052926822369e-9,0.001,true
+16,"steady state's energy-row residual / the start's",2.4010394942112873e-13,0.0,2.4010394942112873e-13,1.0e-8,true
+32,"L² cell-temperature error at 3000 s",0.062363561491288445,0.0,0.062363561491288445,2.9061,true
+32,"L∞ cell-temperature error at 3000 s",0.2216136041312211,0.0,0.2216136041312211,8.786999999999999,true
+32,"heat flow out through the outer wall at 3000 s, relative error",1.50481027353185,1.505223437084312,0.0002744865262411352,0.012786,true
+32,"heat flow out through the end z = H at 3000 s, relative error",4.564281860717096,4.569274950516224,0.001092753194588089,0.0513,true
+32,"heat flow in through the inner wall at 3000 s, relative error",6.069092134236726,6.074498387600535,0.0008899917357529085,0.04176,true
+32,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",8.104700745559687e-10,0.0,8.104700745559687e-10,0.001,true
+32,"steady state's energy-row residual / the start's",1.1273635425222305e-12,0.0,1.1273635425222305e-12,1.0e-8,true
+64,"L² cell-temperature error at 3000 s",0.015614444494911055,0.0,0.015614444494911055,2.9061,true
 64,"L∞ cell-temperature error at 3000 s",0.057074584477675216,0.0,0.057074584477675216,8.786999999999999,true
-64,"heat flow out through the outer wall at 3000 s, relative error",1.5051199879778967,1.505223437084312,6.872674439333734e-5,0.012786,true
-64,"heat flow out through the end z = H at 3000 s, relative error",4.568025219245067,4.569274950516224,0.00027350756623123023,0.0513,true
-64,"heat flow in through the inner wall at 3000 s, relative error",6.073145207221827,6.074498387600535,0.00022276413497293997,0.04176,true
-64,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.0810395891780763e-10,0.0,3.0810395891780763e-10,0.001,true
-64,"steady state's energy-row residual / the start's",4.211143235143715e-12,0.0,4.211143235143715e-12,1.0e-8,true
+64,"heat flow out through the outer wall at 3000 s, relative error",1.5051199879779125,1.505223437084312,6.87267443828637e-5,0.012786,true
+64,"heat flow out through the end z = H at 3000 s, relative error",4.56802521924507,4.569274950516224,0.0002735075662306471,0.0513,true
+64,"heat flow in through the inner wall at 3000 s, relative error",6.073145207221834,6.074498387600535,0.00022276413497177028,0.04176,true
+64,"steadiness ‖T(3000 s) − T_ss‖ / ‖T_ss − T_exact‖",3.14771922161166e-10,0.0,3.14771922161166e-10,0.001,true
+64,"steady state's energy-row residual / the start's",4.701173013381571e-12,0.0,4.701173013381571e-12,1.0e-8,true

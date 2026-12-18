@@ -75,10 +75,10 @@ The expected spatial order is 2, every pair of the ladder within 0.1 of it.
 
 | cells along z (the mesh is 2n × n) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 10 | 0.1 | 0.04804 | 0.08846 | 0.1368 |
-| 20 | 0.05 | 0.2633 | 0.02209 | 0.03417 |
-| 40 | 0.025 | 1.591 | 0.005521 | 0.00854 |
-| 80 | 0.0125 | 11.79 | 0.00138 | 0.002135 |
+| 10 | 0.1 | 0.01384 | 0.08846 | 0.1368 |
+| 20 | 0.05 | 0.06013 | 0.02209 | 0.03417 |
+| 40 | 0.025 | 0.3776 | 0.005521 | 0.00854 |
+| 80 | 0.0125 | 2.346 | 0.00138 | 0.002135 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -129,10 +129,10 @@ Observed order 2.001 (L2), expected 2.0.
 
 | cells along z (the mesh is 2n × n) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 10 | 0.1 | 0.05531 | 0.0615 | 0.09222 |
-| 20 | 0.05 | 0.3012 | 0.01535 | 0.02305 |
-| 40 | 0.025 | 1.777 | 0.003836 | 0.005763 |
-| 80 | 0.0125 | 12.59 | 0.0009589 | 0.001441 |
+| 10 | 0.1 | 0.01701 | 0.0615 | 0.09222 |
+| 20 | 0.05 | 0.07461 | 0.01535 | 0.02305 |
+| 40 | 0.025 | 0.4352 | 0.003836 | 0.005763 |
+| 80 | 0.0125 | 2.716 | 0.0009589 | 0.001441 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

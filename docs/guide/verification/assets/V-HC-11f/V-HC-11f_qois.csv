@@ -1,6 +1,6 @@
 "qoi","value","exact","error","tol","within_tol","comment"
 "ring–line difference, max |ring mean − line cell| over rings and output times",0.017329270556615484,0.0,0.017329270556615484,3.279,true,"K; 3× observed 1.093 K (n = 8, both energy forms)"
-"largest spread within a ring",1.3642420526593924e-11,0.0,1.3642420526593924e-11,1.0e-10,true,"K; criterion; observed 1.1e-12 and 1.0e-12 K (n = 8, temperature and enthalpy forms)"
-"outer ring's conversion of wood at t_end, inside (0.2, 0.9)",0.6340474363094302,0.55,0.08404743630943012,0.35,true,"criterion: the outer ring chars partly, so the run mixes the components; observed 0.4929 (n = 8, both energy forms)"
+"largest spread within a ring",1.0345502232667059e-11,0.0,1.0345502232667059e-11,1.0e-10,true,"K; criterion; observed 1.1e-12 and 1.0e-12 K (n = 8, temperature and enthalpy forms)"
+"outer ring's conversion of wood at t_end, inside (0.2, 0.9)",0.6340474363094297,0.55,0.08404743630942968,0.35,true,"criterion: the outer ring chars partly, so the run mixes the components; observed 0.4929 (n = 8, both energy forms)"
 "accepted steps, annulus − line",0.0,NaN,0.0,0.5,true,"must be equal; observed 147 and 189 on both (n = 8, temperature and enthalpy forms)"
 "rejected steps, annulus − line",0.0,NaN,0.0,0.5,true,"must be equal; observed 0 on both (n = 8, both energy forms)"
