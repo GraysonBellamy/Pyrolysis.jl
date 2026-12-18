@@ -136,8 +136,13 @@ face … of :left takes the mirror datum, but at the start the material's conduc
 turn the flux through it off its normal: the tangential part is … of the flux, above
 1.0e-8`). The mirror datum is then exact to `1e-8` of the flux at the start, and at a
 later state to `1e-8` times that state's ratio of the largest to the smallest
-conductivity along the axes. A frame with an axis along the plane's normal passes, as
-does any orientation of a material with one conductivity law along every axis. On a
+conductivity along the axes. Where gas moves, the normal must also be a principal
+direction of each group of axes that share a permeability and a gas transfer coefficient
+law, to the same `1e-8`, whatever the conductivity (`the face … of :left takes the
+mirror datum, but its normal is not a principal direction of the material's frame there
+for the gas transport coefficients`). A frame with an axis along the plane's normal
+passes, as does any orientation of a material with one conductivity law and, where gas
+moves, one permeability and one gas transfer coefficient law along every axis. On a
 fixed mesh aligned with the transport no cell fits a gradient: a symmetry face conducts
 nothing, as an adiabatic one does, and the temperature reported at it is its cell's.
 

@@ -330,7 +330,12 @@ turn the flux through it off its normal: the tangential part is … of the flux,
 1.0e-8"). The mirror datum is thus exact to $10^{-8}$ of the flux at the start; at a later
 state the tangential part of $\mathbf K_{i,f}\hat{\mathbf n}$ is at most
 $10^{-8}\sum_g k_{i,g}$, of the order of $10^{-8}$ times that state's ratio of the cell's
-largest to its smallest axis conductivity. A symmetry plane normal to an axis of the
+largest to its smallest axis conductivity. Where gas moves, the first test is made as
+well for each group of axes that share a permeability and a gas transfer coefficient law
+(`transport_groups`, §4.4.11), whose tensors $\mathbf C_{i,f}$ the gas transport forms from
+the same frames (§9.6), whatever the conductivity, one per cell included ("the face … of :… takes the
+mirror datum, but its normal is not a principal direction of the material's frame there
+for the gas transport coefficients"). A symmetry plane normal to an axis of the
 material passes; one oblique to two axes of different laws is refused. On the axis of a
 meridian section the first test is that the radial direction is a principal direction of
 each group's projector at the axis faces, the statement that the axis is a line of

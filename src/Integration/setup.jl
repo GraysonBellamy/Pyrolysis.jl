@@ -850,37 +850,65 @@ const MIRROR_PRINCIPAL_TOLERANCE = 1e-8
 
 # Every face of a symmetry tag or an axis (`mirror`, by face; `nothing` for
 # none) has a normal that is a principal direction of its cell's conductivity
-# tensor, so that the mirror image of the cell has the cell's own tensor,
-# whichever form the conduction takes: such a plane is a symmetry of the
-# problem only where it is one of the material. `frames` is the conduction's
-# table of frames (`nothing` where the conductivity is one per cell: every
-# direction is principal); `T0` and `ξ0` are the initial temperatures and
-# concentrations.
-_check_mirror_principal(::Nothing, mirror, topo, g0, T0, ξ0) = nothing
-_check_mirror_principal(::FaceFrames, ::Nothing, topo, g0, T0, ξ0) = nothing
+# tensor and, where gas moves, of its gas transport coefficients' tensors, so
+# that the mirror image of the cell has the cell's own tensors, whichever form
+# the conduction takes: such a plane is a symmetry of the problem only where it
+# is one of the material. `frames` is the conduction's table of frames and
+# `gas_frames` the gas transport's (each `nothing` where its laws are one per
+# cell: every direction is principal); `T0` and `ξ0` are the initial
+# temperatures and concentrations.
+function _check_mirror_principal(frames, gas_frames, mirror, topo, g0, T0, ξ0)
+    mirror === nothing && return nothing
+    _check_mirror_conduction(frames, mirror, topo, g0, T0, ξ0)
+    if gas_frames !== nothing
+        groups = transport_groups(gas_frames.axes)
+        for f in eachindex(mirror)
+            mirror[f] || continue
+            _check_mirror_face(
+                gas_frames,
+                groups,
+                f,
+                topo,
+                g0,
+                " for the gas transport coefficients",
+            )
+        end
+    end
+    return nothing
+end
+
+# The normal of face `f` is a principal direction of each group of axes in
+# `groups`: of the in-plane block `B = Σ_a p_a p_aᵀ` of the group's projector,
+# whatever the state. `what` ends the refusal's message.
+function _check_mirror_face(frames::FaceFrames, groups, f, topo, g0, what)
+    P = frames.frame[f]
+    n = g0.face_normal[f]
+    for g in groups
+        v = sum(P[:, a] * dot(P[:, a], n) for a in g)
+        norm(v - dot(n, v) * n) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
+            ArgumentError(
+                "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its " *
+                "normal is not a principal direction of the material's frame there$what",
+            ),
+        )
+    end
+    return nothing
+end
 
 # Under the material's frames the tensor at a face that takes the mirror datum
 # changes with the state, so the face normal is a principal direction of each
-# group of axes that share a conductivity law: of the in-plane block
-# `B = Σ_a p_a p_aᵀ` of the group's projector, whatever the state. And at the
-# start, with the conductivities of the face's cell at the initial temperature
-# and concentrations, the flux through the face is along its normal:
+# group of axes that share a conductivity law. And at the start, with the
+# conductivities of the face's cell at the initial temperature and
+# concentrations, the flux through the face is along its normal:
 # `K n = P (k ⊙ (Pᵀ n))` has no tangential part beyond the tolerance of `|K n|`.
-function _check_mirror_principal(frames::FaceFrames, mirror::Vector{Bool}, topo, g0, T0, ξ0)
+_check_mirror_conduction(::Nothing, mirror, topo, g0, T0, ξ0) = nothing
+function _check_mirror_conduction(frames::FaceFrames, mirror, topo, g0, T0, ξ0)
     groups = conductivity_groups(frames.axes)
     for f in eachindex(mirror)
         mirror[f] || continue
+        _check_mirror_face(frames, groups, f, topo, g0, "")
         P = frames.frame[f]
         n = g0.face_normal[f]
-        for g in groups
-            v = sum(P[:, a] * dot(P[:, a], n) for a in g)
-            norm(v - dot(n, v) * n) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
-                ArgumentError(
-                    "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its " *
-                    "normal is not a principal direction of the material's frame there",
-                ),
-            )
-        end
         i = topo.faces[f].cells[1]
         k = axis_conductivities(
             frames,
@@ -917,6 +945,32 @@ function _validate_transport_support_axes(frames::FaceFrames, material, ξ0; kw.
         catch e
             e isa ArgumentError || rethrow()
             throw(ArgumentError(string(e.msg, " (along material axis ", a, ")")))
+        end
+    end
+    return nothing
+end
+
+# A gas-bearing cell starts inside its transport domain along each material
+# axis whose transport-matrix membership differs from the set-up material's
+# (`domain_materials`), as the problem's validation holds it along the set-up
+# material; `held` the components each cell holds (`nothing`: every one).
+function _check_domain_axes(given::Material, material::Material, ξ0, T0, held)
+    has_gas(material) || return nothing
+    gas = findfirst(is_gas, material.components)
+    members(m) = map(participates_in_transport, m.components)
+    for a = 1:3
+        along = along_axis(given, a)
+        members(along) == members(material) && continue
+        for i in axes(ξ0, 2)
+            held === nothing || held[gas, i] || continue
+            domain = transport_domain(_cell_concentrations(ξ0, i, material), T0[i], along)
+            domain.admissible || throw(
+                ArgumentError(
+                    "cell $i: $(domain.outcome) along material axis $a, matrix occupancy " *
+                    "$(domain.q), skeletal occupancy $(domain.skeletal); supply " *
+                    "applicable endpoint data or stay in the declared matrix domain",
+                ),
+            )
         end
     end
     return nothing
@@ -1495,6 +1549,7 @@ function setup(
         moving_support = !(correction isa NoCorrection),
         held,
     )
+    oriented && _check_domain_axes(given.material, material, ξ0, T0, held)
     _check_pooling_faces(problem.bc_set, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
@@ -1620,7 +1675,15 @@ function setup(
         mask,
     )
     _check_transfer_entry(kernels, topo, deactivation)
-    _check_mirror_principal(frames, _mirror_faces(problem.bc_set, topo), topo, g0, T0, ξ0)
+    _check_mirror_principal(
+        frames,
+        gas_frames,
+        _mirror_faces(problem.bc_set, topo),
+        topo,
+        g0,
+        T0,
+        ξ0,
+    )
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)
     ws = ResidualWorkspace(def, T0)
 

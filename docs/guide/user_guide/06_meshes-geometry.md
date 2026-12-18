@@ -873,8 +873,9 @@ the problem gives no orientation, an orientation on a moving mesh, a frame that 
 undefined there (a ring orientation on its pith's line; §6.8.5), and a symmetry tag of a
 moving mesh that is not normal to a coordinate axis (§5.1.1); under an orientation it
 refuses, whichever form the conduction takes, a face of a symmetry tag or of the axis
-whose normal is not a principal direction of the material's frame there or across which
-the conductivities at the start turn the flux off the normal (§5.1.1). On a meridian
+whose normal is not a principal direction of the material's frame there (of the
+conductivity laws and, where gas moves, of the transport laws) or across which the
+conductivities at the start turn the flux off the normal (§5.1.1). On a meridian
 section it refuses as well a material whose frame does not keep the azimuth a principal
 direction of the axes that share a conductivity law or, where gas moves, a transport law
 (§6.8.5), a condition or a symmetry declaration on the axis, and `deformation`, whose rows
@@ -1044,9 +1045,9 @@ material = Material(name = :wood, components = (wood,))
 conductivity_groups(ntuple(a -> along_axis(material, a), 3))   # [[1], [2, 3]]
 ```
 
-The conductivity's groups decide what a face that takes the mirror datum requires of the
-frame (§5.1.1); with the transport's groups, where gas moves, they decide what a meridian
-section requires, whether the faces are aligned with the transport (§6.8.4) and how far
+The conductivity's groups and, where gas moves, the transport's decide what a face that
+takes the mirror datum requires of the frame (§5.1.1), what a meridian section requires,
+whether the faces are aligned with the transport (§6.8.4) and, where gas moves, how far
 the frame may turn across a face.
 
 **A meridian section** holds a material symmetric about its axis: the azimuth must be a

@@ -800,8 +800,9 @@ material wood has a property per material axis, and on a mesh of more than one
 dimension the problem gives the material's orientation: PyrolysisProblem(...;
 orientation = ...)`). The orientation itself is evaluated and checked by `setup`,
 at every face (§6.8.5), which also checks the transport support along each material
-axis that lies in the mesh's directions (§3.3.4) and the alignment of the faces with
-the gas transport (§6.8.4).
+axis that lies in the mesh's directions (§3.3.4), that a cell that holds gas starts
+inside its transport domain along each material axis (§3.3.4), and the alignment of the
+faces with the gas transport (§6.8.4).
 
 The regions and interfaces of a problem (§7.1.4) are checked when the problem
 is built, before validation: the constructor refuses a cell in no region (`cell

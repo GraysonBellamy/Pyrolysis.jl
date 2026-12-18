@@ -209,7 +209,7 @@ The end of the declared transport domain is not a rejection: the solve ends
 there, at the crossing located by an event on [`transport_margin`](@ref),
 which each evaluation stores with the residual it remembers.
 """
-struct DomainCheck{D<:ResidualDefinition,W<:ResidualWorkspace,M<:DerivedState}
+struct DomainCheck{D<:ResidualDefinition,W<:ResidualWorkspace,M<:DerivedState,A<:Tuple}
     def::D
     ws::W
     du::Vector{Float64}
@@ -229,6 +229,7 @@ struct DomainCheck{D<:ResidualDefinition,W<:ResidualWorkspace,M<:DerivedState}
     read_valid::Base.RefValue{Bool}
     read_margin::Base.RefValue{Tuple{Float64,Int}}
     mapped::M
+    materials::A
 end
 
 # The gas components' indices and molar masses. The components differ in type, so
@@ -271,7 +272,30 @@ function DomainCheck(cp; max_consecutive::Int = MAX_CONSTRAINT_REJECTIONS)
         Ref(false),
         Ref((Inf, 0)),
         DerivedState{Float64}(layout, def.setup, copy(cp.ws.T_warm)),
+        domain_materials(cp.problem.material, def.setup.material, def.setup.topology),
     )
+end
+
+"""
+	domain_materials(given, material, topology) -> Tuple
+
+The materials along which a cell's transport domain is read
+([`transport_domain`](@ref)): `material`, the set-up material, and on a mesh of
+more than one dimension the material along each axis of `given`, the problem's
+material ([`along_axis`](@ref)), whose transport-matrix membership
+([`participates_in_transport`](@ref)) differs from that of every material
+before it. Each axis mixes its coefficients over its own members, so the
+domain ends where it ends along any axis.
+"""
+function domain_materials(given::Material, material::Material, topology::MeshTopology)
+    topology isa MeshTopology{1} && return (material,)
+    members(m) = map(participates_in_transport, m.components)
+    out = Any[material]
+    for a = 1:3
+        along = along_axis(given, a)
+        any(m -> members(m) == members(along), out) || push!(out, along)
+    end
+    return Tuple(out)
 end
 
 """
@@ -299,8 +323,10 @@ The smallest margin of a live cell of the derived state `ds` that holds gas
 to the end of the declared transport domain ([`transport_domain`](@ref)), and that cell: with
 `hi = blend[2]`, the matrix occupancy's `(q − hi)/hi`, and with an endpoint the
 larger of that and `(s_max − s)/hi`, `s` the skeletal occupancy and `s_max` the
-endpoint's `max_skeletal_occupancy`. Continuous in the state, and negative
-exactly where the domain has ended; `(Inf, 0)` without gas transport.
+endpoint's `max_skeletal_occupancy`; a cell's margin is the smallest over the
+materials its domain is read along ([`domain_materials`](@ref)). Continuous in
+the state, and negative exactly where the domain has ended; `(Inf, 0)` without
+gas transport.
 """
 transport_margin(check::DomainCheck, ds::DerivedState, ::NoGasTransport) = (Inf, 0)
 function transport_margin(
@@ -308,22 +334,30 @@ function transport_margin(
     ds::DerivedState{NC},
     model::GasTransport,
 ) where {NC}
-    material = check.def.setup.material
-    hi = model.blend[2]
-    endpoint = model.endpoint
     mask = check.def.setup.mask
     margin, cell = Inf, 0
     for i = 1:n_cells(check.def.layout)
         ds.active[i] || continue
         holds_gas(mask, i) || continue
         ξ = ntuple(j -> ds.m[j, i] / ds.V[i], Val(NC))
-        domain = transport_domain(ξ, ds.T[i], material)
-        x = (domain.q - hi) / hi
-        endpoint === nothing ||
-            (x = max(x, (endpoint.max_skeletal_occupancy - domain.skeletal) / hi))
+        x = mapreduce(
+            material -> _domain_margin(transport_domain(ξ, ds.T[i], material), model),
+            min,
+            check.materials,
+        )
         x < margin && ((margin, cell) = (x, i))
     end
     return margin, cell
+end
+
+# The margin of a cell's transport domain `domain` to its end under `model`.
+function _domain_margin(domain, model::GasTransport)
+    hi = model.blend[2]
+    endpoint = model.endpoint
+    x = (domain.q - hi) / hi
+    endpoint === nothing ||
+        (x = max(x, (endpoint.max_skeletal_occupancy - domain.skeletal) / hi))
+    return x
 end
 
 """

@@ -488,10 +488,15 @@ a liquid with no `λ` whose permeability is zero along the grain and positive ac
 takes no part in the transport of a column along the grain. On a mesh of two or three
 dimensions the membership is decided along each material axis, for the coefficients
 along that axis: such a liquid weights the mixing of the coefficients across the grain
-and not of those along it. The transport-matrix occupancy that ends the transport domain
-(§7.5.2) is the one along the first axis, and the check of a mixing rule's transport
-support runs along each material axis that lies in the mesh's directions at some face,
-its refusal naming the axis (`… (along material axis 2)`).
+and not of those along it. The transport domain (§7.5.2) follows each axis's membership
+too: a cell's transport-matrix occupancy is read along the first axis and along each
+axis whose membership differs from it, the solve ends where the domain ends along any of
+them, and `setup` refuses a cell that holds gas and starts outside it along such an axis
+(`cell …: matrix_exhausted along material axis 2, matrix occupancy …, skeletal occupancy
+…; supply applicable endpoint data or stay in the declared matrix domain`).
+The check of a mixing rule's transport support runs along each material axis that lies
+in the mesh's directions at some face, its refusal naming the axis (`… (along material
+axis 2)`).
 
 ---
 

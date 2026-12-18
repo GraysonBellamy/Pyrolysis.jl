@@ -371,7 +371,9 @@ whether it has one). `setup`, `validate_problem` and `solve` use the material al
 the axis the problem's line declares (`material_axis`, §16.3.1), and on a mesh of two
 or three dimensions the material along the first axis of the problem's `orientation`,
 the conduction, gas transport and thermal boundary kernels reading the conductivity,
-the permeability and the gas transfer coefficient along each axis (§6.8.5). They refuse
+the permeability and the gas transfer coefficient along each axis (§6.8.5) and the
+transport domain read as well along each axis whose transport-matrix membership differs
+from the first's (§3.3.4). They refuse
 a material with a per-axis property on a line that declares none and on a mesh of more
 dimensions whose problem gives no orientation.
 `Pyrolysis.Materials.conductivity_groups(axes)`, `axes` the material along each of its
@@ -1198,11 +1200,14 @@ coordinate axis, and under `:balance` one on an end of the column whose nodes mo
 that is not a 3 × 3 matrix of finite real numbers with columns orthonormal to `1e-8` at
 some face centre (a ring orientation at a face centred on its pith's line among them),
 under an orientation a face of a symmetry tag or of the axis whose normal is not a
-principal direction of the material's frame there, in either form of the conduction, or
+principal direction of the material's frame there (of the conductivity laws and, where
+gas moves, of the transport laws), in either form of the conduction, or
 across which the conductivities at the start turn the flux off the normal by more than
 `1e-8` of it, a pooling film on a tag whose faces do not all look along the mesh's last
 coordinate direction, under an orientation a series mixture whose support can change
-along a material axis in the mesh's directions (the message naming the axis), and where
+along a material axis in the mesh's directions (the message naming the axis) and a cell
+that holds gas starting outside its transport domain along a material axis whose
+transport-matrix membership differs from the first axis's, and where
 gas moves a K-orthogonality defect of the gas transport above 1° at the start
 (`the mesh is not aligned with the gas transport: …`) and an orientation that turns by
 more than 50° between the two cells of an interior face; on a meridian section a
@@ -1847,7 +1852,7 @@ Technical Reference chapter.
 | floors of a collapsed face or cell on a mesh of two or three dimensions, `ℓ = 1e-8 · h` with `h` the mesh's `reference_length` | an area vector per unit measure shorter than `√2 ℓ^(D−1)` (on a meridian section the edge, shorter than `√2 ℓ`) floored smoothly at `ℓ^(D−1)`; a cell's centre guarded within `2 · 1e-8 · h^D` of a zero volume per unit measure (the section's area on a meridian section) | `LENGTH_FLOOR_FRACTION` (`Meshes`) | §13 |
 | face-area floor of the relative fluxes on a meridian section | `1e-8` of each face's reference area; a face of zero reference area (on the axis) carries none | `AREA_FLOOR_FRACTION` (`Kernels`) | §11 |
 | a material's frame at a face centre | every entry of `QᵀQ − I` at most `1e-8`; the frame used as given | `FRAME_TOLERANCE` (`Problem`) | §7 |
-| principal-direction tests under an orientation, at a face that takes the mirror datum (in either form of the conduction) and, on a meridian section, at every face | the face's normal, and on a meridian section the azimuth, a principal direction of each group of axes that share a conductivity law (the azimuth also of each that shares a gas transport law, where gas moves), in the frame at the face, within an absolute `1e-8`; at a mirror face at the start `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|`, with the conductivities of the face's cell at the initial temperature and composition; a pooling film's face, on a mesh of more dimensions, has `n_D ≥ 1 − 1e-8` along the last coordinate direction | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
+| principal-direction tests under an orientation, at a face that takes the mirror datum (in either form of the conduction) and, on a meridian section, at every face | the face's normal, and on a meridian section the azimuth, a principal direction of each group of axes that share a conductivity law (both also of each that shares a gas transport law, where gas moves), in the frame at the face, within an absolute `1e-8`; at a mirror face at the start `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|`, with the conductivities of the face's cell at the initial temperature and composition; a pooling film's face, on a mesh of more dimensions, has `n_D ≥ 1 − 1e-8` along the last coordinate direction | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
 | K-orthogonality of the gas transport on a fixed mesh of more dimensions | the largest angle at the faces that carry gas between `C n` and the line of the two-point flux (§9.3): at most 1° at the start (`setup`), reported above `1e-8` rad; past 1° at an accepted state where it depends on the state, the solve ends `:misaligned` | `GAS_ORTHOGONALITY_TOLERANCE` (`Integration`) | §13 |
 | aligned faces, the two-point form | at every face that carries heat or gas, for each group of axes that share their laws, `Σ_{a∈g} p_a (p_a·n)` of norm at most `1e-10`, or within a sine of `1e-10` of the line of the two-point flux; a side whose `\|C n\|` is at most `1e-10` of its largest coefficient along the axes counts no K-orthogonality defect | `ALIGNED_TOLERANCE` (`Kernels`) | §13 |
 | frame turn across a face where gas moves | the projector of each group of axes at the two cell centres of an interior face differs by at most `√2 sin 50°` in the Frobenius norm, the frame turning by at most 50° | `FRAME_TURN` (`Integration`), `sind(50)` | §7 |

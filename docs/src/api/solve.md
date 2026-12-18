@@ -32,6 +32,7 @@ kencarp4_policy
 StructuredKLU
 Integration.DomainCheck
 Integration.transport_margin
+Integration.domain_materials
 Integration.inadmissible
 Integration.consistent_state!
 Integration.default_linear_solver

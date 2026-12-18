@@ -567,7 +567,11 @@ more than one dimension without an orientation ("…, and on a mesh of more than
 dimension the problem gives the material's orientation: PyrolysisProblem(...; orientation
 = ...)"). Under an orientation the check of the transport support (§9.3.1) runs on the
 material along each axis that has a part in the mesh's directions at some face, and its
-message names the axis ("… (along material axis 2)"). A conductivity that is not
+message names the axis ("… (along material axis 2)"). The transport domain is read along
+the first axis and along each other axis whose transport-matrix membership differs from
+it (§9.3.3): a cell that holds gas and starts outside it along such an axis is refused
+("cell …: … along material axis …, matrix occupancy …, skeletal occupancy …; supply
+applicable endpoint data or stay in the declared matrix domain"). A conductivity that is not
 positive along some axis is refused by the component's constructor as a scalar one is
 (§4.4). Under `DustyGas` without a pore diameter or a capillary regularization, the
 transport matrix's permeabilities are accepted where each is a positive constant along
@@ -720,7 +724,9 @@ on a mesh of two or three dimensions under an orientation the solve uses the mat
 along the first axis, and where its conductivity law differs between two axes the
 conduction kernels use the material along each of the three, as the gas transport
 kernels do where gas moves and its conductivity, permeability or gas transfer
-coefficient law differs between two axes (§4.4.11, §7.1.3, §9.6).
+coefficient law differs between two axes (§4.4.11, §7.1.3, §9.6), and the end of the
+transport domain is read as well along each axis whose transport-matrix membership
+differs from the first's (§9.3.3).
 
 The `depletion_limiter` field carries the material's own `DepletionLimiter`
 (defaults `threshold = 1.0` kg·m⁻³, `join = 1.0`, `base_scale = 1e-8` kg·m⁻³,

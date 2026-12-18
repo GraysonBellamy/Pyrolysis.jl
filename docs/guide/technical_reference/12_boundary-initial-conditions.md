@@ -810,7 +810,8 @@ across the plane would give, and the half domain's rows are the full domain's. W
 conductivity per cell every direction is principal. Under the material's frames `setup`
 therefore requires, in either form of the conduction, each face's normal to be a principal
 direction of the frame there,
-of the in-plane projector of every group of axes that share a conductivity law within
+of the in-plane projector of every group of axes that share a conductivity law or, where
+gas moves, a gas transport law within
 the absolute tolerance $10^{-8}$, and of the tensor at the start within $10^{-8}$ of
 $\lvert\mathbf K_{i,f}\hat{\mathbf n}\rvert$, and refuses the problem otherwise, naming the
 face and its tag (§7.1.3): a plane normal to an axis of the material passes, one oblique
@@ -833,7 +834,8 @@ form, zero flux and the face temperature of §12.3.1, so no surface balance is s
 there and every flux times the zero area is exactly zero. The cells on the axis take the
 mirror datum in their fits where the conduction fits gradients; under the material's
 frames the radial direction must be a
-principal direction at the axis faces, of every group's projector and of the tensor at
+principal direction at the axis faces, of every group's projector (of the gas transport's
+groups too, where gas moves) and of the tensor at
 the start, by the tests and tolerances of a symmetry face, and the azimuth one at every
 face of the section (§7.1.3). The relative fluxes of a moving meridian section carry
 nothing through an axis face (§11.6.5), and the radial component of every axis node is

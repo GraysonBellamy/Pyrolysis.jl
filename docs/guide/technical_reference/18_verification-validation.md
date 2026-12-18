@@ -578,7 +578,9 @@ holds its line cell's temperature within $10^{-8}$ K (measured $2.4\times10^{-12
 the temperature form and $6.1\times10^{-12}$ K in the inventory form at $n=20$), the
 columns agree within $10^{-10}$ K and the box's energy per column is the line's within
 $10^{-12}$ relative. From the default first step of $10^{-4}$ s round-off enters the
-first error estimate and the two solves part by up to $3.6\times10^{-8}$ K. The test
+first error estimate, and at $n=20$ the two solves, though they take the same numbers of
+accepted and rejected steps, part by up to $3.7\times10^{-8}$ K in the temperature form
+and $2.8\times10^{-8}$ K in the inventory form. The test
 suite holds the same identity row by row (`test/multid/test_reduction.jl`, §18.9.2).
 
 **On a meridian section** the operator of §7.1.3 runs on the metric of revolution of

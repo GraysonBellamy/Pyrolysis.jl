@@ -2462,3 +2462,231 @@ end
         end
     end
 end
+
+# ============================================================================
+# The mirror datum where the gas transport coefficients differ between axes
+# ============================================================================
+
+# The box of 8 × 6 cells under the orientation `Q`, its left and right sides
+# symmetry faces (with `symmetry = false`, adiabatic and impermeable): the top
+# heated and open through the analogy film, the bottom adiabatic and
+# impermeable.
+function _mirrored_box(material, Q; symmetry = true)
+    thermal = (top = _gas_heated(), bottom = AdiabaticBC())
+    mass = (top = _gas_film(), bottom = ImpermeableBC())
+    bc_set =
+        symmetry ? BoundaryConditionSet(; thermal, mass, symmetry = (:left, :right)) :
+        BoundaryConditionSet(;
+            thermal = (; thermal..., left = AdiabaticBC(), right = AdiabaticBC()),
+            mass = (; mass..., left = ImpermeableBC(), right = ImpermeableBC()),
+        )
+    return PyrolysisProblem(;
+        orientation = Q,
+        mesh = box_mesh(_XF, _ZF),
+        material,
+        bc_set,
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = [x -> f(x[2]) for f in _GAS_ξ],
+        tspan = (0.0, 1.0),
+    )
+end
+
+# The conductivity is one law along every axis, so the conduction takes no
+# frames; the gas transport coefficients along the grain are three times
+# those across it, so the plane of a symmetry face is a symmetry of the
+# problem only where its normal is a principal direction of their tensors.
+# Under a grain tilted by 0.3° every face that carries gas lies within 1° of
+# K-orthogonality (0.6°), and the sides lie 0.3° off the grain: the first face
+# of a side is refused by name. The box sets up with the sides not symmetry
+# faces, with the grain along the box's first direction, and with gas laws
+# that are one along every axis under the same tilt.
+function _mirror_gas_laws(model)
+    topo = box_mesh(_XF, _ZF).topology
+    f = findfirst(face -> face.tag in (:left, :right), topo.faces)
+    refusal = ArgumentError(
+        "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its normal " *
+        "is not a principal direction of the material's frame there for the gas " *
+        "transport coefficients",
+    )
+    anisotropic = _ratio_wood(model, 3.0)
+    @test_throws refusal setup(_mirrored_box(anisotropic, _tilt(0.3)); use_ale = false)
+    cp = setup(_mirrored_box(anisotropic, _tilt(0.3); symmetry = false); use_ale = false)
+    @test _gas_kernel(cp).frames isa FaceFrames
+    @test _setup_message(_mirrored_box(anisotropic, _tilt(0.0))) == ""
+    @test _setup_message(_mirrored_box(_ratio_wood(model, 1.0), _tilt(0.3))) == ""
+end
+
+@testset "a symmetry face whose normal is no principal direction of the gas transport coefficients is refused: $model" for model in
+                                                                                                                           _GAS_MODELS
+
+    _mirror_gas_laws(model)
+end
+
+# ============================================================================
+# The end of the transport domain along each material axis
+# ============================================================================
+
+using Pyrolysis.Integration: domain_margin
+
+const _DOMAIN_END = 1e-3
+
+# A solid that turns into gas at 1/s whatever its temperature (no depletion
+# limiter: the rate is the bare first-order law down to the domain's end), an
+# inert liquid whose permeability is zero along material axis `closed` and
+# that declares no transfer coefficient, so that it is part of the transport
+# matrix along the two other axes alone, and the gas, under the dusty-gas law
+# with an explicit pore diameter (the capillary one is refused where a
+# permeability is zero along an axis).
+function _liquid_matrix(closed)
+    solid = SolidComponent(:solid; ρ = 100.0, φ = 0.3, c = 1000.0, k = 0.2, κ = 1e-11)
+    liquid = LiquidComponent(
+        :liquid;
+        ρ = 1000.0,
+        c = 2000.0,
+        k = 0.2,
+        κ = PerAxis(ntuple(a -> a == closed ? 0.0 : 1e-11, 3)...),
+    )
+    gas = GaseousComponent(:volatiles; M = 0.07, c = 2000.0, k = 0.03)
+    return Material(
+        name = :matrix,
+        components = (solid, liquid, gas),
+        reactions = (Reaction(:decomp, 1 => 3; A = 1.0, E = 0.0, h = 0.0),),
+        depletion_limiter = DepletionLimiter(enabled = false),
+        gas_transport = DustyGas(
+            tortuosity = 2.0,
+            D_ref = 2e-5,
+            T_ref = 300.0,
+            P_ref = 101325.0,
+            pore_diameter = 1e-5,
+            blend = (1e-4, _DOMAIN_END),
+        ),
+    )
+end
+
+const _SQUARE = collect(range(0.0, 0.01; length = 3))
+_corner(x) = x[1] > 0.005 && x[2] > 0.005
+
+# A square of 2 × 2 cells, 1 cm across, at 500 K under a grain along its first
+# direction: every face adiabatic but the top, convective at the start's
+# temperature and open to the gas through the analogy film; every other face
+# impermeable. The top right cell starts with its solid at `start` times
+# blend[2] of the occupancy, the others at ten times; the liquid holds a
+# twentieth of each cell and the pore gas is at atmospheric pressure.
+function _liquid_square(closed; start = 1.5)
+    solid(x) = (_corner(x) ? start : 10.0) * _DOMAIN_END * 100.0
+    pores(x) = 1 - 0.7 * solid(x) / 100.0 - 0.05
+    reservoir = GasReservoir(P = 101325.0, T = 500.0, mole_fractions = (volatiles = 1.0,))
+    return PyrolysisProblem(
+        orientation = grain_along(1; radial = 2),
+        mesh = box_mesh(_SQUARE, _SQUARE),
+        material = _liquid_matrix(closed),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = ConvectiveBC(h = 10.0, T_inf = 500.0),
+                bottom = AdiabaticBC(),
+                left = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+            mass = (
+                top = AmbientGasBC(reservoir),
+                bottom = ImpermeableBC(),
+                left = ImpermeableBC(),
+                right = ImpermeableBC(),
+            ),
+        ),
+        T_initial = x -> 500.0,
+        ξ_initial = [
+            solid,
+            x -> 50.0,
+            x -> 101325.0 * 0.07 * pores(x) / (8.31446261815324 * 500.0),
+        ],
+        tspan = (0.0, 1.0),
+        output_times = [0.0, 1.0],
+    )
+end
+_corner_cell() =
+    findfirst(_corner, Pyrolysis.Problem.cell_centers(box_mesh(_SQUARE, _SQUARE)))
+
+# Each material axis mixes the gas coefficients over the components that take
+# part in its matrix, so the domain ends where it ends along any axis. The
+# liquid closed along axis 2 takes part along axis 1, the axis the problem
+# sets up along, and not along axis 2, where the occupancy is the solid's
+# alone: the top right cell, its solid at 1.5 times blend[2] and decaying as
+# exp(−t), leaves the domain at t = ln 1.5 along axis 2 while along axis 1 its
+# occupancy stays above 0.05. The margin at the start is that along axis 2,
+# and the solve ends at the crossing (to the integration's tolerance: 1.3e-10
+# s off in both forms), the warning naming the cell and its occupancy along
+# axis 2, the saved state on the side inside. The liquid closed along axis 1
+# ends the solve the same way.
+function _domain_end_along_axes(energy)
+    corner = _corner_cell()
+    for closed in (2, 1)
+        problem = _liquid_square(closed)
+        cp = setup(problem; use_ale = false, energy_state = energy)
+        margin, cell = domain_margin(DomainCheck(cp), cp.u0)
+        @test cell == corner
+        @test abs(margin - 0.5) <= 1e-9
+        logger = Test.TestLogger(min_level = Logging.Warn)
+        sol = with_logger(() -> integrate(cp), logger)
+        messages = [string(r.message) for r in logger.logs]
+        ended = [
+            match(
+                r"the solve ends at t = .*, where cell (\d+) leaves its transport domain \(matrix_exhausted\): matrix occupancy (\S+) ",
+                m,
+            ) for m in messages
+        ]
+        @test length(ended) == 1 && only(ended) !== nothing
+        if length(ended) == 1 && only(ended) !== nothing
+            @test parse(Int, only(ended)[1]) == corner
+            @test _DOMAIN_END <= parse(Float64, only(ended)[2]) <= _DOMAIN_END * (1 + 1e-9)
+        end
+        @test sol.retcode === :Terminated
+        @test sol.outcome === :matrix_exhausted
+        @test abs(sol.t[end] - log(1.5)) <= 1e-6
+        q = snapshot(sol, length(sol.t)).ξ[1, corner] / 100.0
+        @test _DOMAIN_END <= q <= _DOMAIN_END * (1 + 1e-9)
+        println(
+            "the liquid closed along axis $closed, $energy form: the end at t = ",
+            "$(sol.t[end]) s (ln 1.5 = $(log(1.5))), solid occupancy $q; ",
+            join(messages, " | "),
+        )
+    end
+end
+
+@testset "the solve ends where the transport domain ends along any material axis: $(energy) form" for energy in
+                                                                                                      (
+    :temperature,
+    :enthalpy,
+)
+    _domain_end_along_axes(energy)
+end
+
+# A cell that starts outside the domain along a material axis is refused by
+# name, along that axis, though it lies inside along the axis the problem sets
+# up along; outside along that axis itself it is refused as on a line.
+function _domain_start_along_axes()
+    corner = _corner_cell()
+    axis2 = match(
+        r"cell (\d+): matrix_exhausted along material axis 2, matrix occupancy (\S+), skeletal occupancy \S+; supply applicable endpoint data or stay in the declared matrix domain",
+        _setup_message(_liquid_square(2; start = 0.5)),
+    )
+    @test axis2 !== nothing
+    if axis2 !== nothing
+        @test parse(Int, axis2[1]) == corner
+        @test abs(parse(Float64, axis2[2]) - 0.5 * _DOMAIN_END) <= 1e-15
+    end
+    axis1 = match(
+        r"cell (\d+): matrix_exhausted, matrix occupancy (\S+),",
+        _setup_message(_liquid_square(1; start = 0.5)),
+    )
+    @test axis1 !== nothing
+    if axis1 !== nothing
+        @test parse(Int, axis1[1]) == corner
+        @test abs(parse(Float64, axis1[2]) - 0.5 * _DOMAIN_END) <= 1e-15
+    end
+    @test _setup_message(_liquid_square(2; start = 1.5)) == ""
+end
+
+@testset "a cell that starts outside the transport domain along a material axis is refused" begin
+    _domain_start_along_axes()
+end

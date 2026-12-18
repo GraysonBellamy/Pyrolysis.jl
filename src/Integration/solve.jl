@@ -945,13 +945,13 @@ function _report_transport_domain_end(check::DomainCheck, model::GasTransport, u
     return outcome
 end
 
-# The transport domain of cell `i` of the derived state `ds`.
-_cell_transport_domain(check::DomainCheck, ds::DerivedState{NC}, i::Int) where {NC} =
-    transport_domain(
-        ntuple(j -> ds.m[j, i] / ds.V[i], Val(NC)),
-        ds.T[i],
-        check.def.setup.material,
-    )
+# The transport domain of cell `i` of the derived state `ds`, along the material
+# whose margin to the domain's end is the smallest there.
+function _cell_transport_domain(check::DomainCheck, ds::DerivedState{NC}, i::Int) where {NC}
+    ξ = ntuple(j -> ds.m[j, i] / ds.V[i], Val(NC))
+    domains = map(material -> transport_domain(ξ, ds.T[i], material), check.materials)
+    return domains[argmin(map(d -> _domain_margin(d, check.def.setup.gas), domains))]
+end
 
 # The outermost node whose rows are live.
 function _top_live_node(layout::StateLayout)
