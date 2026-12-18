@@ -1714,3 +1714,183 @@ end
         end
     end
 end
+
+# −K_1 (∂²u/∂x² [+ (1/x) ∂u/∂x]) − K_2 ∂²u/∂z² by central differences of steps
+# δ and 2δ extrapolated to zero: the left side of the steady Darcy balance.
+function _darcy_balance(u, x, z, K_1, K_2, hx, hz; radial = false)
+    balance(δ) = begin
+        dx, dz = δ * hx, δ * hz
+        u_xx = (u(x + dx, z) - 2 * u(x, z) + u(x - dx, z)) / dx^2
+        u_x = radial ? (u(x + dx, z) - u(x - dx, z)) / (2dx) / x : 0.0
+        u_zz = (u(x, z + dz) - 2 * u(x, z) + u(x, z - dz)) / dz^2
+        -K_1 * (u_xx + u_x) - K_2 * u_zz
+    end
+    return (4 * balance(5e-4) - balance(1e-3)) / 3
+end
+
+function _darcy_rectangle_selftests(K_x, K_z, W, H)
+    s = DarcyRectangle(; S = 3.0, K_x, K_z, W, H, u_0 = 0.0)
+    u(x, z) = darcy_rectangle_u(s, x, z)
+    peak = u(W / 2, 0.0)
+    points =
+        [(a * W, b * H) for a in (0.03, 0.2, 0.5, 0.81), b in (0.0, 0.5, 0.95, 1 - 1 / 256)]
+    # 1. the number of terms against twice it
+    @test all(points) do (x, z)
+        terms = darcy_rectangle_terms(s, z)
+        abs(darcy_rectangle_u(s, x, z; terms = 2terms) - u(x, z)) <= 1e-12 * peak
+    end
+    # 2. u₀ on both sides and on the top, where the remainder is the sine
+    #    series of the line's parabola; no flux through the bottom
+    @test all(z -> abs(u(0.0, z)) + abs(u(W, z)) <= 1e-12 * peak, (0.0, 0.3H, 0.9H))
+    @test all(x -> abs(u(x, H)) <= 1e-13 * peak, (0.1W, 0.37W, 0.5W))
+    @test abs(u(0.31W, 1e-6H) - u(0.31W, 0.0)) <= 1e-11 * peak
+    # 3. the equation
+    for (a, b) in ((0.5, 0.1), (0.2, 0.5), (0.8, 0.9), (0.05, 0.95))
+        @test _darcy_balance(u, a * W, b * H, K_x, K_z, W, H) ≈ s.S rtol = 1e-7
+    end
+    # 4. the outflows: their sum, summed from two series, against the source
+    q = darcy_rectangle_outflow(s)
+    @test q.top > 0 && q.left > 0
+    @test q.top + q.left + q.right ≈ q.total rtol = 1e-13
+    @test q.total ≈ s.S * W * H
+    return nothing
+end
+
+using SpecialFunctions: besselix
+
+# The cylinder's solution expanded along the axis, u = u₀ + S (H² − z²)/(2 K_z)
+# − Σ_k c_k cos(μ_k z) I₀(ν_k r)/I₀(ν_k R), μ_k = (k − ½)π/H,
+# ν_k = μ_k √(K_z/K_r), c_k = 2 S (−1)^{k+1}/(K_z H μ_k³), with u₀ = 0: the
+# axial modes meet the sealed bottom and the open top term by term.
+function _darcy_cylinder_axial(s, r, z)
+    acc = s.S * (s.H^2 - z^2) / (2 * s.K_z)
+    for k = 1:100_000
+        μ = (k - 0.5) * π / s.H
+        ν = μ * sqrt(s.K_z / s.K_r)
+        c = 2 * s.S * (isodd(k) ? 1 : -1) / (s.K_z * s.H * μ^3)
+        decay = exp(ν * (r - s.R))
+        acc -= c * cos(μ * z) * besselix(0, ν * r) / besselix(0, ν * s.R) * decay
+        abs(c) * decay < 1e-17 * s.S * s.H^2 / s.K_z && return acc
+    end
+    error("the axial expansion did not converge at r = $r")
+end
+
+# The side's outflow from the axial expansion,
+# 4π R S √(K_r/K_z)/H Σ_k (I₁/I₀)(ν_k R)/μ_k³, with Σ_k μ_k⁻³ = 7ζ(3) H³/π³.
+function _darcy_cylinder_axial_side(s)
+    acc = 7 * zeta(3) * s.H^3 / π^3
+    for k = 1:200_000
+        μ = (k - 0.5) * π / s.H
+        x = μ * sqrt(s.K_z / s.K_r) * s.R
+        acc += (besselix(1, x) / besselix(0, x) - 1) / μ^3
+    end
+    return 4π * s.R * s.S * sqrt(s.K_r / s.K_z) / s.H * acc
+end
+
+function _darcy_cylinder_selftests(K_r, K_z, R, H)
+    s = DarcyCylinder(; S = 3.0, K_r, K_z, R, H, u_0 = 0.0)
+    u(r, z) = darcy_cylinder_u(s, r, z)
+    peak = u(0.0, 0.0)
+    points =
+        [(a * R, b * H) for a in (0.0, 0.3, 0.6, 0.95), b in (0.0, 0.5, 0.95, 1 - 1 / 64)]
+    # 1. the number of terms against twice it
+    @test all(points) do (r, z)
+        terms = darcy_cylinder_terms(s, z)
+        abs(darcy_cylinder_u(s, r, z; terms = 2terms) - u(r, z)) <= 1e-12 * peak
+    end
+    # 2. u₀ on the side and, with every zero held, on the top; no flux through
+    #    the bottom or across the axis
+    @test all(z -> abs(u(R, z)) <= 1e-12 * peak, (0.0, 0.3H, 0.9H))
+    terms = length(s.β)
+    @test all(r -> abs(darcy_cylinder_u(s, r, H; terms)) <= 1e-9 * peak, (0.2R, 0.4R, 0.9R))
+    @test abs(u(0.4R, 1e-6H) - u(0.4R, 0.0)) <= 1e-11 * peak
+    @test abs(u(1e-6R, 0.5H) - u(0.0, 0.5H)) <= 1e-11 * peak
+    # 3. the equation
+    for (a, b) in ((0.3, 0.2), (0.6, 0.6), (0.9, 0.95), (0.1, 0.9))
+        balance = _darcy_balance(u, a * R, b * H, K_r, K_z, R, H; radial = true)
+        @test balance ≈ s.S rtol = 1e-7
+    end
+    # 4. the expansion along the axis gives the same field
+    for (r, z) in ((0.0, 0.0), (0.3R, 0.4H), (0.8R, 0.9H))
+        @test u(r, z) ≈ _darcy_cylinder_axial(s, r, z) atol = 1e-12 * peak
+    end
+    # 5. the outflows: their sum, summed from two series, against the source,
+    #    and the side's against the axial expansion's
+    q = darcy_cylinder_outflow(s)
+    @test q.top > 0 && q.side > 0
+    @test q.top + q.side ≈ q.total rtol = 1e-12
+    @test q.total ≈ s.S * π * R^2 * H
+    @test q.side ≈ _darcy_cylinder_axial_side(s) rtol = 1e-12
+    return nothing
+end
+
+function _darcy_quadratic_selftests()
+    q = DarcyQuadratic(;
+        c_0 = 20.0,
+        a = 1.5,
+        b = 4.0,
+        c = 2.2,
+        K_xx = 3.0,
+        K_zz = 0.7,
+        K_xz = 0.4,
+        W = 1.6,
+        H = 0.5,
+    )
+    u(x, z) = darcy_quadratic_u(q, x, z)
+    S = darcy_quadratic_source(q)
+    # The derivatives of a quadratic by central differences, exact to round-off.
+    δ = 1e-3
+    u_x(x, z) = (u(x + δ, z) - u(x - δ, z)) / 2δ
+    u_z(x, z) = (u(x, z + δ) - u(x, z - δ)) / 2δ
+    flux_x(x, z) = -(q.K_xx * u_x(x, z) + q.K_xz * u_z(x, z))
+    flux_z(x, z) = -(q.K_xz * u_x(x, z) + q.K_zz * u_z(x, z))
+    for (x, z) in ((0.2, 0.1), (1.1, 0.4))
+        divergence =
+            (flux_x(x + δ, z) - flux_x(x - δ, z)) / 2δ +
+            (flux_z(x, z + δ) - flux_z(x, z - δ)) / 2δ
+        @test divergence ≈ S rtol = 1e-8
+    end
+    # The flux integrated along each side, and the sum of the four.
+    nodes, weights = _gauss_legendre(4)
+    along(f, L) = L / 2 * sum(w * f(L / 2 * (x + 1)) for (x, w) in zip(nodes, weights))
+    out = darcy_quadratic_outflow(q)
+    @test out.left ≈ along(z -> -flux_x(0.0, z), q.H) rtol = 1e-10
+    @test out.right ≈ along(z -> flux_x(q.W, z), q.H) rtol = 1e-10
+    @test out.bottom ≈ along(x -> -flux_z(x, 0.0), q.W) rtol = 1e-10
+    @test out.top ≈ along(x -> flux_z(x, q.H), q.W) rtol = 1e-10
+    @test out.left + out.right + out.bottom + out.top ≈ out.total rtol = 1e-14
+    return nothing
+end
+
+@testset "Steady Darcy flow under a uniform source (exact/darcy_series.jl)" begin
+    # Coefficients, width and height of order one, in the ratios of V-GT-10:
+    # isotropic; 10³ with the width stretched by its root; 10 unstretched.
+    @testset "rectangle, K_x/K_z = $(K_x / 0.5), W/H = $(W / 0.8)" for (K_x, W) in (
+        (0.5, 1.6),
+        (500.0, 1.6 * sqrt(1000.0)),
+        (5.0, 1.6),
+    )
+        _darcy_rectangle_selftests(K_x, 0.5, W, 0.8)
+    end
+    @testset "rectangle: each side of a wide one" begin
+        # Far from the other side the flow near x = 0 is a strip's, expanded
+        # along z: its side carries 14 ζ(3) S H² √(K_x/K_z)/π³.
+        s = DarcyRectangle(; S = 3.0, K_x = 2.0, K_z = 0.5, W = 64.0, H = 0.8, u_0 = 0.0)
+        strip = 14 * zeta(3) * s.S * s.H^2 * sqrt(s.K_x / s.K_z) / π^3
+        @test darcy_rectangle_outflow(s).left ≈ strip rtol = 1e-12
+    end
+    @testset "cylinder, sealed ends" begin
+        S, K_r, R, u_0 = 3.0, 0.5, 0.8, 7.0
+        u(r, z) = darcy_radial_u(r; S, K_r, R, u_0)
+        @test u(R, 0.0) == u_0
+        @test _darcy_balance(u, 0.4R, 0.0, K_r, 100.0, R, R; radial = true) ≈ S rtol = 1e-8
+    end
+    # The ratios of V-GT-11 with an open top: isotropic and 10 along the axis,
+    # the height equal to the radius.
+    @testset "cylinder, K_z/K_r = $(ratio), open top" for ratio in (1.0, 10.0)
+        _darcy_cylinder_selftests(0.5, 0.5 * ratio, 0.8, 0.8)
+    end
+    @testset "quadratic field under a full tensor" begin
+        _darcy_quadratic_selftests()
+    end
+end

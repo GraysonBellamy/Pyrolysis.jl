@@ -1,0 +1,29 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+8,"L² cell-pressure error of the steady state",1.0647032611446232,0.0,1.0647032611446232,0.22575,false
+8,"L∞ cell-pressure error of the steady state",2.414200055456604,0.0,2.414200055456604,0.5769,false
+8,"gas outflow through the side :right, signed relative error",-0.05009211045661882,0.0,0.05009211045661882,0.015125999999999999,false
+8,"gas outflow through the side :top, signed relative error",0.022267390854802626,0.0,0.022267390854802626,0.006723,false
+8,"gas outflow summed over the open tags",3.8026884251669712e-6,3.8026884251639084e-6,8.054488811135059e-13,1.0e-9,true
+8,"lowest pressure's deficit below p_0, share of the rise",-0.04694136674859659,NaN,0.0,1.0e-8,true
+8,"gas flux through the axis faces",0.0,0.0,0.0,2.2250738585072014e-308,true
+16,"L² cell-pressure error of the steady state",0.29202098337887206,0.0,0.29202098337887206,0.22575,false
+16,"L∞ cell-pressure error of the steady state",0.7126078651490388,0.0,0.7126078651490388,0.5769,false
+16,"gas outflow through the side :right, signed relative error",-0.01630484609957064,0.0,0.01630484609957064,0.015125999999999999,false
+16,"gas outflow through the side :top, signed relative error",0.007247975331971129,0.0,0.007247975331971129,0.006723,false
+16,"gas outflow summed over the open tags",3.802688425164348e-6,3.8026884251639084e-6,1.1560508000495286e-13,1.0e-9,true
+16,"lowest pressure's deficit below p_0, share of the rise",-0.01448854315012933,NaN,0.0,1.0e-8,true
+16,"gas flux through the axis faces",0.0,0.0,0.0,2.2250738585072014e-308,true
+32,"L² cell-pressure error of the steady state",0.07524514218023508,0.0,0.07524514218023508,0.22575,true
+32,"L∞ cell-pressure error of the steady state",0.19225369847845286,0.0,0.19225369847845286,0.5769,true
+32,"gas outflow through the side :right, signed relative error",-0.005041652296325945,0.0,0.005041652296325945,0.015125999999999999,true
+32,"gas outflow through the side :top, signed relative error",0.002241160156747504,0.0,0.002241160156747504,0.006723,true
+32,"gas outflow summed over the open tags",3.8026884251582498e-6,3.8026884251639084e-6,1.4880534431080687e-12,1.0e-9,true
+32,"lowest pressure's deficit below p_0, share of the rise",-0.004319954345166609,NaN,0.0,1.0e-8,true
+32,"gas flux through the axis faces",0.0,0.0,0.0,2.2250738585072014e-308,true
+64,"L² cell-pressure error of the steady state",0.018995754068961316,0.0,0.018995754068961316,0.22575,true
+64,"L∞ cell-pressure error of the steady state",0.05128743563545868,0.0,0.05128743563545868,0.5769,true
+64,"gas outflow through the side :right, signed relative error",-0.0015052794752200471,0.0,0.0015052794752200471,0.015125999999999999,true
+64,"gas outflow through the side :top, signed relative error",0.000669140230295122,0.0,0.000669140230295122,0.006723,true
+64,"gas outflow summed over the open tags",3.802688425159085e-6,3.8026884251639084e-6,1.2684260656805474e-12,1.0e-9,true
+64,"lowest pressure's deficit below p_0, share of the rise",-0.0012558477585605078,NaN,0.0,1.0e-8,true
+64,"gas flux through the axis faces",0.0,0.0,0.0,2.2250738585072014e-308,true

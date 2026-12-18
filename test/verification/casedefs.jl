@@ -13,7 +13,10 @@ exact solutions use depth x = L − z.
 using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, STEFAN_BOLTZMANN
 using Pyrolysis.Kernels: RadiativeTransferKernel, find_kernel, radiation_crossing
-using Pyrolysis.States: derive!, energy_index, is_moving
+using Pyrolysis.Materials: gas_component_indices
+using Pyrolysis.Meshes: boundary_faces, boundary_tags, live_face
+using Pyrolysis.States:
+    derive!, energy_index, energy_state, energy_state_value, is_moving, mass_index
 using Pyrolysis.Problem: step_profile, cell_centers, cell_volumes
 using Pyrolysis.Assembly: residual!, NoSources, ResidualDefinition, VolumetricSources
 using Pyrolysis.ColoredJacobian: jacobian!, jac_prototype
@@ -310,6 +313,82 @@ if !isdefined(@__MODULE__, :VerificationCase)
         ds = cp.ws.derived
         derive!(ds, u, layout, def.setup)
         return (; T = copy(ds.T), residual = maximum(abs, du[rows]) / start)
+    end
+
+    """
+        discrete_steady_gas(cp::PreparedProblem) -> (; P, outflow, residual, iterations)
+
+    The steady state of the gas on the set-up problem's discretization: a
+    Newton iteration on the mass rows of its gases from `cp.u0`, with the
+    solver's residual and Jacobian, at the start of its time span. The solid's
+    masses and the cells' temperatures are held at the start's; in the enthalpy
+    form each cell's enthalpy follows its gas at that temperature. The iteration
+    ends at an update of the gas masses below 4e-16 of the largest, or where an
+    update already below 1e-13 no longer falls, and throws where 25 steps reach
+    neither. For a problem whose solid and temperatures are steady whatever the
+    gas does, as an inert isothermal body between reservoirs at its own
+    temperature.
+
+    Returns the cell pressures `P` [Pa]; `outflow`, which holds for every
+    boundary tag the outward mass flux of each gas, `fluxes` [kg/(m²·s)],
+    averaged over the tag's live faces by their areas (evenly where they have
+    none, as on an axis of revolution) as [`get_boundary_exchange`](@ref)
+    reports it, the faces' `area` [m²], the mass rate `total` of all gases
+    through them [kg/s] and the `largest` flux of a gas through a face of the
+    tag [kg/(m²·s)]; the largest gas-row residual left, `residual` [kg/s]; and
+    the number of steps.
+    """
+    function discrete_steady_gas(cp)
+        def, layout, topo = cp.def, cp.def.layout, cp.def.setup.topology
+        gases = gas_component_indices(def.setup.material.components)
+        cells = 1:Pyrolysis.Meshes.n_cells(layout)
+        rows = [mass_index(layout, i, j) for i in cells for j in gases]
+        t = first(cp.problem.tspan)
+        u = copy(cp.u0)
+        du = zeros(length(u))
+        J = jac_prototype(cp.jacobian)
+        steps, update, converged = 0, Inf, false
+        while !converged
+            steps == 25 && error("the steady gas did not converge: last update $(update)")
+            residual!(du, u, def, t, cp.ws)
+            jacobian!(J, cp.jacobian, u, t)
+            δ = J[rows, rows] \ du[rows]
+            u[rows] .-= δ
+            for i in cells
+                m = ntuple(
+                    j -> u[mass_index(layout, i, j)],
+                    Pyrolysis.States.n_components(layout),
+                )
+                u[energy_index(layout, i)] =
+                    energy_state_value(energy_state(layout), def.setup, cp.T0[i], m, i)
+            end
+            steps += 1
+            last, update = update, maximum(abs, δ) / maximum(abs, view(u, rows))
+            converged = update < 4e-16 || (update >= last && update < 1e-13)
+        end
+        residual!(du, u, def, t, cp.ws)
+        ds, c = cp.ws.derived, cp.ws.contributions
+        area = ds.geometry.face_area
+        function through(tag)
+            faces = [live_face(topo, ds.active, f) for f in boundary_faces(topo, tag)]
+            filter!(!=(0), faces)
+            A = sum(area[f] for f in faces; init = 0.0)
+            weight(f) = A > 0 ? area[f] / A : 1 / length(faces)
+            # a stored normal points out of the face's first cell
+            outward(j, f) =
+                (ds.active[topo.faces[f].cells[1]] ? 1.0 : -1.0) * c.F_mass[j, f]
+            fluxes =
+                [sum(outward(j, f) * weight(f) for f in faces; init = 0.0) for j in gases]
+            largest = maximum(abs(c.F_mass[j, f]) for f in faces, j in gases; init = 0.0)
+            return (; fluxes, area = A, total = sum(fluxes) * A, largest)
+        end
+        tags = Tuple(boundary_tags(topo))
+        return (;
+            P = copy(ds.P),
+            outflow = NamedTuple{tags}(map(through, tags)),
+            residual = maximum(abs, view(du, rows)),
+            iterations = steps,
+        )
     end
 
     """
