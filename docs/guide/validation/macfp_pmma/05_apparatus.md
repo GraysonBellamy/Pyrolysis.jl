@@ -19,13 +19,14 @@ conductivity already carries its own radiation.
 
 The score is MaCFP's: the mean of the runs of the repeats, against the mean of the
 measured repeats over the shortest repeat, as NRMS = RMS/(max − min) of the measured
-mean; lower is better. For an in-depth deck, the range is that of the diffuse and
-collimated heaters, which bound the cone.
+mean; lower is better. For an in-depth deck, the range in parentheses is the deck's
+scores under the diffuse and collimated heaters, which bound the cone's deposition; a
+score is a distance from the measurement, so the cone's need not lie between them.
 
 | set | mass, 50: Pyrolysis.jl | group | MLR, 50: Pyrolysis.jl | group | T back, 50: Pyrolysis.jl | group | T back, 25: Pyrolysis.jl | group |
 |---|---|---|---|---|---|---|---|---|
 | Aalto_I | 0.035 (0.034–0.036) | 0.053 | 0.187 (0.175–0.201) | 0.226 | 0.046 (0.043–0.052) | 0.044 | 0.052 (0.050–0.054) | 0.083 |
-| BUW-FZJ_A | 0.170 | 0.033 | 0.393 | 0.173 | 0.324 | 0.338 | 0.287 | – |
+| BUW-FZJ_A | 0.101 | 0.033 | 0.234 | 0.173 | 0.324 | 0.338 | 0.287 | – |
 | BUW-FZJ_B | 0.047 | 0.033 | 0.143 | 0.177 | 0.181 | 0.234 | 0.135 | – |
 | BUW-FZJ_C | 0.047 (0.045–0.050) | 0.037 | 0.076 (0.073–0.082) | 0.373 | 0.064 (0.054–0.075) | 0.033 | 0.054 (0.053–0.055) | – |
 | DBI_1 | 0.129 | – | 0.466 | – | 0.186 | – | 0.201 | – |
@@ -33,7 +34,7 @@ collimated heaters, which bound the cone.
 | GIDAZE+ | 0.053 (0.049–0.056) | – | 0.286 (0.268–0.311) | – | 0.193 (0.177–0.210) | – | 0.109 (0.101–0.118) | – |
 | NIST-StMU | 0.053 (0.053–0.053) | 0.044 | 0.134 (0.122–0.146) | 0.116 | 0.039 (0.038–0.045) | 0.121 | 0.042 (0.042–0.044) | 0.102 |
 | NIST | 0.118 | 0.128 | 0.217 | 0.328 | 0.147 | 0.238 | 0.120 | 0.195 |
-| UMD | 0.040 (0.038–0.042) | 0.028 | 0.092 (0.073–0.099) | 0.103 | 0.183 (0.167–0.200) | 0.030 | 0.108 (0.100–0.117) | 0.016 |
+| UMD | 0.040 (0.038–0.042) | 0.028 | 0.081 (0.089–0.100) | 0.103 | 0.183 (0.167–0.200) | 0.030 | 0.108 (0.100–0.117) | 0.016 |
 | UMET_GP | 0.080 (0.078–0.082) | 0.030 | 0.136 (0.131–0.142) | 0.190 | 0.580 (0.562–0.598) | 0.803 | 0.345 (0.337–0.353) | 0.601 |
 | UMET_TK | 0.086 (0.084–0.089) | – | 0.153 (0.145–0.161) | – | 0.612 (0.594–0.631) | – | 0.367 (0.359–0.375) | – |
 
