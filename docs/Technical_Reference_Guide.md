@@ -19284,9 +19284,10 @@ environment should not carry.
   selects a part of the tests (`jacobian`, `multid`, `kernels`, `burnout`,
   `outputs`, `other`, `domains` for the verification cases, or `all`).
 - **Continuous integration** (`.github/workflows/tests.yml`) runs a fast matrix on
-  every pull request and every push to `main` (the five module groups and the
+  every pull request and every push to `main` (the six module groups and the
   verification cases side by side, in the temperature form, without the spot
-  checks) and a full matrix weekly (the same six parts side by side as
+  checks and the module suites' longest solves) and a full matrix weekly (the
+  same seven parts side by side as
   `Pkg.test()` runs them for a user, with the spot checks, and the verification
   cases in the enthalpy form with their spot checks).
 - **Report mode** runs in the isolated environment `scripts/verification/` (its
