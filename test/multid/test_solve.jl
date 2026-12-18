@@ -396,7 +396,9 @@ end
 # driver that saves the states and reconstructs the series afterwards (a
 # line's): the states bit for bit; the series bit for bit in the temperature
 # form, and in the inventory form to the last bits the caloric inversion's
-# warm start sets.
+# warm start sets, on the scale of the series or, for the heat fluxes, of the
+# deck's largest: an adiabatic face of a skewed cell conducts a round-off
+# zero, which has no scale of its own.
 function _same_outputs(a, b, energy)
     @test a.t == b.t
     @test a.statistics.accepted == b.statistics.accepted
@@ -405,12 +407,13 @@ function _same_outputs(a, b, energy)
         u = Pyrolysis.Outputs._snapshot_state(a.snapshots, k)
         @test reinterpret(UInt64, u) == reinterpret(UInt64, b.raw_solution.u[k])
     end
-    agree(x, y) =
+    agree(x, y, scale = maximum(abs, y)) =
         energy === :temperature ? isequal(x, y) :
-        all(
-            i -> isequal(x[i], y[i]) || abs(x[i] - y[i]) <= 1e-12 * maximum(abs, y),
-            eachindex(y),
-        )
+        all(i -> isequal(x[i], y[i]) || abs(x[i] - y[i]) <= 1e-12 * scale, eachindex(y))
+    flux = maximum(
+        maximum(abs, v) for tag in keys(b.boundary_heat_flux) for
+        v in b.boundary_heat_flux[tag]
+    )
     for f in (:surface_T, :mass_loss_rate)
         @test agree(getfield(a, f), getfield(b, f))
     end
@@ -422,7 +425,7 @@ function _same_outputs(a, b, energy)
     for tag in keys(a.boundary_T),
         (x, y) in zip(a.boundary_heat_flux[tag], b.boundary_heat_flux[tag])
 
-        @test agree(x, y)
+        @test agree(x, y, flux)
     end
     for key in keys(a.extras)
         key === :deactivation_times && continue

@@ -14,7 +14,7 @@ using StaticArrays: SMatrix, SVector
 using ..Meshes
 using ..States
 using ..States: state_length
-using ..Materials: is_gas, T_REF, gas_component_indices
+using ..Materials: is_gas, has_gas, T_REF, gas_component_indices
 using ..Physics: pore_state
 using ..BoundaryConditions: compute_boundary_heat_fluxes, BlowingFace, DirichletThermalBC
 using ..Kernels

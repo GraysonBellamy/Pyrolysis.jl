@@ -293,6 +293,65 @@ end
     @test_throws BoundsError probe(sol, :T, (0.01, 0.005); snapshot = k + 1)
 end
 
+@testset "the pore state at points, along a segment and at a level: the snapshot's, $(energy) form" for energy in
+                                                                                                        (
+    :temperature,
+    :enthalpy,
+)
+    sol = solve(_example(); energy_state = energy)
+    @test sol.retcode === :Success
+    topo = _example().mesh.topology
+    centres = snapshot(sol, 1).cell_centers
+    for k in eachindex(sol.t)
+        s = snapshot(sol, k)
+        # At a cell centre, without interpolation, a probe is the cell's value.
+        for i in eachindex(centres)
+            point = Tuple(centres[i])
+            @test probe(sol, :P, point; snapshot = k) == s.P[i]
+            @test probe(sol, :φ, point; snapshot = k) == s.φ[i]
+            @test probe(sol, :p3, point; snapshot = k) == s.p[3, i]
+            @test probe(sol, :p1, point; snapshot = k) == 0
+            @test probe(sol, :p, point; snapshot = k) == s.p[:, i]
+        end
+    end
+    k = length(sol.t)
+    s = snapshot(sol, k)
+    lp = line_profile(sol, :P, (0.0, 0.0052), (0.02, 0.0052); n = 9, snapshot = k)
+    x0 = reinterpret(Float64, _example().mesh.positions)
+    cells = [only(locate_probes(topo, x0, (q = p,))).cell for p in lp.points]
+    @test lp.values == s.P[cells]
+    @test size(
+        line_profile(sol, :p, (0.0, 0.0052), (0.02, 0.0052); n = 9, snapshot = k).values,
+    ) == (3, 9)
+    # The heated top holds the gas it makes: a level between the extrema is
+    # crossed.
+    level = (minimum(s.P) + maximum(s.P)) / 2
+    @test minimum(s.P) < level < maximum(s.P)
+    @test !isempty(contour(sol, :P, level; snapshot = k))
+    @test !isempty(contour(sol, :p3, level; snapshot = k))
+    point = Tuple(centres[1])
+    @test_throws "use :T, :ξ, :ξj, :m, :mj, :P, :φ, :p or :pj" probe(
+        sol,
+        :q,
+        point;
+        snapshot = k,
+    )
+    @test_throws "names component 4 of 3" probe(sol, :p4, point; snapshot = k)
+    @test_throws "contour reads a scalar field (:T, :ξj, :mj, :P, :φ or :pj), not :p" contour(
+        sol,
+        :p,
+        level;
+        snapshot = k,
+    )
+    # A material without gas: NaN.
+    inert = solve(
+        _inert_on(box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5))),
+    )
+    @test isnan(probe(inert, :P, (0.01, 0.005); snapshot = 2))
+    @test isnan(probe(inert, :φ, (0.01, 0.005); snapshot = 2))
+    @test all(isnan, probe(inert, :p, (0.01, 0.005); snapshot = 2))
+end
+
 @testset "the distribution of a tag against its series, $(name), $(energy) form" for (
         name,
         kw,
@@ -723,8 +782,9 @@ end
 end
 
 # The distributions of the heated cylinder's tags: the axis's faces have no
-# area and read their cells' temperatures under no flux, their plain mean the
-# axis's series; a side's face is the surface its edge sweeps over the wedge
+# area and, under no flux, the temperature through which their cells conduct
+# nothing, the cells' own to round-off (the cross part at an axis face is
+# round-off), their plain mean the axis's series; a side's face is the surface its edge sweeps over the wedge
 # `Θ`, of area `Θ r̄ L`: `Θ R Δz` on the outer radius, `Θ (r₁ + r₂)/2 |r₂ − r₁|`
 # on the top; their area-weighted means are the tags' series.
 function _meridian_distributions(energy)
@@ -739,7 +799,7 @@ function _meridian_distributions(energy)
         @test sort(rows) == 1:nz
         @test axis.center == [SVector(0.0, (_RZ_Z[J] + _RZ_Z[J+1]) / 2) for J in rows]
         @test all(==(0.0), axis.area)
-        @test axis.T == s.T[_rz_index.(1, rows)]
+        @test axis.T ≈ s.T[_rz_index.(1, rows)] rtol = 1e-14
         @test all(iszero, axis.heat_flux)
         @test all(iszero, axis.mass_flux)
         @test sol.boundary_area[:axis][k] == 0.0

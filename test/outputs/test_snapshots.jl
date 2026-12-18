@@ -6,6 +6,11 @@ using Test
 using StaticArrays
 using Pyrolysis
 using Pyrolysis.Integration: setup
+using Pyrolysis.Meshes: n_cells
+using Pyrolysis.Materials: T_REF
+using Pyrolysis.States: derive!
+using Pyrolysis.Assembly: ResidualWorkspace, buffers
+using Pyrolysis.Deactivation: element_death!
 
 _solid() = Material(
     name = :solid,
@@ -230,8 +235,10 @@ function _meridian_files(energy)
         for k in eachindex(memory.t)
             read_back, kept = snapshot(store, cp_rz, k), snapshot(memory, k)
             @test keys(read_back) == keys(kept)
+            # Field by field with `isequal`: a material without gas holds
+            # `NaN` in its pore state.
             for field in keys(kept)
-                @test read_back[field] == kept[field]
+                @test isequal(read_back[field], kept[field])
             end
         end
     end
@@ -243,4 +250,138 @@ end
     :enthalpy,
 )
     _meridian_files(energy)
+end
+
+# A char-forming solid whose gas does not move, the path of a mesh of more
+# than one dimension: the gas it makes stays in the cell that made it.
+function _wood()
+    virgin = SolidComponent(
+        :wood,
+        ρ_intrinsic = 1500.0,
+        λ = 0.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+    )
+    char = SolidComponent(
+        :char,
+        ρ_intrinsic = 1800.0,
+        λ = 0.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    rxn = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
+end
+
+# The slab of the wood, heated on top, its mesh distorted inside a fixed
+# outline.
+_charring() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 4);
+        transform = x -> SVector(
+            x[1] + 0.0015sin(π * x[1] / 0.02) * sin(2π * x[2] / 0.01),
+            x[2] + 0.0006sin(π * x[2] / 0.01) * sin(2π * x[1] / 0.02),
+        ),
+    ),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+    output_times = [0.0, 0.25, 0.5, 1.0],
+)
+
+# The derived state of the kept state `k`, from a workspace of its own as a
+# snapshot's: what the residual's kernels read.
+function _derived(sol, cp, k)
+    n = n_cells(cp.def.layout)
+    ds, _ = buffers(ResidualWorkspace(cp.def, fill(T_REF, n)), cp.def, Float64)
+    derive!(ds, sol.snapshots.states[k], cp.def.layout, cp.def.setup)
+    return ds
+end
+
+@testset "a snapshot's pore state is the derived state's at the kept state, the gas series its extrema: $(energy) form" for energy in
+                                                                                                                            (
+    :temperature,
+    :enthalpy,
+)
+    problem = _charring()
+    sol = solve(problem; energy_state = energy)
+    @test sol.retcode === :Success
+    cp = setup(problem; energy_state = energy)
+    n = n_cells(cp.def.layout)
+    for k in eachindex(sol.t)
+        s, ds = snapshot(sol, k), _derived(sol, cp, k)
+        @test s.P == ds.P
+        @test s.φ == ds.φ
+        @test s.p == ds.p
+        @test size(s.p) == (3, n)
+        # The condensed components hold no partial pressure; the one gas
+        # holds the whole pressure.
+        @test all(iszero, s.p[1:2, :])
+        @test s.p[3, :] == s.P
+        @test all(>(0), s.P) && all(x -> 0 < x < 1, s.φ)
+        # The series are read at the solve's own residual evaluation, whose
+        # temperatures in the enthalpy form are inverted from a start of
+        # their own: equal to round-off there.
+        if energy === :temperature
+            @test sol.gas.pressure_min[k] == minimum(s.P)
+            @test sol.gas.pressure_max[k] == maximum(s.P)
+        else
+            @test sol.gas.pressure_min[k] ≈ minimum(s.P) rtol = 1e-12
+            @test sol.gas.pressure_max[k] ≈ maximum(s.P) rtol = 1e-12
+        end
+        # No gas moves on this mesh.
+        @test isnan(sol.gas.orthogonality[k])
+    end
+    # The gas the heated top makes raises the pressure there.
+    @test sol.gas.pressure_max[end] > sol.gas.pressure_max[1]
+    # A dead cell's fields are NaN; the live cells' are those of the full mesh.
+    dead = n
+    element_death!(cp.def.layout, cp.def.setup.topology, (dead,))
+    live = setdiff(1:n, dead)
+    for k in eachindex(sol.t)
+        s, kept = snapshot(sol.snapshots, cp, k), snapshot(sol, k)
+        @test !s.active[dead]
+        @test isnan(s.P[dead]) && isnan(s.φ[dead]) && all(isnan, s.p[:, dead])
+        @test isnan(s.T[dead]) && all(isnan, s.ξ[:, dead])
+        @test s.P[live] == kept.P[live]
+        @test s.φ[live] == kept.φ[live]
+        @test s.p[:, live] == kept.p[:, live]
+    end
+end
+
+@testset "a material without gas: its snapshots' pore state and its gas series are NaN" begin
+    sol = solve(_slab())
+    @test sol.retcode === :Success
+    for k in eachindex(sol.t)
+        s = snapshot(sol, k)
+        @test all(isnan, s.P) && all(isnan, s.φ) && all(isnan, s.p)
+        @test size(s.P) == size(s.φ) == size(s.T) && size(s.p) == (1, length(s.T))
+        @test all(isfinite, s.T)
+    end
+    @test all(isnan, sol.gas.pressure_min)
+    @test all(isnan, sol.gas.pressure_max)
+    @test all(isnan, sol.gas.orthogonality)
+    @test length(sol.gas.pressure_min) == length(sol.t)
 end

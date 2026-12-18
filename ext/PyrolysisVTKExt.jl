@@ -17,6 +17,7 @@ write_vtk(sol, "out/slab")  # out/slab.pvd and out/slab_<k>.vtu
 module PyrolysisVTKExt
 
 using Pyrolysis: Pyrolysis, PyrolysisSolution, snapshot, snapshot_times
+using Pyrolysis.Materials: gas_component_indices
 using Pyrolysis.Meshes: Cell, MeshTopology
 using WriteVTK:
     MeshCell,
@@ -38,7 +39,9 @@ _vtk_cell(c::Cell{2}) = MeshCell(VTKCellTypes.VTK_QUAD, map(a -> c.nodes[a], QUA
 _vtk_cell(c::Cell{3}) =
     MeshCell(VTKCellTypes.VTK_HEXAHEDRON, map(a -> c.nodes[a], HEXAHEDRON_CORNERS))
 
+# The fields written by default, and every field the writer takes.
 const FIELDS = (:T, :ξ, :m)
+const ACCEPTED = (:T, :ξ, :m, :P, :φ, :p)
 
 # A component's name in an array name: the name if it is ASCII, its index
 # otherwise.
@@ -58,8 +61,9 @@ function Pyrolysis.write_vtk(
         ),
     )
     for f in fields
-        f in FIELDS ||
-            throw(ArgumentError("unknown field :$f; write_vtk writes :T, :ξ and :m"))
+        f in ACCEPTED || throw(
+            ArgumentError("unknown field :$f; write_vtk writes :T, :ξ, :m, :P, :φ and :p"),
+        )
     end
     return _write_vtk(sol, topo, String(chopsuffix(path, ".pvd")), fields; kwargs...)
 end
@@ -72,9 +76,9 @@ function _write_vtk(
     kwargs...,
 ) where {D}
     cells = [_vtk_cell(c) for c in topo.cells]
-    names = [
-        _ascii_name(c, j) for (j, c) in enumerate(sol.definition.setup.material.components)
-    ]
+    components = sol.definition.setup.material.components
+    names = [_ascii_name(c, j) for (j, c) in enumerate(components)]
+    gases = gas_component_indices(components)
     # The mesh's coordinate system by name and its measure, as field data of
     # every file: a meridian section's positions (r, z) are written as (r, z, 0).
     coordinates = string(nameof(typeof(topo.coordinates)))
@@ -99,6 +103,13 @@ function _write_vtk(
         if :m in fields
             for (j, name) in enumerate(names)
                 vtk["m_$name", VTKCellData()] = s.m[j, :]
+            end
+        end
+        :P in fields && (vtk["P", VTKCellData()] = s.P)
+        :φ in fields && (vtk["phi", VTKCellData()] = s.φ)
+        if :p in fields
+            for j in gases
+                vtk["p_$(names[j])", VTKCellData()] = s.p[j, :]
             end
         end
         vtk["active", VTKCellData()] = UInt8.(s.active)

@@ -132,6 +132,9 @@ const CASES = (
 )
 const NAMES = ("wood", "char", "gas")
 const ARRAYS = ["T"; ["xi_$n" for n in NAMES]; ["m_$n" for n in NAMES]; "active"]
+const EVERY = (:T, :ξ, :m, :P, :φ, :p)
+const ALL_ARRAYS =
+    ["T"; ["xi_$n" for n in NAMES]; ["m_$n" for n in NAMES]; "P"; "phi"; "p_gas"; "active"]
 
 # The text of a `.vtu` before its appended data, if any.
 function _xml(path)
@@ -285,6 +288,29 @@ const EXPECTED = []
         @test _field_data(xml) == (coordinates, [topo.cross_section])
     end
 
+    # Every field: the pore state besides, the partial pressure of the gas
+    # alone, each array the snapshot's, the closed gas's pressure in every
+    # live cell.
+    every = write_vtk(
+        sol,
+        joinpath(DIR, "ascii", c.name * "_every");
+        fields = EVERY,
+        append = false,
+        ascii = true,
+    )
+    for k in eachindex(times)
+        s = snapshot(sol, k)
+        xml = _xml(every[k+1])
+        @test _cell_names(xml) == ALL_ARRAYS
+        data = _cell_data(xml)
+        @test isequal(data["P"], s.P)
+        @test isequal(data["phi"], s.φ)
+        @test isequal(data["p_gas"], s.p[3, :])
+        @test all(>(0), data["P"]) && data["p_gas"] == data["P"]
+        @test all(x -> 0 < x < 1, data["phi"])
+        @test isequal(data["T"], s.T)
+    end
+
     # A subset of the fields, and the path given with its extension.
     some = write_vtk(sol, joinpath(DIR, "ascii", c.name * "_T.pvd"); fields = (:T,))
     @test some[1] == joinpath(DIR, "ascii", c.name * "_T.pvd")
@@ -331,7 +357,7 @@ println("files in ", DIR)
         line,
         joinpath(DIR, "line"),
     )
-    @test_throws "unknown field :q" write_vtk(
+    @test_throws "unknown field :q; write_vtk writes :T, :ξ, :m, :P, :φ and :p" write_vtk(
         CASES[1].sol,
         joinpath(DIR, "q");
         fields = (:q,),
@@ -364,4 +390,5 @@ end
     path = joinpath(DIR, "jet")
     @test_call target_modules = (EXT,) write_vtk(c.sol, path)
     @test_call target_modules = (EXT,) write_vtk(c.sol, path; append = false, ascii = true)
+    @test_call target_modules = (EXT,) write_vtk(c.sol, path; fields = EVERY)
 end

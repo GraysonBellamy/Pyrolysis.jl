@@ -180,12 +180,15 @@ end
 	snapshot(store::SnapshotStore, def::ResidualDefinition, k) -> NamedTuple
 
 The fields of snapshot `k` of `store`, through the state mapping of `def`:
-`(; t, T, ξ, m, x, cell_centers, active)`, the cell temperatures [K], the
-concentrations [kg/m³] and the component masses [kg] (`NC × n_cells`, for
-the mesh's cross-section measure on a mesh of two dimensions), the node
-positions and the cell
-centres as `SVector`s [m], and which cells are live. `T` and `ξ` are `NaN` in
-a cell that is not live.
+`(; t, T, ξ, m, x, cell_centers, active, P, φ, p)`, the cell temperatures
+[K], the concentrations [kg/m³] and the component masses [kg] (`NC × n_cells`,
+for the mesh's cross-section measure on a mesh of two dimensions), the node
+positions and the cell centres as `SVector`s [m], which cells are live, and
+the pore pressure [Pa], the porosity and the partial pressures [Pa]
+(`NC × n_cells`, zero for a condensed component) of the derived state the
+residual reads at the kept state. `T`, `ξ`, `P`, `φ` and `p` are `NaN` in a
+cell that is not live, and `P`, `φ` and `p` in every cell of a material
+without gas.
 """
 function snapshot(store::SnapshotStore, def::ResidualDefinition, k::Integer)
     u = _snapshot_state(store, k)
@@ -195,11 +198,19 @@ function snapshot(store::SnapshotStore, def::ResidualDefinition, k::Integer)
     ds, _ = buffers(ws, def, Float64)
     derive!(ds, u, layout, def.setup)
     T, ξ, m = copy(ds.T), copy(ds.ξ), copy(ds.m)
+    P, φ, p = copy(ds.P), copy(ds.φ), copy(ds.p)
     active = copy(ds.active)
+    gas = has_gas(def.setup.material)
     for i = 1:n
-        active[i] && continue
-        T[i] = NaN
-        ξ[:, i] .= NaN
+        if !active[i]
+            T[i] = NaN
+            ξ[:, i] .= NaN
+        end
+        if !(active[i] && gas)
+            P[i] = NaN
+            φ[i] = NaN
+            p[:, i] .= NaN
+        end
     end
     return (;
         t = store.times[k],
@@ -209,6 +220,9 @@ function snapshot(store::SnapshotStore, def::ResidualDefinition, k::Integer)
         x = copy(ds.geometry.node_position),
         cell_centers = copy(ds.geometry.cell_center),
         active,
+        P,
+        φ,
+        p,
     )
 end
 

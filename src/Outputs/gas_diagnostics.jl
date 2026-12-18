@@ -16,6 +16,14 @@ the face conductivity, from [`Kernels.face_peclet`](@ref): zero where the face
 is resolved, positive where it is upwind; NaN on boundary faces, beside dead
 cells and without gas transport. On a mesh of more than one dimension the
 cell and face arrays are empty and the per-tag exchange series remain.
+`pressure_min` and `pressure_max` are the smallest and the largest pore
+pressure of the derived state over the live cells at each saved time [Pa], on
+every mesh, NaN where the material holds no gas. `orthogonality` is the
+K-orthogonality defect of the gas transport at each saved time [rad], the
+angle between the direction the transport coefficients carry gas along a
+face's normal and the line its two-point flux is taken along: zero on a line
+with gas transport, where both are the line itself, and NaN without gas
+transport.
 """
 struct GasDiagnostics
     species::Vector{Symbol}
@@ -32,6 +40,9 @@ struct GasDiagnostics
     ingress::Matrix{Float64}
     peclet::Matrix{Float64}
     numerical_diffusion::Matrix{Float64}
+    pressure_min::Vector{Float64}
+    pressure_max::Vector{Float64}
+    orthogonality::Vector{Float64}
 end
 function GasDiagnostics(material, n, nf, nt, tags)
     species=[c.name for c in material.components if is_gas(c)]
@@ -57,6 +68,9 @@ function GasDiagnostics(material, n, nf, nt, tags)
         (zeros(ng, nt) for _ = 1:4)...,
         fill(NaN, nf, nt),
         fill(NaN, nf, nt),
+        fill(NaN, nt),
+        fill(NaN, nt),
+        fill(NaN, nt),
     )
 end
 function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c) where {NC}
@@ -65,8 +79,14 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
     indices=gas_component_indices(mat.components)
     # Cell arrays only where the diagnostics hold them (a line).
     cells=size(out.porosity, 1)>0
+    gas=!isempty(indices)
     for i = 1:n_cells(topo)
         ds.active[i] || continue
+        if gas
+            P=ds.P[i]
+            out.pressure_min[k]=isnan(out.pressure_min[k]) ? P : min(out.pressure_min[k], P)
+            out.pressure_max[k]=isnan(out.pressure_max[k]) ? P : max(out.pressure_max[k], P)
+        end
         if cells
             p=pore_state(ntuple(j->ds.ξ⁺[j, i], Val(NC)), ds.T_trial[i], mat)
             out.porosity[i, k]=p.φ
@@ -109,7 +129,9 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
         b.iterations[k]=maximum(c.surface_iterations[f] for f in faces)
     end
     kernel=find_kernel(GasTransportKernel, def.kernels)
-    (kernel===nothing || size(out.peclet, 1)==0) && return out
+    kernel===nothing && return out
+    topo isa MeshTopology{1} && (out.orthogonality[k]=0.0)
+    size(out.peclet, 1)==0 && return out
     for f = 1:n_faces(topo)
         r=face_peclet(kernel, ds, topo, f)
         out.peclet[f, k]=r.peclet

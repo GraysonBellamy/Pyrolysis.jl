@@ -230,7 +230,9 @@ The solution at the saved times:
   read (`solve`'s keywords of the same names), `nothing` for none
 - `extras`: the [`SolutionExtras`](@ref) series
 - `gas`: the [`GasDiagnostics`](@ref); on a mesh of more than one dimension
-  its per-tag exchange series only, its cell and face arrays empty
+  its per-tag exchange series and its series of the extrema of the pore
+  pressure and of the K-orthogonality defect, its cell and face arrays
+  empty
 - `snapshots`: on a mesh of more than one dimension the
   [`SnapshotStore`](@ref) of the states kept at the `snapshots` schedule
   ([`snapshot`](@ref)); `nothing` on a line

@@ -692,3 +692,142 @@ end
 )
     _axes_held_conduction(energy)
 end
+
+using ForwardDiff
+using Pyrolysis.Assembly: buffers
+using Pyrolysis.Kernels: boundary_energy_flux
+using Pyrolysis.States: derive!
+
+# An isotropic solid on a box sheared by `angle` degrees, heated on top and
+# adiabatic elsewhere, its temperature varying along both axes.
+_sheared_adiabatic(angle) = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 5);
+        transform = x -> SVector(x[1] + tand(angle) * x[2], x[2]),
+    ),
+    material = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.5, ε = 0.9),),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = HeatFluxBC(5e4),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 300.0 + 1e4 * x[2] + 3e3 * x[1],
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 2.0),
+    output_times = collect(0.0:0.5:2.0),
+)
+
+const _ADIABATIC_TAGS = (:left, :right, :bottom)
+
+# Through an adiabatic face of a skewed cell the outputs report the conduction
+# at the face temperature the residual records there: the one through which
+# the cell conducts nothing, the cell's temperature less the cross part's
+# share, which a zero prescribed flux records too.
+function _adiabatic_reported(angle, energy)
+    problem = _sheared_adiabatic(angle)
+    sol = solve(problem; energy_state = energy)
+    @test succeeded(sol)
+    @test length(sol.t) == 5
+    for tag in _ADIABATIC_TAGS
+        @test maximum(abs, sol.boundary_heat_flux[tag].conduction) <= 1e-9
+    end
+    cp = setup(problem; energy_state = energy)
+    topo = cp.def.setup.topology
+    material = cp.def.setup.material
+    boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    du = similar(cp.u0)
+    apart, conducted = 0.0, 0.0
+    for (k, t) in enumerate(sol.t)
+        residual!(du, sol.snapshots.states[k], cp.def, t, cp.ws)
+        c, ds = cp.ws.contributions, cp.ws.derived
+        for tag in _ADIABATIC_TAGS, f in boundary_faces(topo, tag)
+            q, T_s =
+                boundary_energy_flux(AdiabaticBC(), f, boundary, c, ds, topo, material, t)
+            @test q == 0
+            @test T_s == boundary_energy_flux(
+                HeatFluxBC(0.0),
+                f,
+                boundary,
+                c,
+                ds,
+                topo,
+                material,
+                t,
+            )[2]
+            @test c.T_face[f] == T_s
+            conducted = max(conducted, abs(conducted_flux(boundary, c, ds, topo, f)))
+            apart = max(apart, abs(T_s - ds.T[topo.faces[f].cells[1]]))
+        end
+    end
+    @test conducted <= 1e-9
+    # The cross part is not negligible: at the cell's own temperature the face
+    # would conduct.
+    @test apart > 1e-2
+end
+
+@testset "an adiabatic face of a box sheared by $(angle)° conducts nothing in the outputs: $(energy) form" for angle in
+                                                                                                               (
+        0.5,
+        0.9,
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _adiabatic_reported(angle, energy)
+end
+
+struct _AdiabaticTag end
+
+@testset "a line's adiabatic end records its cell's temperature, at a physical and a trial state: $(energy) form" for energy in
+                                                                                                                      (
+    :temperature,
+    :enthalpy,
+)
+    line = PyrolysisProblem(
+        mesh = uniform_mesh(0.01, 5),
+        material = Material(
+            name = :solid,
+            components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.5, ε = 0.9),),
+            reactions = (),
+        ),
+        bc_set = BoundaryConditionSet(
+            thermal = (top = HeatFluxBC(5e4), bottom = AdiabaticBC()),
+        ),
+        T_initial = z -> 300.0 + 1e4 * z,
+        ξ_initial = [z -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(line; energy_state = energy)
+    topo, layout = cp.def.setup.topology, cp.def.layout
+    boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
+    f = only(boundary_faces(topo, :bottom))
+    i = topo.faces[f].cells[1]
+    n = length(cp.u0)
+    parts(x) = (ForwardDiff.value(x), ForwardDiff.partials(x))
+    parts(x::Float64) = (x,)
+    for u in (copy(cp.u0), cp.u0 .* (1 .+ 0.03 .* sin.(1:n))),
+        v in (u, [ForwardDiff.Dual{_AdiabaticTag}(u[j], sin(j), cos(j)) for j = 1:n])
+
+        ds, c = buffers(cp.ws, cp.def, eltype(v))
+        derive!(ds, v, layout, cp.def.setup)
+        q, T_s = boundary_energy_flux(
+            AdiabaticBC(),
+            f,
+            boundary,
+            c,
+            ds,
+            topo,
+            cp.def.setup.material,
+            0.0,
+        )
+        @test parts(q) == parts(zero(eltype(ds.T)))
+        @test parts(T_s) == parts(ds.T[i])
+    end
+end

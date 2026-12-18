@@ -15,23 +15,29 @@ function _snapshots(sol::PyrolysisSolution, name)
     return store
 end
 
-# The cell values of `field` in the snapshot `snap`: a vector for `:T` and for
-# one component (`:ξj`, `:mj`), an `NC × n_cells` matrix for `:ξ` and `:m`.
+# The cell values of `field` in the snapshot `snap`: a vector for `:T`, `:P`,
+# `:φ` and for one component (`:ξj`, `:mj`, `:pj`), an `NC × n_cells` matrix
+# for `:ξ`, `:m` and `:p`.
 function _cell_values(snap, field::Symbol)
     field === :T && return snap.T
     field === :ξ && return snap.ξ
     field === :m && return snap.m
+    field === :P && return snap.P
+    field === :φ && return snap.φ
+    field === :p && return snap.p
     s = string(field)
-    for (prefix, f) in (("ξ", :ξ), ("xi", :ξ), ("m", :m))
+    for (prefix, f) in (("ξ", :ξ), ("xi", :ξ), ("m", :m), ("p", :p))
         startswith(s, prefix) || continue
         j = tryparse(Int, chopprefix(s, prefix))
         j === nothing && continue
-        values = f === :ξ ? snap.ξ : snap.m
+        values = getproperty(snap, f)
         1 <= j <= size(values, 1) ||
             throw(ArgumentError("field :$field names component $j of $(size(values, 1))"))
         return values[j, :]
     end
-    throw(ArgumentError("unknown field :$field; use :T, :ξ, :ξj, :m or :mj"))
+    throw(
+        ArgumentError("unknown field :$field; use :T, :ξ, :ξj, :m, :mj, :P, :φ, :p or :pj"),
+    )
 end
 
 # The value of the cell values `φ` at the point of local coordinates `ξ` in
@@ -55,7 +61,10 @@ _value_at(topo, snap, φ::AbstractMatrix, i, ξ, interpolate) =
 The field `field` of snapshot `snapshot` ([`snapshot`](@ref)) at `point`, a
 point of the reference mesh (its `D` coordinates [m]): `:T` (the
 temperature [K]), `:ξ` (the concentrations [kg/m³], a vector) or `:ξj` for
-component `j`, `:m` (the component masses [kg]) or `:mj`. The point is
+component `j`, `:m` (the component masses [kg]) or `:mj`, `:P` (the pore
+pressure [Pa]), `:φ` (the porosity), `:p` (the partial pressures [Pa], a
+vector, zero for a condensed component) or `:pj`; the last four are `NaN`
+where the material holds no gas. The point is
 located once in the reference mesh, by its cell and its local coordinates in
 that cell (Newton's method on the cell's multilinear map); a point in no cell
 is refused. The value is that cell's; with `interpolate = true` it adds the
@@ -89,8 +98,8 @@ end
 The field `field` of snapshot `snapshot` at `n` points evenly spaced on the
 segment from `a` to `b` of the reference mesh, ends included, each a
 [`probe`](@ref) with the same `field` and `interpolate`: their `distance`
-from `a` [m], the `points` and the `values` (a vector, or for `:ξ` and `:m` a
-matrix with one column per point). A point in no cell is refused.
+from `a` [m], the `points` and the `values` (a vector, or for `:ξ`, `:m` and
+`:p` a matrix with one column per point). A point in no cell is refused.
 """
 function line_profile(
     sol::PyrolysisSolution,
@@ -176,8 +185,8 @@ end
 """
 	contour(sol, field, level; snapshot) -> Vector{Vector{SVector{2,Float64}}}
 
-The level set `field = level` of a scalar cell field (`:T`, `:ξj` or `:mj`,
-as [`probe`](@ref) reads them) at snapshot `snapshot` of a solution on a mesh
+The level set `field = level` of a scalar cell field (`:T`, `:ξj`, `:mj`,
+`:P`, `:φ` or `:pj`, as [`probe`](@ref) reads them) at snapshot `snapshot` of a solution on a mesh
 of two dimensions, as polylines of the snapshot's positions [m]. The field is
 carried to each node as the mean, over the live cells around it, of the
 cell's value plus its least-squares gradient times the offset to the node,
@@ -199,8 +208,11 @@ function contour(sol::PyrolysisSolution, field::Symbol, level::Real; snapshot::I
     )
     snap = Outputs.snapshot(sol, snapshot)
     φ = _cell_values(snap, field)
-    φ isa AbstractVector ||
-        throw(ArgumentError("contour reads a scalar field (:T, :ξj or :mj), not :$field"))
+    φ isa AbstractVector || throw(
+        ArgumentError(
+            "contour reads a scalar field (:T, :ξj, :mj, :P, :φ or :pj), not :$field",
+        ),
+    )
     nodal = _node_values(topo, snap, φ)
     return _contour(topo, snap.x, nodal, φ, snap.active, Float64(level))
 end

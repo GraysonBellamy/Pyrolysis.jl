@@ -308,8 +308,13 @@ thermal condition `bc`, and the face temperature [K].
     material,
     t,
 )
-    i, _ = _boundary_cell(kernel, ds, topo, f)
-    return zero(eltype(ds.T)), ds.T[i]
+    # No flux, at the face temperature through which the cell conducts
+    # nothing, the one a zero `HeatFluxBC` takes: `T_i − χ d/k`, the cell's
+    # own where the cross part `χ` is zero (on a line).
+    i, d = _boundary_cell(kernel, ds, topo, f)
+    k, χ = _boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
+    primal(k) <= 0 && return _insulated(ds, i)
+    return zero(eltype(ds.T)), ds.T[i] - χ * d / k
 end
 
 @inline function boundary_energy_flux(
