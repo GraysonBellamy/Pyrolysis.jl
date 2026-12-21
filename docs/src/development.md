@@ -22,13 +22,15 @@ using Pkg
 Pkg.test("Pyrolysis")
 ```
 
-`test/runtests.jl` runs every `test_*.jl` file under the module directories,
-each in a module of its own, the type analysis in a fresh process, and the
-verification cases (`test/verification/runcases.jl`). The module suites test
-both energy forms themselves; `PYROLYSIS_ENERGY_STATE=enthalpy` runs the
-verification cases in the enthalpy form. `PYROLYSIS_TEST_GROUP` selects one
-part (`jacobian`, `multid`, `kernels`, `burnout`, `outputs`, `other`,
-`domains`, or `all`, the default) and `PYROLYSIS_TEST_FAST=1` skips the
+The test environment needs Julia 1.12 or newer: its type analysis loads JET
+0.12, which no earlier Julia admits. `test/runtests.jl` runs every `test_*.jl`
+file under the module directories, each in a module of its own, the type
+analysis in a fresh process, and the verification cases
+(`test/verification/runcases.jl`). The module suites test both energy forms
+themselves; `PYROLYSIS_ENERGY_STATE=enthalpy` runs the verification cases in the
+enthalpy form. `PYROLYSIS_TEST_GROUP` selects one part (`jacobian`, `multid`,
+`kernels`, `burnout`, `policies`, `outputs`, `other`, `domains`, or `all`, the
+default) and `PYROLYSIS_TEST_FAST=1` skips the
 verification cases' convergence spot checks and the module suites' longest
 solves; the `tests.yml` workflow runs the parts side by side on every pull
 request to `main` and every push to it, and the whole suite weekly and on

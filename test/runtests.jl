@@ -46,12 +46,22 @@ end
 # `PYROLYSIS_TEST_GROUP` runs one part of the tests, so CI can run the parts
 # side by side: `jacobian` (the Jacobian and multi-D suites), `multid` (the
 # multi-D solves, checks and reductions to a line), `kernels` (the kernel suites
-# and the type analysis), `burnout` (the burnout path's suites), `outputs` (the
-# output suites), `other` (every other module suite), `domains` (the
-# verification cases), or `all`, the default.
+# and the type analysis), `burnout` (the burnout path's suites), `policies` (the
+# integration policies and the structured linear solves), `outputs` (the output
+# suites), `other` (every other module suite), `domains` (the verification
+# cases), or `all`, the default.
 const _GROUP = get(ENV, "PYROLYSIS_TEST_GROUP", "all")
-const _GROUPS =
-    ("all", "jacobian", "multid", "kernels", "burnout", "outputs", "other", "domains")
+const _GROUPS = (
+    "all",
+    "jacobian",
+    "multid",
+    "kernels",
+    "burnout",
+    "policies",
+    "outputs",
+    "other",
+    "domains",
+)
 _GROUP in _GROUPS ||
     error("PYROLYSIS_TEST_GROUP must be one of $(join(_GROUPS, ", ")), not $(_GROUP)")
 
@@ -60,7 +70,6 @@ const _BURNOUT = (
     joinpath("closures", "test_layer_time.jl"),
     joinpath("closures", "test_mesh_motion.jl"),
     joinpath("deactivation", "test_deactivation.jl"),
-    joinpath("integration", "test_policies.jl"),
     joinpath("kernels", "test_relative_flux.jl"),
 )
 const _MULTID = (
@@ -71,6 +80,7 @@ const _MULTID = (
 function _group(f)
     f in _MULTID && return "multid"
     f in _BURNOUT && return "burnout"
+    f == joinpath("integration", "test_policies.jl") && return "policies"
     any(d -> startswith(f, d * "/"), ("kernels", "type_analysis")) && return "kernels"
     any(d -> startswith(f, d * "/"), ("jacobian", "multid")) && return "jacobian"
     startswith(f, "outputs/") && return "outputs"

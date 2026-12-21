@@ -126,7 +126,7 @@ environment should not carry.
   form (a run of `runtests.jl` in that form runs only the verification cases, since
   the module suites cover both energy forms themselves). `PYROLYSIS_TEST_GROUP`
   selects a part of the tests (`jacobian`, `multid`, `kernels`, `burnout`,
-  `outputs`, `other`, `domains` for the verification cases, or `all`).
+  `policies`, `outputs`, `other`, `domains` for the verification cases, or `all`).
 - **Continuous integration** (`.github/workflows/tests.yml`) runs a fast matrix on
   every pull request and every push to `main` (the six module groups and the
   verification cases side by side, in the temperature form, without the spot
