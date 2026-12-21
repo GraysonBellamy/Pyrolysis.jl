@@ -82,3 +82,43 @@ ThermaKin2Ds are built as described in
 `test/verification/reference/matched/README.md` and
 `test/verification/reference/matched/build_thermakin.sh`. Their hashes must
 equal the provenance files beside the matched data. `external.py` records them.
+
+## The linear solve of a two-dimensional deck
+
+`douglas_fir_section_run.jl` times one run of the Douglas fir section of
+`examples/douglas_fir_deck.jl` in its parts (`setup`, the first residual and
+Jacobian, the solve) and prints its counts, its linear solver and its resident
+peak. `factorization_regression.jl` holds the linear solve of that deck to the
+figures below: it solves the section at 40 × 20 cells over 600 s at a pressure
+tolerance of 10 Pa under the default policy, checks the solver's counts against
+the ones it records, and times the solve's unit costs at the last state. Both
+headers give their arguments and every line they print. Run each pinned and
+alone, by the rules above:
+
+```sh
+OPENBLAS_NUM_THREADS=1 taskset -c 1 julia --project=test --startup-file=no \
+    --threads=1 scripts/timing/factorization_regression.jl
+```
+
+Recorded on the machine above, CPU 1 with its sibling idle, platform profile
+`performance` on AC power with turbo on, one BLAS thread and one Julia thread,
+Julia 1.13.0 with the SuiteSparse 7.10.1 bundled with it:
+
+| figure | value |
+|---|---|
+| linear solver | `StructuredUMFPACK` |
+| accepted / rejected steps | 1377 / 50 |
+| the union of the matrices' patterns the solver factors on: its growths; its entries after the last growth | 194; 486,400 |
+| fill of the final factor (entries of L and U) | 1,722,628 |
+| relative residual of a solve with the final factor | 2.2e-14 |
+| refactorization, median of 5 | 39.0 ms |
+| back-solve, median of 5 | 1.99 ms |
+| `residual!`, median of 5 | 2.31 ms |
+| `jacobian!`, median of 5 | 47.0 ms |
+| analysis and factorization afresh, median of 5 | 47.9 ms |
+| the solve's wall | 230 s |
+
+The script fails a run whose solver or counts differ from these, or whose
+relative residual exceeds 1e-12. A later run on this machine under these rules
+is set against the rest: the fill within 2 % and the refactorization and
+back-solve medians within 10 %.
