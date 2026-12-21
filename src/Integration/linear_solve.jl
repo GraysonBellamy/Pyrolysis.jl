@@ -361,8 +361,11 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::StructuredKLU; kw
     c.inner.b = cache.b
     sol = SciMLBase.solve!(c.inner)
     # A solve KLU fails, on a singular union, reaches the integrator as a solution
-    # that is not finite: the integrator reads no return code.
-    if sol.retcode === ReturnCode.Success
+    # that is not finite: the integrator reads no return code. It is reported as
+    # infeasible, as the structured UMFPACK reports a failed solve, whichever code
+    # the inner solve gives.
+    solved = sol.retcode === ReturnCode.Success
+    if solved
         copyto!(cache.u, sol.u)
     else
         fill!(cache.u, NaN)
@@ -372,7 +375,7 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::StructuredKLU; kw
         cache.u,
         nothing,
         cache;
-        retcode = sol.retcode,
+        retcode = solved ? ReturnCode.Success : ReturnCode.Infeasible,
     )
 end
 
