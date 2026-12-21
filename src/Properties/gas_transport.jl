@@ -97,7 +97,20 @@ end
 @inline _endpoint_coefficients(e::DustyEndpoint, λ, κ, w) =
     (zero(λ), w*κ+(1-w)*e.permeability)
 
-@inline function transport_coefficients(ξ::NTuple{NC}, T, material, φ) where {NC}
+# At `Float64` arguments the coefficients are inlined into their caller, which
+# keeps only the parts it reads. Where an argument is a dual number they run as
+# one compiled function per argument type: inlined at a Jacobian's width into
+# the gas boundary, the per-axis fluxes and the derived state, the coefficients
+# of every component make the optimisation of each of those callers take
+# minutes.
+@inline transport_coefficients(ξ::NTuple{NC}, T, material, φ) where {NC} =
+    _coefficients_at(promote_type(eltype(ξ), typeof(T), typeof(φ)), ξ, T, material, φ)
+@inline _coefficients_at(::Type, ξ, T, material, φ) = _coefficients(ξ, T, material, φ)
+@inline _coefficients_at(::Type{<:ForwardDiff.Dual}, ξ, T, material, φ) =
+    _dual_coefficients(ξ, T, material, φ)
+@noinline _dual_coefficients(ξ, T, material, φ) = _coefficients(ξ, T, material, φ)
+
+@inline function _coefficients(ξ::NTuple{NC}, T, material, φ) where {NC}
     q, weights = transport_matrix_state(ξ, T, material)
     λm, κm = _matrix_coefficients(weights, T, material, φ)
     model = material.gas_transport

@@ -507,6 +507,119 @@ end
     @test isfinite(ForwardDiff.derivative(κ, band))
 end
 
+# The transport coefficients at dual-number arguments run one compiled copy of
+# their body, and at `Float64` arguments the body inlined into the caller: the
+# copy returns the body's values and partials in every bit, on a material of
+# three components under each transport law and on the fourteen components of
+# the Douglas fir, at two widths; a dual argument reaches the copy, and a
+# `Float64` call holds the body.
+module _DouglasFirDeck
+include(joinpath(@__DIR__, "..", "..", "examples", "douglas_fir_deck.jl"))
+end
+
+function _three_components(model)
+    solid = SolidComponent(
+        :solid,
+        ρ = 500.0,
+        c = (1200.0, 2.0),
+        k = (0.15, 1e-4),
+        λ = 2e-6,
+        κ = 1e-11,
+        ρ_intrinsic = 1400.0,
+    )
+    gas = GaseousComponent(:gas, M = 0.03, c = (1000.0, 0.4), k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1006.0, k = 0.026)
+    return Material(
+        name = :three_components,
+        gas_transport = model,
+        mixing = MaterialMixing(κ = MixingSpec(PARALLEL)),
+        components = (solid, gas, air),
+        reactions = (),
+    )
+end
+
+# Dual numbers of width `W` at `x`, each with partials of its own.
+function _seeded(x::NTuple{N,Float64}, ::Val{W}) where {N,W}
+    D = ForwardDiff.Dual{Nothing,Float64,W}
+    return ntuple(
+        k -> D(x[k], ForwardDiff.Partials(ntuple(s -> sin(3k + s) * x[k], Val(W)))),
+        Val(N),
+    )
+end
+
+# Every value and partial of a result, in order; and its values alone.
+_numbers!(out, x::ForwardDiff.Dual) =
+    append!(push!(out, ForwardDiff.value(x)), Tuple(ForwardDiff.partials(x)))
+_numbers!(out, x::Real) = push!(out, x)
+_numbers!(out, x::Union{Tuple,NamedTuple}) =
+    (foreach(v -> _numbers!(out, v), values(x)); out)
+_numbers(x) = _numbers!(Float64[], x)
+_values!(out, x::Real) = push!(out, ForwardDiff.value(x))
+_values!(out, x::Union{Tuple,NamedTuple}) = (foreach(v -> _values!(out, v), values(x)); out)
+_values(x) = _values!(Float64[], x)
+
+# The body, inlined into this caller.
+_body(ξ, T, material, φ) = Pyrolysis.Properties._coefficients(ξ, T, material, φ)
+
+_callee(mi::Core.MethodInstance) = mi.def.name
+_callee(x) = _callee(x.def)
+# The functions the optimized code of `f` at the argument types `types` calls
+# by a statically resolved call.
+function _invoked(f, types)
+    code = first(only(code_typed(f, types))).code
+    return [_callee(s.args[1]) for s in code if Meta.isexpr(s, :invoke)]
+end
+
+@testset "transport coefficients at dual numbers: the compiled copy is the body ($name)" for (
+    name,
+    material,
+    state,
+) in (
+    (
+        "three components, lumped transfer",
+        _three_components(_models.lumped),
+        ((400.0, 0.2, 0.5), 650.0, 0.7),
+    ),
+    (
+        "three components, dusty gas",
+        _three_components(_models.dusty),
+        ((400.0, 0.2, 0.5), 650.0, 0.7),
+    ),
+    ("the Douglas fir, fourteen components", nothing, nothing),
+)
+    if material === nothing
+        cp = setup(_DouglasFirDeck.douglas_fir_section(4, 2; grain = true))
+        material = along_axis(cp.problem.material, 1)
+        ds = cp.ws.derived
+        state = (Tuple(ds.ξ⁺[:, 1]), 450.0, ds.φ[1])
+    end
+    ξ, T, φ = state
+    @test length(ξ) == n_components(material)
+    # At `Float64` arguments: the body, inlined.
+    plain = transport_coefficients(ξ, T, material, φ)
+    @test isequal(_numbers(plain), _numbers(_body(ξ, T, material, φ)))
+    types = Tuple{typeof(ξ),typeof(T),typeof(material),typeof(φ)}
+    @test !(:_dual_coefficients in _invoked(transport_coefficients, types))
+    @test !(:_coefficients in _invoked(transport_coefficients, types))
+    for W in (3, 19)
+        seeded = _seeded((ξ..., T, φ), Val(W))
+        ξd, Td, φd = seeded[1:(end-2)], seeded[end-1], seeded[end]
+        for (ξa, Ta, φa) in ((ξd, Td, φd), (ξ, Td, φ))
+            dual = transport_coefficients(ξa, Ta, material, φa)
+            body = _body(ξa, Ta, material, φa)
+            @test keys(dual) == keys(plain)
+            @test isequal(_numbers(dual), _numbers(body))
+            @test isequal(
+                _numbers(Pyrolysis.Properties._dual_coefficients(ξa, Ta, material, φa)),
+                _numbers(body),
+            )
+            @test isequal(_values(dual), _numbers(plain))
+            types = Tuple{typeof(ξa),typeof(Ta),typeof(material),typeof(φa)}
+            @test :_dual_coefficients in _invoked(transport_coefficients, types)
+        end
+    end
+end
+
 # A sealed, adiabatic, unreacting column of cells between `nodes`: a permeable
 # solid of conductivity `k` holding the gases `gases` at the cell temperatures
 # `T` and partial pressures `p` (one tuple per cell, in gas order).
