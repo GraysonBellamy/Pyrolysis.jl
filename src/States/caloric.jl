@@ -392,7 +392,7 @@ function invert_caloric(
     maxiters::Int = 160,
 )
     if H isa ForwardDiff.Dual || eltype(m) <: ForwardDiff.Dual
-        mp = ntuple(j -> primal(m[j]), length(m))
+        mp = ntuple(j -> primal(m[j]), Val(length(m)))
         T0, its = _invert_primal(ext, laws, primal(H), mp, i, T_start, maxiters)
         T = T0 + zero(H + sum(m))
         for _ = 1:max(_depth(H), maximum(_depth, m))

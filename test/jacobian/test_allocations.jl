@@ -66,7 +66,7 @@ end
 # Several gases and a weighted transport mixing: the components differ in type,
 # and the gas path of the kernels and of the domain test must not index them at
 # run time.
-function _many_gases()
+function _many_gases(; gases::Int = 3)
     wood = SolidComponent(
         :wood,
         ρ = 500.0,
@@ -87,9 +87,9 @@ function _many_gases()
         λ = 1e-4,
         ρ_intrinsic = 1800.0,
     )
-    gases = ntuple(
+    gas = ntuple(
         j -> GaseousComponent(Symbol(:gas, j), M = 0.02 + 0.02j, c = 1500.0, k = 0.03),
-        3,
+        gases,
     )
     rxn = Reaction(
         :pyrolysis,
@@ -101,7 +101,7 @@ function _many_gases()
     )
     return Material(
         name = :many_gases,
-        components = (wood, char, gases...),
+        components = (wood, char, gas...),
         reactions = (rxn,),
         mixing = MaterialMixing(;
             k = MixingSpec(WEIGHTED, 0.5),
@@ -158,8 +158,9 @@ _column(mat; top, stretch = nothing) = PyrolysisProblem(
 # The configurations of `test/perf/perf_helpers.jl`, a variable cross section,
 # inventory fluxes relative to a prescribed mesh velocity, the
 # equidistribution correction active at every node of a stretched mesh, with a
-# second estimate's shift (set in the testset), and a phase change on a fixed
-# and a moving mesh. The wood's
+# second estimate's shift (set in the testset), a phase change on a fixed and a
+# moving mesh, and a material of eleven components, past the tuple lengths whose
+# construction from a length Base unrolls. The wood's
 # heat capacity depends on the temperature, so the per-component tuples mix
 # constants and functions of it under automatic differentiation.
 const _incident = RadiativeFluxBC(50e3)
@@ -193,6 +194,10 @@ const _configurations = (
     ),
     many_gases = (
         problem = () -> _column(_many_gases(); top = HeatFluxBC(50e3)),
+        options = (use_ale = true,),
+    ),
+    eleven_components = (
+        problem = () -> _column(_many_gases(; gases = 9); top = HeatFluxBC(50e3)),
         options = (use_ale = true,),
     ),
     equidistribution = (
