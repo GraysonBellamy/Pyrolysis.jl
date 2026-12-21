@@ -16,6 +16,7 @@ using Pyrolysis.Kernels:
     TwoPoint,
     find_kernel,
     transport_rows
+using SparseArrays: nnz
 using StaticArrays: SVector
 
 # The colored Jacobian evaluates the residual at one dual-number type in
@@ -458,6 +459,57 @@ end
             )
         end
     end
+end
+
+# What the colored Jacobian keeps: the pattern, each pass's dual state and
+# residual, and the columns each pass reaches with their slots. On a box
+# exchanging gas that is about 10 bytes a stored entry of the pattern beside
+# the dual vectors, and the pattern the coloring sees is the pattern itself.
+# The colored pattern, its values and their places in the Jacobian belong to
+# the dense rows of a variable cross section alone.
+function _cache_arrays(cj)
+    p = cj.pattern
+    own = sizeof(p.colptr) + sizeof(p.rowval) + sizeof(p.nzval)
+    own += sum(q -> sizeof(q.columns) + sizeof(q.slots), cj.passes)
+    duals = sum(q -> sizeof(q.x) + sizeof(q.y), cj.passes)
+    return own, duals
+end
+
+function _box_cache()
+    cp = setup(_exchanging_box((top = _side(),), (top = ImpermeableBC(),)); use_ale = false)
+    cj = cp.jacobian
+    pattern = jacobian_pattern(cp.def)
+    @test isempty(dense_rows(cp.def.layout))
+    @test ColoredJacobian._colored_pattern(pattern, Int[]) === pattern
+    @test cj.dense === nothing
+    @test !any(f -> hasfield(typeof(cj), f), (:colored, :J_colored, :scatter))
+    own, duals = _cache_arrays(cj)
+    n = size(pattern, 2)
+    @test own <= 11 * nnz(pattern)
+    @test duals == 2 * length(cj.passes) * n * sizeof(eltype(cj.passes[1].x))
+    @test sum(q -> length(q.columns), cj.passes) == n
+end
+
+function _cross_section_cache()
+    config = _configurations.ale_cross_section
+    cp = setup(config.problem(); config.options...)
+    cj = cp.jacobian
+    dense = dense_rows(cp.def.layout)
+    @test !isempty(dense)
+    d = cj.dense
+    @test d isa LateralRows
+    @test d.colored == ColoredJacobian._colored_pattern(cj.pattern, dense)
+    @test nnz(d.J_colored) == nnz(d.colored) == length(d.scatter)
+    @test d.J_colored.colptr == d.colored.colptr && d.J_colored.rowval == d.colored.rowval
+    @test all(
+        k -> cj.pattern.rowval[d.scatter[k]] == d.colored.rowval[k],
+        eachindex(d.scatter),
+    )
+end
+
+@testset "what the colored Jacobian keeps: a box exchanging gas, a variable cross section" begin
+    _box_cache()
+    _cross_section_cache()
 end
 
 # The value `v` along the three material axes in the ratios `r`.

@@ -348,7 +348,7 @@ function _colors_by_cell_count()
     colors = Dict(:moving => Int[], :fixed => Int[])
     for (nx, ny) in ((6, 4), (10, 8), (16, 12), (24, 18))
         cp = setup(_example(; nx, ny); use_ale = true, slip = _slip)
-        push!(rows[:moving], _largest_row(cp.jacobian.colored))
+        push!(rows[:moving], _largest_row(cp.jacobian.pattern))
         push!(colors[:moving], cp.jacobian.n_colors)
         m = cp.problem.mesh
         cells = [m.topology.cells[i].nodes for i = 1:n_cells(m.topology)]
@@ -367,7 +367,7 @@ function _colors_by_cell_count()
             orientation = _turned(π / 6),
         )
         cpf = setup(fixed)
-        push!(rows[:fixed], _largest_row(cpf.jacobian.colored))
+        push!(rows[:fixed], _largest_row(cpf.jacobian.pattern))
         push!(colors[:fixed], cpf.jacobian.n_colors)
     end
     @info "2D example at 6×4, 10×8, 16×12 and 24×18 cells: largest rows and colors" rows colors
