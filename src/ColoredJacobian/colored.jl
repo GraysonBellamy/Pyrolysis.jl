@@ -128,16 +128,33 @@ function _without_dense(pattern::SparseMatrixCSC{Bool,Int}, dense::Vector{Int})
     return dropzeros!(colored)
 end
 
-_color_count(colored::SparseMatrixCSC{Bool,Int}) =
-    ncolors(coloring(colored, ColoringProblem(), GreedyColoringAlgorithm(COLORING_ORDERS)))
+# The greedy column coloring in the best of the orders: the colors and their
+# count.
+function _greedy_colors(colored::SparseMatrixCSC{Bool,Int})
+    result = coloring(colored, ColoringProblem(), GreedyColoringAlgorithm(COLORING_ORDERS))
+    return column_colors(result), ncolors(result)
+end
+
+# The column colors of the pattern `colored` and their count: on a line the
+# greedy coloring; on a mesh of more dimensions the tiling of its lattice where
+# it is valid and optimal (`_tiled_colors`), else the greedy coloring.
+_column_colors(colored, layout, ::MeshTopology{1}, reach) = _greedy_colors(colored)
+function _column_colors(colored, layout, topology::MeshTopology, reach)
+    tiled = _tiled_colors(colored, layout, topology, reach)
+    return tiled === nothing ? _greedy_colors(colored) : tiled
+end
+
+_column_colors(colored, def::ResidualDefinition) =
+    _column_colors(colored, def.layout, def.setup.topology, _pattern_reach(def))
 
 """
 	color_count(def) -> Int
 
 The number of colors of the residual's Jacobian outside its dense rows.
 """
-color_count(def::ResidualDefinition) =
-    _color_count(_colored_pattern(jacobian_pattern(def), dense_rows(def.layout)))
+color_count(def::ResidualDefinition) = last(
+    _column_colors(_colored_pattern(jacobian_pattern(def), dense_rows(def.layout)), def),
+)
 
 """
 	ColoredPass{D}
@@ -176,15 +193,24 @@ end
 
 """
 	ColoredJacobianCache(def, ws)
+	ColoredJacobianCache(def, ws, pattern, colored, colors, K)
 
 The residual's Jacobian by column-colored forward-mode automatic
 differentiation on the connectivity pattern of [`jacobian_pattern`](@ref):
-SparseMatrixColorings partitions the columns greedily in the best of
-[`COLORING_ORDERS`](@ref), one dual-number residual runs per batch of at most
-[`MAX_CHUNK`](@ref) colors ([`ColoredPass`](@ref)), and every stored entry is
-read from the partial its column's color holds in its row. A colored pass
-holds its seeds from construction, so `jacobian!` writes only the state's
-values and reuses them at any state and time.
+the columns are partitioned into `K` colors, one dual-number residual runs per
+batch of at most [`MAX_CHUNK`](@ref) colors ([`ColoredPass`](@ref)), and every
+stored entry is read from the partial its column's color holds in its row. A
+colored pass holds its seeds from construction, so `jacobian!` writes only the
+state's values and reuses them at any state and time.
+
+On a fixed mesh of more than one dimension whose cells form a lattice in
+their numbering (first index fastest), the cells are colored by a periodic
+tiling and each column takes its cell's color times the cell's block width
+plus its place in the block, where that coloring is valid and reaches the
+largest row of the pattern; elsewhere, and on every line, SparseMatrixColorings
+partitions the columns greedily in the best of [`COLORING_ORDERS`](@ref). The
+second form takes the pattern, the pattern the coloring sees and `K` column
+colors given.
 
 The [`dense_rows`](@ref) of a variable cross section are colored by their
 diagonal alone, the colored result is scattered into the full pattern, and
@@ -203,12 +229,20 @@ end
 
 function ColoredJacobianCache(def::ResidualDefinition, ws::ResidualWorkspace)
     pattern = jacobian_pattern(def)
-    dense = dense_rows(def.layout)
-    colored = _colored_pattern(pattern, dense)
-    result = coloring(colored, ColoringProblem(), GreedyColoringAlgorithm(COLORING_ORDERS))
-    K = ncolors(result)
-    passes = _colored_passes(column_colors(result), K, Val(_chunk_width(K)))
-    lateral = isempty(dense) ? nothing : LateralRows(def, pattern, colored)
+    colored = _colored_pattern(pattern, dense_rows(def.layout))
+    return ColoredJacobianCache(def, ws, pattern, colored, _column_colors(colored, def)...)
+end
+
+function ColoredJacobianCache(
+    def::ResidualDefinition,
+    ws::ResidualWorkspace,
+    pattern::SparseMatrixCSC{Bool,Int},
+    colored::SparseMatrixCSC{Bool,Int},
+    colors::Vector{Int},
+    K::Int,
+)
+    passes = _colored_passes(colors, K, Val(_chunk_width(K)))
+    lateral = isempty(dense_rows(def.layout)) ? nothing : LateralRows(def, pattern, colored)
     return ColoredJacobianCache(ResidualFunction(def, ws), passes, pattern, lateral, K)
 end
 

@@ -1,0 +1,292 @@
+using Test
+using SparseArrays
+using StaticArrays: SVector
+using Pyrolysis
+using Pyrolysis.Meshes
+using Pyrolysis.States
+using Pyrolysis.ColoredJacobian
+using Pyrolysis.ColoredJacobian:
+    _column_colors,
+    _greedy_colors,
+    _tiled_colors,
+    _lattice,
+    _largest_row,
+    _cell_tiling,
+    _conflict_free,
+    _pattern_reach
+using Pyrolysis.Integration: setup
+
+# The colors of a fixed lattice come from a periodic tiling of its cells where
+# that tiling is valid on the pattern and takes as many colors as its largest
+# row; every other mesh, and every line, takes the greedy coloring.
+
+_nodes(n) = collect(range(0.0, 0.01; length = n + 1))
+_radii(n) = collect(range(0.01, 0.02; length = n + 1))
+
+# The pattern of a fixed mesh of two components at `reach`, its layout and
+# topology.
+function _fixed(mesh, reach)
+    topo = mesh.topology
+    layout = StateLayout(2, topo, TemperatureState())
+    return jacobian_pattern(layout, topo; reach), layout, topo
+end
+
+# Whether the columns of every row of `S` differ in color.
+function _rows_differ(S, colors)
+    rows = sparse(transpose(S))
+    return all(r -> allunique(colors[rowvals(rows)[nzrange(rows, r)]]), axes(rows, 2))
+end
+
+# Lattices that hold the stencil, each with its reach and the tiling's cell
+# colors: across the seam of an annulus the tiling is valid where the ring
+# count is a multiple of its period along the rings (5 at reach 1, 13 at 2).
+const _TILED = (
+    ("a box of 7 × 6", box_mesh(_nodes(7), _nodes(6)), 1, 5),
+    ("a box of 9 × 8", box_mesh(_nodes(9), _nodes(8)), 2, 13),
+    ("a box of 5 × 4 × 6 hexahedra", box_mesh(_nodes(5), _nodes(4), _nodes(6)), 1, 7),
+    ("a sector of 6 × 6", sector_mesh(_radii(6), _nodes(6) .* 100), 1, 5),
+    ("an annulus of 4 × 25", annulus_mesh(_radii(4), 25), 1, 5),
+    ("an annulus of 6 × 26", annulus_mesh(_radii(6), 26), 2, 13),
+)
+
+@testset "a tiling is valid and reaches the largest row: $(name)" for (
+        name,
+        mesh,
+        reach,
+        K,
+    ) in _TILED
+
+    S, layout, topo = _fixed(mesh, reach)
+    c = cell_width(layout)
+    tiled = _tiled_colors(S, layout, topo, reach)
+    @test tiled !== nothing
+    colors, n = _column_colors(S, layout, topo, reach)
+    @test (colors, n) == tiled
+    @test n == K * c == _largest_row(S)
+    @test sort!(unique(colors)) == 1:n
+    @test _rows_differ(S, colors)
+    @test n < last(_greedy_colors(S))
+end
+
+@testset "the lattices" begin
+    @test _lattice(box_mesh(_nodes(7), _nodes(6)).topology) == ((7, 6), (false, false))
+    @test _lattice(box_mesh(_nodes(2), _nodes(2), _nodes(3)).topology) ==
+          ((2, 2, 3), (false, false, false))
+    @test _lattice(annulus_mesh(_radii(4), 24).topology) == ((4, 24), (false, true))
+end
+
+# A box of 7 × 6 cells through `cell_mesh`, its cells in the order `order`.
+function _box_cells(order)
+    m = box_mesh(_nodes(7), _nodes(6))
+    cells = [m.topology.cells[i].nodes for i in order]
+    tag = (i, k, s) -> ((:left, :right), (:bottom, :top))[k][s+1]
+    return cell_mesh(m.positions, cells; tag)
+end
+
+# Meshes whose tiling is not valid (the annuli of 24 rings), not optimal (the
+# boxes too narrow or too low for the stencil: their largest row is smaller
+# than the tiling's count) or not built (cells out of lattice order, a line).
+const _GREEDY = (
+    ("a box of one column", box_mesh(_nodes(1), _nodes(8)), 1),
+    ("a box of two columns", box_mesh(_nodes(2), _nodes(8)), 1),
+    ("a box of four rows at reach 2", box_mesh(_nodes(6), _nodes(4)), 2),
+    ("hexahedra of 2 × 2 × 3", box_mesh(_nodes(2), _nodes(2), _nodes(3)), 1),
+    ("an annulus of 24 rings at reach 1", annulus_mesh(_radii(4), 24), 1),
+    ("an annulus of 24 rings at reach 2", annulus_mesh(_radii(6), 24), 2),
+    ("a box out of lattice order", _box_cells([3, 1, 2, 4:42...]), 1),
+    ("a line", uniform_mesh(0.01, 10), 1),
+)
+
+@testset "the greedy coloring where the tiling is not kept: $(name)" for (
+        name,
+        mesh,
+        reach,
+    ) in _GREEDY
+
+    S, layout, topo = _fixed(mesh, reach)
+    topo isa MeshTopology{1} || @test _tiled_colors(S, layout, topo, reach) === nothing
+    colors, n = _column_colors(S, layout, topo, reach)
+    @test (colors, n) == _greedy_colors(S)
+    @test _rows_differ(S, colors)
+end
+
+# At reach 2 the 25 cells within two faces of a hexahedron do not tile the
+# lattice, so no periodic coloring of the cells reaches the largest row and
+# none is tried: a 5 × 5 × 5 box, a lattice whose middle cell's row holds all
+# 25 cells, keeps the greedy coloring.
+@testset "hexahedra take no tiling at reach 2" begin
+    @test _cell_tiling(Val(3), 2) === nothing
+    S, layout, topo = _fixed(box_mesh(_nodes(5), _nodes(5), _nodes(5)), 2)
+    @test _lattice(topo) == ((5, 5, 5), (false, false, false))
+    @test _largest_row(S) == 25 * cell_width(layout)
+    @test _tiled_colors(S, layout, topo, 2) === nothing
+    @test _column_colors(S, layout, topo, 2) == _greedy_colors(S)
+end
+
+# The validity check takes a coloring in which every column holds one of the
+# `K` colors: the tiling's colors of the 7 × 6 box pass it, and the same
+# colors with one column's color set to 0, or to `K + 1`, are refused.
+@testset "a column without a color or beyond the count is refused" begin
+    S, layout, topo = _fixed(box_mesh(_nodes(7), _nodes(6)), 1)
+    colors, K = _tiled_colors(S, layout, topo, 1)
+    @test _conflict_free(S, colors, K)
+    for color in (0, K + 1)
+        refused = copy(colors)
+        refused[17] = color
+        @test !_conflict_free(S, refused, K)
+    end
+end
+
+@testset "a box through cell_mesh in lattice order is a lattice" begin
+    S, layout, topo = _fixed(_box_cells(1:42), 1)
+    @test _lattice(topo) == ((7, 6), (false, false))
+    @test last(_column_colors(S, layout, topo, 1)) == 5 * cell_width(layout)
+end
+
+# Wood that chars and releases a gas on `mesh`, under the thermal conditions
+# `thermal` (a tag they do not name is adiabatic), from the temperature field
+# `T_initial`.
+function _heated(mesh, thermal, T_initial)
+    wood = Material(
+        name = :wood,
+        components = (
+            SolidComponent(
+                :wood,
+                ρ_intrinsic = 1500.0,
+                λ = 0.0,
+                ρ = 500.0,
+                c = 1500.0,
+                k = 0.15,
+                ε = 0.9,
+            ),
+            SolidComponent(
+                :char,
+                ρ_intrinsic = 1800.0,
+                λ = 0.0,
+                ρ = 150.0,
+                c = 1100.0,
+                k = 0.08,
+                ε = 0.95,
+            ),
+            GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+        ),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+    )
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = wood,
+        bc_set = BoundaryConditionSet(thermal = thermal),
+        T_initial = T_initial,
+        ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 1.0),
+    )
+end
+
+_heat() = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0)
+
+# A box of 6 × 5 cells heated on top, its nodes moved by `transform`.
+_heated_box(transform = identity) = _heated(
+    box_mesh(_nodes(6), _nodes(5); transform),
+    (top = _heat(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC()),
+    x -> 600.0 + 2e4 * x[2],
+)
+
+# A box of 5 × 4 × 6 hexahedra heated on top.
+_heated_hexahedra() = _heated(
+    box_mesh(_nodes(5), _nodes(4), _nodes(6)),
+    (top = _heat(),),
+    x -> 600.0 + 2e4 * x[3],
+)
+
+# An annulus of 4 × 25 cells heated on its outer circle.
+_heated_annulus() = _heated(
+    annulus_mesh(_radii(4), 25),
+    (outer = _heat(),),
+    x -> 600.0 + 2e4 * (hypot(x[1], x[2]) - 0.01),
+)
+
+# Each stored entry is the same partial of the same residual whatever the
+# valid coloring: the Jacobian under the tiling equals the one under the
+# greedy coloring. The two run the residual at different dual-number widths.
+# At reach 1 the entries are the same bits; at reach 2, where the residual reads
+# the neighbours' gradients, the compiler may contract the code of the two widths
+# differently, and the entries agree to round-off. Each deck with the reach of
+# its pattern and the tiling's colors of cells: the box at reach 1 and,
+# distorted, at reach 2; hexahedra; an annulus whose tiling holds across the
+# wrap of its 25 rings.
+const _HEATED = (
+    ("a box", _heated_box, 1, 5),
+    (
+        "a distorted box",
+        () -> _heated_box(x -> SVector(x[1] + 0.2 * x[2] * x[1] / 0.01, x[2])),
+        2,
+        13,
+    ),
+    ("a box of 5 × 4 × 6 hexahedra", _heated_hexahedra, 1, 7),
+    ("an annulus of 4 × 25", _heated_annulus, 1, 5),
+)
+
+# The deck keeps the tiling, `K c` colors, fewer than the greedy coloring of
+# its pattern, which a second cache takes; `color_count`, which sets the width
+# of the dense Jacobian, is the cache's count. At the start and at a perturbed
+# state the two caches' Jacobians agree.
+function _tiled_against_greedy(build, reach, K)
+    cp = setup(build(); use_ale = false)
+    cj = cp.jacobian
+    S = cj.pattern
+    @test _pattern_reach(cp.def) == reach
+    @test cj.n_colors == K * cell_width(cp.def.layout)
+    @test color_count(cp.def) == cj.n_colors
+    greedy = ColoredJacobianCache(cp.def, cp.ws, S, S, _greedy_colors(S)...)
+    @test greedy.n_colors > cj.n_colors
+    u1 = cp.u0 .* (1 .+ 0.01 .* sin.(1:length(cp.u0)))
+    for u in (cp.u0, u1)
+        J = jacobian!(jac_prototype(cj), cj, u, 0.5)
+        Jg = jacobian!(jac_prototype(greedy), greedy, u, 0.5)
+        if reach == 1
+            @test isequal(J, Jg)
+        else
+            @test compare_entries(Matrix(J), Matrix(Jg); rtol = 1e-13).passed
+        end
+    end
+end
+
+@testset "the Jacobian is the same under the tiling and the greedy coloring: $(name)" for (
+        name,
+        build,
+        reach,
+        K,
+    ) in _HEATED
+
+    _tiled_against_greedy(build, reach, K)
+end
+
+# On a moving mesh a cell row also reads the positions of the nodes of the
+# cells it reaches, and the node rows lie outside every cell's block: the
+# tiling is refused on the moving box's own pattern, and its cache takes the
+# greedy coloring of that pattern.
+function _moving_box_colors()
+    cp = setup(_heated_box(); use_ale = true)
+    cj = cp.jacobian
+    S = cj.pattern
+    layout = cp.def.layout
+    @test is_moving(layout)
+    @test _tiled_colors(S, layout, cp.def.setup.topology, _pattern_reach(cp.def)) ===
+          nothing
+    @test _column_colors(S, cp.def) == _greedy_colors(S)
+    @test cj.n_colors == last(_greedy_colors(S))
+    @test color_count(cp.def) == cj.n_colors
+end
+
+@testset "a moving box keeps the greedy coloring" begin
+    _moving_box_colors()
+end

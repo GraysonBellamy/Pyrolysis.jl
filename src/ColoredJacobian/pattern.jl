@@ -61,22 +61,28 @@ only: the state mapping reads that mass as zero and its row is an identity
 row. A layout with radiation rows needs a `radiation_reach`.
 """
 function jacobian_pattern(def::ResidualDefinition)
+    transfer = find_kernel(RadiativeTransferKernel, def.kernels)
+    pattern = jacobian_pattern(
+        def.layout,
+        def.setup.topology;
+        closure = def.closure,
+        reach = _pattern_reach(def),
+        reconstruction = find_kernel(RelativeFluxKernel, def.kernels) !== nothing,
+        radiation_reach = transfer === nothing ? nothing : radiation_reach(transfer),
+    )
+    return _masked_pattern(pattern, def.setup.mask, def.layout)
+end
+
+# The reach of the definition's cell rows: two faces under relative fluxes or
+# conduction with its cross-diffusion part, one otherwise.
+function _pattern_reach(def::ResidualDefinition)
     relative = find_kernel(RelativeFluxKernel, def.kernels) !== nothing
     conduction = find_kernel(ConductionKernel, def.kernels)
     cross =
         conduction !== nothing &&
         !(def.setup.topology isa MeshTopology{1}) &&
         !(conduction isa ConductionKernel{<:TwoPoint})
-    transfer = find_kernel(RadiativeTransferKernel, def.kernels)
-    pattern = jacobian_pattern(
-        def.layout,
-        def.setup.topology;
-        closure = def.closure,
-        reach = relative || cross ? 2 : 1,
-        reconstruction = relative,
-        radiation_reach = transfer === nothing ? nothing : radiation_reach(transfer),
-    )
-    return _masked_pattern(pattern, def.setup.mask, def.layout)
+    return relative || cross ? 2 : 1
 end
 
 # The pattern without the off-diagonal entries of the mass rows and columns

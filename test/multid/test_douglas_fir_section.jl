@@ -11,9 +11,48 @@ using Pyrolysis
 # beside a check is this deck's.
 include(joinpath(@__DIR__, "..", "..", "examples", "douglas_fir_deck.jl"))
 
+using Pyrolysis.Integration: setup
+using Pyrolysis.Materials: n_components
+using Pyrolysis.Assembly: residual!
+using Pyrolysis.ColoredJacobian: jacobian!, jac_prototype
+
 _fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
 
+# Allocations of one residual and one colored Jacobian after a first call,
+# measured inside a function.
+function _allocations(cp)
+    u = copy(cp.u0)
+    du = similar(u)
+    J = jac_prototype(cp.jacobian)
+    residual!(du, u, cp.def, 0.0, cp.ws)
+    jacobian!(J, cp.jacobian, u, 0.0)
+    jacobian!(J, cp.jacobian, u, 0.0)
+    r = @allocated residual!(du, u, cp.def, 0.0, cp.ws)
+    j = @allocated jacobian!(J, cp.jacobian, u, 0.0)
+    return r, j
+end
+
+# The section as its long runs set it up: a fixed mesh and a pressure tolerance
+# of 10 Pa. Its faces are K-orthogonal, so its pattern is of reach 1, and its
+# cells form a lattice: the tiling takes five colors of cells, each with a
+# column color for the energy and one for each component. After a first call
+# one residual and one colored Jacobian allocate nothing.
+function _section_colors_and_allocations(energy)
+    problem = douglas_fir_section(20, 10; grain = true)
+    cp = setup(problem; use_ale = false, pressure_tolerance = 10.0, energy_state = energy)
+    @test cp.jacobian.n_colors == 5 * (n_components(problem.material) + 1)
+    @test _allocations(cp) == (0, 0)
+end
+
 if !_fast()
+    @testset "the Douglas fir section's Jacobian takes five colors a cell and allocates nothing, as does its residual: $(energy) form" for energy in
+                                                                                                                                           (
+        :temperature,
+        :enthalpy,
+    )
+        _section_colors_and_allocations(energy)
+    end
+
     @testset "the Douglas fir section open at both sides with the grain along it, a minute in the inventory form" begin
         rec = ConservationRecorder()
         sol = solve(

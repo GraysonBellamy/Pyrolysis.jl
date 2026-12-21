@@ -23,6 +23,7 @@ using ..Assembly
 
 include("pattern.jl")
 include("oracle.jl")
+include("tiling.jl")
 include("colored.jl")
 
 export jacobian_pattern, dense_rows

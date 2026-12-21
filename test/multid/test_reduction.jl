@@ -1090,9 +1090,15 @@ end
 using Pyrolysis.Kernels: GasTransportKernel, TwoPoint
 using Pyrolysis.ColoredJacobian: jacobian_pattern, dense_rows
 
-# The colours the coloured Jacobian takes on the pattern `p` of the layout `L`.
-_colours(p, L) = Pyrolysis.ColoredJacobian._color_count(
-    Pyrolysis.ColoredJacobian._colored_pattern(p, dense_rows(L)),
+# The colours the coloured Jacobian takes on the pattern `p` of reach `reach`
+# of the layout `L` on the mesh `topo`.
+_colours(p, L, topo, reach) = last(
+    Pyrolysis.ColoredJacobian._column_colors(
+        Pyrolysis.ColoredJacobian._colored_pattern(p, dense_rows(L)),
+        L,
+        topo,
+        reach,
+    ),
 )
 
 const _GAS_LAWS = (:lumped, :darcy, :dusty)
@@ -1327,8 +1333,10 @@ _gas_line(law, set, energy) = setup(
 
 # The colours of a box of 1, 2 and 4 unit columns of four components: the
 # rows of a K-orthogonal box reach its face neighbours alone (the two-point
-# form), where the pattern of reach 2 would take 25, 40 and 60.
-const _COLUMN_COLOURS = Dict(1 => (15, 25), 2 => (20, 40), 4 => (30, 60))
+# form), where the pattern of reach 2 would take 25, 40 and 60. Four columns
+# take the tiling of their lattice, five cells' blocks; one and two columns,
+# and every box at reach 2, are too narrow for it and take the greedy colours.
+const _COLUMN_COLOURS = Dict(1 => (15, 25), 2 => (20, 40), 4 => (25, 60))
 
 function _column_pattern(@nospecialize(cp), M)
     two_point, reach_2 = _COLUMN_COLOURS[M]
@@ -1337,7 +1345,7 @@ function _column_pattern(@nospecialize(cp), M)
     @test find_kernel(ConductionKernel, cp.def.kernels) isa ConductionKernel{<:TwoPoint}
     @test cp.jacobian.pattern == pattern(1)
     @test cp.jacobian.n_colors == two_point
-    @test _colours(pattern(2), L) == reach_2
+    @test _colours(pattern(2), L, topo, 2) == reach_2
     return nothing
 end
 

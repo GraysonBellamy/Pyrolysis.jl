@@ -293,13 +293,17 @@ end
 
 # The decks, each with the tag whose first face's cell the emptied state
 # empties, the reach of its pattern and its colours: every deck but the
-# sheared box is K-orthogonal at every face.
+# sheared box is K-orthogonal at every face. The boxes and the meridian
+# section take the tiling of their lattice, five cells' blocks; the sheared
+# box's four rows hold 12 of the 13 cells within two faces, the hexahedra's
+# largest row 5 of the 7 cells within one, and the annulus's 24 rings break
+# the tiling across its seam: those take the greedy colours.
 const _CONTAINMENT_DECKS = (
-    ("an open-sided box", _box, :top, 1, 30),
+    ("an open-sided box", _box, :top, 1, 25),
     ("the open-sided box sheared by 0.5°", m -> _box(m; shear = 0.5), :top, 2, 60),
-    ("a meridian section from the axis", _meridian, :top, 1, 30),
+    ("a meridian section from the axis", _meridian, :top, 1, 25),
     ("a box of hexahedra", _hexa, :top, 1, 39),
-    ("the open-sided box of the per-axis wood", m -> _box(m; oriented = true), :top, 1, 30),
+    ("the open-sided box of the per-axis wood", m -> _box(m; oriented = true), :top, 1, 25),
     (
         "an annulus of the per-axis wood with rings about its centre",
         _annulus,

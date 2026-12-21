@@ -4431,6 +4431,52 @@ end
     _oriented_containment(build, energy)
 end
 
+using Pyrolysis.ColoredJacobian: color_count
+
+# A 6 × 5 box 2 cm × 1 cm of the wood under a frame whose axes are the box's
+# (the grain along x, the radial direction along y): every face is
+# K-orthogonal, so the box conducts two-point at reach 1 and its cells form a
+# lattice that takes the periodic tiling's five colors of cells. Heated on
+# top, the right side convective, the bottom held, the left adiabatic.
+_oriented_tiled_box() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 7), range(0.0, 0.01; length = 6)),
+    material = _oriented_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heated(),
+            right = _mirror_side(),
+            bottom = DirichletThermalBC(600.0),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 2.0),
+    orientation = grain_along(1; radial = 2),
+)
+
+# The tiled box conducts two-point and its cache takes `5 c` colors, `c` the
+# cells' block width, the count `color_count` gives the dense Jacobian's
+# width; at each of its states the colored Jacobian is the dense one in every
+# bit.
+function _oriented_tiled_containment(energy)
+    cp = setup(_oriented_tiled_box(); energy_state = energy)
+    @test _oriented_kernel(cp) isa ConductionKernel{<:TwoPoint}
+    @test cp.jacobian.n_colors == 5 * cell_width(cp.def.layout)
+    @test color_count(cp.def) == cp.jacobian.n_colors
+    states = _oriented_states(cp)
+    _oriented_contained([
+        (name, _oriented_jacobians(cp, states[name])...) for name in keys(states)
+    ])
+end
+
+@testset "a box under a frame along its sides takes the tiling's colors, and its colored Jacobian equals the dense one in every bit at physical and trial states: $(energy) form" for energy in
+                                                                                                                                                                                      (
+    :temperature,
+    :enthalpy,
+)
+    _oriented_tiled_containment(energy)
+end
+
 @testset "$(name) takes the oriented kernel with three axis rows, fits no gradient regularized and allocates nothing: $(energy) form" for (
         name,
         build,

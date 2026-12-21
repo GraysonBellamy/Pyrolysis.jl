@@ -375,6 +375,9 @@ function _colors_by_cell_count()
         @test all(==(rows[kind][end]), rows[kind][2:end])
         @test all(colors[kind] .<= 1.3 .* rows[kind])
     end
+    # The fixed mesh, a lattice by its connectivity, takes the tiling's colors,
+    # the largest row, where it holds the stencil.
+    @test colors[:fixed][2:end] == rows[:fixed][2:end]
 end
 
 @testset "the 2D example's colors are bounded independently of the cell count" begin
