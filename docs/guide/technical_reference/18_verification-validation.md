@@ -2221,13 +2221,19 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
 Reproducible numbers require a pinned `Manifest.toml` (the integrator, linear-solver and
 automatic-differentiation package versions all affect the last digits) and a fixed choice
 of the integrator policy, the tolerances and the linear solver. The defaults — the
-`Rodas5P` policy (`default_policy`), the `StructuredKLU()` linear solver, the colored
+`Rodas5P` policy (`default_policy`), the mesh's linear solver (`StructuredKLU()` on a
+line, `StructuredUMFPACK()` on a mesh of two or three dimensions), the colored
 Jacobian (the only one), `abstol = 1e-8`, `reltol = 1e-6`, `energy_state = :temperature`,
 `threshold = 1e-2` and located events — are the reference configuration. `integrate`
 resets the mutable pieces of a set-up problem at its start (the layout's mask, the
 correction's layer times, the enthalpy form's warm-start temperatures), so repeated
 integrations of one set-up problem are bit-identical, and the determinism tests hold
-repeated solves to that under `StructuredKLU()` and `UMFPACKFactorization()`. The
+repeated solves to that under `StructuredKLU()`, `StructuredUMFPACK()`,
+`KLUFactorization()` and `UMFPACKFactorization()`. The BLAS thread count does not
+enter: KLU calls no BLAS, and every sparse factorization of a mesh of two or three
+dimensions runs with the process's BLAS held at one thread (§15.10). A LinearSolve
+`UMFPACKFactorization()` named as the linear solver runs at the process's count, and its
+last digits follow that count as well. The
 alternatives (`fbdf_policy`, `kencarp4_policy`, `UMFPACKFactorization()`, the enthalpy
 form) trade cost against robustness on particular problems and should be re-checked
 against the reference configuration on a new problem when first adopted: the same QoIs

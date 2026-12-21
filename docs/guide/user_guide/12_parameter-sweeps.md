@@ -452,7 +452,10 @@ results = parameter_sweep(problem, fluxes; modify = modify_flux,
 
 Solves also run concurrently on threads: the inverse-analysis and MaCFP examples
 (Chapter 14) start one `Threads.@spawn` task per scenario. `parameter_sweep`
-itself distributes over processes only.
+itself distributes over processes only. The BLAS thread count is the process's:
+on a mesh of two or three dimensions the solves running on threads share one
+hold on it, which keeps it at one thread while any of their factorizations runs
+and restores the count found when the last one ends (§8.4).
 
 ---
 

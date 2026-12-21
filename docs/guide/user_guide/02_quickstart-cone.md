@@ -413,8 +413,8 @@ options to `solve`, described next, together with what the material implies
 
 `solve(problem; kwargs...)` integrates the problem forward and returns a
 `PyrolysisSolution`. With no options it runs on a fixed mesh, with the incident
-flux absorbed at the surface, the `Rodas5P` integrator and the `StructuredKLU()`
-linear solver. For a cone run we make three deliberate choices: move the mesh
+flux absorbed at the surface, the `Rodas5P` integrator and the mesh's linear
+solver, `StructuredKLU()` on this line. For a cone run we make three deliberate choices: move the mesh
 with the receding solid, absorb the cone radiation at the surface, and let cells
 deactivate as the sample burns out.
 
@@ -494,8 +494,11 @@ UG 8):
 
 - **`integrator_policy`** (default `default_policy()`, the `Rodas5P` Rosenbrock
   method; `fbdf_policy` and `kencarp4_policy` are the alternatives) — the time
-  integrator. Its argument is the sparse linear solver, by default
-  `StructuredKLU()`, or LinearSolve's `UMFPACKFactorization()` (UG 11).
+  integrator. Its argument is the sparse linear solver; without one the policy
+  takes the mesh's, `StructuredKLU()` on a line and `StructuredUMFPACK()` on a
+  mesh of two or three dimensions, and with one (`StructuredKLU()`,
+  `StructuredUMFPACK()` or LinearSolve's `UMFPACKFactorization()`) it keeps it
+  on every mesh (UG 8.4, UG 11).
 - **`energy_state`** (default `:temperature`) — `:enthalpy` integrates each
   cell's enthalpy inventory instead of its temperature.
 - **`threshold`** (default `1e-2`) — the deactivation threshold `ε_m`, a fraction

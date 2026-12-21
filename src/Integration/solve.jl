@@ -48,7 +48,8 @@ and [`DomainCheck`](@ref) as its
 domain test (admissibility, porosity and the constraint residuals of the
 algebraic rows, on the proposals its error test accepts). `dt` is the first
 step, and with `adaptive = false` the fixed step. `integrator_policy` holds the
-method and its linear solver ([`rodas5p_policy`](@ref) and its siblings). A per-step
+method and its linear solver ([`rodas5p_policy`](@ref) and its siblings); a policy
+that names no linear solver takes the mesh's ([`default_linear_solver`](@ref)). A per-step
 observer records the largest constraint residual of the accepted states, ends
 the solve with `ReturnCode.Failure` when the domain test gave up, caps the step
 after a nonlinear failure of a Newton-based policy
@@ -209,7 +210,9 @@ which the domain test never sees, ends with `ReturnCode.Failure` at the
 first accepted state that is inadmissible. A solve that fails ends on the
 last state it accepted. Every call starts with every cell live and, in the inventory
 form, the caloric inversion from the set-up temperatures, so repeated
-integrations of one problem are bit-identical.
+integrations of one problem are bit-identical; every sparse factorization of a mesh
+of two or three dimensions holds the process's BLAS at one thread, so they do not
+depend on its thread count either.
 """
 integrate(cp::PreparedProblem; kwargs...) =
     _integrate(cp, Val(!(cp.def.setup.topology isa MeshTopology{1})); kwargs...)

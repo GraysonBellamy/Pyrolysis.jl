@@ -407,9 +407,11 @@ Without `Plots` loaded there is no `plot` function to call; the recipes are
 covered in UG 9. Without `WriteVTK` loaded, `write_vtk` raises an error naming
 the package to load (UG 11.6).
 
-The alternative linear solver needs no extension: the default `StructuredKLU()`
-is exported, and LinearSolve's `UMFPACKFactorization()` is passed as a policy's
-argument after `Pkg.add("LinearSolve")` and `using LinearSolve` (UG 8, UG 11).
+The linear solvers need no extension: the two structured solvers,
+`StructuredKLU()` (the default on a line) and `StructuredUMFPACK()` (the default
+on a mesh of two or three dimensions), are exported, and a LinearSolve
+factorization such as `UMFPACKFactorization()` is passed as a policy's argument
+after `Pkg.add("LinearSolve")` and `using LinearSolve` (UG 8, UG 11).
 Sensitivity analysis needs none either: it takes finite differences of ordinary
 `solve` calls (UG 13).
 
@@ -546,7 +548,8 @@ stable, user-facing API. The top-level exports cover:
 - **The mesh correction and the integrator:** `NoCorrection`,
   `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` (UG 8,
   UG 10); the integrator policies `default_policy`, `rodas5p_policy`,
-  `fbdf_policy`, `kencarp4_policy`, and the linear solver `StructuredKLU` (UG 11).
+  `fbdf_policy`, `kencarp4_policy`, and the linear solvers `StructuredKLU` and
+  `StructuredUMFPACK` (UG 11).
 - **The solution's accessors and the conservation audit:** `succeeded`,
   `completed`, `get_profile`, `interior_events`, `displaced_residue`,
   `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange`,

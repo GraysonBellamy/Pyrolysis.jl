@@ -1,20 +1,6 @@
 # 11. Solver and Jacobian Configuration; Extensions
 
-This chapter is the reference for *how* Pyrolysis.jl solves a problem, as
-opposed to *what* problem it solves (Chapters 3–7) or *how to read the
-result* (Chapter 9). It covers the Jacobian (colored sparse forward-mode
-automatic differentiation, with nothing to configure), the integrator
-policies and their restart and flag rules, the linear solve of the
-integrator's Newton matrix (`StructuredKLU`), the plotting extension,
-checking the Jacobian against its dense reference, driving the integration
-yourself through `setup` and `integrate`, and what `Pyrolysis.Internal`
-exposes (the residual, the Jacobian cache, the state layout). The
-mathematics behind the system the integrator solves, its Jacobian and the
-Newton matrix is derived in Technical Reference §15; this chapter is about
-the knobs.
-
-Three pieces of the solve are separate, and keeping them apart is the key to
-this chapter:
+Three pieces of the solve are separate:
 
 1. **The Jacobian** `J = ∂f/∂u` of the residual. `setup` builds it once per
    problem from the mesh connectivity; there is one Jacobian, no keyword and
@@ -23,11 +9,13 @@ this chapter:
    method together with its rule for the step after an event and its rule
    for the derivative-discontinuity flag after a read-only observer.
 3. **The linear solver**, the policy's argument: how the integrator's
-   Newton matrix `W = J − M/(γΔt)` is factored, `StructuredKLU()` by default.
+   Newton matrix `W = J − M/(γΔt)` is factored, by default the mesh's:
+   `StructuredKLU()` on a line, `StructuredUMFPACK()` on a mesh of two or three
+   dimensions.
 
-The defaults work for every configuration the package supports, and you can
-ignore this chapter until a solve is too slow, fails, or needs to be driven
-from your own loop.
+The defaults work for every configuration the package supports. The
+mathematics behind the system the integrator solves, its Jacobian and the
+Newton matrix is derived in Technical Reference §15.
 
 ---
 
@@ -47,8 +35,8 @@ fixed mesh without radiative transfer every row is differential and `M = I`.
 With it go (see `src/Integration/solve.jl`):
 
 - the **colored Jacobian** and its sparsity prototype (§11.2);
-- the **policy** `default_policy(StructuredKLU())`, which is
-  `rodas5p_policy(StructuredKLU())`: `Rodas5P`, a Rosenbrock method that
+- the **policy** `default_policy()`, which is `rodas5p_policy()` with the
+  mesh's linear solver: `Rodas5P`, a Rosenbrock method that
   evaluates the exact Jacobian at every step, with the heuristic restart
   after an event (§11.3);
 - per-row **absolute tolerances**, `abstol = 1e-8` [K] on the temperature
@@ -64,11 +52,12 @@ With it go (see `src/Integration/solve.jl`):
 using Pyrolysis
 
 sol = solve(problem)                                            # the defaults
-sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))  # the same, written out
+sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))  # the same on a line, written out
 ```
 
 > Defaults at a glance: `integrator_policy = default_policy()`, which is
-> `rodas5p_policy(StructuredKLU())`, `abstol = 1e-8`, `reltol = 1e-6`,
+> `rodas5p_policy()` with the mesh's linear solver (`StructuredKLU()` on a line,
+> `StructuredUMFPACK()` on two or three dimensions), `abstol = 1e-8`, `reltol = 1e-6`,
 > `dtmin = 1e-12`, `dtmax = Inf`, `maxiters = 1_000_000`. The Jacobian is always
 > the colored one.
 
@@ -76,8 +65,10 @@ The integrator never sees the problem's own types: the residual and the
 Jacobian reach it behind problem-independent function wrappers (`ErasedRHS`,
 `ErasedJacobian`), and so do the callbacks. The integrator therefore compiles
 once per solver configuration (fixed or moving mesh, a mass matrix or not,
-deactivation or not), and a second problem of the same configuration reuses
-it; the package's precompile workloads cover the common configurations
+deactivation or not, and the policy's linear solver, which by default is the
+mesh's, so a line and a mesh of two or three dimensions compile separate
+integrators), and a second problem of the same configuration reuses it; the
+package's precompile workloads cover the common configurations of a line
 (Chapter 15).
 
 ---
@@ -125,11 +116,29 @@ is fixed for the solve: deactivation masks rows without changing it
 
 ### 11.2.2 The coloring and the evaluation
 
-The columns are colored greedily, keeping the best of four vertex orders,
-and the colors are evaluated in batches of at most 24 per dual-number
-residual (`MAX_CHUNK`), so a Jacobian costs a few residual evaluations
-whatever the mesh size. The preparation runs once, in `setup`; each
-evaluation then reuses it at any state and time. For scale: the
+On a fixed mesh of two or three dimensions whose cells form a lattice (cells
+numbered first index fastest and joined across their faces as a lattice's
+cells are, which `setup` reads from the face neighbours), the cells are colored
+by a periodic tiling, and each column takes its cell's color times the cell's
+block width plus its place in the block. With `b` rows to a cell (`NC + 1` for
+`NC` components and the energy), the tiling takes `5 b` colors on
+quadrilaterals and `7 b` on hexahedra where a cell's rows reach its face
+neighbours, and `13 b` on quadrilaterals where they reach two faces out
+(§11.2.1). It is kept where every column takes a color, no two columns of a
+color share a row, and the count equals the largest row of the pattern, the
+least any coloring can take. Elsewhere the columns are colored greedily,
+keeping the best of four vertex orders: on a line, on a moving mesh (whose node
+rows lie in no cell's block), on hexahedra two faces out, on an unstructured
+mesh, and where the tiling fails its check (an annulus whose ring of cells is
+no multiple of the tiling's period, a lattice too thin for the stencil). The
+two colorings give the same Jacobian to round-off. On the Douglas fir section with its grain
+(14 components) the tiling takes 75 colors at every mesh size, evaluated in 4
+passes of 19, where the greedy coloring takes 90 in 4 passes of 23.
+
+The colors are evaluated in batches of at most 24 per dual-number residual
+(`MAX_CHUNK`), so a Jacobian costs a few residual evaluations whatever the mesh
+size. The preparation runs once, in `setup`; each evaluation then reuses it at
+any state and time. For scale: the
 PMMA-on-Kaowool deck of Chapter 10 at 15 PMMA cells (46 cells, 3
 components) takes 12 colors on a fixed mesh (184 unknowns), and 30 on a
 moving mesh with radiative transfer and the correction (372 unknowns). Each
@@ -169,15 +178,16 @@ are part of its contract with the package's callbacks:
 | `fbdf_policy(ls)` | `FBDF`, variable-order backward differentiation | `:forced_dt` | `:clear` |
 | `kencarp4_policy(ls)` | `KenCarp4`, singly diagonally implicit Runge–Kutta, raw error estimate | `:solver_chosen` | `:keep` |
 
-`ls` is the linear solver (§11.4), `default_linear_solver()` when omitted. All three
+`ls` is the linear solver (§11.4); when it is omitted the policy takes the
+mesh's, `default_linear_solver(topology)`, chosen when the integrator is built. All three
 run with the colored Jacobian and `AutoFiniteDiff()` for the time derivative; the test
 suite runs each on a
 moving mesh in both energy forms and through deactivation events.
 
 ```julia
-sol = solve(problem; integrator_policy = fbdf_policy(StructuredKLU()))
-sol = solve(problem; integrator_policy = kencarp4_policy(StructuredKLU()))
-sol = solve(problem; integrator_policy = rodas5p_policy(StructuredKLU(); restart = :forced_dt))
+sol = solve(problem; integrator_policy = fbdf_policy())
+sol = solve(problem; integrator_policy = kencarp4_policy())
+sol = solve(problem; integrator_policy = rodas5p_policy(; restart = :forced_dt))
 ```
 
 ### 11.3.1 The restart rule
@@ -257,36 +267,111 @@ observer_flag, restart_dt)`, with any OrdinaryDiffEq method that accepts a
 mass matrix and a user Jacobian; only the three constructors above are
 tested.
 
+On a mesh of two dimensions the default holds as well. On the Douglas fir
+section with its grain at 5,000 cells over 600 s, at `DOUGLAS_FIR_SOLVE`'s
+tolerances and `pressure_tolerance = 10` Pa, each policy's errors against
+`Rodas5P` at a hundredth of those tolerances (§8.2):
+
+| Policy and tolerances | Accepted / rejected steps | Jacobians | Factorizations | Its errors against `Rodas5P`'s at the deck's tolerances |
+|---|---|---|---|---|
+| `Rodas5P`, the deck's | 1,666 / 24 | 1,666 | 1,690 | the bar |
+| `KenCarp4`, the deck's | 1,130 / 30 | 432 | 710 | the peak mass-loss rate 22 times, its time 5.1 times, a pyrolysis gas's inventory 4.9 times |
+| `KenCarp4`, a tenth | 2,327 / 44 | 378 | 910 | a pyrolysis gas's inventory 5.2 times, air's 2.4 times, the peak 1.2 times |
+| `FBDF`, the deck's | 3,341 / 127 | 234 | 756 | all below; water vapour's inventory 0.66 times |
+| `FBDF`, 2.7 times | 2,603 / 64 | 243 | 567 | all at or below, water vapour's inventory at the bar (interpolated between the deck's tolerances and ten times them) |
+
+`KenCarp4` does not reach `Rodas5P`'s accuracy at any tolerance tried; its
+errors in the two inventories do not fall with the tolerance. `FBDF` reaches
+it at 2.7 times the deck's tolerances and there runs in 0.63 of `Rodas5P`'s
+wall time (1,151 s against 1,833 s, each alone on one core with one BLAS
+thread), but its energy and water-vapour ledgers close to 1.9e-6 and 1.7e-6
+(the enthalpy form, with the conservation recorder), above the 1e-6 to which
+the package's tests hold this deck's ledgers.
+
 ---
 
 ## 11.4 The linear solver
 
 The integrator solves its Newton (Rosenbrock stage) systems with
-`W = J − M/(γΔt)`; the policy's linear solver names the factorization.
+`W = J − M/(γΔt)`; the policy's linear solver names the factorization. A policy
+built without one takes the mesh's when the integrator is built,
+`default_linear_solver(topology)`: `StructuredKLU()` on a line and
+`StructuredUMFPACK()` on a mesh of two or three dimensions. A policy built with
+one keeps it on every mesh.
 
-### 11.4.1 `StructuredKLU`, the default
+### 11.4.1 `StructuredKLU`, the default on a line
 
-`StructuredKLU(inner = KLUFactorization())` is KLU on the entries of `W` that
-have been nonzero at some step of the solve. The Jacobian's prototype holds
-every entry the connectivity allows, most of which are zero at any one step,
-and KLU factors a stored zero like any other entry. With a mass matrix that
-is not a multiple of the identity, OrdinaryDiffEq forms `W` by a sparse
-broadcast that stores only the entries that compute to nonzero, so `W`'s own
-structure changes whenever an entry passes through zero, and a plain KLU on
-that structure would analyse afresh at every such step. `StructuredKLU` keeps
+`StructuredKLU(inner = KLUFactorization(check_pattern = false))` is KLU on the
+entries of `W` that have been nonzero at some step of the solve. The Jacobian's
+prototype holds every entry the connectivity allows, most of which are zero at
+any one step, and `W` has its structure (a mass matrix that is not a multiple of
+the identity forms `W` in place on it); KLU factors a stored zero like any other
+entry, so factoring `W` on that structure carries the fill of entries that never
+matter. `StructuredKLU` keeps
 the union of the prototype's entries that have been nonzero in the solve,
 with the diagonal, copies each fresh `W` into a matrix of that structure and
 refactors it numerically; a nonzero outside the union grows it and triggers
-one fresh analysis. The union only grows, so the analyses stop once every
-entry the solve reaches has appeared.
+one fresh analysis, on one fill-reducing ordering of the prototype taken once
+(AMD) with KLU's block triangular form of the union. The union only grows, so
+the analyses stop once every entry the solve reaches has appeared. Once
+`integrate` has bound the solve's per-row absolute tolerances `τ`, an entry
+outside the union stays out while `|w_ij| τ_j ≤ ε |w_ii| τ_i`, `ε` the machine
+epsilon: to first order it moves unknown `i` by at most `ε |x_j|/τ_j` of its
+tolerance.
 
-### 11.4.2 Other factorizations
+### 11.4.2 `StructuredUMFPACK`, the default on two and three dimensions
+
+`StructuredUMFPACK()` puts the same union and the same tolerance rule in front
+of UMFPACK, SuiteSparse's multifrontal LU as SparseArrays bundles it with
+Julia. Each grown union is analysed and factored afresh, its columns ordered by
+AMD of its own pattern under UMFPACK's symmetric strategy, which orders the rows
+as the columns and pivots on the diagonal where it can (the union always holds
+the diagonal). A fresh `W` within the union is factored numerically on the
+union's analysis, its pivots chosen afresh. The factors a growth or a
+factorization supersedes are freed at once: the garbage collector does not
+count the memory UMFPACK holds and would leave them to a later pass. UMFPACK has
+no block triangular form, and the constructor takes no option. Each analysis
+and factorization runs the process's BLAS on one thread and restores the count
+it found, so its results do not depend on the machine's thread count (§8.4).
+
+Where a factorization finds `W` singular, or the right-hand side is not finite,
+either structured solver returns a solution that is not finite, the one failure
+signal the integrator reads: it rejects the step.
+
+Which of the two is faster follows the union. Under KLU's block triangular
+form the early unions split into many blocks, which KLU factors apart and
+UMFPACK, having no such form, factors as one; as the union grows one block takes
+in most of the unknowns, and UMFPACK factors it faster. On the Douglas fir
+section with its grain (§8.2), the refactorization of the run's own union at
+each time, alone on one core with one BLAS thread:
+
+| The union at | 5,000 cells, `StructuredKLU` | 5,000 cells, `StructuredUMFPACK` | 2×10⁴ cells, `StructuredKLU` | 2×10⁴ cells, `StructuredUMFPACK` |
+|---|---|---|---|---|
+| 1 s | 0.35 s | 2.05 s | 4.35 s | 52.3 s |
+| 10 s | 0.57 s | 0.73 s | 9.16 s | 12.4 s |
+| 30 s | 1.22 s | 0.50 s | 22.8 s | 5.72 s |
+| 60 s | 1.32 s | 0.42 s | 23.4 s | 4.00 s |
+| 600 s | 1.60 s | 0.42 s | | |
+
+Over a run of minutes the default is the faster; name `StructuredKLU()` on a
+mesh of two dimensions for a run that ends within the first seconds of heating:
+
+```julia
+sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))   # KLU on any mesh
+```
+
+### 11.4.3 Other factorizations
 
 Any LinearSolve factorization of a `SparseMatrixCSC` is passed as the policy's
-argument; no extension is involved. `UMFPACKFactorization()` and plain
-`KLUFactorization()` are the ones the test suite runs (repeated solves under
-each are bit-identical, and a deactivating solve under UMFPACK deactivates
-the same cells at the same times to `1e-6`):
+argument; no extension is involved. It factors `W` as the integrator forms it,
+on the prototype's structure, with no union: at the 600 s state of the Douglas
+fir section at 5,000 cells `UMFPACKFactorization()` takes about twice the time
+of `StructuredUMFPACK`'s factorization and `KLUFactorization()` about six times
+`StructuredKLU`'s. `UMFPACKFactorization()` and plain `KLUFactorization()` are
+the ones the test suite runs (repeated solves under each are bit-identical, and
+a deactivating solve under UMFPACK deactivates the same cells at the same times
+to `1e-6`); under `UMFPACKFactorization()` the last bits follow the process's
+BLAS thread count, which it leaves as it finds it:
 
 ```julia
 using LinearSolve: UMFPACKFactorization, KLUFactorization
@@ -294,11 +379,11 @@ using LinearSolve: UMFPACKFactorization, KLUFactorization
 sol = solve(problem; integrator_policy = default_policy(UMFPACKFactorization()))
 ```
 
-### 11.4.3 Linear solve and deactivation
+### 11.4.4 Linear solve and deactivation
 
 Deactivation keeps the state size and the pattern, and a dead row is an
 identity row (Chapter 10), so nothing about the linear solve changes through
-burnout: the `StructuredKLU` union keeps its entries, and the factorization
+burnout: the structured solver's union keeps its entries, and the factorization
 its structure.
 
 ---
@@ -494,7 +579,7 @@ that integrates one problem several ways sets it up once:
 cp = setup(problem; use_ale = true, deactivation = true, radiation_model = RADIATIVE_TRANSFER)
 sol_rodas = integrate(cp; min_thickness = 1e-3)
 sol_fbdf  = integrate(cp; min_thickness = 1e-3,
-                      integrator_policy = fbdf_policy(StructuredKLU()))
+                      integrator_policy = fbdf_policy())
 ```
 
 Every call starts with every cell live, every layer before its first
@@ -532,7 +617,14 @@ T_end = [raw.u[end][energy_index(layout, i)] for i in 1:n_cells(layout)]
 Pyrolysis` beside `using OrdinaryDiffEq` names one function. A loop of your
 own has none of what `integrate` adds: no domain test, no deactivation
 events, no thickness stop, no observers and no `PyrolysisSolution`; it suits
-a fixed mesh without events, or experiments on the residual. The energy row
+a fixed mesh without events, or experiments on the residual. It takes the
+linear solver it is given, with no mesh default: on a mesh of two or three
+dimensions pass `StructuredUMFPACK()`, as `integrate` would, and without
+`integrate` the solve's tolerances are not bound to it, so every nonzero of `W`
+counts in its union. A policy built without a linear solver holds a marker that
+`integrate` resolves for the mesh, so its `alg` is not a method OrdinaryDiffEq
+can run alone; build the policy with its solver to reuse its method here
+(`rodas5p_policy(StructuredUMFPACK()).alg`). The energy row
 holds the temperature in the temperature form and the enthalpy inventory
 under `energy_state = :enthalpy`; for the temperatures and every other
 derived field, evaluate the residual and read `cp.ws.derived` (`T`, `ξ`, `m`,
@@ -635,18 +727,21 @@ cross-section rows, and `energy_state` picks the energy unknown (Chapter 7).
 using Pyrolysis
 using LinearSolve: UMFPACKFactorization
 
-# (a) The default: Rodas5P, the colored Jacobian, StructuredKLU.
+# (a) The default: Rodas5P, the colored Jacobian, the mesh's linear solver
+#     (StructuredKLU on a line, StructuredUMFPACK on two or three dimensions).
 sol = solve(problem)
 
 # (b) Another integrator policy.
-sol = solve(problem; integrator_policy = fbdf_policy(StructuredKLU()))
-sol = solve(problem; integrator_policy = kencarp4_policy(StructuredKLU()))
+sol = solve(problem; integrator_policy = fbdf_policy())
+sol = solve(problem; integrator_policy = kencarp4_policy())
 
 # (c) Rodas5P with a forced restart step after each event.
-sol = solve(problem; integrator_policy = rodas5p_policy(StructuredKLU(); restart = :forced_dt))
+sol = solve(problem; integrator_policy = rodas5p_policy(; restart = :forced_dt))
 
-# (d) Another LinearSolve factorization: the argument of a policy.
-sol = solve(problem; integrator_policy = default_policy(UMFPACKFactorization()))
+# (d) Another linear solver: the argument of a policy, kept on every mesh.
+sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))         # KLU behind the union
+sol = solve(problem; integrator_policy = default_policy(StructuredUMFPACK()))     # UMFPACK behind the union
+sol = solve(problem; integrator_policy = default_policy(UMFPACKFactorization()))  # no union
 sol = solve(problem; integrator_policy = fbdf_policy(UMFPACKFactorization()))
 
 # (e) Burnout on a moving mesh (Chapter 10); nothing about the solver changes.
@@ -655,7 +750,7 @@ sol = solve(problem; use_ale = true, deactivation = true, radiation_model = RADI
 # (f) Set up once, integrate twice.
 cp = setup(problem; use_ale = true, deactivation = true, radiation_model = RADIATIVE_TRANSFER)
 sol1 = integrate(cp)
-sol2 = integrate(cp; integrator_policy = fbdf_policy(StructuredKLU()))
+sol2 = integrate(cp; integrator_policy = fbdf_policy())
 ```
 
 ---
@@ -663,7 +758,7 @@ sol2 = integrate(cp; integrator_policy = fbdf_policy(StructuredKLU()))
 ## 11.11 Cross-references
 
 - The mass-matrix system, the policies and their rules, the domain test,
-  `StructuredKLU`, the colored Jacobian and its pattern, and the dense
+  `StructuredKLU`, `StructuredUMFPACK`, the colored Jacobian and its pattern, and the dense
   reference: **Technical Reference §15**.
 - Deactivation, the correction and their defaults: **Chapter 10** and
   **Technical Reference §14** and **§11**.

@@ -500,7 +500,14 @@ material frame would turn with the solid: conduction on a moving mesh is isotrop
   the cells around each node, written before the kernels run; each cell's balance is
   the algebraic row of its multiplier. The global system $D\,W^{-1}D^{\mathsf T}\phi =
   (\theta - \theta_A)V$ is solved, by one sparse Cholesky factorization, only for the
-  consistent initial state (`consistent_multipliers`). Pinned nodes are at rest, and a
+  consistent initial state (`consistent_multipliers`). The live cells' balances
+  determine the multipliers where the sweep operator $D$ over the free components
+  has full row rank, so that $D\,W^{-1}D^{\mathsf T}$ is symmetric positive definite;
+  `setup` checks it (`rank_check`) by the rank of a sparse rank-revealing QR of
+  $D^{\mathsf T}$ (SuiteSparse's SPQR), which takes as dependent a column whose
+  remaining norm is at most $20(m+n)\varepsilon$ times the largest column norm of the
+  $m\times n$ matrix $D^{\mathsf T}$. Both factorizations run with the process's BLAS
+  on one thread (§15.10). Pinned nodes are at rest, and a
   `slip` wall fixes one velocity component on the faces of a tag.
 - **`BalanceRowClosure` in column mode**: a single column of cells along the last
   axis, the lateral components and the pinned nodes at rest, cell $k$'s balance on

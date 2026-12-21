@@ -401,7 +401,7 @@ discrepancy between the 6.11.0 manual and source.
 | Pore-gas heat storage | included | included | optional in thermal equilibrium; no separate gas-enthalpy solve | no pore-gas inventory |
 | Heat sign, positive | endothermic | exothermic | endothermic | endothermic |
 | Gas transport | lumped superficial transfer or dusty-gas friction, each with optional Darcy flow | volume-fraction-gradient law | Darcy and mass-fraction diffusion when enabled (§9.12.2) | instantaneous release |
-| Time integration | mass-matrix DAE; `Rodas5P` default in this checkout | Crank–Nicolson in primary direction, explicit transverse terms | direct mass updates; directional semi-implicit enthalpy solve | Crank–Nicolson conduction and separate reaction/grid updates |
+| Time integration | mass-matrix DAE; `Rodas5P` by default | Crank–Nicolson in primary direction, explicit transverse terms | direct mass updates; directional semi-implicit enthalpy solve | Crank–Nicolson conduction and separate reaction/grid updates |
 | Deforming grid | node positions and velocities in the coupled system | changing elements with splitting/combining | changing 1D control-volume thicknesses | thickness update and remeshing |
 
 Pyrolysis.jl forms its state Jacobian by colored automatic differentiation
@@ -11122,7 +11122,14 @@ material frame would turn with the solid: conduction on a moving mesh is isotrop
   the cells around each node, written before the kernels run; each cell's balance is
   the algebraic row of its multiplier. The global system $D\,W^{-1}D^{\mathsf T}\phi =
   (\theta - \theta_A)V$ is solved, by one sparse Cholesky factorization, only for the
-  consistent initial state (`consistent_multipliers`). Pinned nodes are at rest, and a
+  consistent initial state (`consistent_multipliers`). The live cells' balances
+  determine the multipliers where the sweep operator $D$ over the free components
+  has full row rank, so that $D\,W^{-1}D^{\mathsf T}$ is symmetric positive definite;
+  `setup` checks it (`rank_check`) by the rank of a sparse rank-revealing QR of
+  $D^{\mathsf T}$ (SuiteSparse's SPQR), which takes as dependent a column whose
+  remaining norm is at most $20(m+n)\varepsilon$ times the largest column norm of the
+  $m\times n$ matrix $D^{\mathsf T}$. Both factorizations run with the process's BLAS
+  on one thread (§15.10). Pinned nodes are at rest, and a
   `slip` wall fixes one velocity component on the faces of a tag.
 - **`BalanceRowClosure` in column mode**: a single column of cells along the last
   axis, the lateral components and the pinned nodes at rest, cell $k$'s balance on
@@ -16539,7 +16546,15 @@ callback machinery raises before every discrete callback's `affect!`.
 | `kencarp4_policy(ls)` | `KenCarp4`, an ESDIRK method with Newton stage solves, the raw (unsmoothed) error estimate | `:solver_chosen` | kept |
 | `fbdf_policy(ls)` | `FBDF`, variable-order backward differentiation | `:forced_dt` | cleared |
 
-`ls` is the linear solver, by default `default_linear_solver()` (§15.10). Every policy takes the Jacobian from the
+`ls` is the linear solver (§15.10). A policy built without one holds a marker as
+its algorithm's `linsolve`, which `integrate` resolves to the mesh's default,
+`default_linear_solver(topology)` (`StructuredKLU()` on a line,
+`StructuredUMFPACK()` on a mesh of two or three dimensions), where it first names
+the policy, before the callbacks that close over it are built (`_resolved`,
+`src/Integration/linear_solve.jl`): on a line the resolved policy is, in type
+and in every field, the one built with `StructuredKLU()` named. A policy built
+with `ls` keeps it on every mesh, and one whose algorithm solves no linear
+system passes through. Every policy takes the Jacobian from the
 colored one. The time derivative of the right-hand side, which a Rosenbrock method
 reads on every step, is exactly zero for a residual that does not read the time:
 no boundary-condition parameter is a function of the time or an `AtFace` of the
@@ -16558,7 +16573,7 @@ read-only observer is numerically inert. `Rodas5P` rebuilds its Jacobian every
 step and is indifferent to the flag; `FBDF` with the flag raised restarts at
 order one on every step, and after an event it restarts at order one, hence the
 forced small step. `solve` takes a policy through `integrator_policy`; without
-one it uses `default_policy()`, whose linear solver is `StructuredKLU()`.
+one it uses `default_policy()`, whose linear solver is the mesh's (§15.10).
 
 ### 15.5.2 The W matrix and the stage solves
 
@@ -16797,16 +16812,19 @@ bounds and `saveat` to `Float64`, since they enter the integrator's type. The
 integrator's type then depends on the solver configuration only: whether the
 mesh moves, whether in-depth radiation adds algebraic rows on a fixed mesh (a
 mass matrix), whether cells are deactivated, the policy and its linear solver,
-and the optional callbacks installed. Two decks that differ in component count,
+and the optional callbacks installed. A policy built without a linear solver
+takes the mesh's (§15.5.1), so under the default policy a line and a mesh of two
+or three dimensions have integrators of different types. Two decks that differ in component count,
 property types, reactions, boundary conditions, radiation model and gas
 transport share one integrator type and one solution type in each such
 configuration (`test/integration/test_policies.jl`). A problem with other
 material or boundary-condition types compiles only the Pyrolysis kernels, the
 state mapping, the colored Jacobian and the solution's reconstruction. The
-precompile workloads (`src/precompile.jl`) cache the integrator for the fixed
-and moving meshes under surface absorption and radiative transfer, a moving mesh
+precompile workloads (`src/precompile.jl`) cache the integrator for lines, fixed
+and moving, under surface absorption and radiative transfer, a moving line
 under a collimated heater, lumped wall and gas transport, with and without
-deactivation, and the enthalpy form once.
+deactivation, and the enthalpy form once; no integrator of a mesh of two or
+three dimensions is cached.
 
 ---
 
@@ -16824,12 +16842,48 @@ by `setup`, holds
 - the residual as `f!(du, u, t)` (`ResidualFunction(def, ws)`), with the time a
   constant of the differentiation;
 - the colored passes (`ColoredPass`), one per batch of colors (below): the
-  state seeded once with its batch's colors from SparseMatrixColorings' greedy
-  column coloring, the dual-number residual, and each stored entry's place in
-  the Jacobian and in that residual;
-- the full pattern, the colored pattern (the dense rows reduced to their
-  diagonal, §15.9), the colored result and its scatter into the full pattern,
-  the dense-row assembler (`LateralRows`, or `nothing`) and the color count.
+  state seeded once with its batch's colors, the dual-number residual, the
+  columns the batch reaches in increasing order and the slot of each column's
+  color in the batch;
+- the full pattern, the dense-row assembler (`LateralRows`, or `nothing`),
+  which holds the colored pattern (the dense rows reduced to their diagonal,
+  §15.9), the colored result and its scatter into the full pattern, and the
+  color count.
+
+**The colors.** Two columns share a row of the pattern exactly when their cells
+lie within reach $r$ of a common cell, that is within $2r$ faces of each other,
+$r$ the number of faces a cell's rows reach (§15.11). On a fixed mesh of two or
+three dimensions whose cells form a lattice, numbered first index fastest, the
+cells are colored by a periodic tiling in which any two cells within $2r$ of each
+other differ, and column $p$ of a cell's block of $b$ rows takes the color
+$k_{\rm cell}\,b+p$, $p=1,\dots,b$. With zero-based lattice indices $(i,j)$ or
+$(i,j,k)$ the cell colors are
+
+$$
+k_{\rm cell}=(i+2j)\bmod 5,\qquad (i+5j)\bmod 13,\qquad (i+2j+3k)\bmod 7
+$$
+
+at $r=1$ and $r=2$ on quadrilaterals and at $r=1$ on hexahedra, in that order. Each is a
+perfect tiling of the unbounded lattice by the stencil of the cells within $r$ of
+a cell, whose $K$ cells take the $K$ colors, so two cells of one color are more
+than $2r$ apart, and the column colors number $5b$, $13b$ and $7b$; a cell
+holding its $N_C$ component masses and its energy has $b=N_C+1$. The lattice is
+read from the face neighbours alone: the candidate dimensions from the first
+cell's neighbours, each checked against every cell's neighbours, a direction
+periodic where it wraps. The tiling is kept where it is valid on the colored
+pattern itself (every column colored, and no two columns of one color stamping
+one row) and its count equals the pattern's largest row, the lower bound of any
+coloring. Elsewhere SparseMatrixColorings colors the columns greedily, keeping
+the best of the vertex orders `COLORING_ORDERS`: on a line, on a moving mesh,
+whose node rows lie in no cell's block, on hexahedra at $r=2$, on a mesh that is
+not a lattice, and on a lattice where the tiling fails its check (a ring whose
+cell count is no multiple of the period, a lattice too thin for the stencil).
+`color_count(def)` is the count of the coloring the cache uses. On the Douglas
+fir section ($N_C=14$, $b=15$) the tiling takes 75 colors at every mesh size
+where the greedy coloring takes 90. Each stored entry is the same partial of the
+same expression under either coloring, so the Jacobian is the same in every bit
+where the batch width is the same, and to round-off where it differs, the
+compiler contracting a multiply–add differently at another dual-number width.
 
 **Batching.** One dual-number evaluation carries at most `MAX_CHUNK` $=24$
 partials. The colors are split into the fewest batches of at most 24, of equal
@@ -16839,9 +16893,10 @@ evaluation of the residual at a dual type of that width; the dense reference
 type at every mesh size.
 
 **Reading the Jacobian.** An evaluation writes the state's values into the seeded
-state of each pass and evaluates the residual; every stored entry then reads the
-partial its column's color holds in its row, in the colored pattern's order.
-Without dense rows that matrix is the Jacobian. With them, the colored result is
+state of each pass and evaluates the residual; the pass then walks the stored
+range of each of its columns, the entry of row $r$ in a column of slot $s$ reading
+element $(r-1)(w+1)+1+s$ of the residual read as a flat array of floats, $w$ the
+batch width. Without dense rows that matrix is the Jacobian. With them, the colored result is
 scattered into the full pattern through a precomputed index map and the two dense
 rows are then written by `LateralRows` (§15.9).
 
@@ -16938,36 +16993,57 @@ lateral rate as ordinary columns of the pattern.
 
 ---
 
-## 15.10 The linear solve of W: StructuredKLU
+## 15.10 The linear solve of W: the union, KLU and UMFPACK
 
-The default linear solver of every layout is `StructuredKLU()`
-(`default_linear_solver()`, `src/Integration/linear_solve.jl`), KLU applied to
-$W$ on the entries of $W$ that have counted at some step of the solve.
+The linear solve of $W$ is the mesh's default, `default_linear_solver(topology)`
+(`src/Integration/linear_solve.jl`): `StructuredKLU()` on a line and
+`StructuredUMFPACK()` on a mesh of two or three dimensions, each a factorization
+applied to $W$ on the entries of $W$ that have counted at some step of the solve.
+A policy built with either keeps it on every mesh (§15.5.1).
 
 $W$ has the structure of the Jacobian's prototype, which holds every entry the
-connectivity allows, most of which are zero at any one step, and KLU factors a
-stored zero like any other entry, so factoring $W$ on that structure carries the
-fill of entries that never matter. A mass matrix that is not a multiple of the
-identity is a `Diagonal` of a `LumpedMass`, which forms $W$ in place: the
-Jacobian's stored values, with $1/(\gamma\Delta t)$ taken from the diagonal of the
-rows with a time derivative.
+connectivity allows, most of which are zero at any one step, and a sparse
+factorization factors a stored zero like any other entry, so factoring $W$ on that
+structure carries the fill of entries that never matter. A mass matrix that is not
+a multiple of the identity is a `Diagonal` of a `LumpedMass`, which forms $W$ in
+place: the Jacobian's stored values, with $1/(\gamma\Delta t)$ taken from the
+diagonal of the rows with a time derivative.
 
 The cache keeps the union of the prototype's entries that have counted in this
 solve, with the diagonal, and copies each fresh $W$ into a matrix of that
-structure, where the inner KLU refactors it numerically. An entry outside the
-union that counts grows it, and the grown structure is factored afresh, pivots
-included, on the solve's one ordering: AMD of the prototype's pattern, taken
-once when the cache is built, with KLU's block triangular form of each union. The
-ordering is
-a symmetric permutation and the union holds the diagonal, so the diagonal is a
-transversal of every union. A row of a nonsingular $W$ with a zero on the diagonal
-then never stands in a block of one: a transversal of its nonzeros moves that row
-along a cycle, and the cycle lies in one block. The union only grows, so its size
-alone tells the inner KLU that the structure changed, and the growths stop once
-every entry that counts has appeared. The inner KLU reduces no stored zeros of its
-own, which would break that signal. A $W$ on any other structure than the
-prototype's, which the integrator hands the solver's initialization as an all-ones
-$W$, is an error.
+structure. An entry outside the union that counts grows it. The union only grows,
+so its size alone tells the factorization that the structure changed, and the
+growths stop once every entry that counts has appeared. A $W$ on any other
+structure than the prototype's, which the integrator hands the solver's
+initialization as an all-ones $W$, is an error.
+
+**`StructuredKLU`.** The inner KLU refactors a $W$ within the union numerically,
+and the grown structure is factored afresh, pivots included, on the solve's one
+ordering: AMD of the prototype's pattern, taken once when the cache is built, with
+KLU's block triangular form of each union. The ordering is a symmetric
+permutation and the union holds the diagonal, so the diagonal is a transversal of
+every union. A row of a nonsingular $W$ with a zero on the diagonal then never
+stands in a block of one: a transversal of its nonzeros moves that row along a
+cycle, and the cycle lies in one block. The inner KLU reduces no stored zeros of
+its own, which would break the union's signal. KLU calls no BLAS.
+
+**`StructuredUMFPACK`.** The factorization is UMFPACK's multifrontal LU, from
+SuiteSparse as SparseArrays bundles it. Each grown union is analysed and factored
+afresh: UMFPACK orders its columns by AMD of the union's own pattern under its
+symmetric strategy, set explicitly, which orders the rows as the columns and
+prefers diagonal pivots, and which the union's diagonal allows. A $W$ within the
+union is factored numerically on the union's analysis, its pivots chosen afresh.
+The symbolic and numeric objects a growth or a factorization supersedes are freed
+at once (`finalize`): the collector does not count the memory UMFPACK holds and
+would leave them to a later pass. UMFPACK has no block triangular form, so on a
+union that KLU splits into many blocks it factors the whole, and there KLU is the
+faster: on the Douglas fir section's unions of the first seconds of exposure
+(User Guide §11.4.2). The constructor takes no option.
+
+Where the factorization is singular, or the right-hand side is not finite, either
+structured solver fills the solution with NaN (UMFPACK's singular factor is not
+back-solved). The integrator reads no return code; a solution that is not finite
+is the failure signal it sees, and it rejects the step.
 
 On a reacting deck most of the entries that reach $W$ are products of a rate and a
 mass far below anything the solve resolves, and a union of every nonzero would
@@ -16990,18 +17066,43 @@ is that of the exact $W$ to within the scatter of a 0.1 % change of the toleranc
 measured against a reference with both tolerances 100 times tighter on the Douglas
 fir deck in both energy forms.
 
+**BLAS threads.** UMFPACK's dense kernels, like those of CHOLMOD's supernodal
+factorization and solve and of SPQR, run on the process's BLAS, and the last bits
+of their results follow its thread count. Every sparse factorization the package
+makes on a mesh of two or three dimensions runs inside one guard that holds the
+count at one thread (`_on_one_blas_thread`, `src/Closures/potential.jl`):
+`StructuredUMFPACK`'s analyses and numerical factorizations, and the potential
+closure's factorization and solve of $D\,W^{-1}D^{\mathsf T}$ and its rank check
+(§11.3.5). The first factorization to enter reads the count and sets one thread
+unless it is one already; the last to leave sets the count it found back, after a
+throw as well. The count is the process's, so concurrent solves on threads share
+the guard, and while a factorization runs the process's other BLAS calls run on one
+thread too. UMFPACK's back-solve calls no BLAS. A result on a mesh of two or three
+dimensions therefore does not depend on the BLAS thread count or on the process's
+pinning, and repeated solves are bit-identical.
+
 The tests check that the union is smaller than the prototype, that each growth makes
 one factorization on the one ordering, that every $W$ on the union is factored as it
 stands, that the test on an entry changes with neither a row's scale nor an unknown's
 units, and that repeated solves are bit-identical under `StructuredKLU()`,
 LinearSolve's `KLUFactorization()` and `UMFPACKFactorization()`, on fixed and moving
-meshes and under in-depth radiation (`test/integration/test_policies.jl`).
+meshes and under in-depth radiation, and under `StructuredUMFPACK()` on a moving
+mesh; that `StructuredUMFPACK` analyses every union under the symmetric strategy
+with AMD and frees the factors it supersedes; that both structured solvers fill the
+solution with NaN on a singular $W$ and on a right-hand side that is not finite and
+refuse an entry outside the prototype; that a factorization inside the guard sees
+one BLAS thread and leaves the count it found, after a throw as well; and that a
+solve under `StructuredUMFPACK` at four BLAS threads gives the bits of the same solve
+at one, on a matrix whose factorization outside the guard differs between the two
+(`test/integration/test_policies.jl`).
 
 Another LinearSolve factorization is selected by passing a policy built with it
 (`integrator_policy = default_policy(UMFPACKFactorization())`,
-`integrator_policy = fbdf_policy(KLUFactorization())`).
-The linear solve is a sparse direct factorization; the package configures no
-iterative solver or preconditioner.
+`integrator_policy = fbdf_policy(KLUFactorization())`). It factors $W$ as the
+integrator forms it, on the prototype's structure, with no union and outside the
+guard: under `UMFPACKFactorization()` the last bits follow the process's BLAS
+thread count. The linear solve is a sparse direct factorization; the package
+configures no iterative solver or preconditioner.
 
 ---
 
@@ -17025,9 +17126,10 @@ kernel's type). The material's frames
 change no reach: a frame is a fixed function of the reference position, evaluated once
 per face, and the quadratic fit of a cell beside a held face reads the cells its fit over
 the neighbours reads, the prescribed temperatures being data, not state (§13.6.4).
-`test/multid/test_gas.jl` asserts the pattern of reach 1 and 30 colours on an
-open-sided box of quadrilaterals that moves gas, under each transport law and in both
-energy forms, and of reach 2 and 60 colours on the same box sheared by 0.5°.
+`test/multid/test_gas.jl` asserts the pattern of reach 1 and 25 colours, the tiling's
+$5b$ with $b=5$ (§15.6), on an open-sided box of quadrilaterals that moves gas, under
+each transport law and in both energy forms, and of reach 2 and 60 colours, the
+greedy coloring's, on the same box sheared by 0.5°.
 
 - **A cell row** (a mass, the energy state, the history pair) reaches the
   masses, energy states and history pairs of the cells within the reach and, on
@@ -17314,8 +17416,9 @@ Its Jacobian $J=\partial\boldsymbol f/\partial\boldsymbol u$ is the colored
 forward-mode derivative of the whole residual on the connectivity pattern, with
 the two dense rows of a variable cross section assembled from six column sums;
 each stage solves a linear system in
-$W=J-\mathsf M/(\gamma_{\rm RK}\Delta t)$, factored by KLU on the union of the
-entries that count; accepted states pass the domain test; and the whole construction is
+$W=J-\mathsf M/(\gamma_{\rm RK}\Delta t)$, factored by KLU on a line and by UMFPACK
+on a mesh of two or three dimensions, on the union of the entries that count;
+accepted states pass the domain test; and the whole construction is
 checked against the dense forward-mode reference.
 
 ---
@@ -17329,9 +17432,7 @@ checked against the dense forward-mode reference.
   equidistribution correction and deactivation are a line's, gas transport and
   anisotropic conduction are a fixed mesh's, the gas flux is two-point and refused on
   a mesh skewed by more than 1° against the transport's tensors (§13.6.1), and one
-  verification case covers hexahedral meshes, fixed (V-HC-13). `setup` checks the potential closure's rank on the dense sweep
-  operator (`rank_check`), whose cost grows with the cube of the cell count and
-  bounds the size of a moving mesh it builds in reasonable time.
+  verification case covers hexahedral meshes, fixed (V-HC-13).
 - **The time derivative.** No policy differentiates the residual in time
   alone by dual numbers; where the residual reads the time, its time derivative
   is a finite difference.
@@ -17339,12 +17440,16 @@ checked against the dense forward-mode reference.
   to 24 colors. The color count grows with the number of components and with
   the relative fluxes of a correction ($5N_C$ against $3N_C$), and on meshes of
   more dimensions off the two-point path the second-neighbour terms of conduction's
-  cross part make it larger (60 colours against 30 on the open-sided gas box of
-  §15.11 sheared by 0.5°); it is measured, not assumed.
-- **The union structure only grows.** `StructuredKLU` factors afresh at each
-  growth of its union, so the first steps of a solve, and any step at which a
-  fresh entry comes to count, carry a fresh factorization, and an entry that
-  counted once stays in the factorization.
+  cross part make it larger (60 colours against 25 on the open-sided gas box of
+  §15.11 sheared by 0.5°); on a fixed lattice of two or three dimensions the tiling
+  holds it at $5b$, $13b$ or $7b$ at every mesh size (§15.6), and elsewhere it is
+  measured, not assumed.
+- **The union structure only grows.** Both structured solvers factor afresh at
+  each growth of their union, so the first steps of a solve, and any step at which
+  a fresh entry comes to count, carry a fresh analysis and factorization, and an
+  entry that counted once stays in the factorization. Under `StructuredUMFPACK`
+  every fresh $W$ is factored in full as well, and an early union that KLU's block
+  triangular form splits into many blocks costs UMFPACK more than KLU (§15.10).
 - **The enthalpy form's history dependence.** Its residual depends on the
   evaluation history at the caloric inversion's round-off (§15.2).
 - **Fixed-step solves** bypass the domain test; only the admissibility of each
@@ -18580,8 +18685,8 @@ output is not:
    dual-number twins for the state's derivative only. The right-hand side and
    the Jacobian reach the integrator behind fixed-signature wrappers for
    `Vector{Float64}` states and `Float64` matrices (`ErasedRHS`,
-   `ErasedJacobian`), so that the integrator compiles once for every problem
-   (§15); `PyrolysisSolution` stores its traces as `Float64` arrays.
+   `ErasedJacobian`), so that the integrator compiles once per solver
+   configuration, the policy's linear solver among it (§15.5.7); `PyrolysisSolution` stores its traces as `Float64` arrays.
 3. **No parameter vector.** The `ODEProblem` that `integrate` builds carries no
    parameter vector (`p = NullParameters()`); $\boldsymbol{\theta}$ enters only
    through the set-up problem, where an adjoint sensitivity algorithm cannot see
@@ -21379,13 +21484,19 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
 Reproducible numbers require a pinned `Manifest.toml` (the integrator, linear-solver and
 automatic-differentiation package versions all affect the last digits) and a fixed choice
 of the integrator policy, the tolerances and the linear solver. The defaults — the
-`Rodas5P` policy (`default_policy`), the `StructuredKLU()` linear solver, the colored
+`Rodas5P` policy (`default_policy`), the mesh's linear solver (`StructuredKLU()` on a
+line, `StructuredUMFPACK()` on a mesh of two or three dimensions), the colored
 Jacobian (the only one), `abstol = 1e-8`, `reltol = 1e-6`, `energy_state = :temperature`,
 `threshold = 1e-2` and located events — are the reference configuration. `integrate`
 resets the mutable pieces of a set-up problem at its start (the layout's mask, the
 correction's layer times, the enthalpy form's warm-start temperatures), so repeated
 integrations of one set-up problem are bit-identical, and the determinism tests hold
-repeated solves to that under `StructuredKLU()` and `UMFPACKFactorization()`. The
+repeated solves to that under `StructuredKLU()`, `StructuredUMFPACK()`,
+`KLUFactorization()` and `UMFPACKFactorization()`. The BLAS thread count does not
+enter: KLU calls no BLAS, and every sparse factorization of a mesh of two or three
+dimensions runs with the process's BLAS held at one thread (§15.10). A LinearSolve
+`UMFPACKFactorization()` named as the linear solver runs at the process's count, and its
+last digits follow that count as well. The
 alternatives (`fbdf_policy`, `kencarp4_policy`, `UMFPACKFactorization()`, the enthalpy
 form) trade cost against robustness on particular problems and should be re-checked
 against the reference configuration on a new problem when first adopted: the same QoIs

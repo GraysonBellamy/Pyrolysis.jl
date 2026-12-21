@@ -150,7 +150,9 @@ _column_colors(colored, def::ResidualDefinition) =
 """
 	color_count(def) -> Int
 
-The number of colors of the residual's Jacobian outside its dense rows.
+The number of colors of the residual's Jacobian outside its dense rows: that
+of the coloring [`ColoredJacobianCache`](@ref) uses, the tiling's where it is
+kept.
 """
 color_count(def::ResidualDefinition) = last(
     _column_colors(_colored_pattern(jacobian_pattern(def), dense_rows(def.layout)), def),

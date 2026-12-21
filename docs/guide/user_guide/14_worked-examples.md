@@ -244,8 +244,10 @@ problem = douglas_fir_section(20, 10; grain = true)
 solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = false)
 ```
 
-The first solve of the section with its grain compiles its residual and Jacobian for
-about 8.5 to 10 minutes, the isotropic section about 2 to 3 (§15.13.2).
+The first solve of a process compiles the section's residual and Jacobian: with its
+grain, alone on one core, the first `setup` takes about 10 s, the first `residual!`
+about 11 s and the first `jacobian!` about 24 s, at 5,000 cells as at 2×10⁴
+(§15.13.2, §15.13.3).
 
 ---
 
@@ -499,8 +501,10 @@ Reading the examples together, a few idioms recur and are worth internalizing:
 - **Build, do not mutate.** For sweeps and parallel work, wrap material/problem
   construction in a function that takes the varied parameters and returns a fresh
   `PyrolysisProblem`. Each `solve` sets up its own definition, workspace and
-  Jacobian cache from the problem, so nothing is shared between concurrent
-  solves, whether on `Distributed` workers or on threads.
+  Jacobian cache from the problem, so nothing of a solve is shared between
+  concurrent solves, whether on `Distributed` workers or on threads; solves on
+  threads share the process's BLAS thread count, which a factorization of a
+  mesh of two or three dimensions holds at one thread while it runs (§8.4).
 - **Temperature-dependent properties are closures.** `CallableProperty(T -> ...)`
   for `c_p(T)`, `k(T)`; `StateDependentProperty((T, ξ) -> ...)` for properties or
   reaction heats that depend on local composition (e.g. a conversion-dependent heat). A bare

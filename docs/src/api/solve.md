@@ -30,6 +30,7 @@ rodas5p_policy
 fbdf_policy
 kencarp4_policy
 StructuredKLU
+StructuredUMFPACK
 Integration.DomainCheck
 Integration.transport_margin
 Integration.domain_materials

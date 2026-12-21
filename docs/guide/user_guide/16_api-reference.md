@@ -69,7 +69,7 @@ The 144 top-level exports, by group:
 | Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
 | Problem and solve | `PyrolysisProblem`, `Region`, `Contact`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
 | Correction | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` | 16.11 |
-| Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU` | 16.8 |
+| Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `StructuredUMFPACK` | 16.8 |
 | Solution and accessors | `PyrolysisSolution`, `SolverStatistics`, `succeeded`, `completed`, `get_profile`, `interior_events`, `displaced_residue`, `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange` | 16.5 |
 | Snapshots and fields of more dimensions | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` | 16.5.3, 16.1.2 |
 | Conservation | `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | 16.12 |
@@ -117,7 +117,7 @@ each using only those before it. Everything a submodule exports is reachable as
 | `ColoredJacobian` | the sparsity pattern, the coloring, the colored Jacobian, the dense reference |
 | `Problem` | `PyrolysisProblem`, the initial fields and profile helpers, `validate_problem` |
 | `Outputs` | `PyrolysisSolution`, `SolutionExtras`, `SolverStatistics`, the accessors, the snapshot store, the probes, profiles, distributions and contours, the conservation ledger, recorder and audit |
-| `Integration` | `setup`, `integrate`, `solve`, `PreparedProblem`, the integrator policies, `StructuredKLU`, the domain test, `parameter_sweep` |
+| `Integration` | `setup`, `integrate`, `solve`, `PreparedProblem`, the integrator policies, `StructuredKLU`, `StructuredUMFPACK`, the domain test, `parameter_sweep` |
 
 ### 16.1.2 Extensions
 
@@ -1384,15 +1384,15 @@ of one `PreparedProblem` are bit-identical (Chapter 11, §11.8).
 ```julia
 cp   = setup(problem; use_ale = true, radiation_model = SURFACE_ABSORPTION)
 sol1 = integrate(cp)
-sol2 = integrate(cp; integrator_policy = fbdf_policy(StructuredKLU()))
+sol2 = integrate(cp; integrator_policy = fbdf_policy())
 ```
 
 ---
 
 ## 16.8 Integrator, linear solver and Jacobian
 
-See Chapters 8 and 11 and Technical Reference §15. The policy constructors and
-`StructuredKLU` are top-level exports.
+See Chapters 8 and 11 and Technical Reference §15. The policy constructors,
+`StructuredKLU` and `StructuredUMFPACK` are top-level exports.
 
 ### 16.8.1 Integrator policies
 
@@ -1403,8 +1403,10 @@ modifies the state (`:solver_chosen` keeps the integrator's proposal,
 integrator's initial-step estimate at the state the event left), and the
 **observer-flag** rule, what a read-only observer does with the integrator's
 derivative-discontinuity flag (`:keep` leaves it raised, `:clear` clears it).
-Each constructor takes the linear solver `ls` as its argument, by default
-`default_linear_solver()`:
+Each constructor takes the linear solver `ls` as its argument. Without it the
+policy takes the mesh's when the integrator is built,
+`default_linear_solver(topology)` (§16.8.2); with it the policy keeps `ls` on
+every mesh:
 
 | Constructor | Method | Restart | Observer flag |
 |---|---|---|---|
@@ -1426,21 +1428,30 @@ with an OrdinaryDiffEq method that accepts a mass matrix and a user Jacobian;
 `:clear`. Only the three constructors are tested.
 
 ```julia
-solve(problem)                                                     # default_policy(StructuredKLU())
-solve(problem; integrator_policy = fbdf_policy(StructuredKLU()))
-solve(problem; integrator_policy = kencarp4_policy(StructuredKLU()))
-solve(problem; integrator_policy = rodas5p_policy(StructuredKLU(); restart = :forced_dt))
+solve(problem)                                                     # default_policy(): Rodas5P, the mesh's solver
+solve(problem; integrator_policy = fbdf_policy())
+solve(problem; integrator_policy = kencarp4_policy())
+solve(problem; integrator_policy = rodas5p_policy(; restart = :forced_dt))
+solve(problem; integrator_policy = fbdf_policy(StructuredKLU()))   # KLU on every mesh
 ```
 
 ### 16.8.2 The linear solver
 
-`StructuredKLU(inner = KLUFactorization())` is the default linear solver
-(`Pyrolysis.Integration.default_linear_solver()`): KLU on the entries of the
-integrator's matrix `W = J − M/(γΔt)` that have been nonzero at some step of the
-solve, the structure analysed afresh only when that union of entries grows.
-Any LinearSolve factorization of a `SparseMatrixCSC` is accepted;
+The default linear solver is the mesh's,
+`Pyrolysis.Integration.default_linear_solver(topology)`: on a line
+`StructuredKLU(inner = KLUFactorization(check_pattern = false))`, KLU on the
+entries of the integrator's matrix `W = J − M/(γΔt)` that have been nonzero at
+some step of the solve, the structure analysed afresh only when that union of
+entries grows; on a mesh of two or three dimensions `StructuredUMFPACK()`,
+UMFPACK behind the same union, each grown union ordered by AMD under the
+symmetric strategy and each fresh `W` factored in full, with no option. Either
+is named as a policy's argument on any mesh. Any LinearSolve factorization of a
+`SparseMatrixCSC` is accepted as well, and factors `W` with no union;
 `UMFPACKFactorization()` and plain `KLUFactorization()` are the ones the test
-suite runs, and repeated solves under each of the three are bit-identical.
+suite runs. Repeated solves under each of the four are bit-identical;
+`StructuredUMFPACK` holds the process's BLAS at one thread while it factors, so
+its results do not depend on the thread count, which `UMFPACKFactorization()`'s
+last bits follow (§8.4).
 
 ```julia
 using LinearSolve: UMFPACKFactorization
@@ -1454,8 +1465,10 @@ The policy's argument is the linear solver (Chapter 11, §11.4).
 ### 16.8.3 The Jacobian
 
 The Jacobian is colored sparse forward-mode automatic differentiation on a
-sparsity pattern built from the mesh connectivity: a greedy column coloring
-groups columns with no row in common, and one dual-number evaluation of the
+sparsity pattern built from the mesh connectivity: a column coloring groups
+columns with no row in common (a periodic tiling of the cells on a fixed lattice
+of two or three dimensions, where it is valid and as small as the largest row;
+the greedy coloring elsewhere, §11.2.2), and one dual-number evaluation of the
 residual per batch of up to 24 colors fills the matrix. It is exact to
 round-off in every configuration, and there is no keyword or strategy to
 choose. A dense forward-mode Jacobian is the reference the test suite holds it
@@ -1467,7 +1480,7 @@ against. The building blocks are in `Pyrolysis.ColoredJacobian` (and
 | `jac_prototype(cj)` | the pattern's sparse matrix with zero values, `cj = cp.jacobian` |
 | `jacobian!(J, cj, u, t)` | the colored Jacobian at `(u, t)`, written into `J` |
 | `jacobian_pattern(def)` | the Boolean sparsity pattern of a definition, `def = cp.def` |
-| `color_count(def)` | the number of colors |
+| `color_count(def)` | the number of colors of the coloring the cache uses |
 | `dense_jacobian(def, ws, u, t)` | the dense forward-mode reference |
 | `missing_entries(J_ref, pattern)` | the structurally nonzero entries of `J_ref` the pattern lacks |
 | `compare_entries(J, J_ref; rtol = 1e-12, atol = 0.0)` | `(; passed, max_abs_dev, worst_ratio, worst_index)`, each entry tested against a floor of its row's largest magnitude |
@@ -1750,7 +1763,7 @@ Technical Reference chapter.
 | `use_ale` | `false` |
 | `min_thickness` | `1e-6` m |
 | `radiation_model` | `SURFACE_ABSORPTION` |
-| `integrator_policy` | `default_policy()`: `Rodas5P` with the heuristic restart and `StructuredKLU()` |
+| `integrator_policy` | `default_policy()`: `Rodas5P` with the heuristic restart and the mesh's linear solver (`StructuredKLU()` on a line, `StructuredUMFPACK()` on two or three dimensions) |
 | `sources` | `NoSources()` |
 | `deactivation` | `false` |
 | `band` | `max(threshold, 0.1)` under a correction that moves a layer, else `threshold` |
@@ -1833,7 +1846,7 @@ Technical Reference chapter.
 | `DT_AFTER_EVENT` (`:forced_dt` restart) | `1e-6` s |
 | `FAILURE_MEMORY_GROWTH`, `FAILURE_MEMORY_STEPS` | `1.25`, `20` |
 | `MAX_CONSTRAINT_REJECTIONS` | `50` |
-| `StructuredKLU` `inner` | `KLUFactorization()` |
+| `StructuredKLU` `inner` | `KLUFactorization(check_pattern = false)` |
 | colors per dual-number batch of the Jacobian | up to `24` |
 
 ### 16.13.6 Kernel constants and limits
@@ -1884,7 +1897,7 @@ Technical Reference chapter.
 | `PyrolysisSolution`, `SolverStatistics`, `GasDiagnostics`, the accessors, `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | top level |
 | `gas_orthogonality`, `exchanging_faces`, `steady_direction`, `TwoPoint`, `face_peclet` | `Pyrolysis.Kernels` |
 | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` (its method with `using WriteVTK`) | top level |
-| `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU` | top level |
+| `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU`, `StructuredUMFPACK` | top level |
 | `UMFPACKFactorization`, `KLUFactorization` | `LinearSolve` (`using LinearSolve: …`) |
 | `initial_fields`, the profile helpers, `held_components` | `Pyrolysis.Problem` |
 | `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `geometry!` | `Pyrolysis.Meshes` |

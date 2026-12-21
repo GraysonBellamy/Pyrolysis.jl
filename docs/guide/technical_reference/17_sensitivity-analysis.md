@@ -279,8 +279,8 @@ output is not:
    dual-number twins for the state's derivative only. The right-hand side and
    the Jacobian reach the integrator behind fixed-signature wrappers for
    `Vector{Float64}` states and `Float64` matrices (`ErasedRHS`,
-   `ErasedJacobian`), so that the integrator compiles once for every problem
-   (§15); `PyrolysisSolution` stores its traces as `Float64` arrays.
+   `ErasedJacobian`), so that the integrator compiles once per solver
+   configuration, the policy's linear solver among it (§15.5.7); `PyrolysisSolution` stores its traces as `Float64` arrays.
 3. **No parameter vector.** The `ODEProblem` that `integrate` builds carries no
    parameter vector (`p = NullParameters()`); $\boldsymbol{\theta}$ enters only
    through the set-up problem, where an adjoint sensitivity algorithm cannot see

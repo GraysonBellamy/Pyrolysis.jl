@@ -890,25 +890,38 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    verification.
 3. **The integrator policy.** The default is `Rodas5P`, a Rosenbrock method
    that evaluates the colored Jacobian at every step and has no nonlinear
-   iteration. `integrator_policy = fbdf_policy(StructuredKLU())` (variable-order
-   BDF) and `integrator_policy = kencarp4_policy(StructuredKLU())` (an SDIRK
-   method) are the alternatives. Which is fastest depends on the deck: time a
-   representative solve with each (`sol.solve_time`, `sol.statistics`).
-   Chapter 11 describes their restart and flag rules.
-4. **The linear solver.** `StructuredKLU()`, the default, factors the
-   integrator's `W` on the entries that have been nonzero at some step of the
-   solve rather than on every entry the connectivity allows.
+   iteration. `integrator_policy = fbdf_policy()` (variable-order BDF) and
+   `integrator_policy = kencarp4_policy()` (an SDIRK method) are the
+   alternatives. Which is fastest depends on the deck: time a representative
+   solve with each (`sol.solve_time`, `sol.statistics`), at matched accuracy.
+   Chapter 11 describes their restart and flag rules, and §11.3.4 compares the
+   three on a mesh of two dimensions.
+4. **The linear solver.** The default is the mesh's, `StructuredKLU()` on a
+   line and `StructuredUMFPACK()` on a mesh of two or three dimensions; each
+   factors the integrator's `W` on the entries that have been nonzero at some
+   step of the solve rather than on every entry the connectivity allows. On a
+   mesh of two dimensions `StructuredKLU()` is the faster over the first
+   seconds of heating and `StructuredUMFPACK()` from then on (§11.4.2).
    `integrator_policy = default_policy(UMFPACKFactorization())` (`using LinearSolve`)
-   is the alternative direct solver.
-5. **`dtmax`.** The step-size ceiling (default `Inf`) does not speed a solve up.
+   factors every entry the connectivity allows.
+5. **Threads.** Nothing inside a solve runs on threads. On a mesh of two or
+   three dimensions UMFPACK's dense kernels run on the process's BLAS, which
+   the factorization holds at one thread, restoring the count it found
+   afterwards: a result does not depend on the machine's cores or the
+   process's pinning, and repeated solves are bit-identical. On the Douglas
+   fir section's union at 600 s OpenBLAS's threads would have made the
+   factorization at most 1.16 times faster at 5,000 cells and 1.41 times at
+   2×10⁴ cells, with last bits that change with the thread count. Run
+   independent solves side by side instead (§15.11).
+6. **`dtmax`.** The step-size ceiling (default `Inf`) does not speed a solve up.
    Set it when a time-dependent condition has features shorter than the steps
    the error test would take across them (§15.9.4).
-6. **The radiation model.** `RADIATIVE_TRANSFER` adds two algebraic rows per face,
+7. **The radiation model.** `RADIATIVE_TRANSFER` adds two algebraic rows per face,
    and one more per beam direction of a collimated or cone heater, each family two
    more Jacobian colors; the rows are banded, and the step count follows where the
    heater's energy is absorbed. Do not pay for radiative transfer the optical
    thickness does not call for (§15.9.3).
-7. **Observers.** A `ConservationRecorder` evaluates the residual, per
+8. **Observers.** A `ConservationRecorder` evaluates the residual, per
    accepted step, once per stage in the inventory form under KenCarp4 (six)
    and Rodas5P (eight, and one more in dual numbers), three times on the
    interpolant otherwise, and twice for the inventories after the step, in a
@@ -916,7 +929,7 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    more times does not change the steps; each saved state costs one residual
    evaluation when `solve` reconstructs the fields. `progress = true` draws a
    progress bar at the cost of one update per accepted step.
-8. **Parallelise sweeps** (§15.11) and **keep one Julia session for many solves**
+9. **Parallelise sweeps** (§15.11) and **keep one Julia session for many solves**
    (§15.13.2).
 
 ### 15.13.2 Compilation and precompile workloads
@@ -927,20 +940,70 @@ transport and energy-state types. Changing numerical values within these
 types reuses compiled methods; creating a new callable property type can
 require compilation.
 
-`src/precompile.jl` exercises representative fixed and moving meshes,
+`src/precompile.jl` exercises representative lines, fixed and moving,
 radiation, deactivation, lumped and dusty gas, and both energy formulations.
 `test/integration/test_precompile_workloads.jl` executes these workloads.
 Separate first-call compilation from warmed timing, and compare complete
 solves at matched temperature, pressure and species accuracy. The pressure
 error budget and local nonlinear work are part of that comparison.
 
-The workloads are lines; a mesh of two dimensions that moves gas compiles its own
-residual and Jacobian at its first solve, the longer the more components and the more
-material axes its laws distinguish. A small box of a few components with a per-axis
-permeability takes about 40 s to its first solve; the Douglas fir section of
-`examples/douglas_fir_deck.jl` (fourteen components, §14.3) compiles its first residual
-and Jacobian for about 2 to 3 minutes isotropic and about 8.5 to 10 minutes with its
-grain. Later solves of the same types in the same session reuse that code.
+The workloads are lines; a mesh of two dimensions compiles its integrator with its
+linear solve at its first solve and, where it moves gas, its own residual and Jacobian,
+the longer the more components and the more material axes its laws distinguish. Alone
+on one core, in a fresh process after `using Pyrolysis`, a box of 8 × 6 cells of four
+components that moves gas takes about 30 s to its first solve, about 36 s with per-axis
+laws and about 38 s with a side held at a prescribed temperature (a line of six cells of
+the same material, about 22 s). The Douglas fir section of `examples/douglas_fir_deck.jl`
+(fourteen components, §14.3) compiles its first residual for about 11 s and its first
+Jacobian for about 24 s with its grain, at any mesh size (§15.13.3); the Douglas fir line
+of `examples/07_douglas_fir_cone.jl` takes about 75 s to its first solve over 60 s of
+exposure. Later solves of the same types in the same session reuse that code.
+
+### 15.13.3 Sizing a run of two dimensions
+
+The Douglas fir section with its grain, `douglas_fir_section(nx, ny; grain = true)`
+(§14.3: fourteen components, the grain along the section), solved on its fixed mesh
+with `DOUGLAS_FIR_SOLVE`'s tolerances, sets the scale of a mesh of two dimensions that
+moves gas. The figures below were each measured alone on one performance core of an
+Intel Core Ultra 7 155H laptop on AC power under its `performance` profile, with one
+Julia thread and one BLAS thread, at `pressure_tolerance = 10` Pa (the default is 1 Pa),
+under the default `Rodas5P` and `StructuredUMFPACK()`:
+
+| | 100 × 50 (5,000 cells) | 200 × 100 (2×10⁴ cells) |
+|---|---|---|
+| unknowns; prototype entries | 75,000; 5.56 million | 300,000; 22.4 million |
+| colors | 75, in 4 passes | 75, in 4 passes |
+| `setup`, the first of a process; again | 9.2 s; 0.29 s | 10.1 s; 1.38 s |
+| the first `residual!`; the first `jacobian!` (their compilation included) | 11.2 s; 23.7 s | 11.2 s; 24.8 s |
+| a `residual!`; a `jacobian!` | 0.010 to 0.011 s; 0.28 to 0.33 s | 0.038 to 0.045 s; 1.26 to 1.48 s |
+| accepted steps over the first 60 s | 461 | 590 |
+| UMFPACK's factors over the first 60 s | 15 to 24 million entries | 86 to 160 million entries |
+
+A `residual!` and a `jacobian!` allocate nothing. The steps grow with the mesh, and
+the time of a step faster still: at 2×10⁴ cells a step of the first 60 s takes 9.05 s
+(5,342 s for the 590), most of it the factorizations of the early unions (§11.4.2).
+Over the 600 s at 5,000 cells the solve takes 1,666 accepted and 24 rejected steps,
+and its union grows 257 times, to 3.09 million of the prototype's 5.56 million
+entries, on which UMFPACK's factors hold 18.5 million.
+
+**Memory.** Beside the factors, the parts that scale with the cells, measured at 2×10⁴
+cells: the Jacobian cache's own arrays (its passes' dual numbers and its pattern) about
+30 kB a cell; the residual workspace with its dual buffers about 47 kB a cell; `W`,
+which has the prototype's structure, 16 bytes an entry of it (0.36 GB); the linear
+solver's union filter about 40 bytes an entry of the prototype (its copy of the
+prototype and three arrays over its entries). UMFPACK's factors take about 10 bytes an
+entry (1.1 GB for 108.5 million entries), and those a growth or a factorization
+supersedes are freed at once. A snapshot is one state vector, 8 bytes a row, so the
+default of one a second over 600 s takes 1.4 GB at 2×10⁴ cells; `integrate` reports a
+store above 1 GB before it integrates (§8.12). The process's resident peak is 3.85 GB
+over the 600 s at 5,000 cells, and 7.38 GB over the first 60 s at 2×10⁴ cells.
+
+**The pressure budget.** On a mesh of two dimensions that moves gas, at the default
+budget of 1 Pa, `pressure_tolerance` (§7.5.2) is what sets the step count. On the
+section at 20 × 10 over 600 s the default takes 2,131 accepted steps and 10 Pa 1,222,
+where at 1 Pa ten times looser or tighter `abstol` and `reltol` take 2,024 and 2,337.
+Keep the default where the pressure field is itself a result, and loosen it for a long
+run that asks for the temperatures, the mass loss and the inventories.
 
 ---
 

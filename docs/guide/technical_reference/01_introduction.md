@@ -370,7 +370,7 @@ discrepancy between the 6.11.0 manual and source.
 | Pore-gas heat storage | included | included | optional in thermal equilibrium; no separate gas-enthalpy solve | no pore-gas inventory |
 | Heat sign, positive | endothermic | exothermic | endothermic | endothermic |
 | Gas transport | lumped superficial transfer or dusty-gas friction, each with optional Darcy flow | volume-fraction-gradient law | Darcy and mass-fraction diffusion when enabled (§9.12.2) | instantaneous release |
-| Time integration | mass-matrix DAE; `Rodas5P` default in this checkout | Crank–Nicolson in primary direction, explicit transverse terms | direct mass updates; directional semi-implicit enthalpy solve | Crank–Nicolson conduction and separate reaction/grid updates |
+| Time integration | mass-matrix DAE; `Rodas5P` by default | Crank–Nicolson in primary direction, explicit transverse terms | direct mass updates; directional semi-implicit enthalpy solve | Crank–Nicolson conduction and separate reaction/grid updates |
 | Deforming grid | node positions and velocities in the coupled system | changing elements with splitting/combining | changing 1D control-volume thicknesses | thickness update and remeshing |
 
 Pyrolysis.jl forms its state Jacobian by colored automatic differentiation

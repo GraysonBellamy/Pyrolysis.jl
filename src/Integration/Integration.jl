@@ -4,7 +4,8 @@
 Time integration: the adapter from a
 `PyrolysisProblem`, the mass-matrix `ODEFunction` with the colored Jacobian
 behind problem-independent function types, the integrator together with its
-restart and per-step-flag policies, the admissibility check, `solve`, its
+restart and per-step-flag policies, the structured linear solves of its
+matrix `W`, the admissibility check, `solve`, its
 read-only observers (the progress bar and the conservation recorder), and
 parameter sweeps.
 """
