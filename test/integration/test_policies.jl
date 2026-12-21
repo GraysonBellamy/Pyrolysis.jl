@@ -16,6 +16,7 @@ using OrdinaryDiffEq.SciMLBase: get_proposed_dt
 using LinearSolve: LinearSolve, KLUFactorization, UMFPACKFactorization
 using SparseArrays
 import LinearAlgebra
+using LinearAlgebra: BLAS
 
 # A decomposing slab whose char is lighter than the virgin solid (the mesh
 # moves), porous with intrinsic densities, permeable when `κ > 0`, and
@@ -70,6 +71,59 @@ function _slab(n; κ = 0.0, radiating = false)
         tspan = (0.0, 10.0),
     )
 end
+
+# The slab's material on a fixed section of `nx × ny` cells, 1 cm high, heated
+# on top, its gas leaving there; permeable (Darcy) when `κ > 0`.
+function _section(nx, ny; κ = 0.0)
+    line = _slab(ny; κ)
+    return PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 0.01nx / ny; length = nx + 1),
+            range(0.0, 0.01; length = ny + 1),
+        ),
+        material = line.material,
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = HeatFluxBC(3e4),
+                bottom = DirichletThermalBC(500.0),
+                left = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+            mass = (
+                top = AmbientGasBC(
+                    GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (gas = 1.0,)),
+                ),
+                bottom = ImpermeableBC(),
+                left = ImpermeableBC(),
+                right = ImpermeableBC(),
+            ),
+        ),
+        T_initial = x -> 500.0 + 4e4 * x[2],
+        ξ_initial = [x -> 1100.0 * (1 - 30x[2]), x -> 300.0 * 30x[2], x -> 0.5],
+        tspan = (0.0, 10.0),
+    )
+end
+
+# A section of `nx × ny` cells of an inert solid heated on top: no gas.
+_inert_section(nx, ny) = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = nx + 1), range(0.0, 0.01; length = ny + 1)),
+    material = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = HeatFluxBC(2e4),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 20.0),
+)
 
 # A domain rejection reaches FBDF between two accepted steps: the history it
 # keeps there must survive for the next proposal, which the floor on
@@ -652,7 +706,8 @@ end
 
 @testset "repeated solves are bit-identical under each linear solver" begin
     problem = _uniform_slab(12)
-    for linear_solver in (StructuredKLU(), KLUFactorization(), UMFPACKFactorization())
+    for linear_solver in
+        (StructuredKLU(), StructuredUMFPACK(), KLUFactorization(), UMFPACKFactorization())
         sols = [
             Integration.solve(
                 problem;
@@ -780,7 +835,7 @@ end
     b = collect(1.0:n)
     cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), StructuredKLU())
     c = cache.cacheval
-    @test c isa Integration.StructuredKLUCache
+    @test c isa Integration.StructuredCache
     @test nnz(c.union) == n
     # The first W grows the union by its nonzeros; a stored zero stays out.
     W1 = tridiagonal(fill(-1.0, n - 1), vcat(0.0, fill(-1.0, n - 2)))
@@ -841,6 +896,385 @@ end
         @test LinearSolve.solve!(cache).u ≈ Matrix(W) \ b
     end
     @test cache.cacheval.growths == 2
+end
+
+# The two structured solvers.
+const _STRUCTURED = (StructuredKLU(), StructuredUMFPACK())
+
+# Whether `u` is LAPACK's dense solution of `W u = b` to 1e-12 relative: a sparse
+# LU of these small matrices is exact to a few units of round-off.
+_solves(u, W, b) =
+    LinearAlgebra.norm(u - Matrix(W) \ b) <= 1e-12 * LinearAlgebra.norm(Matrix(W) \ b)
+
+@testset "the structured solvers factor every W on the union as it stands: $(alg)" for alg in
+                                                                                       _STRUCTURED
+
+    n = 8
+    tridiagonal(diagonal, lower, upper) = sparse(
+        vcat(1:n, 2:n, 1:(n-1)),
+        vcat(1:n, 1:(n-1), 2:n),
+        vcat(diagonal, lower, upper),
+        n,
+        n,
+    )
+    prototype = tridiagonal(ones(n), ones(n - 1), ones(n - 1))
+    sequence = (
+        tridiagonal(
+            vcat(0.0, 0.0, fill(4.0, n - 2)),
+            vcat(1.0, zeros(n - 2)),
+            vcat(1.0, zeros(n - 2)),
+        ),
+        tridiagonal(
+            vcat(0.0, 0.0, fill(4.0, n - 2)),
+            vcat(1.0, zeros(n - 2)),
+            vcat(1.0, 0.0, -1.0, zeros(n - 4)),
+        ),
+        tridiagonal(
+            vcat(2.0, 2.0, fill(4.0, n - 2)),
+            zeros(n - 1),
+            vcat(0.0, 0.0, -1.0, zeros(n - 4)),
+        ),
+    )
+    b = collect(1.0:n)
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), alg)
+    @test cache.cacheval isa Integration.StructuredCache
+    # The union by hand: the diagonal, then the first W's two corner entries,
+    # then the second's entry at (3, 4); the third is within it.
+    for (k, W) in enumerate(sequence)
+        cache.A = W
+        sol = LinearSolve.solve!(cache)
+        @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+        @test _solves(sol.u, W, b)
+        @test cache.cacheval.growths == min(k, 2)
+        @test nnz(cache.cacheval.union) == (n + 2, n + 3, n + 3)[k]
+    end
+end
+
+@testset "the structured solvers refuse a singular W, a right-hand side that is not finite and an entry outside the prototype: $(alg)" for alg in
+                                                                                                                                           _STRUCTURED
+
+    n = 6
+    W(diagonal, lower, upper) = sparse(
+        vcat(1:n, 2:n, 1:(n-1)),
+        vcat(1:n, 1:(n-1), 2:n),
+        vcat(diagonal, lower, upper),
+        n,
+        n,
+    )
+    prototype = W(ones(n), ones(n - 1), ones(n - 1))
+    b = collect(1.0:n)
+    regular = W(fill(4.0, n), fill(-1.0, n - 1), fill(-1.0, n - 1))
+    # The last two rows equal: singular, and their elimination is exact.
+    singular = W(
+        vcat(fill(4.0, n - 2), 1.0, 1.0),
+        vcat(fill(-1.0, n - 3), 0.0, 1.0),
+        vcat(fill(-1.0, n - 2), 1.0),
+    )
+    @test LinearAlgebra.rank(Matrix(singular)) == n - 1
+    # The last column zero, its diagonal stored: a zero pivot no ordering avoids.
+    zero_column =
+        W(vcat(fill(4.0, n - 1), 0.0), fill(-1.0, n - 1), vcat(fill(-1.0, n - 2), 0.0))
+    @test iszero(Matrix(zero_column)[:, n])
+    # A regular W holding a NaN, which counts into the union and factors with
+    # no singular status; and one whose last pivot, 1e-300, overflows the
+    # solution of a right-hand side of 1e10.
+    holding_nan = copy(regular)
+    holding_nan[3, 4] = NaN
+    overflowing = W(vcat(fill(4.0, n - 1), 1e-300), fill(-1.0, n - 1), fill(-1.0, n - 1))
+    overflowing[n, n-1] = 0.0
+    large = vcat(b[1:(n-1)], 1e10)
+    for fresh in (true, false),
+        (A, rhs) in
+        ((singular, b), (zero_column, b), (holding_nan, b), (overflowing, large))
+
+        cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), alg)
+        if !fresh
+            cache.A = regular
+            @test _solves(LinearSolve.solve!(cache).u, regular, b)
+        end
+        cache.A = A
+        cache.b = rhs
+        sol = LinearSolve.solve!(cache)
+        @test sol.retcode === OrdinaryDiffEq.ReturnCode.Infeasible
+        @test all(isnan, sol.u)
+        # A regular W after it is solved again.
+        cache.A = regular
+        cache.b = b
+        @test _solves(LinearSolve.solve!(cache).u, regular, b)
+    end
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), alg)
+    cache.A = regular
+    cache.b = vcat(b[1:(n-1)], NaN)
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Infeasible
+    @test all(isnan, sol.u)
+    cache.b = b
+    @test _solves(LinearSolve.solve!(cache).u, regular, b)
+    cache.A = sparse([1, n], [n, 1], [1.0, 1.0], n, n) + regular
+    @test_throws ErrorException(
+        "$(nameof(typeof(alg))): W has an entry outside the Jacobian's prototype",
+    ) LinearSolve.solve!(cache)
+end
+
+@testset "the structured solvers factor a first W within the diagonal union: $(alg)" for alg in
+                                                                                         _STRUCTURED
+
+    n = 6
+    prototype = sparse(vcat(1:n, 2:n, 1:(n-1)), vcat(1:n, 1:(n-1), 2:n), ones(3n - 2), n, n)
+    b = collect(1.0:n)
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), alg)
+    diagonal = sparse(1:n, 1:n, collect(2.0:(n+1)), n, n)
+    cache.A = diagonal
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test _solves(sol.u, diagonal, b)
+    c = cache.cacheval
+    @test c.growths == 0
+    @test nnz(c.union) == n
+    # UMFPACK analyses the union inside its first numerical factorization.
+    alg isa StructuredUMFPACK && @test c.inner.factor.symbolic.p != C_NULL
+end
+
+@testset "the structured UMFPACK frees the factors it supersedes" begin
+    n = 6
+    W(lower, upper) = sparse(
+        vcat(1:n, 2:n, 1:(n-1)),
+        vcat(1:n, 1:(n-1), 2:n),
+        vcat(fill(4.0, n), lower, upper),
+        n,
+        n,
+    )
+    prototype = W(ones(n - 1), ones(n - 1))
+    b = collect(1.0:n)
+    cache =
+        LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), StructuredUMFPACK())
+    c = cache.cacheval
+    cache.A = W(fill(-1.0, n - 1), zeros(n - 1))
+    LinearSolve.solve!(cache)
+    factor = c.inner.factor
+    symbolic, numeric = factor.symbolic, factor.numeric
+    @test symbolic.p != C_NULL && numeric.p != C_NULL
+    # A W within the union: the same analysis, the numeric factors replaced.
+    cache.A = W(fill(-2.0, n - 1), zeros(n - 1))
+    @test _solves(LinearSolve.solve!(cache).u, cache.A, b)
+    @test c.inner.factor === factor && factor.symbolic === symbolic
+    @test numeric.p == C_NULL && factor.numeric.p != C_NULL
+    # A growth: another factor object, the one before it freed.
+    numeric = factor.numeric
+    cache.A = W(fill(-1.0, n - 1), fill(-1.0, n - 1))
+    @test _solves(LinearSolve.solve!(cache).u, cache.A, b)
+    @test c.growths == 2
+    @test c.inner.factor !== factor
+    @test symbolic.p == C_NULL && numeric.p == C_NULL
+end
+
+@testset "the structured UMFPACK analyses every union under the symmetric strategy with AMD" begin
+    # A cycle: the diagonal, the subdiagonal and the corner (1, n), so that no row
+    # or column is a singleton and no off-diagonal entry has its transpose. On
+    # such a pattern UMFPACK left to choose takes its unsymmetric strategy.
+    n = 8
+    cycle(d, l, corner) =
+        sparse(vcat(1:n, 2:n, 1), vcat(1:n, 1:(n-1), n), vcat(d, l, corner), n, n)
+    prototype = cycle(ones(n), ones(n - 1), 1.0)
+    b = collect(1.0:n)
+    LSS = SparseArrays.LibSuiteSparse
+    used(F) = (F.info[LSS.UMFPACK_STRATEGY_USED+1], F.info[LSS.UMFPACK_ORDERING_USED+1])
+    symmetric_amd =
+        (Float64(LSS.UMFPACK_STRATEGY_SYMMETRIC), Float64(LSS.UMFPACK_ORDERING_AMD))
+    cache =
+        LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), StructuredUMFPACK())
+    c = cache.cacheval
+    first_W = cycle(fill(4.0, n), fill(-1.0, n - 1), -1.0)
+    cache.A = first_W
+    @test _solves(LinearSolve.solve!(cache).u, first_W, b)
+    @test c.growths == 1
+    @test nnz(c.union) == 2n
+    @test used(c.inner.factor) == symmetric_amd
+    # A W within the union: factored on the kept analysis.
+    second_W = cycle(fill(3.0, n), fill(-2.0, n - 1), -0.5)
+    cache.A = second_W
+    @test _solves(LinearSolve.solve!(cache).u, second_W, b)
+    @test c.growths == 1
+    @test used(c.inner.factor) == symmetric_amd
+    # UMFPACK's own choice on the union.
+    @test first(used(LinearAlgebra.lu(copy(c.union); check = false))) ==
+          LSS.UMFPACK_STRATEGY_UNSYMMETRIC
+end
+
+@testset "a factorization runs on one BLAS thread and restores the count it found" begin
+    guarded(f) = Integration._on_one_blas_thread(f)
+    found = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(3)
+        # Nested entries see one thread; the count found is back once the
+        # outermost leaves.
+        seen = Int[]
+        guarded() do
+            push!(seen, BLAS.get_num_threads())
+            guarded(() -> push!(seen, BLAS.get_num_threads()))
+            push!(seen, BLAS.get_num_threads())
+        end
+        @test seen == [1, 1, 1]
+        @test BLAS.get_num_threads() == 3
+        # Also when what runs inside throws, at either depth.
+        @test_throws ErrorException guarded(() -> error("inside"))
+        @test BLAS.get_num_threads() == 3
+        empty!(seen)
+        guarded() do
+            @test_throws ErrorException guarded(() -> error("inside"))
+            push!(seen, BLAS.get_num_threads())
+        end
+        @test seen == [1]
+        @test BLAS.get_num_threads() == 3
+        # At one thread it sets nothing: a count set inside it stands.
+        BLAS.set_num_threads(1)
+        guarded(() -> BLAS.set_num_threads(2))
+        @test BLAS.get_num_threads() == 2
+    finally
+        BLAS.set_num_threads(found)
+    end
+end
+
+# A lattice of `nx × ny` cells of `c` unknowns, each cell coupled to itself and to
+# its face neighbours by full blocks, as the Jacobian of a mesh of two dimensions
+# at reach 1; its values from a fixed formula shifted by `phase`, its diagonal a
+# tenth of its row's absolute sum, plus one. UMFPACK's fronts on it are wide
+# enough for BLAS to run on several threads, and with a diagonal that does not
+# dominate, a last bit of the factors reaches the solution.
+function _block_lattice(nx, ny, c; phase = 0.0)
+    rows, cols, values = Int[], Int[], Float64[]
+    for j = 1:ny, i = 1:nx, (di, dj) in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))
+        (1 <= i + di <= nx && 1 <= j + dj <= ny) || continue
+        p, q = i + (j - 1) * nx, i + di + (j + dj - 1) * nx
+        for a = 1:c, e = 1:c
+            r, s = (p - 1) * c + a, (q - 1) * c + e
+            push!(rows, r)
+            push!(cols, s)
+            push!(values, r == s ? 0.0 : sin(0.7r + 1.3s + phase))
+        end
+    end
+    A = sparse(rows, cols, values)
+    return A + LinearAlgebra.Diagonal(0.1 .* vec(sum(abs, A; dims = 2)) .+ 1.0)
+end
+
+@testset "the structured UMFPACK repeats its bits at any BLAS thread count" begin
+    first_W = _block_lattice(10, 6, 15)
+    second_W = _block_lattice(10, 6, 15; phase = 1.0)
+    prototype = copy(first_W)
+    fill!(nonzeros(prototype), 1.0)
+    b = sin.(1.0:size(prototype, 1))
+    # A growth, then a W within the union: an analysis with its factorization,
+    # then a factorization on that analysis.
+    function solved()
+        problem = LinearSolve.LinearProblem(copy(prototype), b)
+        cache = LinearSolve.init(problem, StructuredUMFPACK())
+        cache.A = first_W
+        u1 = copy(LinearSolve.solve!(cache).u)
+        cache.A = second_W
+        u2 = copy(LinearSolve.solve!(cache).u)
+        return u1, u2, cache.cacheval.growths
+    end
+    found = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(1)
+        one = solved()
+        BLAS.set_num_threads(4)
+        four = solved()
+        @test BLAS.get_num_threads() == 4
+        @test one[3] == four[3] == 1
+        @test LinearAlgebra.norm(first_W * one[1] - b) <= 1e-12 * LinearAlgebra.norm(b)
+        @test LinearAlgebra.norm(second_W * one[2] - b) <= 1e-12 * LinearAlgebra.norm(b)
+        @test isequal(four[1], one[1])
+        @test isequal(four[2], one[2])
+    finally
+        BLAS.set_num_threads(found)
+    end
+end
+
+@testset "a policy that names no linear solver takes the mesh's default" begin
+    line = uniform_mesh(0.01, 4).topology
+    section = box_mesh(range(0.0, 0.01; length = 3), range(0.0, 0.01; length = 3)).topology
+    @test default_linear_solver(line) isa StructuredKLU
+    @test default_linear_solver(section) isa StructuredUMFPACK
+    for policy in (default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy)
+        # On a line, the policy that names the structured KLU, in type and in
+        # every field.
+        named = policy(StructuredKLU())
+        resolved = Integration._resolved(policy(), line)
+        @test resolved === named
+        @test Integration._resolved(policy(), section).alg.linsolve isa StructuredUMFPACK
+        # A policy that names its solver keeps it on every mesh.
+        for linsolve in (
+            StructuredKLU(),
+            StructuredUMFPACK(),
+            KLUFactorization(),
+            UMFPACKFactorization(),
+        )
+            given = policy(linsolve)
+            @test Integration._resolved(given, line) === given
+            @test Integration._resolved(given, section) === given
+        end
+    end
+    # On a line, the methods the policies build with the structured KLU named.
+    auto = OrdinaryDiffEq.AutoFiniteDiff()
+    for (policy, alg) in (
+        (rodas5p_policy, Integration.Rodas5P(autodiff = auto, linsolve = StructuredKLU())),
+        (
+            kencarp4_policy,
+            KenCarp4(autodiff = auto, linsolve = StructuredKLU(), smooth_est = false),
+        ),
+        (
+            fbdf_policy,
+            Integration.FBDF(
+                autodiff = auto,
+                linsolve = StructuredKLU(),
+                nlsolve = Integration.NLNewton(κ = 1 // 10000),
+            ),
+        ),
+    )
+        resolved = Integration._resolved(policy(), line).alg
+        @test resolved === alg
+    end
+    # A method that solves no linear system passes through.
+    explicit = IntegratorPolicy(OrdinaryDiffEq.Tsit5(), :solver_chosen, :keep, 1e-6)
+    @test Integration._resolved(explicit, line) === explicit
+    # A line's integrator is the one its solver named builds: the type each solve's
+    # integrator has at every accepted step.
+    problem = _slab(6)
+    seen = map((default_policy(), default_policy(StructuredKLU()))) do integrator_policy
+        types = Type[]
+        probe = DiscreteCallback(
+            (u, t, integrator) -> true,
+            integrator -> push!(types, typeof(integrator));
+            save_positions = (false, false),
+        )
+        sol = Integration.solve(
+            problem;
+            integrator_policy,
+            callback = probe,
+            saveat = Float64[],
+        )
+        @test sol.retcode === :Success
+        @test !isempty(types) && allequal(types)
+        return first(types)
+    end
+    @test seen[1] === seen[2]
+    # Outside `solve` the method of a policy built without a solver holds the
+    # placeholder, which LinearSolve does not know; named, the solver is used.
+    f!(du, u, p, t) = (du .= -u)
+    jac!(J, u, p, t) = (J .= -sparse(1.0LinearAlgebra.I, 3, 3))
+    direct = ODEProblem(
+        OrdinaryDiffEq.ODEFunction(
+            f!;
+            jac = jac!,
+            jac_prototype = sparse(1.0LinearAlgebra.I, 3, 3),
+        ),
+        ones(3),
+        (0.0, 1.0),
+    )
+    @test_throws MethodError OrdinaryDiffEq.solve(direct, rodas5p_policy().alg)
+    by_name = OrdinaryDiffEq.solve(direct, rodas5p_policy(StructuredKLU()).alg)
+    @test by_name.retcode == OrdinaryDiffEq.ReturnCode.Success
 end
 
 @testset "the structured KLU keeps one ordering as the union grows" begin
@@ -976,8 +1410,14 @@ end
     @test c.tolerance == ones(n)
 end
 
-@testset "a solve binds its tolerances to the structured KLU" begin
-    problem = _slab(6)
+@testset "a solve binds its tolerances to the structured solvers: $(name)" for (
+    name,
+    problem,
+    kind,
+) in (
+    ("a line", _slab(6), Integration.StructuredCache{<:LinearSolve.LinearCache}),
+    ("a section", _section(4, 3), Integration.StructuredCache{Integration.UMFPACKState}),
+)
     for policy in (default_policy(), fbdf_policy(), kencarp4_policy())
         bound = Ref{Any}(nothing)
         probe = DiscreteCallback(
@@ -993,12 +1433,136 @@ end
         sol = Integration.solve(problem; integrator_policy = policy, callback = probe)
         @test sol.retcode === :Success
         c, abstol = bound[]
-        @test c isa Integration.StructuredKLUCache
+        @test c isa kind
         @test c.tolerance === abstol
+        # On the section the reactions of its cold cells are negligible to the
+        # solve: their entries stay out of the union.
+        name == "a section" && @test count(c.in_union) == nnz(c.union) < nnz(c.prototype)
     end
     # Any other linear solver has no cache to bind.
     @test Integration._structured_cache((; linsolve = (; cacheval = nothing))) === nothing
     @test Integration._structured_cache((;)) === nothing
+end
+
+# Every snapshot's temperatures, in order.
+_snapshot_T(sol) =
+    reduce(vcat, (snapshot(sol, k).T for k in eachindex(snapshot_times(sol))))
+
+@testset "each structured solver solves the other kind of mesh where it is named: $(name)" for (
+    name,
+    problem,
+    named,
+    default_kind,
+) in (
+    ("a section under KLU", _inert_section(4, 3), StructuredKLU(), StructuredUMFPACK),
+    ("a line under UMFPACK", _slab(6), StructuredUMFPACK(), StructuredKLU),
+)
+    # The error norm is the states' RMS here: the two solves take the same steps,
+    # and their fields differ by the linear solves' round-off, well within the
+    # tolerance.
+    options = (; abstol = 1e-8, reltol = 1e-6)
+    by_default =
+        Integration.solve(problem; integrator_policy = default_policy(), options...)
+    by_name =
+        Integration.solve(problem; integrator_policy = default_policy(named), options...)
+    @test by_default.retcode === by_name.retcode === :Success
+    @test by_default.raw_solution.alg.linsolve isa default_kind
+    @test by_name.raw_solution.alg.linsolve isa typeof(named)
+    @test by_name.statistics.accepted == by_default.statistics.accepted
+    @test by_name.statistics.rejected == by_default.statistics.rejected
+    @test snapshot_times(by_name) == snapshot_times(by_default)
+    T, T_named = _snapshot_T(by_default), _snapshot_T(by_name)
+    @test all(abs.(T_named .- T) .<= options.abstol .+ options.reltol .* abs.(T))
+end
+
+# The structured UMFPACK with one back-solve made to fail, at its `at`-th call,
+# or every back-solve from it when `every`: what the integrator sees of a linear
+# solve that fails, a solution of NaN with an infeasible return code.
+struct _FailingSolve <: LinearSolve.AbstractSparseFactorization
+    at::Int
+    every::Bool
+    calls::Base.RefValue{Int}
+end
+_FailingSolve(at = typemax(Int); every = false) = _FailingSolve(at, every, Ref(0))
+LinearSolve.init_cacheval(
+    ::_FailingSolve,
+    A::SparseMatrixCSC{Float64,Int},
+    b,
+    u,
+    Pl,
+    Pr,
+    maxiters::Int,
+    abstol,
+    reltol,
+    verbose::Union{Bool,LinearSolve.LinearVerbosity},
+    assumptions::LinearSolve.OperatorAssumptions,
+) = LinearSolve.init_cacheval(
+    StructuredUMFPACK(),
+    A,
+    b,
+    u,
+    Pl,
+    Pr,
+    maxiters,
+    abstol,
+    reltol,
+    verbose,
+    assumptions,
+)
+function OrdinaryDiffEq.SciMLBase.solve!(
+    cache::LinearSolve.LinearCache,
+    alg::_FailingSolve;
+    kwargs...,
+)
+    sol = OrdinaryDiffEq.SciMLBase.solve!(cache, StructuredUMFPACK(); kwargs...)
+    alg.calls[] += 1
+    (alg.calls[] == alg.at || alg.every && alg.calls[] > alg.at) || return sol
+    fill!(cache.u, NaN)
+    return OrdinaryDiffEq.SciMLBase.build_linear_solution(
+        alg,
+        cache.u,
+        nothing,
+        cache;
+        retcode = OrdinaryDiffEq.ReturnCode.Infeasible,
+    )
+end
+
+@testset "a back-solve that is not finite is rejected and never returned: $(name), $(policy_name)" for (
+        name,
+        problem,
+    ) in (
+        ("a section with Darcy gas", _section(4, 3; κ = 1e-12)),
+        ("an inert section", _inert_section(4, 3)),
+    ),
+    (policy_name, policy) in
+    (("Rodas5P", default_policy), ("KenCarp4", kencarp4_policy), ("FBDF", fbdf_policy))
+
+    options = (; abstol = 1e-8, reltol = 1e-6, saveat = Float64[])
+    counted = _FailingSolve()
+    clean = Integration.solve(problem; integrator_policy = policy(counted), options...)
+    @test clean.retcode === :Success
+    at = counted.calls[] ÷ 2
+    # One back-solve fails midway: the step is rejected and the solve recovers.
+    once = _FailingSolve(at)
+    recovered = Integration.solve(problem; integrator_policy = policy(once), options...)
+    @test once.calls[] > at
+    @test recovered.retcode === :Success
+    T, T_clean =
+        snapshot(recovered, length(recovered.t)).T, snapshot(clean, length(clean.t)).T
+    @test maximum(abs, T .- T_clean) <= 1e-5 * maximum(abs, T_clean)
+    # Every back-solve fails from midway: the solve stops short, with no state
+    # that is not finite.
+    from = _FailingSolve(at; every = true)
+    stopped = Integration.solve(problem; integrator_policy = policy(from), options...)
+    @test from.calls[] > at
+    @test stopped.retcode !== :Success
+    @test stopped.t[end] < problem.tspan[2]
+    @test all(u -> all(isfinite, u), stopped.raw_solution.u)
+    @test all(k -> all(isfinite, snapshot(stopped, k).T), eachindex(stopped.t))
+    @info "a back-solve that is not finite, $name, $policy_name: " *
+          "the clean solve's back-solves $(counted.calls[]), the recovered " *
+          "solve's last temperatures within $(maximum(abs, T .- T_clean) / maximum(abs, T_clean)) " *
+          "of the clean ones; the stopped solve $(stopped.retcode) at $(stopped.t[end]) s"
 end
 
 @testset "the lumped mass forms W in place on the Jacobian's structure" begin
@@ -1031,23 +1595,31 @@ end
     @test W == J - LinearAlgebra.Diagonal(scaled) / 0.25
 end
 
-@testset "the structured KLU takes a W on part of the prototype" begin
+@testset "the structured solvers take a W on part of the prototype: $(alg)" for alg in
+                                                                                _STRUCTURED
+
     n = 4
     b = collect(1.0:n)
     W = sparse([4.0 0.0 1.0 0.0; 0.0 3.0 0.0 0.0; 1.0 0.0 5.0 0.0; 0.0 2.0 0.0 6.0])
     prototype = sparse(ones(n, n))
     @test nnz(W) < nnz(prototype)
-    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), StructuredKLU())
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), alg)
     cache.A = W
-    @test LinearSolve.solve!(cache).u ≈ Matrix(W) \ b
+    @test _solves(LinearSolve.solve!(cache).u, W, b)
     @test cache.cacheval.growths == 1
-    # An entry outside the prototype, or another size, is an error.
+    # An entry outside the prototype, or another size, is an error that names
+    # the solver.
+    name = nameof(typeof(alg))
     diagonal = sparse(1.0LinearAlgebra.I, n, n)
-    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(diagonal), b), StructuredKLU())
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(diagonal), b), alg)
     cache.A = W
-    @test_throws ErrorException LinearSolve.solve!(cache)
+    @test_throws ErrorException("$name: W has an entry outside the Jacobian's prototype") LinearSolve.solve!(
+        cache,
+    )
     cache.A = sparse(1.0LinearAlgebra.I, n + 1, n + 1)
-    @test_throws ErrorException LinearSolve.solve!(cache)
+    @test_throws ErrorException("$name: W is not the size of the Jacobian's prototype") LinearSolve.solve!(
+        cache,
+    )
     # A plain diagonal mass matrix has no method of its own, so the integrator forms
     # W by a sparse broadcast, which drops the stored zeros of a full prototype.
     f!(du, u, p, t) = begin
@@ -1074,10 +1646,7 @@ end
     )
     sol = OrdinaryDiffEq.solve(
         ODEProblem(fun, [1.0, 0.0, 0.0], (0.0, 1.0)),
-        Integration.Rodas5P(
-            autodiff = OrdinaryDiffEq.AutoFiniteDiff(),
-            linsolve = StructuredKLU(),
-        );
+        Integration.Rodas5P(autodiff = OrdinaryDiffEq.AutoFiniteDiff(), linsolve = alg);
         reltol = 1e-8,
         abstol = 1e-10,
     )
@@ -1237,11 +1806,11 @@ end
 # The KLU factorization in Rosenbrock's linear cache, a new object exactly
 # when KLU analyses afresh.
 _klu(cacheval) = cacheval
-_klu(cacheval::Integration.StructuredKLUCache) = cacheval.inner.cacheval
+_klu(cacheval::Integration.StructuredCache) = cacheval.inner.cacheval
 
 @testset "one KLU analysis per growth of the union, use_ale = $ale" for ale in (true, false)
     problem = _slab(12)
-    @test default_linear_solver() isa StructuredKLU
+    @test default_linear_solver(problem.mesh.topology) isa StructuredKLU
     function factored(linear_solver)
         factorizations = UInt[]
         last = Ref{Any}(nothing)
@@ -1267,15 +1836,15 @@ _klu(cacheval::Integration.StructuredKLUCache) = cacheval.inner.cacheval
         )
         return sol, length(unique(factorizations)), last[]
     end
-    structured, n_structured, c = factored(default_linear_solver())
+    structured, n_structured, c = factored(default_linear_solver(problem.mesh.topology))
     plain, _, c_plain = factored(KLUFactorization())
     umfpack, _, c_umfpack = factored(UMFPACKFactorization())
     @test structured.retcode === :Success
     @test structured.raw_solution.alg.linsolve isa StructuredKLU
-    @test c isa Integration.StructuredKLUCache
+    @test c isa Integration.StructuredCache
     # An explicit linear solver is the one the integrator factors with.
     @test plain.raw_solution.alg.linsolve isa KLUFactorization
-    @test !(c_plain isa Integration.StructuredKLUCache)
+    @test !(c_plain isa Integration.StructuredCache)
     @test umfpack.retcode === :Success
     @test umfpack.raw_solution.alg.linsolve isa UMFPACKFactorization
     @test c_umfpack isa SparseArrays.UMFPACK.UmfpackLU

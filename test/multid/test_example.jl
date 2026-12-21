@@ -13,9 +13,10 @@ using Pyrolysis.Closures: PotentialClosure
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.Integration: setup, rodas5p_policy, default_linear_solver
 
-# The integrator the package runs: Rodas5P with the colored Jacobian and the
-# time derivative by finite differences.
-const _rodas5p = rodas5p_policy(default_linear_solver()).alg
+# The integrator the package runs on a mesh of `topology`: Rodas5P with the
+# colored Jacobian, the time derivative by finite differences and the mesh's
+# linear solver.
+_rodas5p(topology) = rodas5p_policy(default_linear_solver(topology)).alg
 
 # A char-forming solid whose gas moves only with a gas transfer coefficient
 # `λ`, by default none. The wood and the char conduct by `k` [W/(m·K)].
@@ -267,7 +268,7 @@ function _algebraic_residuals(cp, dt; tend = 0.4)
     )
     sol = OrdinaryDiffEq.solve(
         ODEProblem(f, copy(cp.u0), (0.0, tend)),
-        _rodas5p;
+        _rodas5p(def.setup.topology);
         dt,
         adaptive = false,
     )

@@ -271,7 +271,9 @@ function _integrate(
     corr = _layer_correction(def)
     corr === nothing || reset_layer_times!(corr)
     copyto!(ws.T_warm, cp.T0)
-    policy = integrator_policy
+    # Keyed on the topology's type alone: both output paths of one mesh integrate
+    # alike.
+    policy = _resolved(integrator_policy, topo)
 
     check = DomainCheck(cp)
     margin, cell = domain_margin(check, u0)

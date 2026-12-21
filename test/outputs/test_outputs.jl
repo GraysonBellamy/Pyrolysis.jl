@@ -3,7 +3,6 @@ using Pyrolysis
 using Pyrolysis.Outputs
 using Pyrolysis.Integration
 using Pyrolysis.Integration: rodas5p_policy, fbdf_policy, kencarp4_policy, default_policy
-using Pyrolysis.Integration: default_linear_solver
 using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME
 using OrdinaryDiffEq: DiscreteCallback, terminate!
 
@@ -318,10 +317,10 @@ end
 _digest(sol) = hash((sol.T, sol.m, sol.z, sol.t, [e.t for e in sol.events], sol.statistics))
 
 @testset "the progress bar is inert: $(name)" for (name, policy) in (
-    ("default", default_policy(default_linear_solver())),
-    ("Rodas5P", rodas5p_policy(default_linear_solver())),
-    ("FBDF", fbdf_policy(default_linear_solver())),
-    ("KenCarp4", kencarp4_policy(default_linear_solver())),
+    ("default", default_policy()),
+    ("Rodas5P", rodas5p_policy()),
+    ("FBDF", fbdf_policy()),
+    ("KenCarp4", kencarp4_policy()),
 )
     for (problem, options) in (
         (_ablator(8; t_end = 0.1), (;)),

@@ -5,7 +5,6 @@ using Pyrolysis.Integration:
     kencarp4_policy,
     rodas5p_policy,
     fbdf_policy,
-    default_linear_solver,
     PressureErrorDual,
     PressureErrorTag,
     PORE_VOLUME_ROUNDOFF,
@@ -92,7 +91,7 @@ end
             pressure_tolerance = 0.1,
             reltol = 1e-7,
             saveat = 0.05,
-            integrator_policy = policy(default_linear_solver()),
+            integrator_policy = policy(),
         )
         @test completed(sol)
         @test sol.T[end, end]>300
@@ -145,7 +144,7 @@ end
             energy_state = energy,
             use_ale = true,
             dtmin = 1e-16,
-            integrator_policy = policy(default_linear_solver()),
+            integrator_policy = policy(),
         )
         tight=solve(
             problem;

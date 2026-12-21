@@ -182,6 +182,36 @@ function _operator(
     return Dop, W, live
 end
 
+# The dense kernels of a sparse factorization (CHOLMOD's supernodal, SPQR's,
+# UMFPACK's), and of CHOLMOD's supernodal solve, are the process's BLAS, and the
+# last bits of their results follow BLAS's thread count. `f` runs with that count
+# at one. The count is the process's, so concurrent factorizations share one
+# guard: the first to enter saves the count it finds and sets one thread unless
+# the count is one already, and the last to leave restores the count saved.
+const _BLAS_GUARD = ReentrantLock()
+const _BLAS_HOLDERS = Ref(0)
+const _BLAS_FOUND = Ref(1)
+
+function _on_one_blas_thread(f::F) where {F}
+    @lock _BLAS_GUARD begin
+        if _BLAS_HOLDERS[] == 0
+            _BLAS_FOUND[] = BLAS.get_num_threads()
+            _BLAS_FOUND[] == 1 || BLAS.set_num_threads(1)
+        end
+        _BLAS_HOLDERS[] += 1
+    end
+    try
+        return f()
+    finally
+        @lock _BLAS_GUARD begin
+            _BLAS_HOLDERS[] -= 1
+            if _BLAS_HOLDERS[] == 0 && _BLAS_FOUND[] != 1
+                BLAS.set_num_threads(_BLAS_FOUND[])
+            end
+        end
+    end
+end
+
 """
 	rank_check(closure::PotentialClosure, topology, geometry; active = all) -> Bool
 
@@ -191,7 +221,8 @@ rank, so `D W⁻¹ Dᵀ` is symmetric positive definite. A body with no free
 component on some live cell's faces, or fully pinned, fails. The rank is that of
 a sparse rank-revealing QR of `Dᵀ` (SuiteSparse's SPQR), which takes a column whose
 remaining norm is at most `20 (m + n) ε` times the largest column norm of the
-`m × n` matrix `Dᵀ` as dependent.
+`m × n` matrix `Dᵀ` as dependent. The factorization runs the process's BLAS on
+one thread.
 """
 function rank_check(
     cl::PotentialClosure,
@@ -205,7 +236,7 @@ function rank_check(
     transposed = sparse(Dop')
     largest = maximum(j -> norm(view(transposed, :, j)), axes(transposed, 2))
     tolerance = 20 * sum(size(transposed)) * eps() * largest
-    return rank(qr(transposed; tol = tolerance)) == length(live)
+    return _on_one_blas_thread(() -> rank(qr(transposed; tol = tolerance))) == length(live)
 end
 
 """
@@ -215,7 +246,9 @@ The multipliers whose velocities satisfy every live cell's balance at the
 derived state `ds`, given the strain rates in `c.θ` and the lateral rate in
 `ds.θ_A`: one sparse symmetric positive-definite solve of
 `D W⁻¹ Dᵀ φ = (θ − θ_A) V`, outside the residual, refused where the system
-is singular (see [`rank_check`](@ref)). Dead cells get zero.
+is singular (see [`rank_check`](@ref)). Dead cells get zero. The factorization
+and the solve run the process's BLAS on one thread, so that the multipliers' last
+bits do not depend on its thread count.
 """
 function consistent_multipliers(
     cl::PotentialClosure,
@@ -227,11 +260,13 @@ function consistent_multipliers(
     Dop, W, live = _operator(cl, topo, g, ds.active)
     b = [(c.θ[i] - ds.θ_A[]) * ds.V_eval[i] for i in live]
     A = Symmetric(Dop * Diagonal(1 ./ W) * Dop')
-    F = cholesky(A; check = false)
     refused =
         ArgumentError("the potential closure's balances do not determine the multipliers")
-    issuccess(F) || throw(refused)
-    φ_live = F \ b
+    φ_live = _on_one_blas_thread() do
+        F = cholesky(A; check = false)
+        issuccess(F) || throw(refused)
+        return F \ b
+    end
     # A singular system can factor through round-off pivots: the solve must
     # also satisfy it.
     norm(A * φ_live - b) <= 1e-10 * norm(b) || throw(refused)

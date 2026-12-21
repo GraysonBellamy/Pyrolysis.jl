@@ -119,7 +119,7 @@ using .Outputs: ConservationRecorder, conservation_audit
 using .Outputs: write_vtk
 using .Integration: solve, setup, integrate, PreparedProblem, parameter_sweep
 using .Integration: default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy
-using .Integration: StructuredKLU
+using .Integration: StructuredKLU, StructuredUMFPACK
 
 # ============================================================================
 # Public API surface.
@@ -197,7 +197,7 @@ export parameter_sweep
 # The mesh correction and the integrator
 export NoCorrection, EquidistributionCorrection, ActivationTime, PrescribedCorrection
 export default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy
-export StructuredKLU
+export StructuredKLU, StructuredUMFPACK
 
 # The solution's accessors and the conservation audit
 export GasDiagnostics, get_gas_composition, get_boundary_exchange, gas_species_audit

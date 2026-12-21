@@ -194,6 +194,34 @@ end
     @test setup(problem) isa PreparedProblem
 end
 
+# CHOLMOD's supernodal factorization reaches the process's BLAS from about 5,000
+# cells, and its solve on the box of three dimensions: at four threads both would
+# run on several, and the multipliers' last bits would follow the count.
+@testset "the consistent multipliers repeat their bits at any BLAS thread count: $(length(cells))D" for cells in
+                                                                                                        (
+    (100, 50),
+    (30, 30, 30),
+)
+    widths = length(cells) == 2 ? (0.05, 0.012) : (0.05, 0.05, 0.012)
+    mesh = box_mesh((range(0.0, w; length = n + 1) for (n, w) in zip(cells, widths))...)
+    walls = length(cells) == 3 ? (:front => 2, :back => 2) : ()
+    slip = (:left => 1, :right => 1, walls...)
+    s = _state(mesh; unknowns = :multipliers)
+    cl = PotentialClosure(s.topo; slip)
+    s.c.θ .= [1.0 + 0.3 * sin(0.37 * i) for i = 1:s.n]
+    found = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(1)
+        φ1 = consistent_multipliers(cl, s.c, s.ds, s.topo)
+        BLAS.set_num_threads(4)
+        φ4 = consistent_multipliers(cl, s.c, s.ds, s.topo)
+        @test BLAS.get_num_threads() == 4
+        @test isequal(φ4, φ1)
+    finally
+        BLAS.set_num_threads(found)
+    end
+end
+
 @testset "on a line the multipliers reproduce the balance rows: $(nameof(typeof(coords)))" for coords in
                                                                                                (
     Planar(),

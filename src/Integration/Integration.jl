@@ -47,6 +47,7 @@ using ..States
 using ..Kernels
 using ..Kernels: ALIGNED_TOLERANCE
 using ..Closures
+using ..Closures: _on_one_blas_thread
 using ..Assembly
 using ..Deactivation
 using ..ColoredJacobian
@@ -71,7 +72,7 @@ include("parameter_sweep.jl")
 
 export ErasedRHS, ErasedJacobian
 export IntegratorPolicy, default_policy, apply_observer_flag!, DT_AFTER_EVENT
-export StructuredKLU, default_linear_solver
+export StructuredKLU, StructuredUMFPACK, default_linear_solver
 export kencarp4_policy, rodas5p_policy, fbdf_policy
 export DomainCheck, ConstraintMonitor, constraint_residual, MAX_CONSTRAINT_REJECTIONS
 export FAILURE_MEMORY_GROWTH, FAILURE_MEMORY_STEPS, NewtonCap, cap_step!

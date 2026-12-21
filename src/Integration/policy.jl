@@ -45,12 +45,14 @@ modifies the state.
 const DT_AFTER_EVENT = 1e-6
 
 """
-	kencarp4_policy(linear_solver = default_linear_solver())
+	kencarp4_policy([linear_solver])
 
 `KenCarp4` with the raw (unsmoothed) error estimate, the observer flag kept and
-the solver-chosen restart. The Jacobian is the colored one.
+the solver-chosen restart. The Jacobian is the colored one. Without a
+`linear_solver`, the mesh's [`default_linear_solver`](@ref), chosen when the
+integrator is built.
 """
-kencarp4_policy(linsolve = default_linear_solver()) = IntegratorPolicy(
+kencarp4_policy(linsolve = MeshDefaultSolver()) = IntegratorPolicy(
     KenCarp4(autodiff = AutoFiniteDiff(), linsolve = linsolve, smooth_est = false),
     :solver_chosen,
     :keep,
@@ -58,7 +60,7 @@ kencarp4_policy(linsolve = default_linear_solver()) = IntegratorPolicy(
 )
 
 """
-	rodas5p_policy(linear_solver = default_linear_solver(); restart = :heuristic)
+	rodas5p_policy([linear_solver]; restart = :heuristic)
 
 `Rodas5P`, a Rosenbrock method that evaluates the exact colored Jacobian and
 the time derivative of the right-hand side at every step, with any restart. The
@@ -66,9 +68,10 @@ derivative in time is zero for a residual that does not read the time and a
 finite difference otherwise. The heuristic restart rejects fewer steps after
 an event than keeping the step and keeps the mass ledger closer than either
 other kind. It rebuilds its Jacobian every step, so the observer flag changes
-nothing; the policy clears it.
+nothing; the policy clears it. Without a `linear_solver`, the mesh's
+[`default_linear_solver`](@ref), chosen when the integrator is built.
 """
-rodas5p_policy(linsolve = default_linear_solver(); restart::Symbol = :heuristic) =
+rodas5p_policy(linsolve = MeshDefaultSolver(); restart::Symbol = :heuristic) =
     IntegratorPolicy(
         Rodas5P(autodiff = AutoFiniteDiff(), linsolve = linsolve),
         restart,
@@ -77,7 +80,7 @@ rodas5p_policy(linsolve = default_linear_solver(); restart::Symbol = :heuristic)
     )
 
 """
-	fbdf_policy(linear_solver = default_linear_solver())
+	fbdf_policy([linear_solver])
 
 `FBDF`, the variable-order backward-differentiation method, with the observer
 flag cleared (with it raised the method restarts at order one on every step),
@@ -85,9 +88,11 @@ a forced small restart step after an event, where it restarts at order one, and
 Newton's stopping constant at 1e-4. The method refreshes its Jacobian only after
 a Newton failure, and a chord iteration slowed by a thinning cell converges
 without failing; at the default constant what it leaves in one gas row feeds
-back through the predictor and holds the step near 1e-5 s.
+back through the predictor and holds the step near 1e-5 s. Without a
+`linear_solver`, the mesh's [`default_linear_solver`](@ref), chosen when the
+integrator is built.
 """
-fbdf_policy(linsolve = default_linear_solver()) = IntegratorPolicy(
+fbdf_policy(linsolve = MeshDefaultSolver()) = IntegratorPolicy(
     FBDF(
         autodiff = AutoFiniteDiff(),
         linsolve = linsolve,
@@ -99,11 +104,11 @@ fbdf_policy(linsolve = default_linear_solver()) = IntegratorPolicy(
 )
 
 """
-	default_policy(linear_solver = default_linear_solver())
+	default_policy([linear_solver])
 
 The default integrator: [`rodas5p_policy`](@ref) with the heuristic restart.
 """
-default_policy(linsolve = default_linear_solver()) = rodas5p_policy(linsolve)
+default_policy(linsolve = MeshDefaultSolver()) = rodas5p_policy(linsolve)
 
 """
 	apply_observer_flag!(integrator, policy)

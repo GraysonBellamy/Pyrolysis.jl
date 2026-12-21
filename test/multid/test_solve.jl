@@ -304,9 +304,12 @@ end
     saveat = collect(0.0:10.0:60.0)
     s1 = solve(_line(n = 20; material); energy_state = energy, saveat, dt = 0.1)
     @test s1.retcode === :Success
+    # The line under its default KLU, the box under its default UMFPACK.
+    @test s1.raw_solution.alg.linsolve isa StructuredKLU
     @testset "integrated, fixed, M = $M" for M in (1, 2)
         s2 = solve(_box(n = 20, M = M; material); energy_state = energy, saveat, dt = 0.1)
         @test s2.retcode === :Success
+        @test s2.raw_solution.alg.linsolve isa StructuredUMFPACK
         @test s2.t == s1.t
         @test s2.statistics.accepted == s1.statistics.accepted
         @test s2.statistics.rejected == s1.statistics.rejected
@@ -461,6 +464,8 @@ end
             integrator_policy = policy,
         )
         @test a.retcode === b.retcode === :Success
+        @test a.raw_solution.alg.linsolve isa StructuredUMFPACK
+        @test b.raw_solution.alg.linsolve isa StructuredUMFPACK
         _same_outputs(a, b, energy)
         @test allunique(a.t)
         # A spacing and an empty vector record the start, a vector only what

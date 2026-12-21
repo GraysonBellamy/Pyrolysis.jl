@@ -1187,13 +1187,14 @@ end
 # side; its column holds the entries of the rows of the cells around the
 # node. A factorisation that pivots on that diagonal returns an increment of
 # exactly zero, so the radius stays +0.0 in every bit. The default linear
-# solver does so whatever the column holds (KLU's block triangular form makes
-# the row, its diagonal alone, a block of its own); pivoting by a threshold
-# alone keeps the diagonal while the column's largest entry is below the
-# threshold's inverse times it (1e3 for KLU's). That ratio, read at every
-# accepted step in the matrix factored last, is printed; the radius is
-# asserted +0.0 at every accepted step, at every saved time and in the final
-# state, under the default linear solver.
+# solver of this mesh, UMFPACK behind the union filter, does so whatever the
+# column holds: the row, its diagonal alone in the union, is a singleton, which
+# UMFPACK eliminates on that diagonal before it factors the rest; pivoting by a
+# threshold alone keeps the diagonal while the column's largest entry is below
+# the threshold's inverse times it (1e3 for UMFPACK's symmetric strategy). That
+# ratio, read at every accepted step in the matrix factored last, is printed;
+# the radius is asserted +0.0 at every accepted step, at every saved time and
+# in the final state, under the default linear solver.
 function _axis_bits(energy, name, policy)
     problem = PyrolysisProblem(
         mesh = box_mesh(

@@ -11,9 +11,10 @@ using Pyrolysis.Assembly: residual!
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.Integration: setup, rodas5p_policy, default_linear_solver
 
-# The integrator the package runs: Rodas5P with the colored Jacobian and the
-# time derivative by finite differences.
-const _rodas5p = rodas5p_policy(default_linear_solver()).alg
+# The integrator the package runs on a mesh of `topology`: Rodas5P with the
+# colored Jacobian, the time derivative by finite differences and the mesh's
+# linear solver.
+_rodas5p(topology) = rodas5p_policy(default_linear_solver(topology)).alg
 
 const _L = 0.01
 
@@ -56,8 +57,12 @@ function _integrate(cp, dt; u0 = cp.u0, tspan = (0.0, 10.0))
         jac = (J, u, p, t) -> (jacobian!(J, cj, u, t); nothing),
         jac_prototype = jac_prototype(cj),
     )
-    sol =
-        OrdinaryDiffEq.solve(ODEProblem(f, copy(u0), tspan), _rodas5p; dt, adaptive = false)
+    sol = OrdinaryDiffEq.solve(
+        ODEProblem(f, copy(u0), tspan),
+        _rodas5p(def.setup.topology);
+        dt,
+        adaptive = false,
+    )
     @test sol.retcode == OrdinaryDiffEq.ReturnCode.Success
     return sol
 end
