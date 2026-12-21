@@ -1,5 +1,5 @@
 "qoi","value","exact","error","tol","within_tol","comment"
-"L² cell-temperature error at t_end",0.00568527901026127,0.0,0.00568527901026127,1.0379999999999998,true,"3× observed 0.346 K (n = 8, both energy forms)"
+"L² cell-temperature error at t_end",0.005685279010259306,0.0,0.005685279010259306,1.0379999999999998,true,"3× observed 0.346 K (n = 8, both energy forms)"
 "L∞ cell-temperature error at t_end",0.01672654983190114,0.0,0.01672654983190114,2.6073,true,"3× observed 0.8691 K (n = 8, both energy forms)"
 "steadiness, max |T(t_end) − T(0.8 t_end)|",7.389644451905042e-13,0.0,7.389644451905042e-13,1.0e-6,true,"K; criterion; observed 1.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms)"
 "mesh area's relative error against the chords' (n_θ/2) sin(2π/n_θ)/π − 1",-4.462109502667566e-5,-4.4621095026897706e-5,2.220446049250313e-16,1.0e-12,true,"criterion; observed 2.2e-16 (n = 8, both energy forms)"

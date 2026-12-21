@@ -66,9 +66,9 @@ _The reference is the line's solve of the same problem; both solves start with a
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 151 and 154 on both |
 | rejected steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 24 and 22 on both |
-| largest \|T_section − T_line\| over cells and output times | 1.035e-11 | — | 1.035e-11 | 1e-08 | yes | K; observed 1.0e-11 and 8.3e-11 K |
-| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 1.425e-13 | — | 1.425e-13 | 1e-08 | yes | the outward mass flux through the heated face; observed 1.4e-13 and 2.6e-12 |
-| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.188e-14 | — | 2.188e-14 | 1e-08 | yes | observed 2.2e-14 and 8.2e-13 |
+| largest \|T_section − T_line\| over cells and output times | 1.171e-11 | — | 1.171e-11 | 1e-08 | yes | K; observed 1.0e-11 and 8.3e-11 K |
+| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 1.614e-13 | — | 1.614e-13 | 1e-08 | yes | the outward mass flux through the heated face; observed 1.4e-13 and 2.6e-12 |
+| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.509e-14 | — | 2.509e-14 | 1e-08 | yes | observed 2.2e-14 and 8.2e-13 |
 
 ![V-GT-13a outflow_history](assets/V-GT-13a/V-GT-13a_outflow_history.png)
 
@@ -93,8 +93,8 @@ _The reference is the line's solve of the same problem; both solves start with a
 | accepted steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 205 and 249 on both |
 | rejected steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 21 and 27 on both |
 | largest \|T_section − T_line\| over cells and output times | 8.527e-12 | — | 8.527e-12 | 1e-08 | yes | K; observed 8.5e-12 and 1.0e-11 K |
-| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 1.2e-13 | — | 1.2e-13 | 1e-08 | yes | the outward mass flux through the heated face; observed 1.2e-13 and 1.8e-13 |
-| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.413e-15 | — | 2.413e-15 | 1e-08 | yes | observed 2.4e-15 and 1.7e-15 |
+| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 1.366e-13 | — | 1.366e-13 | 1e-08 | yes | the outward mass flux through the heated face; observed 1.2e-13 and 1.8e-13 |
+| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 1.136e-15 | — | 1.136e-15 | 1e-08 | yes | observed 2.4e-15 and 1.7e-15 |
 
 ![V-GT-13b outflow_history](assets/V-GT-13b/V-GT-13b_outflow_history.png)
 
@@ -117,13 +117,13 @@ _The reference is the line's solve of the same problem; both solves start with a
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, \|section − line\| relative to the line's | 0 | — | 0 | 0.05 | yes | observed 0 and 0 (210 and 262 on both) |
-| largest \|T_section − T_line\| over cells and output times, relative to the line's largest T | 5.147e-14 | — | 5.147e-14 | 1e-06 | yes | the relative tolerance; observed 5.1e-14 and 1.1e-12 |
-| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 1.098e-12 | — | 1.098e-12 | 1e-05 | yes | the outward mass flux through the heated face; observed 1.1e-12 and 8.3e-11 |
-| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.417e-14 | — | 2.417e-14 | 1e-05 | yes | observed 2.4e-14 and 8.6e-12 |
-| largest \|m_section − m_line\| of the wood per copy, relative to the line's largest | 4.333e-13 | — | 4.333e-13 | 0.0001 | yes | observed 4.3e-13 and 8.1e-12 |
-| largest \|m_section − m_line\| of the char per copy, relative to the line's largest | 4.353e-13 | — | 4.353e-13 | 0.0001 | yes | observed 4.4e-13 and 8.1e-12 |
-| largest \|m_section − m_line\| of the gas per copy, relative to the line's largest | 1.982e-12 | — | 1.982e-12 | 0.0001 | yes | observed 2.0e-12 and 6.5e-11 |
-| largest \|m_section − m_line\| of the air per copy, relative to the line's largest | 1.413e-12 | — | 1.413e-12 | 0.0001 | yes | observed 1.4e-12 and 4.7e-11 |
+| largest \|T_section − T_line\| over cells and output times, relative to the line's largest T | 1.168e-14 | — | 1.168e-14 | 1e-06 | yes | the relative tolerance; observed 5.1e-14 and 1.1e-12 |
+| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 6.038e-14 | — | 6.038e-14 | 1e-05 | yes | the outward mass flux through the heated face; observed 1.1e-12 and 8.3e-11 |
+| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 3.128e-15 | — | 3.128e-15 | 1e-05 | yes | observed 2.4e-14 and 8.6e-12 |
+| largest \|m_section − m_line\| of the wood per copy, relative to the line's largest | 6.267e-14 | — | 6.267e-14 | 0.0001 | yes | observed 4.3e-13 and 8.1e-12 |
+| largest \|m_section − m_line\| of the char per copy, relative to the line's largest | 6.383e-14 | — | 6.383e-14 | 0.0001 | yes | observed 4.4e-13 and 8.1e-12 |
+| largest \|m_section − m_line\| of the gas per copy, relative to the line's largest | 6.678e-14 | — | 6.678e-14 | 0.0001 | yes | observed 2.0e-12 and 6.5e-11 |
+| largest \|m_section − m_line\| of the air per copy, relative to the line's largest | 4.856e-14 | — | 4.856e-14 | 0.0001 | yes | observed 1.4e-12 and 4.7e-11 |
 
 ![V-GT-13c outflow_history](assets/V-GT-13c/V-GT-13c_outflow_history.png)
 
@@ -147,9 +147,9 @@ _The reference is the line's solve of the same problem; both solves start with a
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 237 and 278 on both |
 | rejected steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 26 and 32 on both |
-| largest \|T_section − T_line\| over cells and output times | 3.411e-12 | — | 3.411e-12 | 1e-08 | yes | K; observed 3.4e-12 and 2.3e-10 K |
-| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 4.638e-14 | — | 4.638e-14 | 1e-08 | yes | the outward mass flux through the heated face; observed 4.6e-14 and 6.9e-11 |
-| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.534e-15 | — | 2.534e-15 | 1e-08 | yes | observed 2.5e-15 and 1.5e-12 |
+| largest \|T_section − T_line\| over cells and output times | 6.48e-12 | — | 6.48e-12 | 1e-08 | yes | K; observed 3.4e-12 and 2.3e-10 K |
+| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 2.995e-14 | — | 2.995e-14 | 1e-08 | yes | the outward mass flux through the heated face; observed 4.6e-14 and 6.9e-11 |
+| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.112e-15 | — | 2.112e-15 | 1e-08 | yes | observed 2.5e-15 and 1.5e-12 |
 
 ![V-GT-13d outflow_history](assets/V-GT-13d/V-GT-13d_outflow_history.png)
 
@@ -173,9 +173,9 @@ _The reference is the line's solve of the same problem; both solves start with a
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 205 and 249 on both |
 | rejected steps, section − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 21 and 27 on both |
-| largest \|T_section − T_line\| over cells and output times | 3.473e-10 | — | 3.473e-10 | 1e-08 | yes | K; observed 3.5e-10 and 1.6e-11 K |
-| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 3.598e-11 | — | 3.598e-11 | 1e-08 | yes | the outward mass flux through the heated face; observed 3.6e-11 and 3.4e-11 |
-| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 1.119e-12 | — | 1.119e-12 | 1e-08 | yes | observed 1.1e-12 and 9.3e-13 |
+| largest \|T_section − T_line\| over cells and output times | 1.023e-12 | — | 1.023e-12 | 1e-08 | yes | K; observed 3.5e-10 and 1.6e-11 K |
+| largest \|outflow_section − outflow_line\| over the output times, relative to the line's largest | 7.886e-14 | — | 7.886e-14 | 1e-08 | yes | the outward mass flux through the heated face; observed 3.6e-11 and 3.4e-11 |
+| largest \|peak pressure_section − peak pressure_line\| over the output times, relative to the line's largest | 2.413e-15 | — | 2.413e-15 | 1e-08 | yes | observed 1.1e-12 and 9.3e-13 |
 
 ![V-GT-13e outflow_history](assets/V-GT-13e/V-GT-13e_outflow_history.png)
 

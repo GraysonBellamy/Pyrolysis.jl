@@ -1,13 +1,13 @@
 "n_cells","qoi","value","exact","error","tol","within_tol"
-8,"L² cell-temperature error at t_end",0.02692627654031662,0.0,0.02692627654031662,0.08079,true
-8,"L∞ cell-temperature error at t_end",0.052982495115202255,0.0,0.052982495115202255,0.15894,true
-8,"steadiness, max |T(t_end) − T(0.8 t_end)|",5.684341886080801e-13,0.0,5.684341886080801e-13,1.0e-6,true
-16,"L² cell-temperature error at t_end",0.006586318851061986,0.0,0.006586318851061986,0.08079,true
+8,"L² cell-temperature error at t_end",0.026926276540322,0.0,0.026926276540322,0.08079,true
+8,"L∞ cell-temperature error at t_end",0.0529824951152591,0.0,0.0529824951152591,0.15894,true
+8,"steadiness, max |T(t_end) − T(0.8 t_end)|",4.547473508864641e-13,0.0,4.547473508864641e-13,1.0e-6,true
+16,"L² cell-temperature error at t_end",0.006586318851062072,0.0,0.006586318851062072,0.08079,true
 16,"L∞ cell-temperature error at t_end",0.01322217498164946,0.0,0.01322217498164946,0.15894,true
 16,"steadiness, max |T(t_end) − T(0.8 t_end)|",5.684341886080801e-13,0.0,5.684341886080801e-13,1.0e-6,true
-32,"L² cell-temperature error at t_end",0.0016368804605042596,0.0,0.0016368804605042596,0.08079,true
+32,"L² cell-temperature error at t_end",0.0016368804605043678,0.0,0.0016368804605043678,0.08079,true
 32,"L∞ cell-temperature error at t_end",0.0032987809486826336,0.0,0.0032987809486826336,0.15894,true
 32,"steadiness, max |T(t_end) − T(0.8 t_end)|",6.252776074688882e-13,0.0,6.252776074688882e-13,1.0e-6,true
-64,"L² cell-temperature error at t_end",0.0004086023956527527,0.0,0.0004086023956527527,0.08079,true
+64,"L² cell-temperature error at t_end",0.00040860239565294903,0.0,0.00040860239565294903,0.08079,true
 64,"L∞ cell-temperature error at t_end",0.0008238931413302453,0.0,0.0008238931413302453,0.15894,true
 64,"steadiness, max |T(t_end) − T(0.8 t_end)|",5.684341886080801e-13,0.0,5.684341886080801e-13,1.0e-6,true

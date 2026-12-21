@@ -81,10 +81,10 @@ _The axial permeability, a thousand times the radial, does not enter the exact f
 
 | cells a side (the meridian section is n × n) | h | wall (s) | L2 | Linf | outflow_right |
 | --- | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.002889 | 0.3906 | 0.3908 | 2.852e-13 |
-| 16 | 0.0625 | 0.008928 | 0.09766 | 0.0977 | 3.672e-13 |
-| 32 | 0.03125 | 0.03305 | 0.02441 | 0.02443 | 5.186e-13 |
-| 64 | 0.01562 | 0.1506 | 0.006104 | 0.006106 | 5.119e-12 |
+| 8 | 0.125 | 0.00227 | 0.3906 | 0.3908 | 2.852e-13 |
+| 16 | 0.0625 | 0.00655 | 0.09766 | 0.0977 | 3.672e-13 |
+| 32 | 0.03125 | 0.02194 | 0.02441 | 0.02443 | 5.186e-13 |
+| 64 | 0.01562 | 0.1055 | 0.006104 | 0.006106 | 5.119e-12 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -122,10 +122,10 @@ _The mesh of 16 cells a side is also integrated in time (its row of the table ti
 
 | cells a side (the meridian section is n × n) | h | wall (s) | L2 | Linf | outflow_right | outflow_top |
 | --- | --- | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.00254 | 0.5292 | 0.877 | 0.0005853 | 0.00125 |
-| 16 | 0.0625 | 0.07298 | 0.1349 | 0.2315 | 0.0001739 | 0.0003715 |
-| 32 | 0.03125 | 0.0357 | 0.03394 | 0.05937 | 4.712e-05 | 0.0001007 |
-| 64 | 0.01562 | 0.1148 | 0.008501 | 0.01503 | 1.225e-05 | 2.617e-05 |
+| 8 | 0.125 | 0.001871 | 0.5292 | 0.877 | 0.0005853 | 0.00125 |
+| 16 | 0.0625 | 0.08155 | 0.1349 | 0.2315 | 0.0001739 | 0.0003715 |
+| 32 | 0.03125 | 0.02492 | 0.03394 | 0.05937 | 4.712e-05 | 0.0001007 |
+| 64 | 0.01562 | 0.07821 | 0.008501 | 0.01503 | 1.225e-05 | 2.617e-05 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -166,10 +166,10 @@ _The largest pressure error sits beside the open side, in the first cells of the
 
 | cells a side (the meridian section is n × n) | h | wall (s) | L2 | Linf | outflow_right | outflow_top |
 | --- | --- | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.002843 | 1.065 | 2.414 | 0.05009 | 0.02227 |
-| 16 | 0.0625 | 0.009072 | 0.292 | 0.7126 | 0.0163 | 0.007248 |
-| 32 | 0.03125 | 0.03691 | 0.07525 | 0.1923 | 0.005042 | 0.002241 |
-| 64 | 0.01562 | 0.1505 | 0.019 | 0.05129 | 0.001505 | 0.0006691 |
+| 8 | 0.125 | 0.00233 | 1.065 | 2.414 | 0.05009 | 0.02227 |
+| 16 | 0.0625 | 0.006558 | 0.292 | 0.7126 | 0.0163 | 0.007248 |
+| 32 | 0.03125 | 0.02612 | 0.07525 | 0.1923 | 0.005042 | 0.002241 |
+| 64 | 0.01562 | 0.1075 | 0.019 | 0.05129 | 0.001505 | 0.0006691 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

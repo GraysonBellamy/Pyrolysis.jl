@@ -45,7 +45,7 @@ resolves the distortion (1.36, 1.82, 1.95 on the ladder's pairs).
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at 1000 s | 0.01221 | 0 | 0.01221 | 0.1444 | yes | 3× observed 4.810e-2 K (n = 32, both energy forms) |
 | L∞ cell-temperature error at 1000 s | 0.03904 | 0 | 0.03904 | 0.4524 | yes | 3× observed 0.1508 K (n = 32, both energy forms) |
-| steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖ | 3.371e-12 | 0 | 3.371e-12 | 0.001 | yes | criterion; observed 1.4e-12 and 7.8e-13 (n = 32, temperature and enthalpy forms) |
+| steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖ | 2.99e-12 | 0 | 2.99e-12 | 0.001 | yes | criterion; observed 1.4e-12 and 7.8e-13 (n = 32, temperature and enthalpy forms) |
 | steady state's energy-row residual / largest source row | 5.605e-13 | 0 | 5.605e-13 | 1e-08 | yes | criterion; observed 1.4e-13 and 1.6e-13 (n = 32, temperature and enthalpy forms) |
 
 ![V-MMS-06 error_history](assets/V-MMS-06/V-MMS-06_error_history.png)
@@ -60,10 +60,10 @@ resolves the distortion (1.36, 1.82, 1.95 on the ladder's pairs).
 
 | cells a side | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.02852 | 0.6047 | 1.36 |
-| 16 | 0.0625 | 0.09796 | 0.1812 | 0.5305 |
-| 32 | 0.03125 | 0.3863 | 0.0481 | 0.1508 |
-| 64 | 0.01562 | 1.873 | 0.01221 | 0.03904 |
+| 8 | 0.125 | 0.02593 | 0.6047 | 1.36 |
+| 16 | 0.0625 | 0.08962 | 0.1812 | 0.5305 |
+| 32 | 0.03125 | 0.3238 | 0.0481 | 0.1508 |
+| 64 | 0.01562 | 1.337 | 0.01221 | 0.03904 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

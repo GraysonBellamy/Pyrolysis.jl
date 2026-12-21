@@ -103,10 +103,10 @@ hole's radius wide at 16 rings.
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.0379 | 0.346 | 0.8691 |
-| 16 | 0.0625 | 0.1774 | 0.08982 | 0.2466 |
-| 32 | 0.03125 | 1.546 | 0.02268 | 0.06522 |
-| 64 | 0.01562 | 12.87 | 0.005685 | 0.01673 |
+| 8 | 0.125 | 0.04747 | 0.346 | 0.8691 |
+| 16 | 0.0625 | 0.2373 | 0.08982 | 0.2466 |
+| 32 | 0.03125 | 1.669 | 0.02268 | 0.06522 |
+| 64 | 0.01562 | 8.843 | 0.005685 | 0.01673 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -129,7 +129,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0004415 | 0 | 0.0004415 | 0.08217 | yes | 3× observed 0.02739 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.006852 | 0 | 0.006852 | 0.8745 | yes | 3× observed 0.2915 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 6.821e-13 | 0 | 6.821e-13 | 1e-06 | yes | K; criterion; observed 9.1e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 6.253e-13 | 0 | 6.253e-13 | 1e-06 | yes | K; criterion; observed 9.1e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 2.385 | 2.378 | 0.006772 | 0.8643 | yes | K; 3× observed 0.2881 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 0.1927 | 0.1923 | 0.0004134 | 0.07014 | yes | K; 3× observed 0.02338 K (n = 8, both energy forms) |
 
@@ -147,10 +147,10 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.03344 | 0.02739 | 0.2915 |
-| 16 | 0.0625 | 0.1846 | 0.007006 | 0.09361 |
-| 32 | 0.03125 | 1.49 | 0.001763 | 0.02607 |
-| 64 | 0.01562 | 10.75 | 0.0004415 | 0.006852 |
+| 8 | 0.125 | 0.04496 | 0.02739 | 0.2915 |
+| 16 | 0.0625 | 0.229 | 0.007006 | 0.09361 |
+| 32 | 0.03125 | 1.388 | 0.001763 | 0.02607 |
+| 64 | 0.01562 | 8.475 | 0.0004415 | 0.006852 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -173,7 +173,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0007265 | 0 | 0.0007265 | 0.1244 | yes | 3× observed 0.04146 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.002374 | 0 | 0.002374 | 0.4062 | yes | 3× observed 0.1354 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.262e-11 | 0 | 1.262e-11 | 1e-06 | yes | K; criterion; observed 7.7e-12 and 3.4e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.256e-11 | 0 | 1.256e-11 | 1e-06 | yes | K; criterion; observed 7.7e-12 and 3.4e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 8.927 | 8.925 | 0.00179 | 0.3603 | yes | K; 3× observed 0.1201 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 2.946 | 2.945 | 0.001246 | 0.2398 | yes | K; 3× observed 0.07993 K (n = 8, both energy forms) |
 
@@ -191,10 +191,10 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.04021 | 0.04146 | 0.1354 |
-| 16 | 0.0625 | 0.191 | 0.01127 | 0.03636 |
-| 32 | 0.03125 | 1.337 | 0.002888 | 0.009416 |
-| 64 | 0.01562 | 11.85 | 0.0007265 | 0.002374 |
+| 8 | 0.125 | 0.04785 | 0.04146 | 0.1354 |
+| 16 | 0.0625 | 0.2442 | 0.01127 | 0.03636 |
+| 32 | 0.03125 | 1.477 | 0.002888 | 0.009416 |
+| 64 | 0.01562 | 9.176 | 0.0007265 | 0.002374 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -217,7 +217,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.001451 | 0 | 0.001451 | 0.2719 | yes | 3× observed 0.09063 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.003405 | 0 | 0.003405 | 0.5589 | yes | 3× observed 0.1863 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.705e-13 | 0 | 1.705e-13 | 1e-06 | yes | K; criterion; observed 5.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.137e-13 | 0 | 1.137e-13 | 1e-06 | yes | K; criterion; observed 5.7e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 0.1154 | 0.1143 | 0.001159 | 0.1529 | yes | K; 3× observed 0.05098 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 4.702e-05 | 0.001217 | 0.00117 | 0.2293 | yes | K; 3× observed 0.07644 K (n = 8, both energy forms) |
 
@@ -235,10 +235,10 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.03192 | 0.09063 | 0.1863 |
-| 16 | 0.0625 | 0.1803 | 0.02308 | 0.05117 |
-| 32 | 0.03125 | 1.366 | 0.005798 | 0.01335 |
-| 64 | 0.01562 | 11.16 | 0.001451 | 0.003405 |
+| 8 | 0.125 | 0.04001 | 0.09063 | 0.1863 |
+| 16 | 0.0625 | 0.209 | 0.02308 | 0.05117 |
+| 32 | 0.03125 | 1.277 | 0.005798 | 0.01335 |
+| 64 | 0.01562 | 7.896 | 0.001451 | 0.003405 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -261,7 +261,7 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0007161 | 0 | 0.0007161 | 0.132 | yes | 3× observed 0.044 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.001927 | 0 | 0.001927 | 0.3105 | yes | 3× observed 0.1035 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 7.958e-13 | 0 | 7.958e-13 | 1e-06 | yes | K; criterion; observed 7.4e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 8.527e-13 | 0 | 8.527e-13 | 1e-06 | yes | K; criterion; observed 7.4e-13 and 1.1e-13 K (n = 8, temperature and inventory forms) |
 | hole's error, max \|T − T_disc\| over the first ring, against the closed form at its centre radius | 1.874 | 1.873 | 0.00117 | 0.2106 | yes | K; 3× observed 0.0702 K (n = 8, both energy forms) |
 | hole's error, max \|T − T_disc\| over the ring nearest r_o/2, against the closed form at its centre radius | 0.3084 | 0.3081 | 0.0002767 | 0.0657 | yes | K; 3× observed 0.0219 K (n = 8, both energy forms) |
 
@@ -279,10 +279,10 @@ _The hole's error is the solution against the solid disc's field: the insulated 
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.03294 | 0.044 | 0.1034 |
-| 16 | 0.0625 | 0.176 | 0.01133 | 0.02873 |
-| 32 | 0.03125 | 1.321 | 0.002858 | 0.007535 |
-| 64 | 0.01562 | 12.69 | 0.0007161 | 0.001927 |
+| 8 | 0.125 | 0.04405 | 0.044 | 0.1034 |
+| 16 | 0.0625 | 0.2256 | 0.01133 | 0.02873 |
+| 32 | 0.03125 | 1.37 | 0.002858 | 0.007535 |
+| 64 | 0.01562 | 8.58 | 0.0007161 | 0.001927 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -318,10 +318,10 @@ _The reference is the package's cylindrical line on the same radial nodes. A pol
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | ring_line |
 | --- | --- | --- | --- |
-| 8 | 0.125 | 0.02884 | 0.2632 |
-| 16 | 0.0625 | 0.1465 | 0.06682 |
-| 32 | 0.03125 | 1.022 | 0.01677 |
-| 64 | 0.01562 | 8.569 | 0.004198 |
+| 8 | 0.125 | 0.0397 | 0.2632 |
+| 16 | 0.0625 | 0.1974 | 0.06682 |
+| 32 | 0.03125 | 1.152 | 0.01677 |
+| 64 | 0.01562 | 6.979 | 0.004198 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

@@ -2,5 +2,5 @@
 "accepted steps, section − line",0.0,NaN,0.0,0.5,true,"must be equal; observed 205 and 249 on both"
 "rejected steps, section − line",0.0,NaN,0.0,0.5,true,"must be equal; observed 21 and 27 on both"
 "largest |T_section − T_line| over cells and output times",8.526512829121202e-12,NaN,8.526512829121202e-12,1.0e-8,true,"K; observed 8.5e-12 and 1.0e-11 K"
-"largest |outflow_section − outflow_line| over the output times, relative to the line's largest",1.2001767216615641e-13,NaN,1.2001767216615641e-13,1.0e-8,true,"the outward mass flux through the heated face; observed 1.2e-13 and 1.8e-13"
-"largest |peak pressure_section − peak pressure_line| over the output times, relative to the line's largest",2.4131254744609594e-15,NaN,2.4131254744609594e-15,1.0e-8,true,"observed 2.4e-15 and 1.7e-15"
+"largest |outflow_section − outflow_line| over the output times, relative to the line's largest",1.3658694903935112e-13,NaN,1.3658694903935112e-13,1.0e-8,true,"the outward mass flux through the heated face; observed 1.2e-13 and 1.8e-13"
+"largest |peak pressure_section − peak pressure_line| over the output times, relative to the line's largest",1.1355884585698633e-15,NaN,1.1355884585698633e-15,1.0e-8,true,"observed 2.4e-15 and 1.7e-15"

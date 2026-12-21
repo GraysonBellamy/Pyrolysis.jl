@@ -91,10 +91,10 @@ _The rings are centred on the pith: every face's normal is a principal direction
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.04261 | 0.02693 | 0.05298 |
-| 16 | 0.0625 | 0.2128 | 0.006586 | 0.01322 |
-| 32 | 0.03125 | 1.501 | 0.001637 | 0.003299 |
-| 64 | 0.01562 | 13.03 | 0.0004086 | 0.0008239 |
+| 8 | 0.125 | 0.05724 | 0.02693 | 0.05298 |
+| 16 | 0.0625 | 0.2818 | 0.006586 | 0.01322 |
+| 32 | 0.03125 | 1.916 | 0.001637 | 0.003299 |
+| 64 | 0.01562 | 10.22 | 0.0004086 | 0.0008239 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -125,10 +125,10 @@ _The m = 4 field curves most in the outer ring, where the largest error sits: th
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.0363 | 0.4109 | 1.116 |
-| 16 | 0.0625 | 0.1809 | 0.107 | 0.3271 |
-| 32 | 0.03125 | 1.317 | 0.02704 | 0.08781 |
-| 64 | 0.01562 | 11.11 | 0.006776 | 0.0227 |
+| 8 | 0.125 | 0.04747 | 0.4109 | 1.116 |
+| 16 | 0.0625 | 0.2443 | 0.107 | 0.3271 |
+| 32 | 0.03125 | 1.427 | 0.02704 | 0.08781 |
+| 64 | 0.01562 | 8.996 | 0.006776 | 0.0227 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -159,12 +159,12 @@ _The frame turns against the mesh beside the held straight sides, where the face
 
 | rings (the sector has n rings of n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.04604 | 0.2289 | 0.5319 |
-| 16 | 0.0625 | 0.1805 | 0.063 | 0.1782 |
-| 32 | 0.03125 | 0.7991 | 0.01634 | 0.05436 |
-| 64 | 0.01562 | 4.499 | 0.004125 | 0.01555 |
-| 128 | 0.007812 | 35.92 | 0.001032 | 0.004254 |
-| 256 | 0.003906 | 251.3 | 0.0002576 | 0.00113 |
+| 8 | 0.125 | 0.04524 | 0.2289 | 0.5319 |
+| 16 | 0.0625 | 0.1736 | 0.063 | 0.1782 |
+| 32 | 0.03125 | 0.7558 | 0.01634 | 0.05436 |
+| 64 | 0.01562 | 3.587 | 0.004125 | 0.01555 |
+| 128 | 0.007812 | 20.36 | 0.001032 | 0.004254 |
+| 256 | 0.003906 | 127.9 | 0.0002576 | 0.00113 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -187,7 +187,7 @@ _The frame turns against the mesh beside the held straight sides, where the face
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.0001792 | 0 | 0.0001792 | 0.4899 | yes | 3× observed 0.1633 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.0008971 | 0 | 0.0008971 | 1.166 | yes | 3× observed 0.3888 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 9.095e-13 | 0 | 9.095e-13 | 1e-06 | yes | K; criterion; observed 2.8e-13 and 6.3e-13 K (n = 8, temperature and enthalpy forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 1.023e-12 | 0 | 1.023e-12 | 1e-06 | yes | K; criterion; observed 2.8e-13 and 6.3e-13 K (n = 8, temperature and enthalpy forms) |
 
 ![V-HC-11d convergence](assets/V-HC-11d/V-HC-11d_convergence.png)
 
@@ -195,12 +195,12 @@ _The frame turns against the mesh beside the held straight sides, where the face
 
 | rings (the sector has n rings of n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.04778 | 0.1633 | 0.3888 |
-| 16 | 0.0625 | 0.1806 | 0.04494 | 0.1336 |
-| 32 | 0.03125 | 0.8165 | 0.01158 | 0.04179 |
-| 64 | 0.01562 | 4.806 | 0.0029 | 0.01213 |
-| 128 | 0.007812 | 38.69 | 0.0007208 | 0.003353 |
-| 256 | 0.003906 | 247.7 | 0.0001792 | 0.0008971 |
+| 8 | 0.125 | 0.04595 | 0.1633 | 0.3888 |
+| 16 | 0.0625 | 0.1817 | 0.04494 | 0.1336 |
+| 32 | 0.03125 | 0.7529 | 0.01158 | 0.04179 |
+| 64 | 0.01562 | 3.659 | 0.0029 | 0.01213 |
+| 128 | 0.007812 | 20.91 | 0.0007208 | 0.003353 |
+| 256 | 0.003906 | 130.1 | 0.0001792 | 0.0008971 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -223,7 +223,7 @@ _The pith lies in the hole, off the centre: the frame turns against the mesh by 
 | --- | --- | --- | --- | --- | --- | --- |
 | L² cell-temperature error at t_end | 0.001691 | 0 | 0.001691 | 0.2609 | yes | 3× observed 0.08697 K (n = 8, both energy forms) |
 | L∞ cell-temperature error at t_end | 0.008145 | 0 | 0.008145 | 1.074 | yes | 3× observed 0.3581 K (n = 8, both energy forms) |
-| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 4.547e-13 | 0 | 4.547e-13 | 1e-06 | yes | K; criterion; observed 6.3e-13 and 7.4e-13 K (n = 8, temperature and enthalpy forms) |
+| steadiness, max \|T(t_end) − T(0.8 t_end)\| | 5.116e-13 | 0 | 5.116e-13 | 1e-06 | yes | K; criterion; observed 6.3e-13 and 7.4e-13 K (n = 8, temperature and enthalpy forms) |
 
 ![V-HC-11e convergence](assets/V-HC-11e/V-HC-11e_convergence.png)
 
@@ -231,10 +231,10 @@ _The pith lies in the hole, off the centre: the frame turns against the mesh by 
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 8 | 0.125 | 0.2505 | 0.08697 | 0.3581 |
-| 16 | 0.0625 | 1.215 | 0.02463 | 0.1091 |
-| 32 | 0.03125 | 7.359 | 0.006562 | 0.0306 |
-| 64 | 0.01562 | 53.79 | 0.001691 | 0.008145 |
+| 8 | 0.125 | 0.2726 | 0.08697 | 0.3581 |
+| 16 | 0.0625 | 1.268 | 0.02463 | 0.1091 |
+| 32 | 0.03125 | 6.414 | 0.006562 | 0.0306 |
+| 64 | 0.01562 | 34.75 | 0.001691 | 0.008145 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
@@ -293,7 +293,7 @@ _The reference is the package's cylindrical line on the same radial nodes, along
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
 | ring–line difference, max \|ring mean − line cell\| over rings and output times | 0.01733 | 0 | 0.01733 | 3.279 | yes | K; 3× observed 1.093 K (n = 8, both energy forms) |
-| largest spread within a ring | 1.035e-11 | 0 | 1.035e-11 | 1e-10 | yes | K; criterion; observed 1.1e-12 and 8.0e-13 K (n = 8, temperature and enthalpy forms) |
+| largest spread within a ring | 1.023e-11 | 0 | 1.023e-11 | 1e-10 | yes | K; criterion; observed 1.1e-12 and 8.0e-13 K (n = 8, temperature and enthalpy forms) |
 | outer ring's conversion of wood at t_end, inside (0.2, 0.9) | 0.634 | 0.55 | 0.08405 | 0.35 | yes | criterion: the outer ring chars partly, so the run mixes the components; observed 0.4929 (n = 8, both energy forms) |
 | accepted steps, annulus − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 147 and 189 on both (n = 8, temperature and enthalpy forms) |
 | rejected steps, annulus − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 0 on both (n = 8, both energy forms) |
@@ -308,10 +308,10 @@ _The reference is the package's cylindrical line on the same radial nodes, along
 
 | rings (the annulus has n rings of 6n cells) | h | wall (s) | ring_line |
 | --- | --- | --- | --- |
-| 8 | 0.125 | 0.1427 | 1.093 |
-| 16 | 0.0625 | 0.8441 | 0.2763 |
-| 32 | 0.03125 | 5.48 | 0.06927 |
-| 64 | 0.01562 | 44.15 | 0.01733 |
+| 8 | 0.125 | 0.2372 | 1.093 |
+| 16 | 0.0625 | 1.229 | 0.2763 |
+| 32 | 0.03125 | 5.881 | 0.06927 |
+| 64 | 0.01562 | 31.19 | 0.01733 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

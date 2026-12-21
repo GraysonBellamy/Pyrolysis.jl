@@ -15,7 +15,7 @@
 16,"gas flux through the axis faces",0.0,0.0,0.0,2.2250738585072014e-308,true
 16,"pressures integrated to 0.2 s against the Newton iteration's, share of the rise",7.275957614183426e-13,0.0,7.275957614183426e-13,1.0e-8,true
 16,"outflows integrated to 0.2 s against the Newton iteration's",5.379419205544321e-13,0.0,5.379419205544321e-13,1.0e-8,true
-16,"gas mass ledger's relative defect",6.220002801989195e-10,0.0,6.220002801989195e-10,Inf,true
+16,"gas mass ledger's relative defect",6.225861784766574e-10,0.0,6.225861784766574e-10,Inf,true
 32,"L² cell-pressure error of the steady state",0.03393550676496431,0.0,0.03393550676496431,0.40469999999999995,true
 32,"L∞ cell-pressure error of the steady state",0.05937143163464498,0.0,0.05937143163464498,0.6945,true
 32,"gas outflow through the side :right, signed relative error",4.712058213329569e-5,0.0,4.712058213329569e-5,0.0005216999999999999,true

@@ -14,8 +14,8 @@
 16,"gas outflow summed over the open tags",3.947307976514229e-5,3.9473079765163726e-5,5.429857975317755e-13,1.0e-9,true
 16,"lowest pressure's deficit below p_0, share of the rise",-0.009431480481891678,NaN,0.0,1.0e-8,true
 16,"pressures integrated to 0.2 s against the Newton iteration's, share of the rise",8.731149137020111e-13,0.0,8.731149137020111e-13,1.0e-8,true
-16,"outflows integrated to 0.2 s against the Newton iteration's",1.114495945401915e-12,0.0,1.114495945401915e-12,1.0e-8,true
-16,"gas mass ledger's relative defect",9.846462908791808e-10,0.0,9.846462908791808e-10,Inf,true
+16,"outflows integrated to 0.2 s against the Newton iteration's",1.5431989401730381e-12,0.0,1.5431989401730381e-12,1.0e-8,true
+16,"gas mass ledger's relative defect",9.850402688764413e-10,0.0,9.850402688764413e-10,Inf,true
 32,"L² cell-pressure error of the steady state",0.03157755841022543,0.0,0.03157755841022543,0.378,true
 32,"L∞ cell-pressure error of the steady state",0.040868312964448705,0.0,0.040868312964448705,0.48360000000000003,true
 32,"gas outflow through the side :left, signed relative error",6.083912951162231e-13,0.0,6.083912951162231e-13,1.0e-9,true

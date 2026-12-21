@@ -37,10 +37,10 @@ _The reference is the line's solve of the same problem; both solves start with a
 | --- | --- | --- | --- | --- | --- | --- |
 | accepted steps, box − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 103 and 153 on both |
 | rejected steps, box − line | 0 | — | 0 | 0.5 | yes | must be equal; observed 2 and 3 on both |
-| largest \|T_box − T_line\| over cells and output times | 2.387e-12 | — | 2.387e-12 | 1e-08 | yes | K; observed 2.4e-12 and 6.1e-12 K |
+| largest \|T_box − T_line\| over cells and output times | 1.705e-12 | — | 1.705e-12 | 1e-08 | yes | K; observed 2.4e-12 and 6.1e-12 K |
 | largest \|surface T_box − surface T_line\| | 2.331e-12 | — | 2.331e-12 | 1e-08 | yes | K; observed 2.3e-12 and 3.4e-12 K |
-| largest spread across the columns | 1.137e-12 | — | 1.137e-12 | 1e-10 | yes | K; observed 1.1e-12 and 3.4e-12 K |
-| largest \|box energy / 4 − line energy\| / line energy | 1.124e-15 | — | 1.124e-15 | 1e-12 | yes | live energy, every output time; observed 1.8e-15 |
+| largest spread across the columns | 1.819e-12 | — | 1.819e-12 | 1e-10 | yes | K; observed 1.1e-12 and 3.4e-12 K |
+| largest \|box energy / 4 − line energy\| / line energy | 1.06e-15 | — | 1.06e-15 | 1e-12 | yes | live energy, every output time; observed 1.8e-15 |
 
 ![V-HC-07 surface_T_history](assets/V-HC-07/V-HC-07_surface_T_history.png)
 
