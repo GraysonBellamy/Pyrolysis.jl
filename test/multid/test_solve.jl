@@ -470,6 +470,30 @@ end
     end
 end
 
+# Fixed steps of 1/128 s end exactly on every output time.
+@testset "steps that end on the output times: the observer against the saving driver: $(name), $(policy_name), $(energy) form" for (
+        name,
+        kw,
+    ) in (
+        ("fixed", (;)),
+        ("moving", (; use_ale = true, slip = _SLIP)),
+    ),
+    (policy_name, policy) in
+    (("Rodas5P", default_policy()), ("KenCarp4", kencarp4_policy())),
+    energy in (:temperature, :enthalpy)
+
+    cp = setup(_example(); energy_state = energy, time_scale = 1e-3, kw...)
+    for saveat in (0.25, [0.5, 1.0])
+        options = (; dt = 1 / 128, adaptive = false, saveat, integrator_policy = policy)
+        a = Pyrolysis.Integration._integrate(cp, Val(true); options...)
+        b = Pyrolysis.Integration._integrate(cp, Val(false); options...)
+        @test a.retcode === b.retcode === :Success
+        @test a.statistics.accepted == 128
+        _same_outputs(a, b, energy)
+        @test a.t == (saveat isa Number ? collect(0.0:0.25:1.0) : saveat)
+    end
+end
+
 @testset "the steps are those of a solve without outputs" begin
     cp = setup(_example(); use_ale = true, slip = _SLIP, time_scale = 1e-3)
     plain = integrate(cp; dt = 1e-3)

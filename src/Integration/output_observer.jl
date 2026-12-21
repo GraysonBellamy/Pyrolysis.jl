@@ -23,9 +23,12 @@ function _Schedule(s, tspan)
     return _Schedule(filter(t -> t0 < t <= t1, v), t0 in v, false)
 end
 
-# The number of times a schedule records, the end included; `nothing` for
-# every accepted step.
-_count(s::_Schedule) = s.every ? nothing : length(s.times) + s.start + 1
+# The number of times a schedule records on a span that ends at `t1`, the end
+# counted once whether or not the schedule lists it; `nothing` for every
+# accepted step.
+_count(s::_Schedule, t1) =
+    s.every ? nothing :
+    length(s.times) + s.start + (isempty(s.times) || last(s.times) != Float64(t1))
 
 # The output observer: the series at the output times, each from one residual
 # evaluation in a definition and a workspace of its own, and the states at
@@ -71,13 +74,13 @@ function _OutputObserver(
     tspan = cp.problem.tspan
     output = _Schedule(saveat, tspan)
     snapshot = snapshots === nothing ? output : _Schedule(snapshots, tspan)
-    count = _count(snapshot)
+    count = _count(snapshot, tspan[2])
     S = state_length(def.layout)
     count === nothing || _report_store(count, S)
     store = SnapshotStore(def; file = snapshot_file)
     surface, back = series_tags(def.setup.topology; surface, back)
     ctx = Outputs._SeriesContext(def, surface, back, outflow, probes)
-    capacity = something(_count(output), 64)
+    capacity = something(_count(output, tspan[2]), 64)
     return _OutputObserver(
         def,
         ResidualWorkspace(def, cp.T0),
@@ -120,6 +123,11 @@ function _start!(o::_OutputObserver, u0, t0)
 end
 _start!(::Nothing, u0, t0) = nothing
 
+# Whether the step ending at `t` reaches no time of schedule `s` from its
+# `next` one.
+_none_due(s::_Schedule, next::Int, t) =
+    !s.every && (next > length(s.times) || s.times[next] > t)
+
 # The times of schedule `s` from its `next` one that the step ending at `t`
 # reaches: the step's end for every accepted step.
 function _due(s::_Schedule, next::Int, t)
@@ -141,6 +149,9 @@ end
 # and recorded in time order.
 function _observe_outputs!(o::_OutputObserver, integrator, d::MethodDerivative, events::Int)
     t = integrator.t
+    _none_due(o.output, o.next_output, t) &&
+        _none_due(o.snapshot, o.next_snapshot, t) &&
+        return nothing
     outputs = _due(o.output, o.next_output, t)
     snapshots = _due(o.snapshot, o.next_snapshot, t)
     o.output.every || (o.next_output += length(outputs))
