@@ -16,7 +16,7 @@ module Closures
 
 using StaticArrays
 using SparseArrays: sparse
-using LinearAlgebra: dot, norm, rank, cholesky, issuccess, Symmetric, Diagonal
+using LinearAlgebra: dot, norm, rank, qr, cholesky, issuccess, Symmetric, Diagonal
 using ForwardDiff
 using ..Materials
 using ..Physics: volume_change_rate

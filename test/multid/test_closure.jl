@@ -96,6 +96,104 @@ end
     )
 end
 
+# A 2 cm × 1 cm box of `nx × ny` cells and its metrics.
+_box(nx, ny; options...) = box_mesh(
+    range(0.0, 0.02; length = nx + 1),
+    range(0.0, 0.01; length = ny + 1);
+    options...,
+)
+
+function _metrics(mesh)
+    topo = mesh.topology
+    g = MeshGeometry{Float64}(topo)
+    geometry!(g, reduce(vcat, mesh.positions), topo.cross_section, topo)
+    return g
+end
+
+# The rows × columns of the sweep operator: a body whose operator has at least
+# as many columns as rows is refused on the rank of its values, not its shape.
+_shape(cl, topo, g) =
+    size(first(Pyrolysis.Closures._operator(cl, topo, g, trues(n_cells(topo)))))
+
+@testset "the rank check on operators deficient by their values" begin
+    # Every side pinned: the interior nodes' components outnumber the cells,
+    # and the balances are still dependent.
+    for (nx, ny, shape) in ((6, 4, (24, 30)), (20, 10, (200, 342)))
+        mesh = _box(nx, ny; pinned = (:bottom, :top, :left, :right))
+        cl = PotentialClosure(mesh.topology)
+        g = _metrics(mesh)
+        @test _shape(cl, mesh.topology, g) == shape
+        @test !rank_check(cl, mesh.topology, g)
+    end
+    # Between slip walls with every component of one interior cell's nodes
+    # held: that cell's balance has no free component on any of its faces.
+    for (nx, ny, cell, shape) in ((6, 4, 15, (24, 40)), (20, 10, 110, (200, 392)))
+        mesh = _box(nx, ny)
+        topo = mesh.topology
+        cl = PotentialClosure(topo; slip = (:left => 1, :right => 1))
+        g = _metrics(mesh)
+        @test rank_check(cl, topo, g)
+        for nd in topo.cells[cell].nodes, k = 1:2
+            cl.free[2*(nd-1)+k] = false
+        end
+        @test _shape(cl, topo, g) == shape
+        @test !rank_check(cl, topo, g)
+    end
+    # Two unit squares joined at one node: free, they are determined; with only
+    # the joint free, its motion grows one square as it shrinks the other.
+    positions = [
+        SVector(0.0, 0.0),
+        SVector(1.0, 0.0),
+        SVector(1.0, 1.0),
+        SVector(0.0, 1.0),
+        SVector(2.0, 1.0),
+        SVector(2.0, 2.0),
+        SVector(1.0, 2.0),
+    ]
+    joined = cell_mesh(positions, [(1, 2, 4, 3), (3, 5, 7, 6)]; tag = (i, k, side) -> :wall)
+    topo = joined.topology
+    cl = PotentialClosure(topo)
+    g = _metrics(joined)
+    @test _shape(cl, topo, g) == (2, 14)
+    @test rank_check(cl, topo, g)
+    joint = only(intersect(topo.cells[1].nodes, topo.cells[2].nodes))
+    for nd = 1:n_nodes(topo), k = 1:2
+        nd == joint || (cl.free[2*(nd-1)+k] = false)
+    end
+    @test _shape(cl, topo, g) == (2, 2)
+    @test !rank_check(cl, topo, g)
+    # A box of 1250 cells between slip walls is determined.
+    mesh = _box(50, 25)
+    cl = PotentialClosure(mesh.topology; slip = (:left => 1, :right => 1))
+    g = _metrics(mesh)
+    @test _shape(cl, mesh.topology, g) == (1250, 2500)
+    @test rank_check(cl, mesh.topology, g)
+end
+
+@testset "setup refuses a moving body its closure does not determine" begin
+    solid = SolidComponent(:s, ρ = 1000.0, c = 1000.0, k = 1.0)
+    problem = PyrolysisProblem(
+        mesh = _box(6, 4; pinned = (:bottom, :top, :left, :right)),
+        material = Material(name = :solid, components = (solid,), reactions = ()),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = HeatFluxBC(1e4),
+                bottom = AdiabaticBC(),
+                left = AdiabaticBC(),
+                right = AdiabaticBC(),
+            ),
+        ),
+        T_initial = x -> 300.0,
+        ξ_initial = [x -> 1000.0],
+        tspan = (0.0, 1.0),
+    )
+    @test_throws ArgumentError("the closure's rows do not determine the mesh's motion") setup(
+        problem;
+        use_ale = true,
+    )
+    @test setup(problem) isa PreparedProblem
+end
+
 @testset "on a line the multipliers reproduce the balance rows: $(nameof(typeof(coords)))" for coords in
                                                                                                (
     Planar(),

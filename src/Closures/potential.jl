@@ -188,7 +188,10 @@ end
 Whether the balances of the live cells determine the multipliers at the
 metrics `geometry`: the sweep operator over the free components has full row
 rank, so `D W⁻¹ Dᵀ` is symmetric positive definite. A body with no free
-component on some live cell's faces, or fully pinned, fails.
+component on some live cell's faces, or fully pinned, fails. The rank is that of
+a sparse rank-revealing QR of `Dᵀ` (SuiteSparse's SPQR), which takes a column whose
+remaining norm is at most `20 (m + n) ε` times the largest column norm of the
+`m × n` matrix `Dᵀ` as dependent.
 """
 function rank_check(
     cl::PotentialClosure,
@@ -199,7 +202,10 @@ function rank_check(
     Dop, W, live = _operator(cl, topo, g, active)
     isempty(live) && return true
     all(>(0), W) || return false
-    return rank(Matrix(Dop)) == length(live)
+    transposed = sparse(Dop')
+    largest = maximum(j -> norm(view(transposed, :, j)), axes(transposed, 2))
+    tolerance = 20 * sum(size(transposed)) * eps() * largest
+    return rank(qr(transposed; tol = tolerance)) == length(live)
 end
 
 """
