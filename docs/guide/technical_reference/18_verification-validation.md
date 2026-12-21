@@ -128,12 +128,17 @@ environment should not carry.
   selects a part of the tests (`jacobian`, `multid`, `kernels`, `burnout`,
   `policies`, `outputs`, `other`, `domains` for the verification cases, or `all`).
 - **Continuous integration** (`.github/workflows/tests.yml`) runs a fast matrix on
-  every pull request and every push to `main` (the six module groups and the
+  every pull request and every push to `main` (the seven module groups and the
   verification cases side by side, in the temperature form, without the spot
   checks and the module suites' longest solves) and a full matrix weekly (the
-  same seven parts side by side as
+  same eight parts side by side as
   `Pkg.test()` runs them for a user, with the spot checks, and the verification
-  cases in the enthalpy form with their spot checks).
+  cases in the enthalpy form with their spot checks). On every run a job on
+  Julia 1.10, the oldest version the package's compat admits, runs
+  `test/integration/test_policies.jl` and a solve of the Douglas fir section of
+  two dimensions in an environment of its own (`.github/oldest_environment.jl`:
+  the package and the solvers the tests load at the test manifest's versions
+  where Julia 1.10 admits them), since the test environment needs Julia 1.12.
 - **Report mode** runs in the isolated environment `scripts/verification/` (its
   own `Project.toml` with CairoMakie, so the test manifest stays free of plotting
   dependencies):

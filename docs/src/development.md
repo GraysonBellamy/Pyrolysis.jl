@@ -34,7 +34,10 @@ default) and `PYROLYSIS_TEST_FAST=1` skips the
 verification cases' convergence spot checks and the module suites' longest
 solves; the `tests.yml` workflow runs the parts side by side on every pull
 request to `main` and every push to it, and the whole suite weekly and on
-dispatch.
+dispatch. On every run it also runs `test/integration/test_policies.jl` and a
+solve of the Douglas fir section of two dimensions on Julia 1.10, the oldest
+version the package supports, in an environment of their own
+(`.github/oldest_environment.jl`).
 
 ## Quality tooling
 

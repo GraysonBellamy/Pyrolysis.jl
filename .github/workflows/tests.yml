@@ -3,7 +3,7 @@
 # fast, on pull requests to main, on pushes to main and by dispatch: every
 # suite at its CI resolution in the temperature form, without the convergence
 # spot checks and the module suites' longest solves (PYROLYSIS_TEST_FAST), in
-# seven jobs side by side: the module suites in their six groups
+# eight jobs side by side: the module suites in their seven groups
 # (test/runtests.jl) and the verification cases.
 # The package is built without its precompile workloads, whose test runs them
 # in the test process. The run on main leaves a cache each pull request's first
@@ -11,9 +11,17 @@
 #
 # full, weekly and by dispatch with `matrix: full`: every suite as `Pkg.test()`
 # runs it for a user (the verification cases with their spot checks, both
-# energy forms in the module suites), in the fast matrix's seven parts side by
+# energy forms in the module suites), in the fast matrix's eight parts side by
 # side, and the verification cases in the enthalpy form with their spot
 # checks. The package is built with its precompile workloads, as for a user.
+#
+# oldest, on every run: Julia 1.10, the oldest version the package's compat
+# admits, runs the tests of the integration policies and the structured linear
+# solves (test/integration/test_policies.jl) and a solve of the Douglas fir
+# section of two dimensions, its first 10 s on 20 x 10 cells. The test
+# environment needs a newer Julia (its JET), so the job builds an environment
+# of its own: the package and the solvers its tests load, each at the test
+# manifest's version where Julia 1.10 admits it (.github/oldest_environment.jl).
 #
 # Package images are built for a fixed CPU target rather than the runner's own
 # CPU, which varies between runs: a cache built natively on one CPU model is
@@ -60,6 +68,8 @@ jobs:
             group: kernels
           - name: Module suites (burnout)
             group: burnout
+          - name: Module suites (integration policies, structured linear solves)
+            group: policies
           - name: Module suites (outputs)
             group: outputs
           - name: Module suites (other)
@@ -110,6 +120,9 @@ jobs:
           - name: Module suites (burnout)
             energy: temperature
             group: burnout
+          - name: Module suites (integration policies, structured linear solves)
+            energy: temperature
+            group: policies
           - name: Module suites (outputs)
             energy: temperature
             group: outputs
@@ -141,3 +154,43 @@ jobs:
         run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - name: Run the tests
         run: julia --color=yes --project=. -e 'using Pkg; Pkg.test()'
+
+  oldest:
+    name: Oldest supported Julia (integration policies, a section of two dimensions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.10"
+      - uses: julia-actions/cache@v2
+      - name: Build without the precompile workloads
+        run: |
+          mkdir -p "$RUNNER_TEMP/oldest"
+          printf '[Pyrolysis]\nprecompile_workloads = false\n' > "$RUNNER_TEMP/oldest/LocalPreferences.toml"
+      - name: Instantiate the package and the solvers its tests load
+        run: julia --project="$RUNNER_TEMP/oldest" .github/oldest_environment.jl
+      - name: Record the environment
+        run: |
+          echo "commit $(git rev-parse HEAD) (tree $(git rev-parse 'HEAD^{tree}'))"
+          echo "event ${{ github.event_name }}"
+          julia --project="$RUNNER_TEMP/oldest" -e 'using InteractiveUtils; versioninfo()'
+      - name: Run the tests of the integration policies and the structured linear solves
+        run: julia --color=yes --project="$RUNNER_TEMP/oldest" -e 'using Test; @testset "test/integration/test_policies.jl" begin include("test/integration/test_policies.jl") end'
+      - name: Solve a section of two dimensions
+        run: |
+          julia --color=yes --project="$RUNNER_TEMP/oldest" -e '
+            using Test, Pyrolysis
+            include("examples/douglas_fir_deck.jl")
+            @testset "the Douglas fir section on 20 x 10 cells, its first 10 s" begin
+                sol = solve(
+                    douglas_fir_section(20, 10; grain = true, t_end = 10.0);
+                    DOUGLAS_FIR_SOLVE...,
+                    use_ale = false,
+                    pressure_tolerance = 10.0,
+                )
+                @test sol.retcode === :Success
+            end'
