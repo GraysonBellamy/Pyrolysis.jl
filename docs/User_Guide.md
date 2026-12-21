@@ -13627,18 +13627,22 @@ under the default `Rodas5P` and `StructuredUMFPACK()`:
 |---|---|---|
 | unknowns; prototype entries | 75,000; 5.56 million | 300,000; 22.4 million |
 | colors | 75, in 4 passes | 75, in 4 passes |
-| `setup`, the first of a process; again | 9.2 s; 0.29 s | 10.1 s; 1.38 s |
+| `setup`, the first of a process; again | 9.2 s; 0.3 to 0.5 s | 10.1 s; 1.4 s |
 | the first `residual!`; the first `jacobian!` (their compilation included) | 11.2 s; 23.7 s | 11.2 s; 24.8 s |
 | a `residual!`; a `jacobian!` | 0.010 to 0.011 s; 0.28 to 0.33 s | 0.038 to 0.045 s; 1.26 to 1.48 s |
 | accepted steps over the first 60 s | 461 | 590 |
 | UMFPACK's factors over the first 60 s | 15 to 24 million entries | 86 to 160 million entries |
+| the 600 s in a fresh process, `setup` and compilation included | 1,822 s (0.51 h) | 12,071 s (3.35 h) |
 
 A `residual!` and a `jacobian!` allocate nothing. The steps grow with the mesh, and
 the time of a step faster still: at 2×10⁴ cells a step of the first 60 s takes 9.05 s
-(5,342 s for the 590), most of it the factorizations of the early unions (§11.4.2).
+(5,342 s for the 590), most of it the factorizations of the early unions (§11.4.2);
+over the 600 s an accepted step takes 6.5 s on average, and 1.07 s at 5,000 cells.
 Over the 600 s at 5,000 cells the solve takes 1,666 accepted and 24 rejected steps,
 and its union grows 257 times, to 3.09 million of the prototype's 5.56 million
-entries, on which UMFPACK's factors hold 18.5 million.
+entries, on which UMFPACK's factors hold 18.5 million. At 2×10⁴ cells it takes 1,851
+accepted and 23 rejected steps, and its union grows 280 times, to 12.4 million of the
+prototype's 22.4 million entries.
 
 **Memory.** Beside the factors, the parts that scale with the cells, measured at 2×10⁴
 cells: the Jacobian cache's own arrays (its passes' dual numbers and its pattern) about
@@ -13649,15 +13653,18 @@ prototype and three arrays over its entries). UMFPACK's factors take about 10 by
 entry (1.1 GB for 108.5 million entries), and those a growth or a factorization
 supersedes are freed at once. A snapshot is one state vector, 8 bytes a row, so the
 default of one a second over 600 s takes 1.4 GB at 2×10⁴ cells; `integrate` reports a
-store above 1 GB before it integrates (§8.12). The process's resident peak is 3.85 GB
-over the 600 s at 5,000 cells, and 7.38 GB over the first 60 s at 2×10⁴ cells.
+store above 1 GB before it integrates (§8.12). The process's resident peak over the
+600 s is 3.8 GB at 5,000 cells and 7.7 GB at 2×10⁴ cells, of which the first 60 s
+already reach 7.4 GB.
 
 **The pressure budget.** On a mesh of two dimensions that moves gas, at the default
 budget of 1 Pa, `pressure_tolerance` (§7.5.2) is what sets the step count. On the
 section at 20 × 10 over 600 s the default takes 2,131 accepted steps and 10 Pa 1,222,
 where at 1 Pa ten times looser or tighter `abstol` and `reltol` take 2,024 and 2,337.
-Keep the default where the pressure field is itself a result, and loosen it for a long
-run that asks for the temperatures, the mass loss and the inventories.
+At 100 × 50 the default takes 3,036 accepted steps and runs the 600 s in 3,220 s
+(0.89 h), against the 1,822 s at 10 Pa. Keep the default where the pressure field is
+itself a result, and loosen it for a long run that asks for the temperatures, the mass
+loss and the inventories.
 
 ---
 
