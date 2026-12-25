@@ -3,6 +3,10 @@
 # artifacts under docs/guide/verification/ (chapters, figures, CSVs), so the
 # diff is reviewable before the docs deploy publishes it. Assert mode stays in
 # Pkg.test(); this workflow gates nothing.
+#
+# Julia is pinned to the minor version the manifests were resolved on. A bare
+# "1" moves to a new minor version on its release day, before the manifests
+# and the tools the jobs run (JET) support it.
 name: Verification report
 
 on:
@@ -29,7 +33,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: "1"
+          version: "1.13"
       - uses: julia-actions/cache@v3
       - name: Install dependencies
         run: julia --project=scripts/verification -e 'using Pkg; Pkg.instantiate()'
