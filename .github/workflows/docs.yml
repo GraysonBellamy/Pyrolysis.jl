@@ -1,3 +1,6 @@
+# Julia is pinned to the minor version the manifests were resolved on. A bare
+# "1" moves to a new minor version on its release day, before the manifests
+# and the tools the jobs run (JET) support it.
 name: Documentation
 
 on:
@@ -32,13 +35,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         with:
-          version: "1"
+          version: "1.13"
 
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
 
       - name: Install documentation dependencies
         run: |
@@ -54,7 +57,7 @@ jobs:
         run: cp docs/_headers docs/build/_headers
 
       - name: Upload documentation artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: documentation
           path: docs/build
@@ -68,13 +71,13 @@ jobs:
       contents: read
     steps:
       - name: Download documentation artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: documentation
           path: ./site
 
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

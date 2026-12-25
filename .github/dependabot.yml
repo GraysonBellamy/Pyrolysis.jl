@@ -1,0 +1,13 @@
+# Version updates of the GitHub Actions the workflows use: monthly, every
+# action in one pull request. The Julia dependencies are not updated here.
+# Their manifests are updated by hand between milestones, and
+# workflows/latest-dependencies.yml tests their newest versions weekly.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

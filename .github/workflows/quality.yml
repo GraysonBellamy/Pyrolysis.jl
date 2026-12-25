@@ -1,3 +1,6 @@
+# Julia is pinned to the minor version the manifests were resolved on. A bare
+# "1" moves to a new minor version on its release day, before the manifests
+# and the tools the jobs run (JET) support it.
 name: Quality
 
 on:
@@ -13,11 +16,11 @@ jobs:
     name: Format (JuliaFormatter)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
-          version: "1"
-      - uses: julia-actions/cache@v2
+          version: "1.13"
+      - uses: julia-actions/cache@v3
       - name: Instantiate formatter env
         run: julia --project=scripts -e 'using Pkg; Pkg.instantiate()'
       - name: Check formatting
@@ -28,11 +31,11 @@ jobs:
     name: Aqua (package hygiene)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
-          version: "1"
-      - uses: julia-actions/cache@v2
+          version: "1.13"
+      - uses: julia-actions/cache@v3
       - name: Instantiate quality env
         run: julia --project=test/quality -e 'using Pkg; Pkg.instantiate()'
       - name: Run Aqua
@@ -43,11 +46,11 @@ jobs:
     name: JET (type analysis)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
-          version: "1"
-      - uses: julia-actions/cache@v2
+          version: "1.13"
+      - uses: julia-actions/cache@v3
       - name: Instantiate quality env
         run: julia --project=test/quality -e 'using Pkg; Pkg.instantiate()'
       - name: Run JET

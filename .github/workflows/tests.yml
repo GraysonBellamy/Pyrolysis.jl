@@ -65,11 +65,11 @@ jobs:
       PYROLYSIS_TEST_FAST: "1"
       PYROLYSIS_TEST_GROUP: ${{ matrix.group }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: "1.13"
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Build without the precompile workloads
         run: printf '[Pyrolysis]\nprecompile_workloads = false\n' > LocalPreferences.toml
       - name: Record the environment
@@ -103,11 +103,11 @@ jobs:
       PYROLYSIS_ENERGY_STATE: ${{ matrix.energy }}
       PYROLYSIS_TEST_GROUP: ${{ matrix.group }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: "1.13"
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Record the environment
         run: |
           echo "commit $(git rev-parse HEAD) (tree $(git rev-parse 'HEAD^{tree}'))"
