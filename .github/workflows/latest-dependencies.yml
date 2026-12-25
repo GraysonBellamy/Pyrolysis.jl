@@ -1,0 +1,122 @@
+# The early warning on dependencies. Weekly, by dispatch, and on a pull request
+# that changes this file: the fast matrix of the numerical gate (tests.yml) on
+# the newest version of every dependency the compat bounds admit, in place of
+# the versions the manifests hold. The manifests are deleted and the
+# environment is resolved afresh, as for a user who installs the package that
+# day.
+#
+# The manifests themselves are updated by hand between milestones, every
+# environment of the repository in one pull request, with the compat floors
+# raised to the versions that pull request tested. Between two updates this
+# workflow tells whether the next one will need work: a failure here on a
+# commit the weekly full matrix passes (Monday, on the manifests) comes from a
+# release of a dependency, one that breaks the package or moves a result past
+# a test's tolerance. It gates nothing.
+#
+# The run's summary lists the dependencies of the test environment resolved at
+# another version than its manifest holds, and the ones a compat bound holds
+# below their newest version: a new major version reaches this workflow only
+# once a compat entry admits it.
+#
+# The test groups are read from test/runtests.jl, so a group added there runs
+# here without an edit. Package images are built for the gate's CPU target, so
+# the two run the same compiled code. Nothing is cached: the versions change
+# from week to week, and the caches would crowd out the ones the pull requests
+# restore.
+name: Latest dependencies
+
+on:
+  schedule:
+    - cron: "0 5 * * 4"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/latest-dependencies.yml"]
+
+concurrency:
+  group: latest-dependencies-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JULIA_CPU_TARGET: haswell
+
+jobs:
+  resolve:
+    name: Resolved versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: "0"
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.13"
+      - name: Read the test groups
+        id: groups
+        run: |
+          julia -e '
+            tuple = match(r"const _GROUPS = \((.*?)\)"s, read("test/runtests.jl", String))
+            tuple === nothing && error("test/runtests.jl does not define _GROUPS as a tuple")
+            groups = [m[1] for m in eachmatch(r"\"([a-z_]+)\"", tuple[1]) if m[1] != "all"]
+            isempty(groups) && error("test/runtests.jl names no test group")
+            println("groups=[", join(repr.(groups), ","), "]")' >> "$GITHUB_OUTPUT"
+      - name: Resolve the newest versions the compat bounds admit
+        run: |
+          cp test/Manifest.toml "$RUNNER_TEMP/held.toml"
+          rm Manifest.toml test/Manifest.toml
+          julia --project=test -e 'using Pkg; Pkg.instantiate()'
+      - name: List what the resolution changed
+        run: |
+          julia --project=test -e '
+            using Pkg, TOML
+            versions(file) = Dict(
+                name => first(entries)["version"] for
+                (name, entries) in TOML.parsefile(file)["deps"] if
+                haskey(first(entries), "version")
+            )
+            held, fresh = versions(ARGS[1]), versions("test/Manifest.toml")
+            println("### Resolved at another version than the manifest holds\n")
+            println("| dependency | manifest | resolved |\n|---|---|---|")
+            for name in sort!(collect(keys(fresh)))
+                get(held, name, nothing) == fresh[name] ||
+                    println("| ", name, " | ", get(held, name, "absent"), " | ", fresh[name], " |")
+            end
+            println("\n### Held below the newest version\n\n```")
+            Pkg.status(; mode = Pkg.PKGMODE_MANIFEST, outdated = true, io = stdout)
+            println("```")' "$RUNNER_TEMP/held.toml" >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    needs: resolve
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.resolve.outputs.groups) }}
+    env:
+      PYROLYSIS_TEST_FAST: "1"
+      PYROLYSIS_TEST_GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.13"
+      - name: Build without the precompile workloads
+        run: printf '[Pyrolysis]\nprecompile_workloads = false\n' > LocalPreferences.toml
+      - name: Resolve the newest versions the compat bounds admit
+        run: |
+          rm Manifest.toml test/Manifest.toml
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+      - name: Record the environment
+        run: |
+          echo "commit $(git rev-parse HEAD) (tree $(git rev-parse 'HEAD^{tree}'))"
+          echo "event ${{ github.event_name }} on ${{ github.ref }}"
+          cat LocalPreferences.toml
+          julia -e 'using InteractiveUtils; versioninfo()'
+          julia --project=. -e 'using Pkg; Pkg.status(; mode = Pkg.PKGMODE_MANIFEST)'
+      - name: Run the tests
+        run: julia --color=yes --project=. -e 'using Pkg; Pkg.test()'
