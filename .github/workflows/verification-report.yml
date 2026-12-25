@@ -26,11 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: "1"
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Install dependencies
         run: julia --project=scripts/verification -e 'using Pkg; Pkg.instantiate()'
       - name: Run report mode
@@ -38,12 +38,12 @@ jobs:
           julia --project=scripts/verification
           scripts/verification/run_reports.jl
           --cases=${{ inputs.cases || 'all' }}
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: verification-report
           path: docs/guide/verification
       - name: Open PR with regenerated artifacts
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           add-paths: docs/guide/verification
           branch: verification-report/regenerate
