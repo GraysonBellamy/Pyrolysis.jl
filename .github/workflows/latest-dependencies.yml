@@ -60,7 +60,7 @@ jobs:
           julia -e '
             tuple = match(r"const _GROUPS = \((.*?)\)"s, read("test/runtests.jl", String))
             tuple === nothing && error("test/runtests.jl does not define _GROUPS as a tuple")
-            groups = [m[1] for m in eachmatch(r"\"([a-z_]+)\"", tuple[1]) if m[1] != "all"]
+            groups = [m[1] for m in eachmatch(r"\"([^\"]+)\"", tuple[1]) if m[1] != "all"]
             isempty(groups) && error("test/runtests.jl names no test group")
             println("groups=[", join(repr.(groups), ","), "]")' >> "$GITHUB_OUTPUT"
       - name: Resolve the newest versions the compat bounds admit
