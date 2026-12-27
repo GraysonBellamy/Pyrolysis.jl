@@ -441,21 +441,51 @@ function _same_outputs(a, b, energy)
         key === :deactivation_times && continue
         @test agree(a.extras[key], b.extras[key])
     end
+    # The columns are read from the states' node positions alone.
+    @test isequal(a.columns, b.columns)
 end
+
+# A 2 cm × 1 cm slab of 4 × 8 cells whose columns stand on the bottom, heated on the left
+# half of its top, so that its columns shrink apart.
+_half_heated_slab() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 9)),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = RadiativeFluxBC(AtFace((x, t) -> x[1] < 0.01 ? 5e4 : 0.0)) +
+                  RadiativeBC(T_inf = 300.0),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+)
 
 @testset "the observer against the saving driver: $(name), $(policy_name), $(energy) form" for (
         name,
+        build,
+        lines,
         kw,
     ) in (
-        ("fixed", (;)),
-        ("moving", (; use_ale = true, closure = :potential, slip = _SLIP)),
+        ("fixed", _example, 0, (;)),
+        ("moving", _example, 0, (; use_ale = true, closure = :potential, slip = _SLIP)),
+        (
+            "moving along its columns",
+            _half_heated_slab,
+            5,
+            (; use_ale = true, closure = :column),
+        ),
     ),
     (policy_name, policy) in
     (("Rodas5P", default_policy()), ("KenCarp4", kencarp4_policy())),
     energy in (:temperature, :enthalpy)
 
-    cp = setup(_example(); energy_state = energy, time_scale = 1e-3, kw...)
-    for saveat in (_example().output_times, 0.25, [0.3, 0.6, 1.0], Float64[])
+    problem = build()
+    cp = setup(problem; energy_state = energy, time_scale = 1e-3, kw...)
+    for saveat in (problem.output_times, 0.25, [0.3, 0.6, 1.0], Float64[])
         a = Pyrolysis.Integration._integrate(
             cp,
             Val(true);
@@ -472,10 +502,13 @@ end
         )
         @test a.retcode === b.retcode === :Success
         @test a.raw_solution.alg.linsolve isa
-              (name == "moving" ? SplitUMFPACK : StructuredUMFPACK)
+              (name == "fixed" ? StructuredUMFPACK : SplitUMFPACK)
         @test b.raw_solution.alg.linsolve isa
-              (name == "moving" ? SplitUMFPACK : StructuredUMFPACK)
+              (name == "fixed" ? StructuredUMFPACK : SplitUMFPACK)
         _same_outputs(a, b, energy)
+        # One thickness a line of nodes along the columns, where they are declared.
+        @test size(a.columns.thickness) == (lines, length(a.t))
+        @test all(isfinite, a.columns.thickness)
         @test allunique(a.t)
         # A spacing and an empty vector record the start, a vector only what
         # it lists; the end always.

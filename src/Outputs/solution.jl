@@ -65,7 +65,16 @@ cancelling.
 - `total_mass`: the summed component masses, per unit initial area of the
   surface faces [kg/m²]
 - `thickness_history`: on a line, the distance from its first node to the
-  outermost live one [m]; `NaN` on a mesh of more than one dimension
+  outermost live one [m]; on a moving mesh of more dimensions that declares its
+  columns, the mean of the columns' thicknesses (`PyrolysisSolution.columns`), each
+  weighted by the part of the base its line of nodes stands on, the base's area
+  along the column split among its nodes as the faces' sweep vectors split it
+  (plain shares where the base has no area, the axis of a meridian section).
+  Under the column closure, which keeps every line of nodes along its column,
+  that mean is the body's volume over its base on a slab and on a meridian
+  section whose columns run along the axis; under the free closure and under a
+  prescribed mesh velocity, where a line may leave its column, it is the mean
+  of the columns' lengths and not that volume; `NaN` on every other mesh
 - `min_cell_thickness`: the smallest extent of a live cell
   ([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents)), on a line the
   thickness of the thinnest live cell [m]
@@ -119,6 +128,26 @@ cancelling.
   conduction gradient is a regularized fit, and the smallest normalized
   determinant of the live cells' fits ([`gradient_support`](@ref); 0 and NaN
   on a line and where the conduction is two-point)
+- `row_tilt`: on a moving mesh of more than one dimension that declares its
+  columns, the largest angle between a face across the columns (one between
+  cells of one column, or ending one) and its direction at the start [rad],
+  over every such face, a deactivated cell's among them; `NaN` on every other
+  mesh
+- `row_alternation`: on a moving mesh of two dimensions that declares its
+  columns, with gas transport or without, how far its rows alternate from one
+  column to the next, as a slope
+  ([`row_alternation`](@ref Pyrolysis.Meshes.row_alternation)): the slope of rows
+  that zigzag from each column to the next, and zero but for round-off on rows
+  that tilt evenly, hump, bend once, or rise over two columns and fall over the
+  next two. Under gas transport the solve ends where it passes
+  [`ROW_ALTERNATION_LIMIT`](@ref Pyrolysis.Integration.ROW_ALTERNATION_LIMIT).
+  `NaN` on every other mesh: a line, a fixed mesh, a mesh that declares no
+  columns and a mesh of three dimensions
+- `corner_fraction`: on a moving mesh of more than one dimension, the smallest
+  corner fraction of a live cell
+  ([`corner_fraction`](@ref Pyrolysis.Meshes.corner_fraction)), which ends the
+  solve at [`CORNER_FRACTION_LIMIT`](@ref Pyrolysis.Integration.CORNER_FRACTION_LIMIT);
+  a deactivated cell is not read; `NaN` on a line and on a fixed mesh
 """
 const SolutionExtras = @NamedTuple{
     gas_generation_rate::Vector{Float64},
@@ -154,6 +183,9 @@ const SolutionExtras = @NamedTuple{
     energy_rate::Vector{Float64},
     regularized_gradients::Vector{Int},
     gradient_support::Vector{Float64},
+    row_tilt::Vector{Float64},
+    row_alternation::Vector{Float64},
+    corner_fraction::Vector{Float64},
 }
 
 # Per tag: the five heat fluxes of `boundary_heat_flux`, and the mean, least
@@ -177,6 +209,9 @@ const ProbeSeries = @NamedTuple{
     T::Vector{Float64},
     ξ::Matrix{Float64},
 }
+# The lines of nodes along a moving mesh's columns: the reference coordinates of each
+# line's held node, one row per line, and its thickness at every saved time.
+const ColumnSeries = @NamedTuple{base::Matrix{Float64}, thickness::Matrix{Float64}}
 
 """
 	PyrolysisSolution{P}
@@ -201,6 +236,14 @@ The solution at the saved times:
   fixed mesh and on a mesh of more dimensions
 - `cell_centers`: cell-center positions, `n_cells × n_times` [m] on a line,
   `NaN` in a deactivated cell; empty on a mesh of more dimensions
+- `columns`: on a moving mesh of more than one dimension that declares its
+  columns, its lines of nodes along them
+  ([`node_lines`](@ref Pyrolysis.Meshes.node_lines)), one row per line: `base`,
+  the reference coordinates of the line's node at rest (`n_lines × D`) [m], and
+  `thickness`, the chord from that node to the line's far one along the column's
+  direction at the start, the length the thickness stop of `solve` reads
+  (`n_lines × n_times`) [m]; both
+  empty on every other mesh
 - `boundary_T`: per boundary tag, the area-weighted surface temperature of
   its faces at every saved time [K]; after cells beyond a tag's faces are
   deactivated, of the face bounding the live cells on that side. At an
@@ -294,6 +337,7 @@ struct PyrolysisSolution{P,D<:ResidualDefinition}
     z::Matrix{Float64}
     correction_velocity::Matrix{Float64}
     cell_centers::Matrix{Float64}
+    columns::ColumnSeries
     boundary_T::Dict{Symbol,Vector{Float64}}
     surface_T::Vector{Float64}
     mass_loss_rate::Vector{Float64}
@@ -320,7 +364,8 @@ struct PyrolysisSolution{P,D<:ResidualDefinition}
 end
 
 # The extras of `nt` saved times: every series zero except the blowing
-# diagnostics, which start at their no-outflow values.
+# diagnostics, which start at their no-outflow values, and the series of a moving
+# mesh's cells and columns, `NaN` where no such mesh records them.
 _extras(nt::Int) = SolutionExtras((
     zeros(nt),
     zeros(nt),
@@ -355,6 +400,9 @@ _extras(nt::Int) = SolutionExtras((
     zeros(nt),
     zeros(Int, nt),
     zeros(nt),
+    fill(NaN, nt),
+    fill(NaN, nt),
+    fill(NaN, nt),
 ))
 
 # The live faces of boundary tag `tag`.
@@ -503,6 +551,7 @@ struct _Series
     extras::SolutionExtras
     gas::GasDiagnostics
     probes::Dict{Symbol,ProbeSamples}
+    columns::ColumnSeries
 end
 
 _heat_flux_series(nt) = HeatFluxSeries(ntuple(_ -> zeros(nt), 5))
@@ -523,9 +572,10 @@ _observer_definition(def::ResidualDefinition) = ResidualDefinition(
 
 # What the reduction of a state reads besides the state: the kernels, the
 # tags, the reference area of the surface, each tag's mean outward normal at
-# the reference positions (`NaN` for a tag whose faces close on themselves)
-# and the probes' cells.
-struct _SeriesContext{K,C,R,P,N}
+# the reference positions (`NaN` for a tag whose faces close on themselves),
+# the probes' cells and, on a moving mesh of more than one dimension, its columns
+# (`_MovingMesh`; `nothing` on a line and on a fixed mesh).
+struct _SeriesContext{K,C,R,P,N,M}
     thermal::K
     conduction::C
     transfer::R
@@ -539,6 +589,7 @@ struct _SeriesContext{K,C,R,P,N}
     gas::Vector{Bool}
     extension::Any
     probes::Vector{ProbeLocation}
+    motion::M
 end
 
 function _SeriesContext(
@@ -571,8 +622,146 @@ function _SeriesContext(
         collect(Bool, map(is_gas, def.setup.material.components)),
         _extension(def),
         probes,
+        _mesh_motion(def, topo, g0),
     )
 end
+
+# The lines of nodes along the columns of a moving mesh as its series read them: each
+# line's node at rest and its far node, the unit vector from the one to the other at
+# the reference positions, the reference coordinates of the first, and its weight in
+# the mean thickness (summing to one); the faces across the columns with their
+# reference normals; and on a mesh of two dimensions those faces in their rows
+# (`row_faces`), `nothing` on one of three.
+struct _Columns{D,R<:Union{Nothing,RowFaces}}
+    ends::Vector{NTuple{2,Int}}
+    direction::Vector{SVector{D,Float64}}
+    base::Matrix{Float64}
+    weight::Vector{Float64}
+    faces::Vector{Int}
+    normal::Vector{SVector{D,Float64}}
+    rows::R
+end
+_rows(topo::MeshTopology, g0) = nothing
+_rows(topo::MeshTopology{2}, g0) = row_faces(topo, g0.node_position, g0.face_normal)
+
+# A moving mesh of more than one dimension: its columns, `nothing` where it declares
+# none.
+struct _MovingMesh{C}
+    columns::C
+end
+
+# What the series read of the mesh's motion: nothing on a line, whose own series are
+# its nodes', and on a fixed mesh.
+_mesh_motion(def, ::MeshTopology{1}, g0) = nothing
+_mesh_motion(def, topo::MeshTopology, g0) =
+    is_moving(def.layout) ?
+    _MovingMesh(_columns(topo, def.setup.reference.positions, def.closure, g0)) : nothing
+
+# The columns of `topo` from its declaration, the reference positions `x` (the `D`
+# coordinates of every node in turn) and geometry `g0`, the lines of nodes held at the
+# ends the closure holds ([`node_lines`](@ref Pyrolysis.Meshes.node_lines)); `nothing`
+# where it declares none. A face is across the columns where no two of its nodes lie
+# on one line. A line's weight is its part of the base, the faces across the columns
+# whose every node is a line's first, by the components along the line of their sweep
+# vectors at its node, so that on straight parallel columns the mean is the volume
+# over the base; on a base of no area by equal parts of each face; on lines that share
+# no base alike.
+function _columns(topo::MeshTopology{D}, x, closure, g0) where {D}
+    topo.columns === nothing && return nothing
+    positions = [SVector{D}(ntuple(k -> x[D*(n-1)+k], Val(D))) for n = 1:n_nodes(topo)]
+    (; lines) = node_lines(topo, positions; at_rest = nodes_at_rest(closure, topo))
+    line_of = zeros(Int, n_nodes(topo))
+    for (l, line) in enumerate(lines), nd in line
+        line_of[nd] = l
+    end
+    first_node = falses(n_nodes(topo))
+    for line in lines
+        first_node[line[1]] = true
+    end
+    chords = [positions[line[end]] - positions[line[1]] for line in lines]
+    direction = [chord / norm(chord) for chord in chords]
+    faces =
+        [f for f = 1:n_faces(topo) if allunique(line_of[nd] for nd in topo.faces[f].nodes)]
+    base = [f for f in faces if all(nd -> first_node[nd], topo.faces[f].nodes)]
+    weight = zeros(length(lines))
+    for f in base, (q, nd) in enumerate(topo.faces[f].nodes)
+        weight[line_of[nd]] += abs(dot(g0.face_sweep[q, f], direction[line_of[nd]]))
+    end
+    if !(sum(weight) > 0)
+        for f in base, nd in topo.faces[f].nodes
+            weight[line_of[nd]] += 1 / length(topo.faces[f].nodes)
+        end
+    end
+    sum(weight) > 0 || fill!(weight, 1.0)
+    return _Columns(
+        [(line[1], line[end]) for line in lines],
+        direction,
+        [positions[line[1]][k] for line in lines, k = 1:D],
+        weight ./ sum(weight),
+        faces,
+        [g0.face_normal[f] for f in faces],
+        _rows(topo, g0),
+    )
+end
+
+# The series of the columns of a moving mesh at `nt` saved times: the base of every
+# line and its thicknesses, `NaN` until recorded; empty without columns.
+_column_series(::Union{Nothing,_MovingMesh{Nothing}}, nt) =
+    ColumnSeries((zeros(0, 0), zeros(0, nt)))
+_column_series(m::_MovingMesh{<:_Columns}, nt) =
+    ColumnSeries((copy(m.columns.base), fill(NaN, length(m.columns.ends), nt)))
+
+# Entry `k` of the series of a moving mesh from its derived state `ds`: the smallest
+# corner fraction of a live cell and, where it declares columns, every line's
+# thickness, the largest tilt of a face across them and the rows' alternation. Nothing
+# on a line and on a fixed mesh.
+_motion_series!(s, k, ds, topo::MeshTopology, ::Nothing) = nothing
+function _motion_series!(s, k, ds, topo::MeshTopology, m::_MovingMesh)
+    least = Inf
+    for i = 1:n_cells(topo)
+        ds.active[i] || continue
+        q = corner_fraction(cell_corners(ds.x, topo, i))
+        q >= least || (least = q)
+    end
+    s.extras.corner_fraction[k] = isfinite(least) ? least : NaN
+    _column_series!(s, k, ds, m.columns)
+    return nothing
+end
+_column_series!(s, k, ds, ::Nothing) = nothing
+function _column_series!(s, k, ds, c::_Columns{D}) where {D}
+    x = ds.x
+    for (l, (a, b)) in enumerate(c.ends)
+        chord = SVector{D}(ntuple(j -> x[D*(b-1)+j] - x[D*(a-1)+j], Val(D)))
+        s.columns.thickness[l, k] = dot(chord, c.direction[l])
+    end
+    tilt = 0.0
+    for (f, n0) in zip(c.faces, c.normal)
+        n = ds.geometry.face_normal[f]
+        tilt = max(tilt, 2 * atan(norm(n - n0), norm(n + n0)))
+    end
+    s.extras.row_tilt[k] = tilt
+    _alternation_series!(s, k, ds, c.rows)
+    return nothing
+end
+# The rows' alternation at entry `k`: a mesh's of two dimensions that keeps its row
+# faces; nothing on every other.
+_alternation_series!(s, k, ds, rows) = nothing
+function _alternation_series!(
+    s,
+    k,
+    ds::DerivedState{<:Any,<:Any,<:MeshGeometry{2}},
+    rows::RowFaces,
+)
+    s.extras.row_alternation[k] = row_alternation(rows, ds.geometry.face_normal).largest
+    return nothing
+end
+
+# The mean thickness of the columns at entry `k`, by their weights; `NaN` without
+# columns.
+_mean_thickness(s, k, ::Union{Nothing,_MovingMesh{Nothing}}) = NaN
+_mean_thickness(s, k, m::_MovingMesh{<:_Columns}) = sum(
+    m.columns.weight[l] * s.columns.thickness[l, k] for l in eachindex(m.columns.weight)
+)
 
 # The area-weighted mean outward unit normal of the faces of `tag` (a plain
 # mean where their area is zero), or `NaN` where the weighted normals cancel.
@@ -606,6 +795,7 @@ function _Series(ctx::_SeriesContext, material, n, nf, nt)
             p.name => ProbeSamples((zeros(nt), zeros(length(material.components), nt))) for
             p in ctx.probes
         ),
+        _column_series(ctx.motion, nt),
     )
 end
 
@@ -637,6 +827,8 @@ function _copy_entry!(dst::NamedTuple, k, src::NamedTuple, j)
     end
     return nothing
 end
+_copy_entry!(dst::ColumnSeries, k, src::ColumnSeries, j) =
+    _copy_entry!(dst.thickness, k, src.thickness, j)
 function _copy_entry!(dst::Union{GasDiagnostics,_Series}, k, src, j)
     for f in fieldnames(typeof(dst))
         f === :species && continue
@@ -670,6 +862,7 @@ function _unknown_entry!(x::NamedTuple, k)
     end
     return nothing
 end
+_unknown_entry!(x::ColumnSeries, k) = _unknown_entry!(x.thickness, k)
 function _unknown_entry!(x::Union{GasDiagnostics,_Series}, k)
     for f in fieldnames(typeof(x))
         f === :species || _unknown_entry!(getfield(x, f), k)
@@ -713,7 +906,9 @@ function _reduce!(s::_Series, k, u, t, def::ResidualDefinition, ws, ctx::_Series
     x.min_cell_thickness[k] = isfinite(thinnest) ? thinnest : NaN
     x.live_cells[k] = count(ds.active)
     top_node = line ? live_face(topo, ds.active, n_faces(topo)) : n_nodes(layout)
-    x.thickness_history[k] = line ? ds.x[max(top_node, 1)] - ds.x[1] : NaN
+    _motion_series!(s, k, ds, topo, ctx.motion)
+    x.thickness_history[k] =
+        line ? ds.x[max(top_node, 1)] - ds.x[1] : _mean_thickness(s, k, ctx.motion)
     x.cross_section_area_history[k] =
         has_chi(layout) ? measure_value(lateral_measure(topo, ds.A[])) : ds.A[]
     x.total_mass[k] = sum(ds.m) / exposed_area
@@ -986,6 +1181,7 @@ function _solution(
         z,
         correction,
         centers,
+        s.columns,
         s.boundary_T,
         surface_T,
         s.mass_loss_rate,

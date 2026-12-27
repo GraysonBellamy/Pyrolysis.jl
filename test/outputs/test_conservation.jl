@@ -959,13 +959,11 @@ function _without_columns(problem)
 end
 
 # The thickness the stop of `deck` measures, at the end of `sol`: the line's
-# own, the shortest of the box's five columns (nodes 1 to 5 at the bottom, 41
-# to 45 at the top) or the reacting slab's thinnest cell.
+# own, the shortest of the box's columns or the reacting slab's thinnest cell.
 function _stopped_thickness(deck, sol)
     deck == "line" && return sol.extras.thickness_history[end]
-    deck == "box" || return sol.extras.min_cell_thickness[end]
-    x = snapshot(sol, length(snapshot_times(sol))).x
-    return minimum(x[40+n][2] - x[n][2] for n = 1:5)
+    deck == "box" && return minimum(sol.columns.thickness[:, end])
+    return sol.extras.min_cell_thickness[end]
 end
 
 # Each deck: the problem, the solve's options, its exposed area per metre of

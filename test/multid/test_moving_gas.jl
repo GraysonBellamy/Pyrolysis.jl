@@ -1448,6 +1448,8 @@ function _whole_oriented_slab_solves(nx, nz, form)
     @test maximum(solution.gas.orthogonality) > GAS_ORTHOGONALITY_TOLERANCE
     tilt = _whole_row_tilts(prepared, solution)
     @test maximum(share .- tan.(tilt) ./ _whole_RATIO) <= 1e-12
+    # The solution reports the rows' tilt, read from the faces' normals.
+    @test all(abs.(solution.extras.row_tilt .- tilt) .<= 1e-12 .* max.(tilt, 1e-3))
     return (; solution, tilt)
 end
 

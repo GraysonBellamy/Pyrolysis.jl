@@ -9,7 +9,7 @@ its per-step recorder and the audit that closes it.
 """
 module Outputs
 
-using LinearAlgebra: det, dot, tr
+using LinearAlgebra: det, dot, norm, tr
 using StaticArrays: SMatrix, SVector
 using ..Meshes
 using ..States
@@ -20,6 +20,7 @@ using ..BoundaryConditions: compute_boundary_heat_fluxes, BlowingFace, Dirichlet
 using ..Kernels
 using ..Assembly
 using ..Deactivation
+using ..Closures: nodes_at_rest
 
 include("gas_diagnostics.jl")
 include("snapshots.jl")
