@@ -65,10 +65,11 @@ end
 
 @testset "the tolerances of a stretched moving mesh of two dimensions" begin
     # Columns 2 mm wide over rows 1, 2, 3 and 4 mm tall: each node's position
-    # tolerance along an axis is the share of the narrowest cell around it
-    # along that axis, and each cell's multiplier tolerance the share of its
-    # least extent squared over the first step, under the potential closure and
-    # under the column closure of a single column.
+    # tolerance along an axis is `reltol` times the narrowest cell around it
+    # along that axis, and each cell's multiplier tolerance `reltol` times its
+    # least extent squared over the first step, neither with the mass
+    # tolerance's `threshold`, under the potential closure and under the column
+    # closure of a single column.
     xs = [0.0, 0.002, 0.004, 0.006]
     zs = [0.0, 0.001, 0.003, 0.006, 0.010]
     problem(xs) = PyrolysisProblem(
@@ -83,7 +84,6 @@ end
         tspan = (0.0, 1.0),
     )
     reltol, threshold, dt = 1e-6, 1e-2, 1e-3
-    share = reltol * threshold
     potential = setup(
         problem(xs);
         use_ale = true,
@@ -110,12 +110,12 @@ end
         for b in eachindex(zs), a = 1:(nx+1)
             nd = a + (b - 1) * (nx + 1)
             hz = min(b > 1 ? zs[b] - zs[b-1] : Inf, b < length(zs) ? zs[b+1] - zs[b] : Inf)
-            @test tol[position_index(L, nd, 1)] ≈ share * 0.002 rtol = 1e-13
-            @test tol[position_index(L, nd, 2)] ≈ share * hz rtol = 1e-13
+            @test tol[position_index(L, nd, 1)] ≈ reltol * 0.002 rtol = 1e-13
+            @test tol[position_index(L, nd, 2)] ≈ reltol * hz rtol = 1e-13
         end
         for i = 1:n_cells(L)
             e = cp.def.setup.reference.thickness[i]
-            @test tol[multiplier_index(L, i)] ≈ share * e^2 / dt rtol = 1e-13
+            @test tol[multiplier_index(L, i)] ≈ reltol * e^2 / dt rtol = 1e-13
         end
     end
 end
@@ -198,9 +198,9 @@ end
 
 function _meridian_tolerances()
     # Rings 1, 2 and 3 mm wide from the axis over rows 2, 1 and 2 mm tall:
-    # each node's position tolerance along r and along z is the share of the
+    # each node's position tolerance along r and along z is `reltol` times the
     # narrowest cell around it along that axis, an axis node's included, and
-    # each cell's multiplier tolerance the share of its least extent squared
+    # each cell's multiplier tolerance `reltol` times its least extent squared
     # over the first step.
     rs = [0.0, 0.001, 0.003, 0.006]
     zs = [0.0, 0.002, 0.003, 0.005]
@@ -216,7 +216,6 @@ function _meridian_tolerances()
         tspan = (0.0, 1.0),
     )
     reltol, threshold, dt = 1e-6, 1e-2, 1e-3
-    share = reltol * threshold
     potential = setup(
         problem(rs);
         use_ale = true,
@@ -244,12 +243,12 @@ function _meridian_tolerances()
             nd = a + (b - 1) * (nr + 1)
             hr = min(a > 1 ? rs[a] - rs[a-1] : Inf, a <= nr ? rs[a+1] - rs[a] : Inf)
             hz = min(b > 1 ? zs[b] - zs[b-1] : Inf, b < length(zs) ? zs[b+1] - zs[b] : Inf)
-            @test tol[position_index(L, nd, 1)] ≈ share * hr rtol = 1e-13
-            @test tol[position_index(L, nd, 2)] ≈ share * hz rtol = 1e-13
+            @test tol[position_index(L, nd, 1)] ≈ reltol * hr rtol = 1e-13
+            @test tol[position_index(L, nd, 2)] ≈ reltol * hz rtol = 1e-13
         end
         for i = 1:n_cells(L)
             e = cp.def.setup.reference.thickness[i]
-            @test tol[multiplier_index(L, i)] ≈ share * e^2 / dt rtol = 1e-13
+            @test tol[multiplier_index(L, i)] ≈ reltol * e^2 / dt rtol = 1e-13
         end
     end
 end
@@ -299,9 +298,9 @@ end
 
 function _annulus_tolerances()
     # A ring of 2 × 8 cells pinned on its inner circle: each node's position
-    # tolerance along x and along y is the share of the narrowest cell around
+    # tolerance along x and along y is `reltol` times the narrowest cell around
     # it along that axis, the cells' mean chords as on any planar cell, and
-    # each cell's multiplier tolerance the share of its least extent squared
+    # each cell's multiplier tolerance `reltol` times its least extent squared
     # over the first step.
     r, n_θ = [0.004, 0.005, 0.007], 8
     mesh = annulus_mesh(r, n_θ; pinned = (:inner,))
@@ -318,7 +317,6 @@ function _annulus_tolerances()
         tspan = (0.0, 1.0),
     )
     reltol, threshold, dt = 1e-6, 1e-2, 1e-3
-    share = reltol * threshold
     cp = setup(problem; use_ale = true, reltol, threshold, time_scale = dt)
     L = cp.def.layout
     tol = cp.abstol
@@ -336,10 +334,10 @@ function _annulus_tolerances()
         h[k, nd] = min(h[k, nd], chords[i][k])
     end
     for nd = 1:n_nodes(topo), k = 1:2
-        @test tol[position_index(L, nd, k)] ≈ share * h[k, nd] rtol = 1e-13
+        @test tol[position_index(L, nd, k)] ≈ reltol * h[k, nd] rtol = 1e-13
     end
     for i = 1:n_cells(L)
-        @test tol[multiplier_index(L, i)] ≈ share * minimum(chords[i])^2 / dt rtol = 1e-13
+        @test tol[multiplier_index(L, i)] ≈ reltol * minimum(chords[i])^2 / dt rtol = 1e-13
     end
 end
 

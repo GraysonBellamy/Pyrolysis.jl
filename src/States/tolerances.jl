@@ -77,15 +77,20 @@ deactivation threshold resolves its temperature to `abstol` as the
 temperature form does; radiation rows `reltol · radiation_scale`, the
 scale of the radiative fluxes [W/m²].
 
-On a moving mesh: coordinate `k` of node `n`'s position
-`reltol · threshold · h_{n,k}`, with `h_{n,k}` the smallest initial extent
-along axis `k` of the cells around the node
-([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents); on a line the
-distance between its nodes), so a position error moves a cell's
-concentrations by the relative amount its mass tolerance allows; the node
-velocities that over `time_scale` [s], the first step; the closure's
-multipliers, a velocity times a length, `reltol · threshold · hᵢ² /
-time_scale`, `hᵢ` the cell's smallest initial extent; the history pair the
+On a moving line: the position of node `n` `reltol · threshold · h_n`, with
+`h_n` the length of the shorter of the cells around it, so a position error
+moves a cell's concentrations by the relative amount its mass tolerance
+allows; the node velocities that over `time_scale` [s], the first step. On a
+moving mesh of more dimensions `h_{n,k}` is the smallest initial extent along
+axis `k` of the cells around node `n`
+([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents)). Where a closure's
+multipliers move it: coordinate `k` of the node's position `reltol · h_{n,k}`,
+so a position error moves a cell's concentrations by the relative amount a
+component's `reltol · m` allows, as the masses held in quantity are held; the
+multipliers, a velocity times a length, `reltol · hᵢ² / time_scale`, `hᵢ` the
+cell's smallest initial extent. Where the node velocities are unknowns (a
+prescribed mesh velocity): the position `reltol · threshold · h_{n,k}` and the
+velocity that over `time_scale`, as on a line. On either: the history pair the
 mass tolerance of its cell; the deformation gradient `reltol`; the
 cross-section measure `reltol · A₀`; and its lateral rate the smallest
 velocity tolerance spread over the initial thickness.
@@ -118,8 +123,9 @@ function abstol_vector(
             end
         end
         w_min = Inf
+        τ = reltol * _mesh_threshold(layout, threshold)
         for nd = 1:n_nodes(layout), k = 1:D
-            tol[position_index(layout, nd, k)] = reltol * threshold * h[k, nd]
+            tol[position_index(layout, nd, k)] = τ * h[k, nd]
             w_tol = reltol * threshold * h[k, nd] / time_scale
             closure_unknowns(layout) === :velocities &&
                 (tol[velocity_index(layout, nd, k)] = w_tol)
@@ -127,8 +133,7 @@ function abstol_vector(
         end
         if closure_unknowns(layout) === :multipliers
             for i = 1:n_cells(layout)
-                tol[multiplier_index(layout, i)] =
-                    reltol * threshold * ref.thickness[i]^2 / time_scale
+                tol[multiplier_index(layout, i)] = τ * ref.thickness[i]^2 / time_scale
             end
         end
         if has_chi(layout)
@@ -173,6 +178,16 @@ function abstol_vector(
     end
     return tol
 end
+
+# The factor of `reltol` in the tolerances of a moving mesh's positions and
+# multipliers: the mass tolerance's `threshold` where the node velocities are
+# unknowns (a line, a prescribed mesh velocity); none where a closure's
+# multipliers move the mesh, since there the positions and the multipliers, `D`
+# coordinates per node and one multiplier per cell, would otherwise set the
+# step, held tighter by that factor than the masses present in quantity whose
+# concentrations they carry.
+@inline _mesh_threshold(layout::StateLayout, threshold) =
+    closure_unknowns(layout) === :multipliers ? 1.0 : threshold
 
 @inline _energy_tolerance(::TemperatureState, laws, ref, m0, T0, i, abstol, threshold) =
     abstol
