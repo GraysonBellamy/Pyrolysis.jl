@@ -1,0 +1,9 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+40,"peak pressure's error against the reference, the flows' worst",-1.4487419707860827,0.0,1.4487419707860827,5.0,true
+40,"ratio 100, zigzag rows: share of the outflow through the left end",50.000000000000774,50.00000000000004,7.318590178329032e-13,Inf,true
+40,"ratio 100, zigzag rows: share of the outflow through the right end",49.99999999999923,49.99999999999994,7.105427357601002e-13,Inf,true
+40,"ratio 100, zigzag rows: share of the conductance left out by the two-point flux",0.0014220000016067931,NaN,0.0014220000016067931,Inf,true
+40,"ratio 100, zigzag rows: alternation of the rows",0.14400000000000562,NaN,0.14400000000000562,Inf,true
+40,"Newton steps to the steady state, the most over the flows",8.0,NaN,8.0,26.0,true
+40,"gas outflow against the source, the flows' worst relative difference",-3.0938256926953097e-15,0.0,3.0938256926953097e-15,1.0e-9,true
+40,"lowest pressure of the flows less p₀",101.03304888054845,NaN,0.0,2.2250738585072014e-308,true

@@ -1,0 +1,23 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-6",6.196054459906009e-5,NaN,6.196054459906009e-5,0.001,true
+20,"largest |top − the line's| / initial thickness, reltol 1.0e-6",4.148114837732031e-9,NaN,4.148114837732031e-9,9.999999999999999e-5,true
+20,"largest |A/A₀ − the line's|, reltol 1.0e-6",6.3220372270578196e-9,NaN,6.3220372270578196e-9,9.999999999999999e-5,true
+20,"largest |x/x₀ − (A/A₀)^½| of a node across the columns, reltol 1.0e-6",1.83135950848623e-10,NaN,1.83135950848623e-10,9.999999999999999e-5,true
+20,"largest spread of the temperatures across the four columns, reltol 1.0e-6",2.489741746103391e-11,NaN,2.489741746103391e-11,1.0e-10,true
+20,"largest spread of the top across the four columns, reltol 1.0e-6",7.979727989493313e-17,NaN,7.979727989493313e-17,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-6",0.5975632207848203,NaN,0.5975632207848203,1.0,true
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-8",1.6028205891416292e-6,NaN,1.6028205891416292e-6,1.0e-5,true
+20,"largest |top − the line's| / initial thickness, reltol 1.0e-8",1.1147593265148359e-10,NaN,1.1147593265148359e-10,1.0e-6,true
+20,"largest |A/A₀ − the line's|, reltol 1.0e-8",1.683591044354671e-10,NaN,1.683591044354671e-10,1.0e-6,true
+20,"largest |x/x₀ − (A/A₀)^½| of a node across the columns, reltol 1.0e-8",4.941935749513959e-12,NaN,4.941935749513959e-12,1.0e-6,true
+20,"largest spread of the temperatures across the four columns, reltol 1.0e-8",2.5011104298755527e-11,NaN,2.5011104298755527e-11,1.0e-10,true
+20,"largest spread of the top across the four columns, reltol 1.0e-8",1.3704315460216776e-16,NaN,1.3704315460216776e-16,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-8",0.5143708591283807,NaN,0.5143708591283807,1.0,true
+20,"fall of the temperature difference, reltol 1.0e-6 over 1.0e-8",38.657192837934716,NaN,38.657192837934716,Inf,true
+20,"fall of the top difference, reltol 1.0e-6 over 1.0e-8",37.21085564451499,NaN,37.21085564451499,Inf,true
+20,"fall of the A/A₀ difference, reltol 1.0e-6 over 1.0e-8",37.550907913513456,NaN,37.550907913513456,Inf,true
+20,"fall of the stretch difference, reltol 1.0e-6 over 1.0e-8",37.05753375418417,NaN,37.05753375418417,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-6",551.0,616.0,65.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-6",79.0,88.0,9.0,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-8",1303.0,1528.0,225.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-8",124.0,145.0,21.0,Inf,true

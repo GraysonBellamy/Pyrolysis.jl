@@ -1,0 +1,8 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"peak pressure's error against the reference, the flows' worst",-0.19031028475514633,0.0,0.19031028475514633,0.3,true,"% of the peak of p² − p₀², at ratio 100, a = 0.5; observed -0.190 and -0.190"
+"share of the outflow through the top's left half, the flows' worst error",-0.37459926911634456,0.0,0.37459926911634456,Inf,true,"percentage points, at ratio 10000, a = 0.3; observed -0.375 and -0.375; reported, not asserted"
+"share of the outflow through a quarter of the top, the flows' worst error",-0.28369543017324195,0.0,0.28369543017324195,Inf,true,"percentage points, at ratio 10000, a = 0.5; observed -0.284 and -0.284; reported, not asserted"
+"share of the outflow through an end, the flows' worst error",0.32928136616284576,0.0,0.32928136616284576,Inf,true,"percentage points, at ratio 10000, a = 0.3; observed +0.329 and +0.329; reported, not asserted"
+"Newton steps to the steady state, the most over the flows",8.0,NaN,8.0,26.0,true,"at most 25, where the iteration gives up; observed 8 and 8"
+"gas outflow against the source, the flows' worst relative difference",-1.7907814767226327e-14,0.0,1.7907814767226327e-14,1.0e-9,true,"relative to the source; criterion, at ratio 10000, a = 0.5; observed 1.8e-14 and 2.2e-14"
+"lowest pressure of the flows less p₀",1.3129279035201762,NaN,0.0,2.2250738585072014e-308,true,"Pa; no cell below p₀, the error its deficit; observed +1.31 and +1.31 Pa"

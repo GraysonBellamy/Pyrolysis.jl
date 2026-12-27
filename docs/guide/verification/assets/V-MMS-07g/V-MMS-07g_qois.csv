@@ -1,0 +1,8 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"order in time of the temperature, 1/4 → 1/8 s",4.985028010051418,5.0,0.014971989948581843,0.5,true,"observed 4.985 and 5.062 (temperature and enthalpy forms)"
+"order in time of the temperature, 1/8 → 1/16 s",4.992752284300344,5.0,0.007247715699656432,0.5,true,"observed 4.993 and 5.050 (temperature and enthalpy forms)"
+"order in time of the first solid's concentration, 1/4 → 1/8 s",5.032223721388706,5.0,0.03222372138870622,Inf,true,"observed 5.032 and 5.032 (temperature and enthalpy forms); reported, not asserted"
+"order in time of the first solid's concentration, 1/8 → 1/16 s",5.0338855581141715,5.0,0.03388555811417149,Inf,true,"observed 5.034 and 5.034 (temperature and enthalpy forms); reported, not asserted"
+"order in time of the second solid's concentration, 1/4 → 1/8 s",5.0286526557265425,5.0,0.02865265572654252,Inf,true,"observed 5.029 and 5.029 (temperature and enthalpy forms); reported, not asserted"
+"order in time of the second solid's concentration, 1/8 → 1/16 s",5.003149956375929,5.0,0.003149956375929186,Inf,true,"observed 5.003 and 4.999 (temperature and enthalpy forms); reported, not asserted"
+"largest cell-temperature difference, 1/16 s against 1/64 s",1.020907802740112e-10,0.0,1.020907802740112e-10,Inf,true,"observed 1.02e-10 and 9.4e-11 K; reported, not asserted"

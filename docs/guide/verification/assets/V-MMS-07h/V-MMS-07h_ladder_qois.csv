@@ -1,0 +1,13 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+6,"largest spread of the temperature over the cells, columns along the height",9.549694368615746e-12,0.0,9.549694368615746e-12,1.0e-10,true
+6,"largest spread of the wood over the cells, columns along the height",7.554490366601385e-14,0.0,7.554490366601385e-14,1.0e-12,true
+6,"largest spread of the char over the cells, columns along the height",2.4840574042173102e-14,0.0,2.4840574042173102e-14,1.0e-12,true
+6,"largest spread of the gas over the cells, columns along the height",1.155363391753294e-13,0.0,1.155363391753294e-13,1.0e-12,true
+6,"largest spread of V/V₀ over the cells, columns along the height",3.2085445411667024e-14,0.0,3.2085445411667024e-14,Inf,true
+6,"volume left at 60 s, columns along the height",0.5000196204552056,0.5,1.9620455205648923e-5,Inf,true
+6,"largest spread of the temperature over the cells, columns along the radius",1.4551915228366852e-11,0.0,1.4551915228366852e-11,1.0e-10,true
+6,"largest spread of the wood over the cells, columns along the radius",1.1175416148034856e-13,0.0,1.1175416148034856e-13,1.0e-12,true
+6,"largest spread of the char over the cells, columns along the radius",3.436184670135845e-14,0.0,3.436184670135845e-14,1.0e-12,true
+6,"largest spread of the gas over the cells, columns along the radius",1.609505848288357e-13,0.0,1.609505848288357e-13,1.0e-12,true
+6,"largest spread of V/V₀ over the cells, columns along the radius",3.83026943495679e-14,0.0,3.83026943495679e-14,Inf,true
+6,"volume left at 60 s, columns along the radius",0.5000196259847907,0.5,1.9625984790661022e-5,Inf,true

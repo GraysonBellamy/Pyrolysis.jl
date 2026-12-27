@@ -1,0 +1,17 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-6",7.6866375593454e-6,NaN,7.6866375593454e-6,0.001,true
+20,"largest |outer radius − the line's| / initial thickness, reltol 1.0e-6",2.1669124827816688e-10,NaN,2.1669124827816688e-10,9.999999999999999e-5,true
+20,"largest spread of the temperatures across the two rows, reltol 1.0e-6",1.5916157281026244e-12,NaN,1.5916157281026244e-12,1.0e-10,true
+20,"largest spread of the outer radius across the two rows, reltol 1.0e-6",8.673617379884035e-18,NaN,8.673617379884035e-18,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-6",0.005664630194570021,NaN,0.005664630194570021,1.0,true
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-8",1.4432383750317967e-6,NaN,1.4432383750317967e-6,1.0e-5,true
+20,"largest |outer radius − the line's| / initial thickness, reltol 1.0e-8",6.1720940858212e-11,NaN,6.1720940858212e-11,1.0e-6,true
+20,"largest spread of the temperatures across the two rows, reltol 1.0e-8",1.0231815394945443e-12,NaN,1.0231815394945443e-12,1.0e-10,true
+20,"largest spread of the outer radius across the two rows, reltol 1.0e-8",6.938893903907228e-18,NaN,6.938893903907228e-18,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-8",0.01692004156580399,NaN,0.01692004156580399,1.0,true
+20,"fall of the temperature difference, reltol 1.0e-6 over 1.0e-8",5.325965337622104,NaN,5.325965337622104,Inf,true
+20,"fall of the outer radius difference, reltol 1.0e-6 over 1.0e-8",3.510822182311824,NaN,3.510822182311824,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-6",134.0,147.0,13.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-6",11.0,14.0,3.0,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-8",312.0,359.0,47.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-8",31.0,26.0,5.0,Inf,true

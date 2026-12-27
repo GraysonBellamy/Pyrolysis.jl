@@ -1,0 +1,29 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+8,"L² cell-temperature error at 5 s",0.18279898395363878,0.0,0.18279898395363878,0.5484,true
+8,"L∞ cell-temperature error at 5 s",0.5348156894115164,0.0,0.5348156894115164,1.6044,true
+8,"L² relative error of the solid's concentration",0.0005125083274201227,0.0,0.0005125083274201227,0.0015375000000000002,true
+8,"L∞ relative error of the solid's concentration",0.0024224725123715984,0.0,0.0024224725123715984,0.007266,true
+8,"L² relative error of the gas's concentration",0.015050564957393025,0.0,0.015050564957393025,0.045149999999999996,true
+8,"L∞ relative error of the gas's concentration",0.04522949874952742,0.0,0.04522949874952742,0.13569,true
+8,"largest distance of a node from its exact trajectory",3.643583386875489e-5,0.0,3.643583386875489e-5,Inf,true
+16,"L² cell-temperature error at 5 s",0.04548021463132917,0.0,0.04548021463132917,0.5484,true
+16,"L∞ cell-temperature error at 5 s",0.1336276689786473,0.0,0.1336276689786473,1.6044,true
+16,"L² relative error of the solid's concentration",0.00012766457382767436,0.0,0.00012766457382767436,0.0015375000000000002,true
+16,"L∞ relative error of the solid's concentration",0.0009320647999214726,0.0,0.0009320647999214726,0.007266,true
+16,"L² relative error of the gas's concentration",0.0037673912254292674,0.0,0.0037673912254292674,0.045149999999999996,true
+16,"L∞ relative error of the gas's concentration",0.011420872536134663,0.0,0.011420872536134663,0.13569,true
+16,"largest distance of a node from its exact trajectory",1.8578007683855285e-5,0.0,1.8578007683855285e-5,Inf,true
+32,"L² cell-temperature error at 5 s",0.011250579739898136,0.0,0.011250579739898136,0.5484,true
+32,"L∞ cell-temperature error at 5 s",0.03364980086792002,0.0,0.03364980086792002,1.6044,true
+32,"L² relative error of the solid's concentration",3.1674453768645836e-5,0.0,3.1674453768645836e-5,0.0015375000000000002,true
+32,"L∞ relative error of the solid's concentration",0.0003806680413290797,0.0,0.0003806680413290797,0.007266,true
+32,"L² relative error of the gas's concentration",0.0009278064740365931,0.0,0.0009278064740365931,0.045149999999999996,true
+32,"L∞ relative error of the gas's concentration",0.002879135164236546,0.0,0.002879135164236546,0.13569,true
+32,"largest distance of a node from its exact trajectory",9.244835324298279e-6,0.0,9.244835324298279e-6,Inf,true
+64,"L² cell-temperature error at 5 s",0.002787737094634932,0.0,0.002787737094634932,0.5484,true
+64,"L∞ cell-temperature error at 5 s",0.008415963721859043,0.0,0.008415963721859043,1.6044,true
+64,"L² relative error of the solid's concentration",7.875977462059796e-6,0.0,7.875977462059796e-6,0.0015375000000000002,true
+64,"L∞ relative error of the solid's concentration",0.00016662293096614267,0.0,0.00016662293096614267,0.007266,true
+64,"L² relative error of the gas's concentration",0.00022909538046323282,0.0,0.00022909538046323282,0.045149999999999996,true
+64,"L∞ relative error of the gas's concentration",0.0007198686665665921,0.0,0.0007198686665665921,0.13569,true
+64,"largest distance of a node from its exact trajectory",4.5901613517523344e-6,0.0,4.5901613517523344e-6,Inf,true

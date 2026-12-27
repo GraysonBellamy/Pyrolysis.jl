@@ -1,0 +1,19 @@
+"series","1 the left end, 2 to 5 the quarters of the top, 6 the right end","share of the outflow (%)","exact"
+"ratio 0.1, uniform source",1.0,0.0,0.0
+"ratio 0.1, uniform source",2.0,25.296913822057853,25.161794104939826
+"ratio 0.1, uniform source",3.0,24.70308617794228,24.838205895060014
+"ratio 0.1, uniform source",4.0,24.70308617794248,24.838205895060113
+"ratio 0.1, uniform source",5.0,25.296913822057366,25.16179410494004
+"ratio 0.1, uniform source",6.0,0.0,0.0
+"ratio 0.1, graded source",1.0,0.0,0.0
+"ratio 0.1, graded source",2.0,47.82727290550666,47.59676931743071
+"ratio 0.1, graded source",3.0,33.84769052268087,34.07641348212044
+"ratio 0.1, graded source",4.0,15.558481833204269,15.599998307999721
+"ratio 0.1, graded source",5.0,2.7665547386081473,2.726818892449157
+"ratio 0.1, graded source",6.0,0.0,0.0
+"ratio 10, rows tilted to 41°",1.0,0.0,0.0
+"ratio 10, rows tilted to 41°",2.0,25.000000000000476,25.00000000000003
+"ratio 10, rows tilted to 41°",3.0,24.999999999999726,25.000000000000032
+"ratio 10, rows tilted to 41°",4.0,25.00000000000062,24.9999999999999
+"ratio 10, rows tilted to 41°",5.0,24.999999999999126,25.00000000000005
+"ratio 10, rows tilted to 41°",6.0,0.0,0.0

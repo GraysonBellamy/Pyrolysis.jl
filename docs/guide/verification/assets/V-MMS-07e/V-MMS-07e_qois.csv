@@ -1,0 +1,8 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-temperature error at 5 s",0.002787737094634932,0.0,0.002787737094634932,0.5484,true,"3× the larger; observed 0.1828 and 0.1828 K (n = 8, temperature and enthalpy forms)"
+"L∞ cell-temperature error at 5 s",0.008415963721859043,0.0,0.008415963721859043,1.6044,true,"3× the larger; observed 0.5348 and 0.5348 K (n = 8, temperature and enthalpy forms)"
+"L² relative error of the solid's concentration",7.875977462059796e-6,0.0,7.875977462059796e-6,0.0015375000000000002,true,"3× the larger; observed 0.0005125 and 0.0005125 (n = 8, temperature and enthalpy forms)"
+"L∞ relative error of the solid's concentration",0.00016662293096614267,0.0,0.00016662293096614267,0.007266,true,"3× the larger; observed 0.002422 and 0.002422 (n = 8, temperature and enthalpy forms)"
+"L² relative error of the gas's concentration",0.00022909538046323282,0.0,0.00022909538046323282,0.045149999999999996,true,"3× the larger; observed 0.01505 and 0.01505 (n = 8, temperature and enthalpy forms)"
+"L∞ relative error of the gas's concentration",0.0007198686665665921,0.0,0.0007198686665665921,0.13569,true,"3× the larger; observed 0.04523 and 0.04523 (n = 8, temperature and enthalpy forms)"
+"largest distance of a node from its exact trajectory",4.5901613517523344e-6,0.0,4.5901613517523344e-6,Inf,true,"observed 3.644e-5 and 3.644e-5 m (n = 8); reported, not asserted"

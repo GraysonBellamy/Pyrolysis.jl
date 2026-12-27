@@ -1,0 +1,17 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-6",1.6508662383785122e-5,NaN,1.6508662383785122e-5,0.001,true
+20,"largest |top − the line's| / initial thickness, reltol 1.0e-6",4.959274310656347e-10,NaN,4.959274310656347e-10,9.999999999999999e-5,true
+20,"largest spread of the temperatures across the two rings, reltol 1.0e-6",1.9326762412674725e-12,NaN,1.9326762412674725e-12,1.0e-10,true
+20,"largest spread of the top across the two rings, reltol 1.0e-6",2.42861286636753e-17,NaN,2.42861286636753e-17,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-6",0.004325061217603935,NaN,0.004325061217603935,1.0,true
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-8",1.1925532135137473e-6,NaN,1.1925532135137473e-6,1.0e-5,true
+20,"largest |top − the line's| / initial thickness, reltol 1.0e-8",1.1590190612809081e-10,NaN,1.1590190612809081e-10,1.0e-6,true
+20,"largest spread of the temperatures across the two rings, reltol 1.0e-8",1.0231815394945443e-12,NaN,1.0231815394945443e-12,1.0e-10,true
+20,"largest spread of the top across the two rings, reltol 1.0e-8",3.469446951953614e-18,NaN,3.469446951953614e-18,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-8",0.019260054129371023,NaN,0.019260054129371023,1.0,true
+20,"fall of the temperature difference, reltol 1.0e-6 over 1.0e-8",13.84312431236832,NaN,13.84312431236832,Inf,true
+20,"fall of the top difference, reltol 1.0e-6 over 1.0e-8",4.27885483192617,NaN,4.27885483192617,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-6",115.0,113.0,2.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-6",11.0,7.0,4.0,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-8",235.0,270.0,35.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-8",20.0,25.0,5.0,Inf,true
