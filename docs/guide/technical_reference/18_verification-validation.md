@@ -136,18 +136,18 @@ environment should not carry.
   group of the cases reads their tags and names its cases in
   `PYROLYSIS_VERIFICATION_ONLY`; a list already in that variable is left as it is.
 - **Continuous integration** (`.github/workflows/tests.yml`) runs a fast matrix on
-  every pull request and every push to `main` (the seven module groups and the
-  verification cases side by side, in the temperature form, without the spot
-  checks, the case of the full tier alone and the module suites' longest solves) and a
-  full matrix weekly (the
-  same eight parts side by side as
-  `Pkg.test()` runs them for a user, with the spot checks, and the verification
-  cases in the enthalpy form with their spot checks). On every run a job on
-  Julia 1.10, the oldest version the package's compat admits, runs
-  `test/integration/test_policies.jl` and a solve of the Douglas fir section of
-  two dimensions in an environment of its own (`.github/oldest_environment.jl`:
-  the package and the solvers the tests load at the test manifest's versions
-  where Julia 1.10 admits them), since the test environment needs Julia 1.12.
+  every pull request and every push to `main` (the nine module groups and the
+  two groups of verification cases side by side, in the temperature form, without
+  the spot checks, the case of the full tier alone and the module suites' longest
+  solves) and a full matrix weekly (the same eleven parts side by side as
+  `Pkg.test()` runs them for a user, with the spot checks, and the two groups of
+  verification cases in the enthalpy form with their spot checks). On every run
+  two jobs on Julia 1.10, the oldest version the package's compat admits, run
+  `test/integration/test_policies.jl` and two solves of the Douglas fir section
+  of two dimensions, on a fixed mesh and on a mesh that moves with the solid, each
+  job in an environment of its own (`.github/oldest_environment.jl`: the package
+  and the solvers the tests load at the test manifest's versions where Julia 1.10
+  admits them), since the test environment needs Julia 1.12.
 - **Report mode** runs in the isolated environment `scripts/verification/` (its
   own `Project.toml` with CairoMakie, so the test manifest stays free of plotting
   dependencies):

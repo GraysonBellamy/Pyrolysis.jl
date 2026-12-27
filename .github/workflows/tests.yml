@@ -3,25 +3,29 @@
 # fast, on pull requests to main, on pushes to main and by dispatch: every
 # suite at its CI resolution in the temperature form, without the convergence
 # spot checks and the module suites' longest solves (PYROLYSIS_TEST_FAST), in
-# eight jobs side by side: the module suites in their seven groups
-# (test/runtests.jl) and the verification cases.
+# eleven jobs side by side: the module suites in their nine groups
+# (test/runtests.jl) and the verification cases in their two, those on a line
+# and those of two and three dimensions.
 # The package is built without its precompile workloads, whose test runs them
 # in the test process. The run on main leaves a cache each pull request's first
 # run restores (a pull request cannot read another's).
 #
 # full, weekly and by dispatch with `matrix: full`: every suite as `Pkg.test()`
 # runs it for a user (the verification cases with their spot checks, both
-# energy forms in the module suites), in the fast matrix's eight parts side by
-# side, and the verification cases in the enthalpy form with their spot
-# checks. The package is built with its precompile workloads, as for a user.
+# energy forms in the module suites), in the fast matrix's eleven parts side
+# by side, and the two groups of verification cases in the enthalpy form with
+# their spot checks. The package is built with its precompile workloads, as for
+# a user.
 #
 # oldest, on every run: Julia 1.10, the oldest version the package's compat
-# admits, runs the tests of the integration policies and the structured linear
-# solves (test/integration/test_policies.jl) and a solve of the Douglas fir
-# section of two dimensions, its first 10 s on 20 x 10 cells. The test
-# environment needs a newer Julia (its JET), so the job builds an environment
-# of its own: the package and the solvers its tests load, each at the test
-# manifest's version where Julia 1.10 admits it (.github/oldest_environment.jl).
+# admits, in two jobs side by side. One runs the tests of the integration
+# policies and the structured linear solves
+# (test/integration/test_policies.jl); the other solves the Douglas fir section
+# of two dimensions over its first 10 s on 20 x 10 cells, on a fixed mesh and
+# on a mesh that moves with the solid. The test environment needs a newer Julia
+# (its JET), so each job builds an environment of its own: the package and the
+# solvers its tests load, each at the test manifest's version where Julia 1.10
+# admits it (.github/oldest_environment.jl).
 #
 # Package images are built for a fixed CPU target rather than the runner's own
 # CPU, which varies between runs: a cache built natively on one CPU model is
@@ -60,10 +64,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Module suites (Jacobian, multi-D)
+          - name: Module suites (Jacobian, multi-D checks)
             group: jacobian
-          - name: Module suites (multi-D solves, checks and reductions)
+          - name: Module suites (multi-D, reductions)
             group: multid
+          - name: Module suites (solves)
+            group: solves
+          - name: Module suites (moving meshes of two dimensions)
+            group: moving
           - name: Module suites (kernels, type analysis)
             group: kernels
           - name: Module suites (burnout)
@@ -74,8 +82,10 @@ jobs:
             group: outputs
           - name: Module suites (other)
             group: other
-          - name: Verification cases
+          - name: Verification cases (on a line)
             group: domains
+          - name: Verification cases (two and three dimensions)
+            group: domains_multid
     env:
       PYROLYSIS_TEST_FAST: "1"
       PYROLYSIS_TEST_GROUP: ${{ matrix.group }}
@@ -108,12 +118,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Module suites (Jacobian, multi-D)
+          - name: Module suites (Jacobian, multi-D checks)
             energy: temperature
             group: jacobian
-          - name: Module suites (multi-D solves, checks and reductions)
+          - name: Module suites (multi-D, reductions)
             energy: temperature
             group: multid
+          - name: Module suites (solves)
+            energy: temperature
+            group: solves
+          - name: Module suites (moving meshes of two dimensions)
+            energy: temperature
+            group: moving
           - name: Module suites (kernels, type analysis)
             energy: temperature
             group: kernels
@@ -129,12 +145,18 @@ jobs:
           - name: Module suites (other)
             energy: temperature
             group: other
-          - name: Verification cases
+          - name: Verification cases (on a line)
             energy: temperature
             group: domains
-          - name: Verification cases, enthalpy form
+          - name: Verification cases (two and three dimensions)
+            energy: temperature
+            group: domains_multid
+          - name: Verification cases (on a line), enthalpy form
             energy: enthalpy
             group: domains
+          - name: Verification cases (two and three dimensions), enthalpy form
+            energy: enthalpy
+            group: domains_multid
     env:
       PYROLYSIS_ENERGY_STATE: ${{ matrix.energy }}
       PYROLYSIS_TEST_GROUP: ${{ matrix.group }}
@@ -156,9 +178,17 @@ jobs:
         run: julia --color=yes --project=. -e 'using Pkg; Pkg.test()'
 
   oldest:
-    name: Oldest supported Julia (integration policies, a section of two dimensions)
+    name: Oldest supported Julia (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: integration policies, structured linear solves
+            part: policies
+          - name: sections of two dimensions
+            part: sections
     env:
       JULIA_PKG_PRECOMPILE_AUTO: "0"
     steps:
@@ -179,8 +209,10 @@ jobs:
           echo "event ${{ github.event_name }}"
           julia --project="$RUNNER_TEMP/oldest" -e 'using InteractiveUtils; versioninfo()'
       - name: Run the tests of the integration policies and the structured linear solves
+        if: matrix.part == 'policies'
         run: julia --color=yes --project="$RUNNER_TEMP/oldest" -e 'using Test; @testset "test/integration/test_policies.jl" begin include("test/integration/test_policies.jl") end'
       - name: Solve a section of two dimensions
+        if: matrix.part == 'sections'
         run: |
           julia --color=yes --project="$RUNNER_TEMP/oldest" -e '
             using Test, Pyrolysis
@@ -190,6 +222,21 @@ jobs:
                     douglas_fir_section(20, 10; grain = true, t_end = 10.0);
                     DOUGLAS_FIR_SOLVE...,
                     use_ale = false,
+                    pressure_tolerance = 10.0,
+                )
+                @test sol.retcode === :Success
+            end'
+      - name: Solve a section of two dimensions on a mesh that moves with the solid
+        if: matrix.part == 'sections'
+        run: |
+          julia --color=yes --project="$RUNNER_TEMP/oldest" -e '
+            using Test, Pyrolysis
+            include("examples/douglas_fir_deck.jl")
+            @testset "the Douglas fir section on 20 x 10 cells moving with the solid, its first 10 s" begin
+                sol = solve(
+                    douglas_fir_section(20, 10; grain = true, fixed = false, t_end = 10.0);
+                    DOUGLAS_FIR_SOLVE...,
+                    use_ale = true,
                     pressure_tolerance = 10.0,
                 )
                 @test sol.retcode === :Success
