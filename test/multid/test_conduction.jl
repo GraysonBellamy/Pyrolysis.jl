@@ -746,6 +746,8 @@ using Pyrolysis.Kernels: find_kernel
 using Pyrolysis.Outputs: PyrolysisSolution, SolverStatistics
 using ForwardDiff
 
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+
 const _mixed = (
     left = DirichletThermalBC(350.0),
     right = HeatFluxBC(1e3),
@@ -887,15 +889,17 @@ function _central_differences(cp, u; t = 0.0)
     return J
 end
 
-# The dense Jacobian holds its nonzeros inside the pattern, equals the colored
-# Jacobian per entry and central differences to their truncation error.
+# The dense Jacobian equals central differences to their truncation error and, but for
+# the columns of the positions the closure holds, has its nonzeros inside the pattern
+# and equals the colored Jacobian per entry.
 function _derivatives(cp; t = 0.0)
     u = cp.u0
     Jd = dense_jacobian(cp.def, cp.ws, u, t)
     J = jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, t)
     @test all(isfinite, Jd)
-    @test isempty(missing_entries(Jd, cp.jacobian.pattern))
-    @test compare_entries(Matrix(J), Jd; rtol = 1e-12).passed
+    Jd_free = without_held_columns(Jd, cp, u, t; J)
+    @test isempty(missing_entries(Jd_free, cp.jacobian.pattern))
+    @test compare_entries(Matrix(J), Jd_free; rtol = 1e-12).passed
     @test compare_entries(Jd, _central_differences(cp, u; t); rtol = 1e-6).passed
     return Jd
 end
@@ -2014,15 +2018,17 @@ end
 # Symmetry faces: containment and allocations
 # ============================================================================
 
-# The residual finite, the dense Jacobian finite and inside the pattern, and
-# the colored Jacobian equal to it per entry, at `u`.
+# The residual and the dense Jacobian finite and, but for the columns of the positions
+# the closure holds, the dense Jacobian inside the pattern and the colored Jacobian
+# equal to it per entry, at `u`.
 function _contained(cp, u; t = 0.3)
     @test all(isfinite, _rows_at(cp, u; t))
     Jd = dense_jacobian(cp.def, cp.ws, u, t)
     @test all(isfinite, Jd)
-    @test isempty(missing_entries(Jd, cp.jacobian.pattern))
     J = jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, t)
-    @test compare_entries(Matrix(J), Jd; rtol = 1e-12).passed
+    Jd_free = without_held_columns(Jd, cp, u, t; J)
+    @test isempty(missing_entries(Jd_free, cp.jacobian.pattern))
+    @test compare_entries(Matrix(J), Jd_free; rtol = 1e-12).passed
 end
 
 # Trial states of the moving half domain, from smooth nonzero multipliers: a

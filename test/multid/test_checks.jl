@@ -515,6 +515,8 @@ using Pyrolysis.Closures
 using Pyrolysis.ColoredJacobian:
     dense_jacobian, jacobian!, jac_prototype, compare_entries, missing_entries
 
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+
 const _XS = collect(range(0.0, 0.02; length = 5))
 const _ZS = collect(range(0.0, 0.01; length = 5))
 const _X3 = collect(range(0.0, 0.015; length = 4))
@@ -801,7 +803,8 @@ end
             J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
             @test all(isfinite, Jd)
             @test all(isfinite, J)
-            @test compare_entries(J, Jd; rtol = 1e-12).passed
+            Jd_free = without_held_columns(Jd, cp, u, 0.5; J)
+            @test compare_entries(J, Jd_free; rtol = 1e-12).passed
         end
     end
 end
@@ -866,10 +869,11 @@ function _folded_pair(coordinates, kw, energy; columns = nothing, base = cp -> c
     J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
     @test all(isfinite, Jd)
     @test all(isfinite, J)
-    @test isempty(missing_entries(Jd, cp.jacobian.pattern))
-    @test compare_entries(J, Jd; rtol = 1e-12).passed
+    Jd_free = without_held_columns(Jd, cp, u, 0.5; J)
+    @test isempty(missing_entries(Jd_free, cp.jacobian.pattern))
+    @test compare_entries(J, Jd_free; rtol = 1e-12).passed
     if rz
-        @test iszero(J - Jd)
+        @test iszero(J - Jd_free)
         @test iszero(∇A)
         @test iszero(∇B)
     end
@@ -1015,8 +1019,9 @@ function _column_containment(kind, form, build, energy)
             J = Matrix(jacobian!(jac_prototype(cj), cj, u, 0.5))
             @test all(isfinite, Jd)
             @test all(isfinite, J)
-            @test isempty(missing_entries(Jd, cj.pattern))
-            compared = compare_entries(J, Jd; rtol = 1e-12)
+            Jd_free = without_held_columns(Jd, cp, u, 0.5; J)
+            @test isempty(missing_entries(Jd_free, cj.pattern))
+            compared = compare_entries(J, Jd_free; rtol = 1e-12)
             @test compared.passed
             worst = max(worst, 1e-12 * compared.worst_ratio)
         end

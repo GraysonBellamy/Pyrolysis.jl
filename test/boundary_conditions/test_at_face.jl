@@ -22,6 +22,8 @@ using Pyrolysis.ColoredJacobian
 using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel
 using Pyrolysis.Integration: setup
 
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+
 const _R = 8.314462618
 const _P0 = 101325.0
 
@@ -501,7 +503,8 @@ end
     @test r == 0
     @test j == 0
     Jd = dense_jacobian(cp.def, cp.ws, cp.u0, 0.0)
-    @test isempty(missing_entries(Jd, cp.jacobian.pattern))
+    Jd_free = without_held_columns(Jd, cp, cp.u0, 0.0)
+    @test isempty(missing_entries(Jd_free, cp.jacobian.pattern))
 end
 
 @testset "setup reads a reservoir face by face" begin

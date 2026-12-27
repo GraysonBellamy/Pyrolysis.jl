@@ -18,7 +18,7 @@ using ..States
 using ..Kernels: find_kernel, RelativeFluxKernel, ConductionKernel, TwoPoint
 using ..Kernels: RadiativeTransferKernel, radiation_reach
 using ..Closures: BalanceRowClosure, lateral_rows
-using ..Closures: NoCorrection, PrescribedCorrection, LayerCorrection
+using ..Closures: NoCorrection, PrescribedCorrection, LayerCorrection, held_positions
 using ..Assembly
 
 include("pattern.jl")

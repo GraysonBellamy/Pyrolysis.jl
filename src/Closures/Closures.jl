@@ -34,7 +34,7 @@ include("lateral.jl")
 export Closure, BalanceRowClosure, closure_rows!, consistent_velocities!, rank_check
 export hold_components
 export PotentialClosure, NodeDirections, consistent_multipliers, multiplier_rows!
-export nodes_at_rest
+export nodes_at_rest, held_positions
 export Correction, NoCorrection, PrescribedCorrection, EquidistributionCorrection
 export LayerCorrection, EQUIDISTRIBUTION_TIME, bind_correction, activation, correction!
 export ActivationTime, ACTIVATION_TIME_FACTOR, estimates_layer_times, reset_layer_times!

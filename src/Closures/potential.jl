@@ -122,6 +122,16 @@ nodes_at_rest(cl::PotentialClosure{<:NodeDirections}, ::MeshTopology) =
     BitVector(iszero(P) for P in cl.free.projector)
 nodes_at_rest(::Closure, topo::MeshTopology) = falses(n_nodes(topo))
 
+"""
+	held_positions(closure) -> BitVector or nothing
+
+The coordinates of the nodes the closure never moves, `D` flags per node, whatever
+the state: those of the velocity components it holds at zero. `nothing` where it
+holds none by coordinate.
+"""
+held_positions(cl::PotentialClosure{BitVector}) = .!cl.free
+held_positions(::Union{Nothing,Closure}) = nothing
+
 # The free components of every node: those of no pinned node, the axis's alone
 # where the columns run along one, and none a slip wall holds.
 function _free_components(topo::MeshTopology{D}, slip, axis) where {D}

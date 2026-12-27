@@ -137,15 +137,26 @@ end
 
 # The column colors of the pattern `colored` and their count: on a line the
 # greedy coloring; on a mesh of more dimensions the tiling of its lattice where
-# it is valid and optimal (`_tiled_colors`), else the greedy coloring.
-_column_colors(colored, layout, ::MeshTopology{1}, reach) = _greedy_colors(colored)
-function _column_colors(colored, layout, topology::MeshTopology, reach)
-    tiled = _tiled_colors(colored, layout, topology, reach)
-    return tiled === nothing ? _greedy_colors(colored) : tiled
+# it is valid and optimal (`_tiled_colors`), else the greedy coloring. The columns of
+# the unknowns `held` take no color, 0: the greedy search gives such a column, of its
+# diagonal alone, a color others have, in which its partials would add to theirs.
+_column_colors(colored, layout, ::MeshTopology{1}, reach, held = nothing) =
+    _greedy_colors(colored)
+function _column_colors(colored, layout, topology::MeshTopology, reach, held = nothing)
+    tiled = _tiled_colors(colored, layout, topology, reach, held)
+    tiled === nothing || return tiled
+    colors, K = _greedy_colors(colored)
+    held === nothing || (colors = [held[i] ? 0 : colors[i] for i in eachindex(colors)])
+    return colors, K
 end
 
-_column_colors(colored, def::ResidualDefinition) =
-    _column_colors(colored, def.layout, def.setup.topology, _pattern_reach(def))
+_column_colors(colored, def::ResidualDefinition) = _column_colors(
+    colored,
+    def.layout,
+    def.setup.topology,
+    _pattern_reach(def),
+    _held_unknowns(def),
+)
 
 """
 	color_count(def) -> Int
@@ -176,7 +187,8 @@ struct ColoredPass{D}
 end
 
 # The passes of `K` colors, `W` to a batch: the seeds of column `i` in the slot
-# its color takes in its batch, and the batch's columns and their slots.
+# its color takes in its batch, and the batch's columns and their slots. A column of
+# color 0 is seeded in no pass.
 function _colored_passes(colors::Vector{Int}, K::Int, ::Val{W}) where {W}
     D = ForwardDiff.Dual{JacobianTag,Float64,W}
     n = length(colors)
@@ -205,14 +217,20 @@ stored entry is read from the partial its column's color holds in its row. A
 colored pass holds its seeds from construction, so `jacobian!` writes only the
 state's values and reuses them at any state and time.
 
-On a fixed mesh of more than one dimension whose cells form a lattice in
+On a mesh of more than one dimension whose cells form a lattice in
 their numbering (first index fastest), the cells are colored by a periodic
 tiling and each column takes its cell's color times the cell's block width
 plus its place in the block, where that coloring is valid and reaches the
-largest row of the pattern; elsewhere, and on every line, SparseMatrixColorings
+largest row of the pattern; on a moving mesh with one multiplier per cell the nodes
+take the colors of a tiling of their own, and the multipliers those of cells further
+on. Elsewhere, and on every line, SparseMatrixColorings
 partitions the columns greedily in the best of [`COLORING_ORDERS`](@ref). The
 second form takes the pattern, the pattern the coloring sees and `K` column
 colors given.
+
+A node's coordinate that the closure never moves ([`held_positions`](@ref)) takes the
+color 0: no pass seeds it, and its one stored entry, its diagonal, is zero.
+`unseeded` lists the places of such entries.
 
 The [`dense_rows`](@ref) of a variable cross section are colored by their
 diagonal alone, the colored result is scattered into the full pattern, and
@@ -227,6 +245,7 @@ struct ColoredJacobianCache{F,P,D}
     pattern::SparseMatrixCSC{Bool,Int}
     dense::D
     n_colors::Int
+    unseeded::Vector{Int}
 end
 
 function ColoredJacobianCache(def::ResidualDefinition, ws::ResidualWorkspace)
@@ -245,7 +264,15 @@ function ColoredJacobianCache(
 )
     passes = _colored_passes(colors, K, Val(_chunk_width(K)))
     lateral = isempty(dense_rows(def.layout)) ? nothing : LateralRows(def, pattern, colored)
-    return ColoredJacobianCache(ResidualFunction(def, ws), passes, pattern, lateral, K)
+    unseeded = [k for i in findall(iszero, colors) for k in nzrange(colored, i)]
+    return ColoredJacobianCache(
+        ResidualFunction(def, ws),
+        passes,
+        pattern,
+        lateral,
+        K,
+        unseeded,
+    )
 end
 
 """
@@ -280,13 +307,17 @@ function jacobian!(
     return J
 end
 
-# The colored passes, each stored value of `J` from the partial of its pass.
+# The colored passes, each stored value of `J` from the partial of its pass, and zero
+# where no pass seeds its column.
 function _colored!(J, cj::ColoredJacobianCache, u, t)
     τ = Float64(t)
     for pass in cj.passes
         _write_values!(pass.x, u)
         cj.f!(pass.y, pass.x, τ)
         _read_partials!(J, pass)
+    end
+    @inbounds for k in cj.unseeded
+        J.nzval[k] = 0.0
     end
     return J
 end

@@ -55,7 +55,12 @@ Every row holds its diagonal. The pattern is fixed for a solve: dead rows
 keep their entries and take zero values. The mass row and column of a
 component a cell does not hold ([`ComponentMask`](@ref)) keep their diagonal
 only: the state mapping reads that mass as zero and its row is an identity
-row. A layout with radiation rows needs a `radiation_reach`.
+row. So do those of a node's coordinate the closure never moves
+([`held_positions`](@ref)): its row is zero at every state, so its increment is zero
+in every stage of a step and its column multiplies nothing. The residual reads that
+position, so its column of partials is not zero, and the passes leave it unseeded
+([`ColoredJacobianCache`](@ref)). A layout with radiation rows needs a
+`radiation_reach`.
 """
 function jacobian_pattern(def::ResidualDefinition)
     transfer = find_kernel(RadiativeTransferKernel, def.kernels)
@@ -67,7 +72,8 @@ function jacobian_pattern(def::ResidualDefinition)
         reconstruction = find_kernel(RelativeFluxKernel, def.kernels) !== nothing,
         radiation_reach = transfer === nothing ? nothing : radiation_reach(transfer),
     )
-    return _masked_pattern(pattern, def.setup.mask, def.layout)
+    masked = _masked_pattern(pattern, def.setup.mask, def.layout)
+    return _held_pattern(masked, _held_unknowns(def))
 end
 
 # The reach of the definition's cell rows: two faces under relative fluxes or
@@ -90,10 +96,32 @@ function _masked_pattern(pattern, mask::ComponentMask, layout::StateLayout)
     for i = 1:n_cells(layout), j = 1:n_components(layout)
         holds(mask, j, i) || (masked[mass_index(layout, i, j)] = true)
     end
+    return _diagonal_only(pattern, masked)
+end
+
+# The pattern without the off-diagonal entries of the rows and columns `marked`.
+function _diagonal_only(pattern::SparseMatrixCSC, marked::AbstractVector{Bool})
     rows, cols, _ = findnz(pattern)
-    keep = [r == c || !(masked[r] || masked[c]) for (r, c) in zip(rows, cols)]
+    keep = [r == c || !(marked[r] || marked[c]) for (r, c) in zip(rows, cols)]
     return sparse(rows[keep], cols[keep], trues(count(keep)), size(pattern)...)
 end
+
+# The unknowns that keep their initial values throughout a solve: the coordinates of
+# the nodes the closure never moves (one flag per unknown), `nothing` where it names
+# none. The pattern keeps their diagonal alone.
+_held_unknowns(def::ResidualDefinition) =
+    _held_unknowns(held_positions(def.closure), def.layout)
+_held_unknowns(::Nothing, layout) = nothing
+function _held_unknowns(held::AbstractVector{Bool}, layout::StateLayout)
+    marked = falses(state_length(layout))
+    D = dimension(layout)
+    for nd = 1:n_nodes(layout), k = 1:D
+        marked[position_index(layout, nd, k)] = held[D*(nd-1)+k]
+    end
+    return marked
+end
+_held_pattern(pattern, ::Nothing) = pattern
+_held_pattern(pattern, held::AbstractVector{Bool}) = _diagonal_only(pattern, held)
 
 function jacobian_pattern(
     layout::StateLayout,

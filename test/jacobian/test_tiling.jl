@@ -13,7 +13,8 @@ using Pyrolysis.ColoredJacobian:
     _largest_row,
     _cell_tiling,
     _conflict_free,
-    _pattern_reach
+    _pattern_reach,
+    _held_unknowns
 using Pyrolysis.Integration: setup
 
 # The colors of a fixed lattice come from a periodic tiling of its cells where
@@ -270,20 +271,25 @@ end
     _tiled_against_greedy(build, reach, K)
 end
 
-# On a moving mesh a cell row also reads the positions of the nodes of the
-# cells it reaches, and the node rows lie outside every cell's block: the
-# tiling is refused on the moving box's own pattern, and its cache takes the
-# greedy coloring of that pattern.
+# On a moving mesh a cell row also reads the positions of the nodes of the cells it
+# reaches, and the tiling gives the nodes colors of their own. This box is too small
+# for it: its widest row, 96, is short of the tiling's 13 × 4 + 2 × 24 = 100 colors, so
+# the cache takes the greedy coloring. The held columns, the two coordinates of each of
+# the 7 nodes of the pinned base, take no color.
 function _moving_box_colors()
-    cp = setup(_heated_box(); use_ale = true)
+    cp = setup(_heated_box(); use_ale = true, closure = :potential)
     cj = cp.jacobian
     S = cj.pattern
-    layout = cp.def.layout
+    layout, topology, reach = cp.def.layout, cp.def.setup.topology, _pattern_reach(cp.def)
+    held = _held_unknowns(cp.def)
     @test is_moving(layout)
-    @test _tiled_colors(S, layout, cp.def.setup.topology, _pattern_reach(cp.def)) ===
-          nothing
-    @test _column_colors(S, cp.def) == _greedy_colors(S)
-    @test cj.n_colors == last(_greedy_colors(S))
+    @test count(held) == 14
+    @test _largest_row(S) == 96
+    @test _tiled_colors(S, layout, topology, reach, held) === nothing
+    colors, K = _greedy_colors(S)
+    @test _column_colors(S, cp.def) ==
+          ([held[i] ? 0 : colors[i] for i in eachindex(colors)], K)
+    @test cj.n_colors == K
     @test color_count(cp.def) == cj.n_colors
 end
 

@@ -16,6 +16,8 @@ using Pyrolysis.ColoredJacobian:
     jac_prototype,
     jacobian!
 
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+
 # A line and the same line as a box of `M` columns side by side, each column
 # 1 m wide: every column has the line's unit cross section, so each box cell
 # holds its line cell's volume, and a line state lifted to the box copies the
@@ -2896,8 +2898,9 @@ if !_fast()
     end
 end
 
-# The pattern holds every nonzero of the dense Jacobian and the colored
-# Jacobian equals it entry by entry, at a state where the residual is finite.
+# The pattern holds every nonzero of the dense Jacobian and the colored Jacobian
+# equals it entry by entry, but for the columns of the positions the closure holds, at
+# a state where the residual is finite.
 function _contained(@nospecialize(cp), u)
     def, ws, cj = cp.def, cp.ws, cp.jacobian
     du = zeros(length(u))
@@ -2905,10 +2908,11 @@ function _contained(@nospecialize(cp), u)
     @test all(isfinite, du)
     Jd = dense_jacobian(def, ws, u, _T_EVAL)
     @test all(isfinite, Jd)
-    @test isempty(missing_entries(Jd, cj.pattern))
     J = jacobian!(jac_prototype(cj), cj, u, _T_EVAL)
+    Jd_free = without_held_columns(Jd, cp, u, _T_EVAL; J)
+    @test isempty(missing_entries(Jd_free, cj.pattern))
     @test same_structure(J, cj.pattern)
-    @test compare_entries(Matrix(J), Jd; rtol = 1e-12).passed
+    @test compare_entries(Matrix(J), Jd_free; rtol = 1e-12).passed
     return nothing
 end
 
