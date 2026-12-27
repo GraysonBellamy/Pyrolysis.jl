@@ -583,20 +583,24 @@ _fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
 
 # A hydraulic resistance, 1e3 Pa m² s/kg at every surface temperature, that counts
 # its evaluations and raises a transport failure at the `at`-th, and at every later
-# one where `on`. The surface solve evaluates it in every residual, in plain and in
-# dual numbers.
+# one where `on`; an error of another kind where `transport` is false. The surface
+# solve evaluates it in every residual, in plain and in dual numbers.
 mutable struct _FailingResistance <: Function
     calls::Int
     at::Int
     on::Bool
+    transport::Bool
 end
 
-_FailingResistance() = _FailingResistance(0, typemax(Int), false)
+_FailingResistance(; transport = true) =
+    _FailingResistance(0, typemax(Int), false, transport)
 
 function (r::_FailingResistance)(T)
     r.calls += 1
-    (r.calls == r.at || r.on && r.calls > r.at) &&
+    if r.calls == r.at || r.on && r.calls > r.at
+        r.transport || error("planted: evaluation $(r.calls)")
         throw(Pyrolysis.Physics.TransportFailure(:planted, "evaluation $(r.calls)"))
+    end
     return 1e3
 end
 
@@ -942,4 +946,27 @@ end
     _fast() ? (:temperature,) : (:temperature, :enthalpy)
 )
     _failing_outputs(energy)
+end
+
+# An unknown entry is what a transport failure leaves, and nothing else: an error of
+# another kind that a saved state's residual raises leaves the solve as it was raised.
+@testset "an error of another kind met by the outputs alone is raised: $(energy) form" for energy in
+                                                                                           (
+    _fast() ? (:temperature,) : (:temperature, :enthalpy)
+)
+    resistance = _FailingResistance(transport = false)
+    cp = Integration.setup(
+        _resisted_gas_line(resistance);
+        use_ale = true,
+        energy_state = energy,
+    )
+    plain, warnings, within = _resisted_solve(cp, resistance)
+    @test plain.retcode === :Success
+    @test isempty(warnings)
+    @test within < resistance.calls
+    @test_throws "planted: evaluation $(within + 1)" _resisted_solve(
+        cp,
+        resistance,
+        within + 1,
+    )
 end

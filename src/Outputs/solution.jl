@@ -1035,6 +1035,32 @@ function _reduce!(s::_Series, k, u, t, def::ResidualDefinition, ws, ctx::_Series
     return s
 end
 
+# Entry `k` of every series from the state `u` at time `t`, by one evaluation
+# of the residual in `ws`; unknown, with a warning that names the time, where
+# that residual raises a `TransportFailure`. A function of its own: with this
+# `try` in its own body, the solution's constructor, which is compiled for
+# each problem's types, takes about twice as long to compile.
+function _series_entry!(
+    s::_Series,
+    k,
+    u,
+    t,
+    du,
+    def::ResidualDefinition,
+    ws,
+    ctx::_SeriesContext,
+)
+    try
+        residual!(du, u, def, t, ws)
+        _reduce!(s, k, u, t, def, ws, ctx)
+    catch failure
+        failure isa TransportFailure || rethrow()
+        _unknown_entry!(s, k)
+        @warn "integrate(): the outputs at t = $t are unknown: the residual there raised $(sprint(showerror, failure))"
+    end
+    return nothing
+end
+
 """
 	PyrolysisSolution(problem, t, states, def, ws, retcode, solve_time, statistics, raw;
 	             deactivation = nothing, outcome = :none, surface = nothing, back = nothing,
@@ -1097,14 +1123,7 @@ function PyrolysisSolution(
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
         # A residual that raises a transport failure has mapped the state first:
         # the cells' fields are known, the series' entry is not.
-        try
-            residual!(du, u, def, t[k], ws)
-            _reduce!(series, k, u, t[k], def, ws, ctx)
-        catch failure
-            failure isa TransportFailure || rethrow()
-            _unknown_entry!(series, k)
-            @warn "integrate(): the outputs at t = $(t[k]) are unknown: the residual there raised $(sprint(showerror, failure))"
-        end
+        _series_entry!(series, k, u, t[k], du, def, ws, ctx)
         store === nothing || (take_snapshot!(store, t[k], u); continue)
         @views T[:, k] .= ds.T
         @views ξ[:, :, k] .= ds.ξ

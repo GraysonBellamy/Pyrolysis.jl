@@ -96,21 +96,13 @@ function _OutputObserver(
     )
 end
 
-# One entry of every series at the state `u` at time `t`. A residual that
-# raises a `TransportFailure` there leaves that entry unknown, with a warning
-# naming the time.
+# One entry of every series at the state `u` at time `t`, unknown where the
+# residual there raises a `TransportFailure` (`Outputs._series_entry!`).
 function _record_output!(o::_OutputObserver, u, t)
     k = length(o.t) + 1
     n = length(o.series.mass_loss_rate)
     k > n && (o.series = Outputs._resized(o.series, o.ctx, o.def.setup.material, n, 2n))
-    try
-        residual!(o.du, u, o.def, t, o.ws)
-        Outputs._reduce!(o.series, k, u, t, o.def, o.ws, o.ctx)
-    catch err
-        err isa TransportFailure || rethrow()
-        Outputs._unknown_entry!(o.series, k)
-        @warn "integrate(): the outputs at t = $t are unknown: the residual there raised $(sprint(showerror, err))"
-    end
+    Outputs._series_entry!(o.series, k, u, t, o.du, o.def, o.ws, o.ctx)
     push!(o.t, Float64(t))
     return nothing
 end
