@@ -10,6 +10,8 @@ using Pyrolysis.Integration: kencarp4_policy, default_policy
 using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel
 using Pyrolysis.Assembly: ResidualWorkspace
 
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
+
 # A char-forming solid whose gas does not move, at reaction order `n`; the
 # wood and the char conduct by `k` [W/(m·K)].
 function _wood(; n = 1.0, k = (0.15, 0.08))
@@ -609,14 +611,26 @@ end
 # The cross-section measure: what is extensive scales with the depth
 # ============================================================================
 
+# The example's section on an undistorted box, whose columns run along an axis, of a
+# wood whose cross section follows its conversion.
+_example_under_law(; mesh_options...) = lateral_section(
+    box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4); mesh_options...),
+)
+
 const _DEPTH_CASES = (
-    ("fixed", (;)),
-    ("moving between slip walls", (; use_ale = true, closure = :potential, slip = _SLIP)),
+    ("fixed", _example, (;)),
+    (
+        "moving between slip walls",
+        _example,
+        (; use_ale = true, closure = :potential, slip = _SLIP),
+    ),
+    ("moving under a lateral shrinkage law", _example_under_law, (; use_ale = true)),
 )
 
 # The factor of each row of the state (`state`) or of the residual (`residual`)
-# between depths: masses, the inventory form's energy and the multipliers'
-# rows carry the depth; temperatures, positions and the multipliers do not.
+# between depths: masses, the inventory form's energy, the multipliers' rows and,
+# under a lateral shrinkage law, the history pair and the area carry the depth;
+# temperatures, positions, the multipliers and the lateral rate do not.
 function _depth_factors(cp, Θ, what)
     L = cp.def.layout
     f = ones(state_length(L))
@@ -629,7 +643,11 @@ function _depth_factors(cp, Θ, what)
         if is_moving(L) && closure_unknowns(L) === :multipliers && what === :residual
             f[multiplier_index(L, i)] = Θ
         end
+        if has_history(L)
+            f[history_index(L, i, 1)] = f[history_index(L, i, 2)] = Θ
+        end
     end
+    has_chi(L) && (f[area_index(L)] = Θ)
     return f
 end
 
@@ -644,11 +662,19 @@ function _row_kind(L)
         is_moving(L) &&
             closure_unknowns(L) === :multipliers &&
             (kind[multiplier_index(L, i)] = :multiplier)
+        if has_history(L)
+            kind[history_index(L, i, 1)] = :dry_gas
+            kind[history_index(L, i, 2)] = :dry_solid
+        end
     end
     if is_moving(L)
         for nd = 1:n_nodes(L), k = 1:dimension(L)
             kind[position_index(L, nd, k)] = Symbol(:position, k)
         end
+    end
+    if has_chi(L)
+        kind[area_index(L)] = :area
+        kind[lateral_rate_index(L)] = :lateral_rate
     end
     return kind
 end
@@ -666,16 +692,26 @@ function _perturbed(cp)
             u[r] += 0.05h * sin(r)
         end
     end
+    if has_chi(L)
+        # The dry gas of a conversion of a fifth, the area off the law's and off the
+        # start's, a lateral rate.
+        for i = 1:n_cells(L)
+            u[history_index(L, i, 1)] = 0.2 * u[history_index(L, i, 2)]
+        end
+        u[area_index(L)] *= 0.87
+        u[lateral_rate_index(L)] = -0.05
+    end
     return u
 end
 
 @testset "rows at a depth are the depth-1 rows or the depth times them: $case, $(energy) form" for (
         case,
+        build,
         kw,
     ) in _DEPTH_CASES,
     energy in (:temperature, :enthalpy)
 
-    cp1 = setup(_example(); energy_state = energy, kw...)
+    cp1 = setup(build(); energy_state = energy, kw...)
     L = cp1.def.layout
     kind = _row_kind(L)
     states = (("the start", copy(cp1.u0)), ("a perturbed state", _perturbed(cp1)))
@@ -684,8 +720,8 @@ end
         rows = map(states) do (name, u1)
             # Fresh workspaces on both sides: the inventory form's caloric
             # inversion is warm-started from a workspace's last temperatures.
-            a = setup(_example(); energy_state = energy, kw...)
-            b = setup(_example(; cross_section = Θ); energy_state = energy, kw...)
+            a = setup(build(); energy_state = energy, kw...)
+            b = setup(build(; cross_section = Θ); energy_state = energy, kw...)
             # The start lifts exactly, but for the consistent multipliers,
             # which are round-off on both sides.
             if Θ in (2.0, 0.5) && name == "the start"
@@ -731,6 +767,7 @@ function _depth_fields(sol)
         add("snapshot[$k].m", s.m, true)
         add("snapshot[$k].x", s.x, false)
         add("snapshot[$k].cell_centers", s.cell_centers, false)
+        add("snapshot[$k].cross_section", s.cross_section, true)
     end
     add("surface_T", sol.surface_T, false)
     add("mass_loss_rate", sol.mass_loss_rate, false)
@@ -753,22 +790,23 @@ end
 
 @testset "a solve at a depth scales what is extensive: $case, $(energy) form" for (
         case,
+        build,
         kw,
     ) in _DEPTH_CASES,
     energy in (:temperature, :enthalpy)
 
-    sol1 = solve(_example(); energy_state = energy, dt = 0.1, kw...)
+    sol1 = solve(build(); energy_state = energy, dt = 0.1, kw...)
     @test sol1.retcode === :Success
     f1 = _depth_fields(sol1)
     # A heat flux that is round-off on both sides (the conduction series of
     # an adiabatic face) is held against the surface's absorbed flux.
     absorbed = maximum(abs, sol1.boundary_heat_flux[:top].absorbed)
     # The keyword omitted is depth 1, in every bit.
-    one = solve(_example(; cross_section = 1.0); energy_state = energy, dt = 0.1, kw...)
+    one = solve(build(; cross_section = 1.0); energy_state = energy, dt = 0.1, kw...)
     @test all(((a, b),) -> isequal(a[2], b[2]), zip(f1, _depth_fields(one)))
     @test isequal(one.extras.gradient_support, sol1.extras.gradient_support)
     for Θ in (2.0, 0.5, 0.1)
-        solΘ = solve(_example(; cross_section = Θ); energy_state = energy, dt = 0.1, kw...)
+        solΘ = solve(build(; cross_section = Θ); energy_state = energy, dt = 0.1, kw...)
         @test solΘ.retcode === :Success
         @test solΘ.statistics.accepted == sol1.statistics.accepted
         @test solΘ.statistics.rejected == sol1.statistics.rejected

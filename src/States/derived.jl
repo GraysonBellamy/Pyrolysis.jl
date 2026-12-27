@@ -271,6 +271,13 @@ function DerivedState{T}(
     )
 end
 
+# The cross-section measure of the metrics at the derived state: under a variable
+# cross section the measure its area gives the mesh ([`lateral_measure`](@ref)), the
+# area itself on a line; otherwise the area, the mesh's own measure.
+@inline _measure(::StateLayout, topo, ds) = ds.A[]
+@inline _measure(::StateLayout{NC,E,Mov,Rad,true}, topo, ds) where {NC,E,Mov,Rad} =
+    lateral_measure(topo, ds.A[])
+
 """
 	derive!(ds, u, layout, setup) -> ds
 
@@ -307,7 +314,7 @@ function derive!(
             ds.A[] = u[area_index(layout)]
             ds.θ_A[] = u[lateral_rate_index(layout)]
         end
-        geometry!(ds.geometry, ds.x, ds.A[], topo)
+        geometry!(ds.geometry, ds.x, _measure(layout, topo, ds), topo)
     end
     if has_history(layout)
         @inbounds for i = 1:n

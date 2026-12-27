@@ -93,7 +93,7 @@ function _write_vtk(
         end
         vtk = vtk_grid("$(base)_$(lpad(k, width, '0'))", points, cells; kwargs...)
         vtk["coordinates", VTKFieldData()] = coordinates
-        vtk["cross_section", VTKFieldData()] = topo.cross_section
+        vtk["cross_section", VTKFieldData()] = s.cross_section
         :T in fields && (vtk["T", VTKCellData()] = s.T)
         if :ξ in fields
             for (j, name) in enumerate(names)

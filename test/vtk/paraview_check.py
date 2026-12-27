@@ -2,8 +2,8 @@
 # the cell and point counts, the arrays, the times, the temperature range,
 # the cells' total area or volume (a wrongly ordered cell has a zero or
 # negative measure; a meridian section's is its area in the (r, z) plane) and
-# the field data naming the coordinate system and the measure, against the
-# figures the test wrote to expected.json.
+# the field data naming the coordinate system and the measure at that time,
+# against the figures the test wrote to expected.json.
 #
 # Run, after `julia --project=test/vtk test/vtk/runtests.jl DIR`:
 #   pvpython test/vtk/paraview_check.py DIR
@@ -54,7 +54,7 @@ for case in cases:
         assert close(sum(sizes), case["measure"][k], 1e-12), (sum(sizes), case["measure"][k])
         assert close(lo, case["T_min"][k], 1e-14) and close(hi, case["T_max"][k], 1e-14)
         assert coordinates == case["coordinates"], coordinates
-        assert cross_section == case["cross_section"], cross_section
+        assert cross_section == case["cross_section"][k], cross_section
     print("%s times %s" % (case["name"], times))
 
 print("PARAVIEW CHECK OK")

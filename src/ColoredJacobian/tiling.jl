@@ -131,7 +131,11 @@ end
 # with one multiplier per cell, and their count: `K p` for the `p` places of a cell's
 # block before the multiplier, which takes the first place of a cell `_MULTIPLIER_SHIFT`
 # colors on, then the nodes' colors for each component of the position that some node
-# moves in. An unknown `held` takes no color: it keeps 0.
+# moves in, then under a variable cross section a color for the area. The lateral rate
+# takes the color of the first cell's first history unknown: the rows that read the rate
+# (the node positions, the multipliers and the deformation gradients) read no history
+# unknown, and the two rows that read both are kept out of the coloring. An unknown
+# `held` takes no color: it keeps 0.
 function _moving_colors(
     layout::StateLayout,
     topology::MeshTopology{D},
@@ -164,6 +168,11 @@ function _moving_colors(
                 count + 1 + mod(sum(node_weights .* index[nd]), Kn)
         end
         count += Kn
+    end
+    if has_chi(layout)
+        count += 1
+        colors[area_index(layout)] = count
+        colors[lateral_rate_index(layout)] = colors[history_index(layout, 1, 1)]
     end
     return colors, count
 end

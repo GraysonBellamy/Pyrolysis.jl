@@ -22,7 +22,7 @@ gradients; the two-point form, [`TwoPoint`](@ref), has none), one otherwise.
   centers, the concentrations the neighbours' volumes, the relative fluxes
   everything the corrections of the cell's nodes read; under a prescribed
   mesh velocity with relative fluxes, the velocities of its nodes. On a line
-  it reads every radiation row of its two faces and, under a variable cross
+  it reads every radiation row of its two faces; under a variable cross
   section, the area.
 - A radiation row of face `f` (a line) reaches, by the kernel's
   `radiation_reach`, its own family at `f` and at the face upstream of it in
@@ -46,6 +46,9 @@ gradients; the two-point form, [`TwoPoint`](@ref), has none), one otherwise.
   cell's nodes), and its cell's masses and energy.
 - A deformation-gradient row also reaches the velocities of its cell's
   nodes, or the multipliers and node positions those velocities read.
+- Under a variable cross section on a mesh of more dimensions a node-position,
+  multiplier or deformation-gradient row also reaches the area, which every
+  metric reads, and the lateral rate, which every node velocity reads.
 - Under a variable cross section the area row reaches every cell's history
   pair and the area, and the lateral-rate row everything the history rows
   reach, the history pair, the area and the lateral rate: the two dense rows
@@ -149,6 +152,9 @@ function jacobian_pattern(
         for k = 1:D
             add!(r, position_index(layout, nd, k))
         end
+    # Under a variable cross section every node velocity reads the lateral rate and
+    # every metric the area.
+    add_lateral!(r) = (add!(r, area_index(layout)); add!(r, lateral_rate_index(layout)))
     for i = 1:N
         near = _within(adjacency, i, reach)
         for r in _physical_rows(layout, i)
@@ -209,6 +215,7 @@ function jacobian_pattern(
                 for m in _nodes_of(topo, around)
                     add_positions!(r, m)
                 end
+                chi && add_lateral!(r)
             else
                 for nd in topo.cells[i].nodes, k = 1:D
                     add!(r, velocity_index(layout, nd, k))
@@ -228,6 +235,7 @@ function jacobian_pattern(
                 for m in _nodes_of(topo, around)
                     add_positions!(r, m)
                 end
+                chi && add_lateral!(r)
             end
         end
         for i = 1:N
@@ -243,6 +251,7 @@ function jacobian_pattern(
                 add!(r, mass_index(layout, i, j))
             end
             add!(r, energy_index(layout, i))
+            chi && add_lateral!(r)
         end
     elseif moving
         _velocity_pattern!(add!, layout, topo, closure, correction, adjacency)

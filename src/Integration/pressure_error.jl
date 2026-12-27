@@ -176,7 +176,8 @@ function pressure_error(norm::PressureErrorNorm, u, uprev, scaled_error, abstol,
         @inbounds for nd = 1:n_nodes(layout), k = 1:D
             norm.positions[D*(nd-1)+k]=ud[position_index(layout, nd, k)]
         end
-        A=has_chi(layout) ? ud[area_index(layout)] : PressureErrorDual(ref.cross_section)
+        A=has_chi(layout) ? lateral_measure(setup.topology, ud[area_index(layout)]) :
+          PressureErrorDual(ref.cross_section)
         geometry!(norm.geometry, norm.positions, A, setup.topology)
     end
     worst=0.0

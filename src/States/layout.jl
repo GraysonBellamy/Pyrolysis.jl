@@ -141,7 +141,7 @@ unknowns on a moving mesh: `:velocities`, `D` per node, or `:multipliers`,
 one per cell. `history` carries the conversion-history pair, which the
 variable cross section needs, and `deformation` the deformation gradient of
 a moving mesh. `radiation_rows` is the number of radiation rows per node.
-Radiation rows and the variable cross section are 1D only.
+Radiation rows are 1D only.
 """
 function StateLayout(
     NC::Int,
@@ -154,9 +154,7 @@ function StateLayout(
     deformation::Bool = false,
     unknowns::Symbol = :velocities,
 ) where {D}
-    D == 1 ||
-        !(radiation_rows > 0 || chi) ||
-        throw(ArgumentError("radiation rows and the variable cross section are 1D only"))
+    D == 1 || radiation_rows == 0 || throw(ArgumentError("radiation rows are 1D only"))
     return _layout(
         NC,
         n_cells(topo),

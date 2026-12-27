@@ -1,7 +1,8 @@
 # The VTK writer, the extension on WriteVTK: a fixed and a moving slab of
-# quadrilaterals, a fixed meridian section of a cylinder and a fixed box of
-# hexahedra are solved, written and read back, the field data naming each
-# mesh's coordinate system and measure; a line is refused; without WriteVTK
+# quadrilaterals, a fixed meridian section of a cylinder, a fixed box of
+# hexahedra and a slab whose depth follows a lateral shrinkage law are solved,
+# written and read back, the field data naming each mesh's coordinate system and
+# each snapshot's measure; a line is refused; without WriteVTK
 # the call names the package to load; JET analyses the extension's methods at
 # the solutions' types.
 #
@@ -15,6 +16,8 @@ using StaticArrays
 using WriteVTK
 using Pyrolysis
 using Pyrolysis.Meshes: MeshGeometry, geometry!, n_cells, n_nodes
+
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
 
 const EXT = Base.get_extension(Pyrolysis, :PyrolysisVTKExt)
 const DIR = isempty(ARGS) ? mktempdir() : mkpath(abspath(ARGS[1]))
@@ -120,6 +123,11 @@ _box() = PyrolysisProblem(
     output_times = [0.0, 0.5, 1.0],
 )
 
+# A 2 cm × 1 cm slab of 4 × 3 cells under a lateral shrinkage law: its depth falls
+# from 1 m as it chars.
+_shrinking_slab() =
+    lateral_section(box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4)))
+
 const CASES = (
     (name = "slab", D = 2, sol = solve(_slab(); dt = 1e-3)),
     (
@@ -135,6 +143,11 @@ const CASES = (
     ),
     (name = "cylinder", D = 2, sol = solve(_cylinder(); dt = 1e-3)),
     (name = "box", D = 3, sol = solve(_box(); dt = 1e-3)),
+    (
+        name = "shrinking_slab",
+        D = 2,
+        sol = solve(_shrinking_slab(); use_ale = true, dt = 1e-3, saveat = [0.0, 0.5, 1.0]),
+    ),
 )
 const NAMES = ("wood", "char", "gas")
 const ARRAYS = ["T"; ["xi_$n" for n in NAMES]; ["m_$n" for n in NAMES]; "active"]
@@ -173,13 +186,14 @@ function _collection(path)
 end
 
 # The total measure of the cells at snapshot `s` as ParaView takes it from the
-# file: their area [m²] in the plane of the file (on a meridian section the
-# section's area, not the volume of revolution) or their volume [m³].
+# file: their area [m²] in the plane of the file (a planar section's whatever its
+# depth, the volume at a depth of 1 m; a meridian section's own area, not the volume
+# of revolution) or their volume [m³].
 function _measure(sol, s)
     topo = sol.definition.setup.topology
     topo.coordinates isa Cylindrical && return sum(c -> _section_area(s.x, c), topo.cells)
     g = MeshGeometry{Float64}(topo)
-    geometry!(g, reduce(vcat, s.x), topo.cross_section, topo)
+    geometry!(g, reduce(vcat, s.x), 1.0, topo)
     return sum(g.cell_volume)
 end
 
@@ -235,6 +249,13 @@ end
     x0, x1 = snapshot(CASES[2].sol, 1).x, snapshot(CASES[2].sol, 3).x
     @test maximum(maximum(abs, a - b) for (a, b) in zip(x0, x1)) > 1e-5
     @test snapshot(CASES[1].sol, 3).x == snapshot(CASES[1].sol, 1).x
+    # The depth of the slab under the lateral shrinkage law falls at every saved time;
+    # every other mesh keeps its measure.
+    depths = [[snapshot(c.sol, k).cross_section for k = 1:3] for c in CASES]
+    @test depths[5][1] == 1.0 && depths[5][1] > depths[5][2] > depths[5][3]
+    for (c, depth) in zip(CASES[1:4], depths)
+        @test all(==(c.sol.definition.setup.topology.cross_section), depth)
+    end
 end
 
 const EXPECTED = []
@@ -291,7 +312,11 @@ const EXPECTED = []
             @test data["m_$name"] == s.m[j, :]
         end
         @test data["active"] == s.active
-        @test _field_data(xml) == (coordinates, [topo.cross_section])
+        @test _field_data(xml) == (coordinates, [s.cross_section])
+    end
+    # Under the lateral shrinkage law the last file's measure is not the mesh's.
+    if c.name == "shrinking_slab"
+        @test _field_data(_xml(ascii_files[end]))[2] != [topo.cross_section]
     end
 
     # Every field: the pore state besides, the partial pressure of the gas
@@ -322,29 +347,27 @@ const EXPECTED = []
     @test some[1] == joinpath(DIR, "ascii", c.name * "_T.pvd")
     @test _cell_names(_xml(some[2])) == ["T", "active"]
 
-    # The figures the ParaView check asserts.
+    # The figures the ParaView check asserts, the measure file by file.
     live_T = [filter(isfinite, snapshot(sol, k).T) for k in eachindex(times)]
-    push!(
-        EXPECTED,
-        (
-            name = c.name,
-            pvd = "$(c.name).pvd",
-            dimension = c.D,
-            coordinates = coordinates,
-            cross_section = topo.cross_section,
-            cells = n,
-            points = nn,
-            arrays = sort(ARRAYS),
-            times = times,
-            T_min = minimum.(live_T),
-            T_max = maximum.(live_T),
-            measure = [_measure(sol, snapshot(sol, k)) for k in eachindex(times)],
-        ),
+    figures = (
+        name = c.name,
+        pvd = "$(c.name).pvd",
+        dimension = c.D,
+        coordinates = coordinates,
+        cross_section = [snapshot(sol, k).cross_section for k in eachindex(times)],
+        cells = n,
+        points = nn,
+        arrays = sort(ARRAYS),
+        times = times,
+        T_min = minimum.(live_T),
+        T_max = maximum.(live_T),
+        measure = [_measure(sol, snapshot(sol, k)) for k in eachindex(times)],
     )
+    push!(EXPECTED, figures)
     for k in eachindex(times)
         println(
-            "$(c.name) t $(times[k]) cells $n points $nn measure $(EXPECTED[end].measure[k]) ",
-            "T $(EXPECTED[end].T_min[k]) $(EXPECTED[end].T_max[k])",
+            "$(c.name) t $(times[k]) cells $n points $nn measure $(figures.measure[k]) ",
+            "T $(figures.T_min[k]) $(figures.T_max[k])",
         )
     end
 end

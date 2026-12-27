@@ -311,6 +311,61 @@ function geometry!(
 end
 
 """
+	LateralMeasure{T}
+
+The depth of a planar mesh of quadrilaterals whose cross section follows a lateral
+shrinkage law: `Θ₀ √(A/Θ₀)`, with `Θ₀` (`reference`) the mesh's depth at the start
+and `A` (`area`) the cross-section area of the state, whose ratio to `Θ₀` is the
+law's. The depth is the square root of the ratio because the section's lateral
+direction takes the other half of the law's strain.
+"""
+struct LateralMeasure{T}
+    reference::Float64
+    area::T
+end
+
+"""
+	lateral_measure(topology, A)
+
+The cross-section measure the metrics of `topology` take where the cross-section
+area `A` is an unknown of the state: `A` itself on a line, the depth of a
+[`LateralMeasure`](@ref) on a planar mesh of quadrilaterals, and the wedge angle
+of a meridian section, which the law leaves: the radii carry its lateral strain.
+"""
+@inline lateral_measure(::MeshTopology{1}, A) = A
+@inline lateral_measure(topo::MeshTopology{2,Planar}, A) =
+    LateralMeasure(topo.cross_section, A)
+@inline lateral_measure(topo::MeridianTopology, A) = topo.cross_section
+
+"""
+	measure_value(measure)
+
+The value of a cross-section measure: the depth of a [`LateralMeasure`](@ref), or
+the number itself.
+"""
+@inline measure_value(m::LateralMeasure) = m.reference * sqrt(m.area / m.reference)
+@inline measure_value(A::Real) = A
+
+"""
+	geometry!(g::MeshGeometry{2}, x, m::LateralMeasure, topology::MeshTopology{2,Planar}) -> g
+
+The metrics of a planar mesh of quadrilaterals whose depth follows a lateral
+shrinkage law: those of unit depth, times the depth `m` at the area's number type,
+so that the areas, sweep vectors, volumes and corner volumes carry the area's
+derivatives.
+"""
+function geometry!(
+    g::MeshGeometry{2,T},
+    x::AbstractVector,
+    m::LateralMeasure,
+    topo::MeshTopology{2,Planar},
+) where {T}
+    geometry!(g, x, 1.0, topo)
+    _scale_measure!(g, measure_value(m))
+    return g
+end
+
+"""
 	geometry!(g::MeshGeometry{2}, x, A, topology::MeshTopology{2,Cylindrical}) -> g
 
 Compute every metric of a meridian section from the node positions `x = (r, z)`

@@ -42,5 +42,6 @@ export slot_gains!, switches
 export layer_time_margin, estimate_layer_times!
 export residues, retained_volumes, vanishes
 export LateralShrinkage, LATERAL_CLAMP_WIDTH, chi_bar, lateral_rows, consistent_lateral
+export LateralStretch
 
 end # module Closures

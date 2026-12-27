@@ -65,7 +65,6 @@ function _require_supported(
         line = (
             "in-depth radiation" => radiation_model !== SURFACE_ABSORPTION,
             "gas transport on a moving mesh" => use_ale && moves,
-            "the variable cross section" => material.lateral_shrinkage_law !== nothing,
             "deactivation" => deactivation,
             "the equidistribution correction" =>
                 !(correction isa Union{NoCorrection,PrescribedCorrection}),
@@ -120,8 +119,12 @@ function _require_supported(
                 "moving mesh: solve with use_ale = true",
             ),
         )
-        coordinates isa Planar ||
-            throw(ArgumentError("a lateral shrinkage law needs planar coordinates"))
+        if D == 1
+            coordinates isa Planar ||
+                throw(ArgumentError("a lateral shrinkage law needs planar coordinates"))
+        else
+            _require_lateral(problem.mesh.topology, closure, correction)
+        end
     end
     if correction isa PrescribedCorrection
         use_ale || throw(ArgumentError("a prescribed mesh velocity needs use_ale = true"))
@@ -1006,6 +1009,99 @@ function _require_axis_free(bc_set, topo)
     return nothing
 end
 
+# A lateral shrinkage law on a mesh of more than one dimension: a mesh of
+# quadrilaterals under the column closure, its columns along a coordinate axis, on a
+# meridian section along the axis of revolution.
+function _require_lateral(topo::MeshTopology{D}, closure::Symbol, correction) where {D}
+    law = "a lateral shrinkage law"
+    D == 2 || throw(ArgumentError("$law moves a mesh of quadrilaterals, not of hexahedra"))
+    correction isa PrescribedCorrection &&
+        throw(ArgumentError("$law takes no prescribed mesh velocity"))
+    closure === :column || throw(
+        ArgumentError(
+            "$law needs the column closure (closure = :column): under :$closure the " *
+            "lateral velocities are the norm's, not the law's",
+        ),
+    )
+    topo.columns isa Integer || throw(
+        ArgumentError(
+            "$law needs columns along a coordinate axis; the mesh declares " *
+            (topo.columns === nothing ? "none" : "them node by node"),
+        ),
+    )
+    topo isa MeridianTopology &&
+        topo.columns == 1 &&
+        throw(
+            ArgumentError(
+                "$law on a meridian section needs its columns along the axis: along the " *
+                "radius the lateral direction is the axis of revolution",
+            ),
+        )
+    return nothing
+end
+
+# The lateral law of a mesh of quadrilaterals under the column closure: its axis the
+# coordinate axis the columns do not run along. A meridian section shrinks towards
+# its axis of revolution, whether or not the mesh reaches it. A planar section
+# shrinks towards the one plane across the lateral axis that holds it, a symmetry
+# plane (`held`), else towards the middle of its lateral extent at the start. A
+# slip wall across the axis must lie on that plane: off it the law would drag the
+# wall's nodes along it, and between two such planes the section cannot shrink.
+function _lateral_stretch(
+    law::LateralShrinkage,
+    topo::MeshTopology{D},
+    positions,
+    slip,
+    held,
+) where {D}
+    axis = only(k for k = 1:D if k != topo.columns)
+    lo, hi = extrema(p -> p[axis], positions)
+    planes = Tuple{Symbol,Float64,Bool}[]
+    for (holds, plane) in ((slip, false), (held, true)), (tag, k) in holds
+        k isa Integer || throw(
+            ArgumentError(
+                "a lateral shrinkage law needs every wall and symmetry plane normal to a " *
+                "coordinate axis; :$tag is not",
+            ),
+        )
+        k == axis || continue
+        nd = first(topo.faces[first(boundary_faces(topo, tag))].nodes)
+        push!(planes, (tag, positions[nd][axis], plane))
+    end
+    at(x, y) = abs(x - y) <= 1e-12 * (hi - lo)
+    if topo isa MeridianTopology
+        for (tag, x, _) in planes
+            at(x, 0.0) || throw(
+                ArgumentError(
+                    "a lateral shrinkage law shrinks a meridian section towards its " *
+                    "axis of revolution; :$tag holds it at the radius $x",
+                ),
+            )
+        end
+        return LateralStretch(law, axis, 0.0, (3 - geometric_dimension(topo)) / 2)
+    end
+    for (tag, x, _) in planes, (other, y, _) in planes
+        at(x, y) || throw(
+            ArgumentError(
+                "a lateral shrinkage law shrinks the section towards one plane across " *
+                "axis $axis; :$tag and :$other hold it at two",
+            ),
+        )
+    end
+    symmetric = findfirst(last, planes)
+    origin = symmetric === nothing ? (lo + hi) / 2 : planes[symmetric][2]
+    for (tag, x, _) in planes
+        at(x, origin) || throw(
+            ArgumentError(
+                "the wall :$tag lies across axis $axis off the plane $axis = $origin the " *
+                "lateral shrinkage law shrinks the section towards: the law would drag " *
+                "its nodes along it",
+            ),
+        )
+    end
+    return LateralStretch(law, axis, origin, (3 - geometric_dimension(topo)) / 2)
+end
+
 # The axis of a meridian section as a held direction, `tag => 1`: the radial
 # position of a node on the axis does not change. None on every other mesh.
 function _axis_hold(topo)
@@ -1552,10 +1648,17 @@ dimension. `closure` and `slip` are refused on a fixed mesh and under a prescrib
 mesh velocity, where no closure moves the nodes. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
 mass) and `deformation` the deformation gradient (the identity at the
-start) on a moving mesh. In-depth radiation, the variable cross section,
-the equidistribution correction and deactivation are a line's, gas transport
-a line's or a fixed mesh's, and `closure`, `slip`, `history` and
-`deformation` are the other meshes': a problem that names one where it does
+start) on a moving mesh. A material with a lateral shrinkage law moves a mesh of
+quadrilaterals under `:column` alone, its columns along a coordinate axis (on a
+meridian section along the axis of revolution): its depth, or on a meridian
+section its radii, follow the law, every node moving along the other axis by the
+uniform stretch: on a meridian section towards the axis of revolution, whether
+or not the mesh reaches it; on a planar one towards the symmetry plane across
+that axis, or else the middle of the section at the start. A pinned node is held
+along its column alone, and a slip wall across that axis must lie on that plane.
+In-depth radiation, the equidistribution correction and deactivation are a
+line's, gas transport a line's or a fixed mesh's, and `closure`, `slip`, `history`
+and `deformation` are the other meshes': a problem that names one where it does
 not apply is refused. On a fixed mesh of two or three dimensions gas
 transport is refused where the flux direction at a face that carries gas
 lies more than 1° off the line its two-point flux is taken along at the start
@@ -1743,6 +1846,8 @@ function setup(
             columns = closure === :column,
             cell_weight = closure === :column ? _cell_weights(topo, mesh.positions) :
                           nothing,
+            lateral = lateral === nothing ? nothing :
+                      _lateral_stretch(lateral, topo, mesh.positions, walls, held),
         ) :
         hold_components(
             BalanceRowClosure(

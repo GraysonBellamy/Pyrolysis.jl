@@ -180,15 +180,17 @@ end
 	snapshot(store::SnapshotStore, def::ResidualDefinition, k) -> NamedTuple
 
 The fields of snapshot `k` of `store`, through the state mapping of `def`:
-`(; t, T, ξ, m, x, cell_centers, active, P, φ, p)`, the cell temperatures
-[K], the concentrations [kg/m³] and the component masses [kg] (`NC × n_cells`,
-for the mesh's cross-section measure on a mesh of two dimensions), the node
-positions and the cell centres as `SVector`s [m], which cells are live, and
-the pore pressure [Pa], the porosity and the partial pressures [Pa]
-(`NC × n_cells`, zero for a condensed component) of the derived state the
-residual reads at the kept state. `T`, `ξ`, `P`, `φ` and `p` are `NaN` in a
-cell that is not live, and `P`, `φ` and `p` in every cell of a material
-without gas.
+`(; t, T, ξ, m, x, cell_centers, active, P, φ, p, cross_section)`, the cell
+temperatures [K], the concentrations [kg/m³] and the component masses [kg]
+(`NC × n_cells`, for the mesh's cross-section measure on a mesh of two
+dimensions), the node positions and the cell centres as `SVector`s [m], which
+cells are live, and the pore pressure [Pa], the porosity and the partial
+pressures [Pa] (`NC × n_cells`, zero for a condensed component) of the derived
+state the residual reads at the kept state. `T`, `ξ`, `P`, `φ` and `p` are
+`NaN` in a cell that is not live, and `P`, `φ` and `p` in every cell of a
+material without gas. `cross_section` is the mesh's cross-section measure at
+the kept state, which under a lateral shrinkage law is the depth the law gives
+a planar mesh of quadrilaterals (`extras.cross_section_area_history`).
 """
 function snapshot(store::SnapshotStore, def::ResidualDefinition, k::Integer)
     u = _snapshot_state(store, k)
@@ -223,6 +225,8 @@ function snapshot(store::SnapshotStore, def::ResidualDefinition, k::Integer)
         P,
         φ,
         p,
+        cross_section = has_chi(layout) ?
+                        measure_value(lateral_measure(def.setup.topology, ds.A[])) : ds.A[],
     )
 end
 

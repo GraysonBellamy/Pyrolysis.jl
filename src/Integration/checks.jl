@@ -547,6 +547,17 @@ end
     ds::DerivedState{NC},
     ::NoGasTransport,
 ) where {NC} = false
+# The size of the derivative of a cell's volume `V` in the cross-section area `A` of
+# a variable cross section, which is the sensitivity of the measure the area gives the
+# mesh ([`lateral_measure`](@ref)): a line's volume goes as the area; a planar
+# section's as its depth, the area's square root, so by half a line's; a meridian
+# section's not at all, its measure being the wedge angle and its radii, whose
+# tolerances the margin takes with the node positions, carrying the law.
+@inline _area_sensitivity(::MeshTopology{1}, V, A) = abs(V / A)
+@inline function _area_sensitivity(topo::MeshTopology, V, A)
+    measure(a) = measure_value(lateral_measure(topo, a))
+    return abs(V * ForwardDiff.derivative(measure, A) / measure(A))
+end
 function _pore_margin(check, ds, i)
     setup=check.def.setup
     layout=check.def.layout
@@ -587,8 +598,11 @@ function _pore_margin(check, ds, i)
             end
             δV+=ds.geometry.face_area[f]*displacement
         end
-        has_chi(layout) &&
-            (δV+=abs(V/ds.A[])*(check.abstol[area_index(layout)]+check.reltol*abs(ds.A[])))
+        has_chi(layout) && (
+            δV+=_area_sensitivity(topo, V, ds.A[])*(
+                check.abstol[area_index(layout)]+check.reltol*abs(ds.A[])
+            )
+        )
     end
     δφ, skeleton=_skeleton_margin(mat.components, check, ds, i, 1, T, V, δT, 0.0, 0.0)
     return δφ+abs(skeleton/V^2)*δV

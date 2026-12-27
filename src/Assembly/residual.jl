@@ -243,6 +243,8 @@ function _lateral_rows!(du, ds, layout::StateLayout, lat::LateralShrinkage)
     du[lateral_rate_index(layout)] = r[2]
     return nothing
 end
+_lateral_rows!(du, ds, layout::StateLayout, lat::LateralStretch) =
+    _lateral_rows!(du, ds, layout, lat.law)
 
 @inline function _energy_row(
     ::TemperatureState,

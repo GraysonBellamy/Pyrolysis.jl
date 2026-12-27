@@ -104,7 +104,9 @@ cancelling.
 - `cross_section_area_history`: the mesh's cross-section measure: a line's
   face area [m²], axial length [m] or solid angle [sr] (planar, cylindrical,
   spherical), a planar mesh's depth [m] (1 for hexahedra), a meridian
-  section's wedge angle [rad]
+  section's wedge angle [rad]; under a lateral shrinkage law a line's area and
+  a planar mesh's depth are the law's at each saved time, and the wedge angle
+  stays, the radii carrying the law
 - `live_cells`: the number of live cells
 - `deactivation_times`: the time of every deactivation, one entry per deactivated
   cell, in order [s]
@@ -705,7 +707,8 @@ function _reduce!(s::_Series, k, u, t, def::ResidualDefinition, ws, ctx::_Series
     x.live_cells[k] = count(ds.active)
     top_node = line ? live_face(topo, ds.active, n_faces(topo)) : n_nodes(layout)
     x.thickness_history[k] = line ? ds.x[max(top_node, 1)] - ds.x[1] : NaN
-    x.cross_section_area_history[k] = ds.A[]
+    x.cross_section_area_history[k] =
+        has_chi(layout) ? measure_value(lateral_measure(topo, ds.A[])) : ds.A[]
     x.total_mass[k] = sum(ds.m) / exposed_area
     outflow = 0.0
     for tag in ctx.tags

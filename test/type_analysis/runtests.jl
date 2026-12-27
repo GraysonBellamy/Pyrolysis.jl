@@ -11,23 +11,24 @@ radiative transfer (an open back, and a cone heater) and lumped wall and Darcy
 transport, a moving mesh under the equidistribution correction, a moving mesh
 with a phase change, boundary parameters of position on a moving mesh (a gas
 boundary with a resistance) and under radiative transfer on a fixed one, and a
-planar mesh of quadrilaterals, fixed and moving between slip walls, and fixed
-beside a symmetry plane, a meridian section from the axis, fixed and moving
-between slip walls at its ends, a fixed annulus of planar quadrilaterals, a
-fixed planar mesh whose pore gas moves under the lumped law with Darcy flow
-and leaves through a film, and a material that conducts per material axis on
-four fixed meshes: a box of hexahedra under a frame with no axis along a
-coordinate direction, a waved planar mesh beside a symmetry plane under a
-frame whose grain leaves the plane, an annulus whose rings lie about a pith
-off its centre, and a waved meridian section from the axis with the grain
-along the axis, and a gas-bearing material under a frame on a fixed planar
-mesh whose conductivity, permeability and transfer coefficient per material
-axis hold laws of different types along its axes, its gas moving under the
-lumped law with Darcy flow and under the dusty-gas law, and the Douglas fir
-section of `examples/douglas_fir_deck.jl`, fourteen components with a phase
-change, its gas transfer coefficient and permeability per material axis under
-the grain along the section, open at both sides; in both energy forms. Reports
-are limited to the package's own modules.
+planar mesh of quadrilaterals, fixed, moving between slip walls and moving
+under a lateral shrinkage law, and fixed beside a symmetry plane, a meridian
+section from the axis, fixed and moving between slip walls at its ends, a
+fixed annulus of planar quadrilaterals, a fixed planar mesh whose pore gas
+moves under the lumped law with Darcy flow and leaves through a film, and a
+material that conducts per material axis on four fixed meshes: a box of
+hexahedra under a frame with no axis along a coordinate direction, a waved
+planar mesh beside a symmetry plane under a frame whose grain leaves the
+plane, an annulus whose rings lie about a pith off its centre, and a waved
+meridian section from the axis with the grain along the axis, and a
+gas-bearing material under a frame on a fixed planar mesh whose conductivity,
+permeability and transfer coefficient per material axis hold laws of different
+types along its axes, its gas moving under the lumped law with Darcy flow and
+under the dusty-gas law, and the Douglas fir section of
+`examples/douglas_fir_deck.jl`, fourteen components with a phase change, its
+gas transfer coefficient and permeability per material axis under the grain
+along the section, open at both sides; in both energy forms. Reports are
+limited to the package's own modules.
 """
 
 using Test
@@ -115,8 +116,9 @@ function _wet()
     )
 end
 
-# A char-forming solid whose gas does not move, for a mesh of two dimensions.
-function _char()
+# A char-forming solid whose gas does not move, for a mesh of two dimensions, its
+# cross section constant or under the lateral shrinkage `law`.
+function _char(; law = nothing)
     wood = SolidComponent(
         :wood,
         ρ = 500.0,
@@ -144,7 +146,12 @@ function _char()
         h = -300e3,
         yields = (0.25, 0.75),
     )
-    return Material(name = :char, components = (wood, char, gas), reactions = (rxn,))
+    return Material(
+        name = :char,
+        components = (wood, char, gas),
+        reactions = (rxn,),
+        lateral_shrinkage_law = law,
+    )
 end
 
 # Two solids whose conductivity laws differ in type, one of temperature and one
@@ -161,10 +168,11 @@ function _two_laws()
     )
 end
 
-# A 2 cm × 1 cm slab of 4 × 4 quadrilaterals heated on top.
-_slab() = PyrolysisProblem(
+# A 2 cm × 1 cm slab of 4 × 4 quadrilaterals heated on top, of a material whose cross
+# section follows the lateral shrinkage `law` where one is given.
+_slab(; law = nothing) = PyrolysisProblem(
     mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
-    material = _char(),
+    material = _char(; law),
     bc_set = BoundaryConditionSet(
         thermal = (top = RadiativeFluxBC(50e3) + RadiativeBC(T_inf = 300.0),),
     ),
@@ -602,6 +610,10 @@ const _configurations = (
     planar_moving = (
         problem = _slab,
         options = (use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)),
+    ),
+    planar_lateral = (
+        problem = () -> _slab(law = χ -> 1.0 - 0.3 * χ),
+        options = (use_ale = true,),
     ),
     planar_symmetry = (problem = _half_slab, options = (;)),
     axisymmetric_fixed = (problem = _cylinder, options = (;)),

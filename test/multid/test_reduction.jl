@@ -17,6 +17,7 @@ using Pyrolysis.ColoredJacobian:
     jacobian!
 
 include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
 
 # A line and the same line as a box of `M` columns side by side, each column
 # 1 m wide: every column has the line's unit cross section, so each box cell
@@ -1090,6 +1091,125 @@ end
         _turned_columns(energy, N)
         _sector_columns(energy, N)
     end
+end
+
+# A section under a lateral shrinkage law against the line under it (`lateral_members`):
+# a planar slab of `M` unit columns, whose lateral direction and depth each stretch by
+# `λ = √(A/A₀)`, and the rings of a meridian section, from its axis and as a tube,
+# whose radii stretch by `λ`. Each section cell then holds its copy's factor times its
+# line cell's volume at every `A`, so every row is the line's.
+#
+# The largest difference of the pairs of a row kind over the kind's scale, its largest
+# line row or `floor` where that is larger.
+function _relative_difference(pairs; floor = 0.0)
+    d = maximum(q -> abs(q[1] - q[2]), pairs)
+    return d == 0 ? 0.0 : d / max(maximum(q -> abs(q[1]), pairs), floor)
+end
+
+# Every row kind of the section at `u2` against the line's at `u1`, within 1e-12 of the
+# kind's scale: at least the largest volume change rate for a multiplier row, a
+# thousandth for the area row, taken as the ratio `A/A₀`, and the lateral rate for its
+# own row. The lateral position rows have no line counterpart: every node's, a pinned
+# one's too, is the law's velocity `(x − x₀) θ_A/2` in every bit. Returns the largest
+# difference of each kind.
+function _rows_under_law(@nospecialize(cp1), @nospecialize(cp2), member, u1, u2)
+    L1, L2 = cp1.def.layout, cp2.def.layout
+    p = Copies(n_cells(L1), member.x, member.a, 2)
+    M = n_copies(p)
+    d1, d2 = _residual(cp1, u1), _residual(cp2, u2)
+    @test all(isfinite, d1) && all(isfinite, d2)
+    θV, θ_A = _θV(cp1), u2[lateral_rate_index(L2)]
+    A₁, A₂ = cp1.def.setup.topology.cross_section, cp2.def.setup.topology.cross_section
+    row_node = cp1.def.closure.row_node
+    cells = map(_relative_difference ∘ last, _cell_kinds(d1, d2, L1, L2, p))
+    along = [
+        (d1[position_index(L1, b)], d2[position_index(L2, _node(p, b, a), 2)]) for
+        b = 1:(p.N+1) for a = 1:(M+1)
+    ]
+    history(k) = [
+        (d1[history_index(L1, l, k)], d2[history_index(L2, _cell(p, l, c), k)] / p.a[c]) for l = 1:p.N for c = 1:M
+    ]
+    balance = [
+        (
+            d1[velocity_index(L1, row_node[l])],
+            d2[multiplier_index(L2, _cell(p, l, c))] / p.a[c],
+        ) for l = 1:p.N for c = 1:M
+    ]
+    area = [(d1[area_index(L1)] / A₁, d2[area_index(L2)] / A₂)]
+    rate = [(d1[lateral_rate_index(L1)], d2[lateral_rate_index(L2)])]
+    differences = (;
+        mass = maximum(cells[1:(end-1)]),
+        energy = cells[end],
+        position = _relative_difference(along),
+        history = maximum(k -> _relative_difference(history(k)), 1:2),
+        balance = _relative_difference(balance; floor = θV),
+        area = _relative_difference(area; floor = 1e-3),
+        rate = _relative_difference(rate; floor = abs(θ_A)),
+    )
+    for difference in differences
+        @test difference <= 1e-12
+    end
+    @test all(1:n_nodes(L2)) do nd
+        r = position_index(L2, nd, 1)
+        d2[r] == (u2[r] - member.origin) * (θ_A / 2)
+    end
+    return differences
+end
+
+# The line's state `u` and its lift at the consistent state of each side, and off it:
+# the area 1 % and the lateral rate 2e-4 1/s off their rows' values, the multipliers
+# level by level (`_level_multipliers`), the line moving with the section's derived
+# velocities on copy line 1.
+function _state_under_law(@nospecialize(cp1), @nospecialize(cp2), member, u)
+    L1, L2 = cp1.def.layout, cp2.def.layout
+    p = Copies(n_cells(L1), member.x, member.a, 2)
+    u1 = consistent_state!(copy(u), cp1.def, cp1.ws, _T_EVAL)
+    u2 = lateral_lift(u1, cp1, cp2, member)
+    consistent_state!(u2, cp2.def, cp2.ws, _T_EVAL)
+    consistent = _rows_under_law(cp1, cp2, member, u1, u2)
+    v1 = copy(u1)
+    v1[area_index(L1)] *= 1.01
+    v1[lateral_rate_index(L1)] += 2e-4
+    v2 = lateral_lift(v1, cp1, cp2, member)
+    for i = 1:n_cells(L2)
+        v2[multiplier_index(L2, i)] = u2[multiplier_index(L2, i)]
+    end
+    v2 = _level_multipliers(v2, L2, p)
+    _residual(cp2, v2)
+    for b = 1:(p.N+1)
+        v1[velocity_index(L1, b)] = _w(cp2.ws.derived.w, _node(p, b, 1), 2)
+    end
+    off = _rows_under_law(cp1, cp2, member, v1, v2)
+    return map(max, consistent, off)
+end
+
+# The largest difference of each row kind over the copies and the states, on a line of
+# `N` cells.
+function _sections_under_law(geometry, energy, N)
+    differences = NamedTuple[]
+    for M in (1, 2, 4)
+        member = lateral_members(geometry, N, M)
+        cp1 = _moving(member.line; energy_state = energy)
+        cp2 = _moving(member.section; energy_state = energy)
+        for (name, u) in pairs(lateral_states(cp1))
+            @testset "N = $N, M = $M, $name" begin
+                push!(differences, _state_under_law(cp1, cp2, member, u))
+            end
+        end
+    end
+    return reduce((a, b) -> map(max, a, b), differences)
+end
+
+@testset "a box of M columns under a lateral shrinkage law reproduces the line's rows: $(geometry), $(energy) form" for geometry in
+                                                                                                                        (
+        :slab,
+        :meridian,
+        :tube,
+    ),
+    energy in (:temperature, :enthalpy)
+
+    largest = map(N -> _sections_under_law(geometry, energy, N), (N8 = 8, N20 = 20))
+    @info "the rows under the law against the line's ($geometry, $energy form)" largest...
 end
 
 # A box under the material's frame against the line along one of its axes.
@@ -2541,6 +2661,142 @@ if !_fast()
                 _column_against_walls(energy, reltol)
             end
         end
+    end
+end
+
+# The sections of `lateral_members` under the lateral shrinkage law after integration,
+# against the line under it: 20 stretched cells over a minute, outputs every 5 s.
+const _LAW_SAVEAT = collect(0.0:5.0:60.0)
+
+# The cross section over its start at output `k`, from the saved state.
+function _area_ratio(@nospecialize(sol), k)
+    u = Pyrolysis.Outputs._snapshot_state(sol.snapshots, k)
+    return u[area_index(sol.definition.layout)] /
+           sol.definition.setup.topology.cross_section
+end
+
+# The largest differences of the section from the line over the output times: a
+# temperature, the top's height, and the cross section over its start.
+function _law_differences(@nospecialize(line), @nospecialize(section), member)
+    d = _differences(line, section, Copies(_N, member.x, member.a, 2))
+    A₀ = line.definition.setup.topology.cross_section
+    A = line.extras.cross_section_area_history
+    ratio = maximum(k -> abs(_area_ratio(section, k) - A[k] / A₀), eachindex(section.t))
+    return (; d.T, d.top, ratio)
+end
+
+# The largest difference, over the output times and the nodes of the lines `lines` of
+# nodes along the columns, of a node's distance from the plane the law shrinks the
+# section towards, over that distance at the start, from the stretch `√(A/A₀)` of the
+# saved state.
+function _stretch_difference(@nospecialize(section), member, lines)
+    (; x, origin) = member
+    return maximum(eachindex(section.t)) do k
+        λ, nodes = sqrt(_area_ratio(section, k)), snapshot(section, k).x
+        maximum(
+            abs((nodes[nd][1] - origin) / (x[a] - origin) - λ) for a in lines for
+            nd = a:length(x):length(nodes)
+        )
+    end
+end
+
+# The section of `M` copies, solved at relative tolerances of 1e-6 and 1e-8, against the
+# `lines`. Its differences from the line are bounded from the tolerance as `_falls`
+# bounds them, the cross section's ratio within `1e2 · reltol`, and their falls from the
+# first tolerance to the second are shown. The lateral positions against the law's
+# stretch compare the section with its own state, the closed form of `ẋ = (x − x₀)
+# θ_A/2`: within 1e-4 at the first tolerance and a tenth of that difference at the second.
+function _law_after_integration(geometry, energy, lines, M)
+    @testset "M = $M" begin
+        member = lateral_members(geometry, _N, M; tspan = (0.0, 60.0))
+        sections = _moving_solves(member.section, energy; saveat = _LAW_SAVEAT)
+        @test all(s -> s.retcode === :Success, (lines..., sections...))
+        @test all(k -> snapshot_times(sections[k]) == sections[k].t == lines[k].t, 1:2)
+        coarse = _law_differences(lines[1], sections[1], member)
+        fine = _law_differences(lines[2], sections[2], member)
+        @info "the line and the section under the law ($geometry, M = $M, $energy form), reltol 1e-6 and 1e-8" coarse fine fall =
+            map(/, coarse, fine)
+        extent = 0.01
+        @test coarse.T <= 1e3 * 1e-6 && fine.T <= 1e3 * 1e-8
+        @test coarse.top <= 1e2 * 1e-6 * extent && fine.top <= 1e2 * 1e-8 * extent
+        @test coarse.ratio <= 1e2 * 1e-6 && fine.ratio <= 1e2 * 1e-8
+        @testset "and its radii follow the law's stretch" begin
+            _radii_follow_stretch(geometry, energy, sections, member)
+        end
+    end
+    return nothing
+end
+
+# Every node off the plane the law shrinks the section towards, and on the tube the
+# nodes of its inner and of its outer radius each.
+function _radii_follow_stretch(geometry, energy, sections, member)
+    M = length(member.a)
+    lines = (; every = findall(!=(member.origin), member.x))
+    geometry === :tube && (lines = (; lines..., inner = [1], outer = [M + 1]))
+    stretch = map(lines) do a
+        Tuple(_stretch_difference(s, member, a) for s in sections)
+    end
+    @info "the lateral positions against the law's stretch ($geometry, M = $M, $energy form), reltol 1e-6 and 1e-8" stretch...
+    for (coarse, fine) in stretch
+        @test coarse <= 1e-4
+        @test fine <= coarse / 10
+    end
+    return nothing
+end
+
+# A tube heated on its outer side, whose conversion is not uniform along its radius,
+# keeps the ratio of its two radii: at every level each is its start times the law's
+# stretch, towards the axis of revolution the section does not reach.
+function _tube_heated_outside()
+    r₀ = TUBE_INNER_RADIUS .+ collect(range(0.0, 0.01; length = 5))
+    z = collect(range(0.0, 0.01; length = 9))
+    tube = PyrolysisProblem(
+        mesh = box_mesh(r₀, z; coordinates = Cylindrical()),
+        material = lateral_wood(),
+        bc_set = BoundaryConditionSet(
+            thermal = (right = RadiativeFluxBC(8e4) + RadiativeBC(T_inf = 300.0),),
+        ),
+        T_initial = x -> 650.0,
+        ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 20.0),
+    )
+    sol = solve(tube; use_ale = true, reltol = 1e-6, saveat = [0.0, 5.0, 10.0, 20.0])
+    @test sol.retcode === :Success
+    @test sol.definition.closure.lateral.origin == 0
+    @test length(sol.t) == 4
+    for k in eachindex(sol.t)
+        λ, nodes = sqrt(_area_ratio(sol, k)), snapshot(sol, k).x
+        for a in (1, 5)
+            @test all(a:5:length(nodes)) do nd
+                abs(nodes[nd][1] - λ * r₀[a]) <= 1e-4 * λ * r₀[a]
+            end
+        end
+    end
+    λ, nodes = sqrt(_area_ratio(sol, 4)), snapshot(sol, 4).x
+    millimetres(r) = round(1e3 * r; digits = 6)
+    radii = millimetres.((nodes[21][1], nodes[25][1]))
+    @info "the tube's radii after 20 s and their starts' stretch [mm]" λ radii stretched =
+        millimetres.((λ * r₀[1], λ * r₀[5]))
+    return nothing
+end
+
+if !_fast()
+    @testset "a box of M columns under a lateral shrinkage law reproduces the line after integration: $(geometry), $(energy) form" for geometry in
+                                                                                                                                       (
+            :slab,
+            :meridian,
+            :tube,
+        ),
+        energy in (:temperature, :enthalpy)
+
+        line = lateral_line(lateral_heights(_N); tspan = (0.0, 60.0))
+        lines = _moving_solves(line, energy; saveat = _LAW_SAVEAT)
+        for M in (1, 2, 4)
+            _law_after_integration(geometry, energy, lines, M)
+        end
+    end
+    @testset "both radii of a tube under a lateral shrinkage law follow the law's stretch" begin
+        _tube_heated_outside()
     end
 end
 

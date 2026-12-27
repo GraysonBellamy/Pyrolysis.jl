@@ -38,8 +38,10 @@ held direction is a coordinate axis, else the orthogonal projectors of
 lists the `(cell, corner)` pairs of node `n` and `sweeps[n]` the `(cell, face, q,
 σ)` terms of its sweep vectors; a dead cell contributes to neither.
 
-`lateral` is `nothing`: on a mesh of more than one dimension the closure carries no
-lateral shrinkage law.
+`lateral` is `nothing`, or the [`LateralStretch`](@ref) of a material whose cross
+section follows a lateral shrinkage law: every node's velocity along the lateral
+axis is then the law's, `w = W⁻¹ Dᵀ φ + u` with `u` the prescribed part, and each
+balance takes the share of `θ_A` the section does not resolve.
 """
 struct PotentialClosure{F,X,L} <: Closure
     free::F
@@ -63,7 +65,8 @@ struct NodeDirections{D,L}
 end
 
 """
-	PotentialClosure(topology; slip = (), columns = false, cell_weight = nothing)
+	PotentialClosure(topology; slip = (), columns = false, cell_weight = nothing,
+	                 lateral = nothing)
 
 The potential closure of a mesh: the pinned nodes at rest, and on the faces of
 each pair of `slip` the velocity component `k` zero (`tag => k`) or its component
@@ -74,13 +77,16 @@ With `columns` every node keeps to the direction of its column, which the mesh
 declares ([`MeshTopology`](@ref)): the column closure, whose cells' balances fix
 the motion along the columns up to one freedom per level of cells, the least
 lumped-volume norm's to choose. `cell_weight` is the cells' weights in that norm, one
-positive number per cell.
+positive number per cell. `lateral` is a [`LateralStretch`](@ref), which needs
+every held direction to be a coordinate axis: along its axis every node, a pinned
+one too, moves by the law.
 """
 function PotentialClosure(
     topo::MeshTopology{D};
     slip = (),
     columns::Bool = false,
     cell_weight::Union{Nothing,Vector{Float64}} = nothing,
+    lateral = nothing,
 ) where {D}
     is_fixed(topo) && throw(ArgumentError("a fixed mesh has no node velocities to close"))
     columns &&
@@ -109,7 +115,14 @@ function PotentialClosure(
             end
         end
     end
-    return PotentialClosure(free, corners, sweeps, cell_weight, nothing)
+    lateral === nothing ||
+        free isa BitVector ||
+        throw(
+            ArgumentError(
+                "a lateral shrinkage law needs every held direction to be a coordinate axis",
+            ),
+        )
+    return PotentialClosure(free, corners, sweeps, cell_weight, lateral)
 end
 
 """
@@ -500,11 +513,12 @@ The multipliers whose velocities satisfy every live cell's balance at the
 derived state `ds`, given the strain rates in `c.θ` and the lateral rate in
 `ds.θ_A`: one sparse symmetric positive-definite solve of
 `D W⁻¹ Dᵀ φ = (θ − θ_A) V`, outside the residual, refused where the system
-is singular (see [`rank_check`](@ref)). Under cell weights `ψ` the operator is
-`D W⁻¹ Dᵀ Ψ`, and the system solved is that of `√ψ φ` with each balance times `√ψ`,
-which is symmetric. Dead cells get zero. The factorization
-and the solve run the process's BLAS on one thread, so that the multipliers' last
-bits do not depend on its thread count.
+is singular (see [`rank_check`](@ref)); under a lateral law the right-hand side
+is `(θ − θ_⊥) V` less the sweep of the law's velocities. Under cell weights `ψ` the
+operator is `D W⁻¹ Dᵀ Ψ`, and the system solved is that of `√ψ φ` with each balance
+times `√ψ`, which is symmetric. Dead cells get zero. The factorization and the solve
+run the process's BLAS on one thread, so that the multipliers' last bits do not
+depend on its thread count.
 """
 function consistent_multipliers(
     cl::PotentialClosure,
@@ -514,7 +528,7 @@ function consistent_multipliers(
 )
     g = ds.geometry
     Dop, W, live = _operator(cl, topo, g, ds.active)
-    b = [(c.θ[i] - ds.θ_A[]) * ds.V_eval[i] for i in live]
+    b = _balance_rates(cl, c, ds, topo, live)
     S, s = _symmetrized(cl, Dop, b, live)
     A = Symmetric(S * Diagonal(1 ./ W) * S')
     refused =
@@ -536,6 +550,11 @@ function consistent_multipliers(
     φ[live] = _unsymmetrized(cl, y, live)
     return φ
 end
+
+# The right-hand side of the live cells' balances: the volume rates the node velocities
+# the multipliers give must sweep.
+_balance_rates(::PotentialClosure, c, ds, topo, live) =
+    [(c.θ[i] - ds.θ_A[]) * ds.V_eval[i] for i in live]
 
 # The balances and the right-hand side of the live cells `live` times the square roots
 # of the cells' weights, and the multipliers from the solution of that system.

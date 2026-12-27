@@ -23,6 +23,8 @@ using Pyrolysis.States:
 using Pyrolysis.Meshes: n_cells, n_nodes, geometry!, MeshGeometry, shell_volume, face_area
 using Pyrolysis.Materials: R_GAS, DepletionLimiter
 
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
+
 function pressure_fixture(; cells = 3)
     solid=SolidComponent(
         :matrix;
@@ -375,8 +377,40 @@ function norm_by_nodes(norm, args...; volume = 1.0, roundoff = 1.0)
     end
     return norm_with(V, R, norm, args...)
 end
+# A section under a lateral shrinkage law: each cell's volume from the shoelace sum over
+# its proposed corners times the depth `depth(Θ₀, A)`, by default the law's, and the
+# round-off of its largest face at its largest coordinate.
+function norm_by_corners(norm, args...; depth = (Θ₀, A)->Θ₀*sqrt(A/Θ₀))
+    topo=norm.cp.def.setup.topology
+    Θ₀=topo.cross_section
+    corners(i, x) = map(a->topo.cells[i].nodes[a], (1, 2, 4, 3)) .|> nd->(x[2nd-1], x[2nd])
+    V(i, x, A) = begin
+        p=corners(i, x)
+        depth(Θ₀, A)*sum(q->p[q][1]*p[mod1(q+1, 4)][2]-p[mod1(q+1, 4)][1]*p[q][2], 1:4)/2
+    end
+    R(i, x, A, W) = begin
+        p=map(c->ForwardDiff.value.(c), corners(i, x))
+        side=maximum(q->hypot((p[mod1(q+1, 4)] .- p[q])...), 1:4)
+        r=maximum(c->maximum(abs, c), p)
+        PORE_VOLUME_ROUNDOFF*eps(r)*side*ForwardDiff.value(depth(Θ₀, A))/W
+    end
+    return norm_with(V, R, norm, args...)
+end
 # A state off the start: masses and energy rows moved by up to 3 %.
 norm_state(cp) = cp.u0 .* (1 .+ 0.03 .* sin.(1:length(cp.u0)))
+# The same state of a section under a lateral shrinkage law whose cross section has
+# fallen to `ratio` of its start, its nodes drawn towards the law's plane to match.
+function norm_shrunk_state(cp, ratio)
+    L=cp.def.layout
+    (; axis, origin)=cp.def.closure.lateral
+    u=norm_state(cp)
+    u[area_index(L)]=ratio*cp.def.setup.topology.cross_section
+    for nd = 1:n_nodes(L)
+        r=position_index(L, nd, axis)
+        u[r]=origin+sqrt(ratio)*(cp.u0[r]-origin)
+    end
+    return u
+end
 
 @testset "the pressure-error norm on a fixed mesh reads the reference volumes" begin
     decks=(
@@ -456,6 +490,47 @@ end
     @test equal==n==72
     # The comparison sees a volume one unit in the last place larger.
     @test seen==n
+end
+
+const NORM_DEPTHS = (1.0, 0.05)
+# The norm of a section under a lateral shrinkage law `Θ₀` deep at the start, against the
+# norm written out with the depth of the proposed area, and what the area's error adds.
+function norm_reads_the_depth(energy, Θ₀)
+    mesh=box_mesh(
+        collect(range(0.0, 0.03; length = 7)),
+        lateral_heights(4);
+        cross_section = Θ₀,
+    )
+    cp=setup(lateral_section(mesh); use_ale = true, energy_state = energy)
+    norm=PressureErrorNorm(cp)
+    u=norm_shrunk_state(cp, 0.87)
+    off(a, b) = abs(a-b)/b
+    e=0.3 .* sin.(1:length(u))
+    a=pressure_error(norm, u, cp.u0, e, cp.abstol, cp.reltol)
+    b=norm_by_corners(norm, u, cp.u0, e, cp.abstol, cp.reltol)
+    @test 0<a<Inf
+    @test off(a, b)<=1e-12
+    # The error of the area alone moves the pore volumes through the depth, which a
+    # depth held at the start's would not.
+    alone=zeros(length(u))
+    alone[area_index(cp.def.layout)]=0.3
+    share=pressure_error(norm, u, cp.u0, alone, cp.abstol, cp.reltol)
+    written=norm_by_corners(norm, u, cp.u0, alone, cp.abstol, cp.reltol)
+    held(Θ₀, A) = PressureErrorDual(Θ₀)
+    without=norm_by_corners(norm, u, cp.u0, alone, cp.abstol, cp.reltol; depth = held)
+    @info "the pressure-error norm of a section under a lateral shrinkage law" energy Θ₀ norm =
+        a off = off(a, b) area_alone = share area_alone_off = off(share, written) held_depth =
+        norm_by_corners(norm, u, cp.u0, e, cp.abstol, cp.reltol; depth = held)
+    @test off(share, written)<=1e-12
+    @test without==0
+    @test share>0
+end
+
+@testset "the pressure-error norm of a section under a lateral shrinkage law reads the proposed depth: $(Θ₀) m deep, $(energy) form" for Θ₀ in
+                                                                                                                                         NORM_DEPTHS,
+    energy in (:temperature, :enthalpy)
+
+    norm_reads_the_depth(energy, Θ₀)
 end
 
 @testset "the pore round-off term of a moving mesh" begin

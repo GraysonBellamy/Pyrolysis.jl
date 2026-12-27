@@ -62,6 +62,20 @@ end
 _sizes(topo::MeshTopology, x) =
     [minimum(cell_extents(cell_corners(x, topo, i))) for i = 1:n_cells(topo)]
 
+# The initial length over which the lateral rate of a variable cross section becomes
+# a velocity, from the flat node positions `x`: a line's thickness; a planar section's
+# whole extent along its lateral axis, the one its columns do not run along, which
+# bounds every node's distance from the plane the section shrinks towards, a plane the
+# tolerances do not know; a meridian section's largest radius, since it shrinks
+# towards its axis. A section under a variable cross section declares its columns
+# along a coordinate axis.
+_lateral_length(x, ::MeshTopology{1}) = x[end] - x[1]
+function _lateral_length(x, topo::MeshTopology{2})
+    lo, hi = extrema(view(x, (3-topo.columns::Int):2:length(x)))
+    return hi - lo
+end
+_lateral_length(x, ::MeridianTopology) = maximum(view(x, 1:2:length(x)))
+
 """
 	abstol_vector(layout, setup, m0, T0; reltol, abstol, threshold,
 	              radiation_scale = 1.0, time_scale = 1.0) -> Vector{Float64}
@@ -90,10 +104,11 @@ component's `reltol · m` allows, as the masses held in quantity are held; the
 multipliers, a velocity times a length, `reltol · hᵢ² / time_scale`, `hᵢ` the
 cell's smallest initial extent. Where the node velocities are unknowns (a
 prescribed mesh velocity): the position `reltol · threshold · h_{n,k}` and the
-velocity that over `time_scale`, as on a line. On either: the history pair the
-mass tolerance of its cell; the deformation gradient `reltol`; the
-cross-section measure `reltol · A₀`; and its lateral rate the smallest
-velocity tolerance spread over the initial thickness.
+velocity that over `time_scale`, as on a line. On either: the history pair the mass
+tolerance of its cell; the deformation gradient `reltol`; the cross-section
+measure `reltol · A₀`; and its lateral rate the smallest velocity tolerance
+spread over the initial length the rate stretches: a line's thickness, a planar
+section's lateral extent, a meridian section's largest radius.
 """
 function abstol_vector(
     layout::StateLayout{NC},
@@ -138,7 +153,7 @@ function abstol_vector(
         end
         if has_chi(layout)
             tol[area_index(layout)] = reltol * ref.cross_section
-            tol[lateral_rate_index(layout)] = w_min / (x[end] - x[1])
+            tol[lateral_rate_index(layout)] = w_min / _lateral_length(x, topo)
         end
     end
     for i = 1:n_cells(layout)

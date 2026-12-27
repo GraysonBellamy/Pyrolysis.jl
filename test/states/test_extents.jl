@@ -6,6 +6,8 @@ using Pyrolysis.Meshes: cell_extents, cell_corners
 using Pyrolysis.States
 using Pyrolysis.Integration: setup
 
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
+
 _R(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
 
 @testset "cell extents against the mean chord's hand values" begin
@@ -357,4 +359,52 @@ end
 
 @testset "the tolerances of a moving annulus follow its cells' planar extents" begin
     _annulus_tolerances()
+end
+
+# Under a lateral shrinkage law of a mesh of dimension `D`, the tolerance of the area
+# is `reltol` times the measure at the start, and that of the lateral rate the smallest
+# tolerance of a node's velocity over `extent`, the initial length the rate stretches.
+# A node's velocity tolerance along an axis is `reltol · threshold · h` over the first
+# step, `h` its narrowest cell along that axis, with the mass tolerance's `threshold`
+# although the positions of a mesh a closure moves are held without it.
+function _lateral_tolerances(problem, extent)
+    reltol, threshold, dt = 1e-6, 1e-2, 1e-3
+    cp = setup(problem; use_ale = true, reltol, threshold, time_scale = dt)
+    L, topo = cp.def.layout, problem.mesh.topology
+    flat = reduce(vcat, problem.mesh.positions)
+    h = fill(Inf, dimension(L), n_nodes(topo))
+    for i = 1:n_cells(topo)
+        e = cell_extents(cell_corners(flat, topo, i))
+        for nd in topo.cells[i].nodes, k = 1:dimension(L)
+            h[k, nd] = min(h[k, nd], e[k])
+        end
+    end
+    slowest = minimum(
+        reltol * threshold * h[k, nd] / dt for (k, nd) in Tuple.(CartesianIndices(h))
+    )
+    @test cp.abstol[lateral_rate_index(L)] == slowest / extent
+    @test cp.abstol[area_index(L)] == reltol * topo.cross_section
+end
+
+@testset "the lateral rate's tolerance on a section under a lateral shrinkage law" begin
+    # A section 2 cm wide and 1 cm high, its cells unequal along both axes. A planar
+    # section takes its whole lateral extent wherever the plane it shrinks towards
+    # lies: its middle, or a symmetry plane at its edge.
+    x = 0.02 .* [0.0, 0.2, 0.5, 0.7, 1.0]
+    z = lateral_heights(8)
+    width, height = x[end] - x[1], z[end] - z[1]
+    _lateral_tolerances(lateral_section(box_mesh(x, z)), width)
+    _lateral_tolerances(lateral_section(box_mesh(x, z); symmetry = (:left,)), width)
+    _lateral_tolerances(lateral_section(box_mesh(x, z; cross_section = 0.05)), width)
+    # With the columns along the first axis the lateral extent is the height.
+    _lateral_tolerances(lateral_section(box_mesh(x, z; columns = 1)), height)
+    # A meridian section shrinks towards its axis: its largest radius, on a section
+    # that reaches the axis and on one that does not.
+    tube = TUBE_INNER_RADIUS .+ x
+    for r in (x, tube)
+        section = lateral_section(box_mesh(r, z; coordinates = Cylindrical()))
+        _lateral_tolerances(section, r[end])
+    end
+    # A line's rate stretches its thickness.
+    _lateral_tolerances(lateral_line(z), height)
 end

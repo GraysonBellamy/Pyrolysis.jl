@@ -20,6 +20,8 @@ using LinearSolve: LinearSolve
 using SparseArrays: nnz
 using StaticArrays: SVector
 
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
+
 # The colored Jacobian evaluates the residual at one dual-number type in
 # buffers built once for it, and allocates nothing per call: the budget is the
 # measurement. A per-cell allocation (a boxed element of a heterogeneous
@@ -922,6 +924,30 @@ end
     energy in (:temperature, :enthalpy)
 
     _validity_allocations(build(), Ends, energy)
+end
+
+# A section of 6 × 8 cells under a lateral shrinkage law, 2 cm by 1 cm: the metrics of
+# a planar one carry the depth the area gives, those of a meridian section the wedge
+# angle, and the Jacobian writes the two rows that read every cell.
+function _lateral_law_allocations(coordinates, energy)
+    mesh = box_mesh(range(0.0, 0.02; length = 7), range(0.0, 0.01; length = 9); coordinates)
+    cp = setup(lateral_section(mesh); use_ale = true, energy_state = energy)
+    @test has_chi(cp.def.layout)
+    r, j = _exchanging_allocations(cp)
+    @test r == 0
+    @test j == 0
+end
+
+@testset "no allocations under a lateral shrinkage law: $(name), $(energy) form" for (
+        name,
+        coordinates,
+    ) in (
+        ("a slab", Planar()),
+        ("a meridian section", Cylindrical()),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _lateral_law_allocations(coordinates, energy)
 end
 
 # The split linear solve of a moving mesh: wood that chars and releases a gas, 20 × 10

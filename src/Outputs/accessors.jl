@@ -85,18 +85,20 @@ snapshot_times(sol::PyrolysisSolution) =
 	snapshot(sol::PyrolysisSolution, k) -> NamedTuple
 
 The fields of snapshot `k`, at `snapshot_times(sol)[k]`: `(; t, T, ξ, m, x,
-cell_centers, active, P, φ, p)`, the cell temperatures [K], the
+cell_centers, active, P, φ, p, cross_section)`, the cell temperatures [K], the
 concentrations [kg/m³] and the component masses [kg] (`NC × n_cells`), the
 node positions and the cell centres as `SVector`s [m], which cells are live,
 and the pore pressure [Pa], the porosity and the partial pressures [Pa]
 (`NC × n_cells`, zero for a condensed component); `T`, `ξ`, `P`, `φ` and `p`
 are `NaN` in a cell that is not live, and `P`, `φ` and `p` in every cell of a
-material without gas. On a mesh of more than one dimension they are derived
-from the kept state through the state mapping, the masses those of the mesh's
-cross-section measure on a mesh of two dimensions; on a line they are the
-saved time `k`'s columns of `sol.T`, `sol.ξ`, `sol.m`, `sol.z` (the mesh's
-nodes on a fixed line), `sol.cell_centers` and the gas diagnostics'
-`pressure`, `porosity` and `partial_pressure` ([`GasDiagnostics`](@ref)).
+material without gas; `cross_section` is the mesh's cross-section measure at
+that time (`extras.cross_section_area_history`). On a mesh of more than one
+dimension they are derived from the kept state through the state mapping, the
+masses those of the mesh's cross-section measure on a mesh of two dimensions;
+on a line they are the saved time `k`'s columns of `sol.T`, `sol.ξ`, `sol.m`,
+`sol.z` (the mesh's nodes on a fixed line), `sol.cell_centers`, the gas
+diagnostics' `pressure`, `porosity` and `partial_pressure`
+([`GasDiagnostics`](@ref)) and `extras.cross_section_area_history`.
 """
 function snapshot(sol::PyrolysisSolution, k::Integer)
     sol.snapshots === nothing || return snapshot(sol.snapshots, sol.definition, k)
@@ -112,6 +114,7 @@ function snapshot(sol::PyrolysisSolution, k::Integer)
         cell_centers = SVector{1}.(sol.cell_centers[:, k]),
         active = isfinite.(T),
         _line_gas(sol, k)...,
+        cross_section = sol.extras.cross_section_area_history[k],
     )
 end
 

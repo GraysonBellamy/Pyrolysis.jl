@@ -37,6 +37,7 @@ export interior_faces, interior_tags, retag_interior, axis_faces
 export line_mesh, cell_mesh, box_mesh, annulus_mesh, sector_mesh
 export uniform_mesh, stretched_mesh
 export MeshGeometry, geometry!, cell_distance, center_to_face_distance
+export LateralMeasure, lateral_measure, measure_value
 export reference_face_centers
 export cell_volume_quadrature
 export corner_jacobians, invalid_corner, corner_fraction, cell_valid

@@ -21,11 +21,12 @@ cross-section measure on a mesh of two dimensions], `P` (the pore pressure
 [Pa]), `phi` (the porosity) and one per gas `p_<gas>` (its partial pressure
 [Pa]), a component whose name is not ASCII by its index. `T`, `xi_*`, `P`,
 `phi` and `p_*` are `NaN` in a dead cell; a material without gas has `P` and
-`phi` `NaN` in every cell and no `p_*`. Each file's field data name the mesh: `coordinates`, the coordinate
-system's name (`Planar`, or `Cylindrical` for a meridian section, whose
-positions `(r, z)` are written as `(r, z, 0)`), and `cross_section`, its
-measure (the depth [m] of a planar mesh of quadrilaterals, the wedge angle
-[rad] of a meridian section, 1 for hexahedra). Other keywords go to
+`phi` `NaN` in every cell and no `p_*`. Each file's field data name the mesh:
+`coordinates`, the coordinate system's name (`Planar`, or `Cylindrical` for a
+meridian section, whose positions `(r, z)` are written as `(r, z, 0)`), and
+`cross_section`, its measure at the snapshot (the depth [m] of a planar mesh of
+quadrilaterals, which a lateral shrinkage law changes, the wedge angle [rad] of
+a meridian section, 1 for hexahedra). Other keywords go to
 WriteVTK's `vtk_grid`: by default the data are compressed and appended in
 binary; `append = false, ascii = true` writes them as text, where WriteVTK
 writes the name `coordinates` holds as plain text, which ParaView's reader

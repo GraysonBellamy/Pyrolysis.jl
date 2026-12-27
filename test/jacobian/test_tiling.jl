@@ -7,6 +7,7 @@ using Pyrolysis.States
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.ColoredJacobian:
     _column_colors,
+    _colored_pattern,
     _greedy_colors,
     _tiled_colors,
     _lattice,
@@ -16,7 +17,10 @@ using Pyrolysis.ColoredJacobian:
     _pattern_reach,
     _held_unknowns,
     ColoredPass
-using Pyrolysis.Integration: setup
+using Pyrolysis.Integration: setup, consistent_state!
+
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+include(joinpath(@__DIR__, "..", "helpers", "lateral_law.jl"))
 
 # The colors of a fixed lattice come from a periodic tiling of its cells where
 # that tiling is valid on the pattern and takes as many colors as its largest
@@ -294,6 +298,103 @@ end
 
 @testset "a moving box keeps the greedy coloring" begin
     _moving_box_colors()
+end
+
+# Under a lateral shrinkage law the state holds the cross-section area and its lateral
+# rate beside the cells and the nodes, and every node moves along both axes. The
+# coloring sees the pattern without the two rows that read every cell. Its widest row
+# reads the three masses, the energy and the history pair of 13 cells, the two
+# coordinates of the 24 nodes about them and the area, and the tiling takes as many
+# colors: the lateral rate shares the color of a history unknown, which no row that
+# reads the rate reads.
+const _LAW_COLORS = 13 * 6 + 24 * 2 + 1
+
+# A section of 20 × 10 cells under the law, 2 cm by 1 cm, set up on a moving mesh.
+_section_under_law(; deformation = false, options...) = setup(
+    lateral_section(
+        box_mesh(range(0.0, 0.02; length = 21), range(0.0, 0.01; length = 11); options...),
+    );
+    use_ale = true,
+    deformation,
+)
+
+# Every cell of `cp` hot, partly converted and at its own temperature and conversion;
+# the area, its rate and the multipliers those of the state.
+function _hot_section(@nospecialize(cp))
+    L, s = cp.def.layout, cp.def.setup
+    u = copy(cp.u0)
+    for i = 1:n_cells(L)
+        m = (300.0, 40.0, 1.0) .* s.reference.volume[i]
+        for j in eachindex(m)
+            u[mass_index(L, i, j)] = m[j]
+        end
+        u[energy_index(L, i)] =
+            energy_state_value(energy_state(L), s, 850.0 + 20.0 * sin(i), m, i)
+        u[history_index(L, i, 1)] = (0.4 + 0.1 * sin(i)) * u[history_index(L, i, 2)]
+    end
+    return consistent_state!(u, cp.def, cp.ws, 0.5)
+end
+
+# The colored Jacobian of `cp` against dense differentiation outside the held columns,
+# at the start and at a hot state whose area is not the start's: the largest
+# difference over its row's largest entry.
+function _law_containment(@nospecialize(cp))
+    cj, area = cp.jacobian, area_index(cp.def.layout)
+    hot = _hot_section(cp)
+    @test hot[area] != cp.u0[area]
+    difference = 0.0
+    for u in (cp.u0, hot)
+        J = jacobian!(jac_prototype(cj), cj, u, 0.5)
+        free = without_held_columns(dense_jacobian(cp.def, cp.ws, u, 0.5), cp, u, 0.5; J)
+        @test isempty(missing_entries(free, cj.pattern))
+        compared = compare_entries(Matrix(J), free; rtol = 1e-12)
+        @test compared.passed
+        difference = max(difference, 1e-12 * compared.worst_ratio)
+    end
+    return difference
+end
+
+function _law_colors(name, @nospecialize(cp); tiles)
+    def, cj = cp.def, cp.jacobian
+    colored = _colored_pattern(cj.pattern, dense_rows(def.layout))
+    held = _held_unknowns(def)
+    tiled =
+        _tiled_colors(colored, def.layout, def.setup.topology, _pattern_reach(def), held)
+    widest = _largest_row(colored)
+    greedy, n_greedy = _greedy_colors(colored)
+    if tiles
+        @test tiled !== nothing
+        @test cj.n_colors == widest == _LAW_COLORS
+        @test _column_colors(colored, def) == tiled
+        @test cj.n_colors < n_greedy
+    else
+        @test tiled === nothing
+        @test _column_colors(colored, def) ==
+              ([held[i] ? 0 : greedy[i] for i in eachindex(greedy)], n_greedy)
+        @test cj.n_colors == n_greedy
+    end
+    @test color_count(def) == cj.n_colors
+    @test _rows_differ(colored, first(_column_colors(colored, def)))
+    @info "$name of 20 × 10 cells under a lateral shrinkage law" tiled = tiled !== nothing colors =
+        cj.n_colors widest greedy = n_greedy held = count(held) difference =
+        _law_containment(cp)
+end
+
+@testset "a lattice under a lateral shrinkage law is tiled at its widest row" begin
+    _law_colors("a slab", _section_under_law(); tiles = true)
+    _law_colors(
+        "a meridian section",
+        _section_under_law(; coordinates = Cylindrical());
+        tiles = true,
+    )
+    # A deformation gradient's row reads the multipliers of the cells about its own and
+    # the lateral rate beside all that its cell's other rows read: wider than the tiling
+    # has colors, so the greedy colors are kept.
+    _law_colors(
+        "a slab with deformation rows",
+        _section_under_law(; deformation = true);
+        tiles = false,
+    )
 end
 
 # The passes of a Jacobian write their residuals into one vector: an evaluation
