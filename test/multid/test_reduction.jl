@@ -652,7 +652,7 @@ end
             _maps(cp1f, cp2, M)
         end
         _fixed_member(cp1f, cp2, M, fixed_states, top, energy)
-        cp2 = _moving(box; energy_state = energy, slip = _SLIP)
+        cp2 = _moving(box; energy_state = energy, closure = :potential, slip = _SLIP)
         _potential_member(cp1m, cp2, M, moving_states, top, energy)
         cp2 = _moving(box; energy_state = energy, closure = :column)
         _potential_member(
@@ -715,7 +715,7 @@ function _axially_uniform(energy, Ms; shift = 0.0, inner = AdiabaticBC())
             _maps(cp1, cp2, p)
         end
         _fixed_member(cp1, cp2, p, states, top, energy; member = "fixed, $section")
-        cp2 = _moving(box; energy_state = energy, slip = _ENDS_SLIP)
+        cp2 = _moving(box; energy_state = energy, closure = :potential, slip = _ENDS_SLIP)
         _potential_member(
             cp1m,
             cp2,
@@ -774,7 +774,8 @@ function _radially_uniform(energy)
             _maps(cp1, cp2, p)
         end
         _fixed_member(cp1, cp2, p, states, top, energy)
-        cp2 = _moving(box; energy_state = energy, slip = (:right => 1,))
+        cp2 =
+            _moving(box; energy_state = energy, closure = :potential, slip = (:right => 1,))
         _potential_member(cp1m, cp2, p, moving_states, top, energy)
         cp2 = _moving(box; energy_state = energy, closure = :column)
         _potential_member(
@@ -2280,7 +2281,8 @@ function _moving_members(energy)
         _column_after_integration(energy, lines, _integrated_box(M), M, "planar")
     end
     for M in (1, 2, 4)
-        boxes = _moving_solves(_integrated_box(M), energy; slip = _SLIP)
+        boxes =
+            _moving_solves(_integrated_box(M), energy; closure = :potential, slip = _SLIP)
         @testset "potential, M = $M, after integration, $energy form" begin
             _falls(lines, boxes, M, "potential")
         end
@@ -2294,7 +2296,13 @@ function _axially_uniform_moving(energy)
     lines = _moving_solves(_cylinder(), energy)
     for M in (1, 2)
         p, box = _rows_box(M)
-        boxes = _moving_solves(box, energy; slip = _ENDS_SLIP, _AXIS_SERIES...)
+        boxes = _moving_solves(
+            box,
+            energy;
+            closure = :potential,
+            slip = _ENDS_SLIP,
+            _AXIS_SERIES...,
+        )
         @testset "potential, solid, M = $M, after integration, $energy form" begin
             _falls(lines, boxes, p, "potential, solid")
         end
@@ -2308,7 +2316,7 @@ function _radially_uniform_moving(energy)
     lines = _moving_solves(_integrated_line(), energy)
     for ρ in _RING_RADII[1:2]
         p, box = _rings_box(ρ)
-        boxes = _moving_solves(box, energy; slip = (:right => 1,))
+        boxes = _moving_solves(box, energy; closure = :potential, slip = (:right => 1,))
         @testset "potential, M = $(n_copies(p)), after integration, $energy form" begin
             _falls(lines, boxes, p, "potential")
         end
@@ -2941,7 +2949,7 @@ end
         (
             "potential closure, M = 2",
             cp1m,
-            _moving(box; energy_state = energy, slip = _SLIP),
+            _moving(box; energy_state = energy, closure = :potential, slip = _SLIP),
             2,
             moving_states,
         ),

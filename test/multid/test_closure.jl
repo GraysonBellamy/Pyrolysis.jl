@@ -192,6 +192,7 @@ end
     @test_throws ArgumentError("the closure's rows do not determine the mesh's motion") setup(
         problem;
         use_ale = true,
+        closure = :potential,
     )
     @test setup(problem) isa PreparedProblem
 end
@@ -377,7 +378,7 @@ function _axis_under_the_potential_closure()
         tspan = (0.0, 1.0),
     )
     # The bottom pinned, the top a slip wall in z.
-    cp = setup(problem; use_ale = true, slip = (:top => 2,))
+    cp = setup(problem; use_ale = true, closure = :potential, slip = (:top => 2,))
     L = cp.def.layout
     topo = cp.def.setup.topology
     cl = cp.def.closure

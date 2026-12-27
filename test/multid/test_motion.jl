@@ -171,7 +171,7 @@ end
         ξ_initial = [x -> 800.0],
         tspan = (0.0, 1.0),
     )
-    cp = setup(problem; use_ale = true, deformation = true)
+    cp = setup(problem; use_ale = true, closure = :potential, deformation = true)
     layout = cp.def.layout
     u = copy(cp.u0)
     @test [u[deformation_index(layout, 1, a, b)] for a = 1:D, b = 1:D] == I(D)

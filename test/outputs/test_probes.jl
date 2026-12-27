@@ -161,7 +161,10 @@ end
 @testset "probes recorded at every output time, $(name), $(energy) form" for (name, kw) in
                                                                              (
         ("fixed", (;)),
-        ("moving between slip walls", (; use_ale = true, slip = _SLIP)),
+        (
+            "moving between slip walls",
+            (; use_ale = true, closure = :potential, slip = _SLIP),
+        ),
     ),
     energy in (:temperature, :enthalpy)
 
@@ -201,7 +204,7 @@ end
 
 @testset "a linear field is exact with interpolate = true: $(name)" for (name, kw) in (
     ("fixed", (;)),
-    ("moving between slip walls", (; use_ale = true, slip = _SLIP)),
+    ("moving between slip walls", (; use_ale = true, closure = :potential, slip = _SLIP)),
 )
     sol = solve(_example(); kw...)
     topo = _example().mesh.topology
@@ -357,7 +360,10 @@ end
         kw,
     ) in (
         ("fixed", (;)),
-        ("moving between slip walls", (; use_ale = true, slip = _SLIP)),
+        (
+            "moving between slip walls",
+            (; use_ale = true, closure = :potential, slip = _SLIP),
+        ),
     ),
     energy in (:temperature, :enthalpy)
 

@@ -67,7 +67,9 @@ end
 
 The potential closure of a mesh: the pinned nodes at rest, and on the faces of
 each pair of `slip` the velocity component `k` zero (`tag => k`) or its component
-along the unit vector `n` (`tag => n`), a wall or a plane the mesh slides along.
+along the unit vector `n` (`tag => n`: the normal the tag's faces share, which `setup`
+passes for a symmetry plane and for a wall written `tag => :normal` where that normal
+is no coordinate axis), a wall or a plane the mesh slides along.
 With `columns` every node keeps to the direction of its column, which the mesh
 declares ([`MeshTopology`](@ref)): the column closure, whose cells' balances fix
 the motion along the columns up to one freedom per level of cells, the least

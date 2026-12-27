@@ -488,7 +488,12 @@ end
         ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
         tspan = (0.0, 1.0),
     )
-    cp = setup(p; use_ale = ale, slip = ale ? (:left => 1, :right => 1) : ())
+    cp = setup(
+        p;
+        use_ale = ale,
+        closure = ale ? :potential : nothing,
+        slip = ale ? (:left => 1, :right => 1) : (),
+    )
     du = zeros(length(cp.u0))
     residual!(du, cp.u0, cp.def, 0.0, cp.ws)
     ds, c = buffers(cp.ws, cp.def, Float64)

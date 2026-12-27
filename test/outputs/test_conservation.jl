@@ -852,8 +852,10 @@ const _PLANAR_DECKS = (
         ),
         (;),
     ),
-    "potential closure" =>
-        (() -> _slab(), (; use_ale = true, slip = (:left => 1, :right => 1))),
+    "potential closure" => (
+        () -> _slab(),
+        (; use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)),
+    ),
     "prescribed velocity" => (
         () -> _slab(inert = true, top = HeatFluxBC(2e4)),
         (; use_ale = true, correction = PrescribedCorrection(_swirl)),
@@ -1017,6 +1019,7 @@ const _STOP_DECKS = (
         ),
         (;
             use_ale = true,
+            closure = :potential,
             slip = (:left => 1, :right => 1),
             min_thickness = 0.97 * 0.01 / 8,
         ),

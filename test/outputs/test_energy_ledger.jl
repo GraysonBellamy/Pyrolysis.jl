@@ -302,8 +302,10 @@ const _PLANAR_DECKS = (
         ),
         (;),
     ),
-    "potential closure" =>
-        (() -> _planar(), (; use_ale = true, slip = (:left => 1, :right => 1))),
+    "potential closure" => (
+        () -> _planar(),
+        (; use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)),
+    ),
     "column closure, one column" =>
         (() -> _planar(nx = 1), (; use_ale = true, closure = :column)),
     "column closure" => (() -> _planar(), (; use_ale = true, closure = :column)),
@@ -752,7 +754,7 @@ const _MERIDIAN_DECKS = (
     ),
     "potential closure" => (
         () -> _meridian(thermal = _heated()),
-        (; use_ale = true, slip = (:right => 1,)),
+        (; use_ale = true, closure = :potential, slip = (:right => 1,)),
     ),
     "column closure, one ring" => (
         () -> _meridian(nr = 1, thermal = _heated()),

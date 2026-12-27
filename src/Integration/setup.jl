@@ -1055,6 +1055,58 @@ function _plane_normal(topo::MeshTopology{D}, g0, tag) where {D}
     return all(n -> abs(dot(n, plane)) >= 1 - 1e-12, normals) ? plane : nothing
 end
 
+# The holds of `slip` as the closure takes them: `tag => k` as given, and
+# `tag => :normal` the normal the tag's faces share (`_plane_normal`: the component
+# `k` where that normal is the coordinate axis `k`, so that a wall normal to an axis is
+# held alike however it is written), refused by name where they share none. A vector
+# is no hold: the faces' own normal is the one direction a plane wall holds.
+_slip_holds(slip, topo::MeshTopology, g0) =
+    map(((tag, held),) -> tag => _slip_hold(tag, held, topo, g0), slip)
+_slip_hold(tag, held::Integer, topo::MeshTopology, g0) = held
+_slip_hold(tag, held, topo::MeshTopology, g0) = throw(
+    ArgumentError(
+        "the slip wall :$tag holds `$(repr(held))`: a slip wall holds a component `k` " *
+        "or `:normal`, the normal every face of the tag shares, and no vector written out",
+    ),
+)
+function _slip_hold(tag, held::Symbol, topo::MeshTopology, g0)
+    held === :normal || throw(
+        ArgumentError(
+            "the slip wall :$tag holds `$(repr(held))`: a slip wall holds a component " *
+            "`k` or `:normal`",
+        ),
+    )
+    normal = _plane_normal(topo, g0, tag)
+    normal === nothing && throw(
+        ArgumentError(
+            "the slip wall :$tag is not a plane: `:$tag => :normal` holds the normal every " *
+            "face of the tag shares",
+        ),
+    )
+    return normal
+end
+
+# The closure a solve that names none gets: a line's balance rows; on a mesh of two
+# dimensions that declares its columns the column closure; the potential closure on
+# every other mesh.
+_default_closure(::MeshTopology{1}) = :balance
+_default_closure(topo::MeshTopology{2}) = topo.columns === nothing ? :potential : :column
+_default_closure(::MeshTopology) = :potential
+
+# `closure` and `slip` say how a closure moves a mesh's nodes: on a fixed mesh and
+# under a prescribed mesh velocity no closure does, and naming one is refused.
+function _require_moving_closure(use_ale::Bool, correction, closure, slip)
+    mesh =
+        !use_ale ? "on a fixed mesh (use_ale = false)" :
+        correction isa PrescribedCorrection ?
+        "under a prescribed mesh velocity, which gives every node's velocity" : nothing
+    mesh === nothing && return nothing
+    for (name, given) in (:closure => closure !== nothing, :slip => !isempty(slip))
+        given && throw(ArgumentError("`$name` moves no node $mesh: remove it"))
+    end
+    return nothing
+end
+
 # The weight of each cell in the column closure's norm: on a mesh with a revolved
 # direction whose columns are declared as the axis of revolution, the inverse square
 # of the mean radius of the cell's nodes over the section's outer radius, so that the
@@ -1485,13 +1537,19 @@ hook.
 On a mesh of quadrilaterals or hexahedra both closures hold one multiplier per
 cell, with the node velocities of minimum lumped-volume norm that satisfy every
 cell's volume balance ([`PotentialClosure`](@ref)), the pinned nodes at rest and
-on each `tag => k` of `slip` the component `k` zero. Under `:column` every node
+on the faces of each pair of `slip` a velocity component zero: the component `k`
+(`tag => k`), or the component along the normal every face of the tag shares
+(`tag => :normal`, a plane wall at any angle; refused where the faces share none).
+Under `:column` every node
 keeps to the direction of its column, which the mesh declares, so all of a
 cell's volume change goes along the columns, and every line of nodes along them is
-held at one end, by a pinned tag, a symmetry plane or the axis; under `:potential`
-(the default) a node moves in every direction no wall holds, which is meant for a
-slab between slip walls with one free surface, not for a body shrinking freely on
-several sides. `history`
+held at one end, by a pinned tag, a symmetry plane or the axis; under `:potential` a
+node moves in every direction no wall holds, which is meant for a slab between
+slip walls with one free surface, not for a body shrinking freely on several
+sides. A problem that names no closure gets `:column` on a mesh of quadrilaterals
+that declares its columns and `:potential` on every other mesh of more than one
+dimension. `closure` and `slip` are refused on a fixed mesh and under a prescribed
+mesh velocity, where no closure moves the nodes. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
 mass) and `deformation` the deformation gradient (the identity at the
 start) on a moving mesh. In-depth radiation, the variable cross section,
@@ -1580,7 +1638,8 @@ function setup(
         moving_support = !(correction isa NoCorrection),
         held,
     )
-    closure = something(closure, D == 1 ? :balance : :potential)
+    _require_moving_closure(use_ale, correction, closure, slip)
+    closure = something(closure, _default_closure(mesh.topology))
     # Whether gas moves: on a line, along the line's own axis; on a mesh of
     # more dimensions on the material as given (resolved along one axis, a
     # channel closed along that axis alone would read as closed).
@@ -1674,12 +1733,13 @@ function setup(
     held =
         use_ale ? vcat(_symmetry_normals(problem.bc_set, topo, g0), _axis_hold(topo)) :
         Pair{Symbol,Int}[]
+    walls = _slip_holds(slip, topo, g0)
     cl =
         !use_ale ? nothing :
         potential ?
         PotentialClosure(
             topo;
-            slip = (slip..., held...),
+            slip = (walls..., held...),
             columns = closure === :column,
             cell_weight = closure === :column ? _cell_weights(topo, mesh.positions) :
                           nothing,

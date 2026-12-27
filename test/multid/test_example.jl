@@ -167,7 +167,13 @@ end
     :temperature,
     :enthalpy,
 )
-    cp = setup(_example(); energy_state = energy, use_ale = true, slip = _slip)
+    cp = setup(
+        _example();
+        energy_state = energy,
+        use_ale = true,
+        closure = :potential,
+        slip = _slip,
+    )
     layout = cp.def.layout
     @test dimension(layout) == 2
     @test closure_unknowns(layout) === :multipliers
@@ -262,7 +268,7 @@ function _example_containment(name, options, energy)
 end
 
 @testset "containment of the 2D example: $(name), $(energy) form" for (name, options) in (
-        ("potential closure", (use_ale = true, slip = _slip)),
+        ("potential closure", (use_ale = true, closure = :potential, slip = _slip)),
         ("fixed mesh, the material's axes turned by 30°", (;)),
     ),
     energy in (:temperature, :enthalpy)
@@ -316,6 +322,7 @@ end
         problem;
         energy_state = energy,
         use_ale = true,
+        closure = :potential,
         slip = _slip,
         abstol = 1e-10,
         reltol = 1e-10,
@@ -473,7 +480,7 @@ function _colors_by_cell_count()
     rows = Dict(:moving => Int[], :fixed => Int[])
     colors = Dict(:moving => Int[], :fixed => Int[])
     for (nx, ny) in ((6, 4), (10, 8), (16, 12), (24, 18))
-        cp = setup(_example(; nx, ny); use_ale = true, slip = _slip)
+        cp = setup(_example(; nx, ny); use_ale = true, closure = :potential, slip = _slip)
         push!(rows[:moving], _largest_row(cp.jacobian.pattern))
         push!(colors[:moving], cp.jacobian.n_colors)
         m = cp.problem.mesh

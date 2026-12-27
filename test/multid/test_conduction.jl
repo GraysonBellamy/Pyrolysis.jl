@@ -985,7 +985,9 @@ end
 # colored one and to central differences, and no allocations.
 function _plain_derivatives(moving, energy)
     mesh = box_mesh(0:0.25:1.0, 0:0.25:1.0; transform = _shear2(0.35), fixed = !moving)
-    options = moving ? (use_ale = true, slip = (:left => 1, :right => 1)) : (;)
+    options =
+        moving ? (use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)) :
+        (;)
     cp = _interface_setup(mesh; k = _kT, energy, options...)
     _derivatives(cp)
     r, j = _allocations(cp)
@@ -1647,7 +1649,7 @@ end
 
 @testset "a symmetry tag of a moving mesh holds its normal velocity component" begin
     box = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0])
-    cp = _symmetric_setup(box; use_ale = true, slip = (:bottom => 2,))
+    cp = _symmetric_setup(box; use_ale = true, closure = :potential, slip = (:bottom => 2,))
     cl = cp.def.closure
     topo = cp.def.setup.topology
     left = Set(nd for f in boundary_faces(topo, :left) for nd in topo.faces[f].nodes)
@@ -1778,7 +1780,7 @@ function _half_domain(energy; moving = false)
         fixed = !moving,
         oriented = !moving,
     )
-    options = moving ? (use_ale = true, slip = (:right => 1,)) : (;)
+    options = moving ? (use_ale = true, closure = :potential, slip = (:right => 1,)) : (;)
     return setup(problem; energy_state = energy, options...)
 end
 
@@ -1792,6 +1794,7 @@ _moving_full_domain(energy) = setup(
     );
     energy_state = energy,
     use_ale = true,
+    closure = :potential,
     slip = (:left => 1, :right => 1),
 )
 
@@ -2844,6 +2847,7 @@ function _moving_meridian_allocations(closure, energy)
             problem;
             energy_state = energy,
             use_ale = true,
+            closure = :potential,
             slip = (:bottom => 2, :top => 2),
         )
         @test cp.def.closure isa Pyrolysis.Closures.PotentialClosure

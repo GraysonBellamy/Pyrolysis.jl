@@ -63,7 +63,8 @@ callbacks. `progress` draws a progress bar, a read-only observer as well.
 
 `use_ale`, `correction`, `lagrangian`, `deactivation`, `band`, `closure` and
 `slip` are those of [`setup`](@ref). On a mesh of two or three
-dimensions a moving mesh keeps its nodes to their columns (`closure = :column`),
+dimensions a moving mesh keeps its nodes to their columns (`closure = :column`, a
+mesh of quadrilaterals that declares its columns where no closure is named),
 is a slab between slip walls with one free surface (the potential closure with
 `slip`), or moves with a prescribed velocity; the potential closure
 without walls runs, and is not a model of a body shrinking freely on several

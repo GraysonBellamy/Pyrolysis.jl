@@ -71,7 +71,7 @@ _problem(mesh) = PyrolysisProblem(
     tspan = (0.0, 1.0),
 )
 
-_options = (use_ale = true, slip = _slip)
+_options = (use_ale = true, closure = :potential, slip = _slip)
 
 # The set-up problem on `mesh`. Its solids fill 0.90 to 0.98 of each cell,
 # varying across the mesh, which `setup` warns of on a moving mesh.

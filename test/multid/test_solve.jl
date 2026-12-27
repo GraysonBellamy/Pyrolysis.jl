@@ -285,6 +285,7 @@ end
             _box(n = 8, M = M; material);
             energy_state = energy,
             use_ale = true,
+            closure = :potential,
             slip = _SLIP,
         )
         _same_rows(cp1, cp2, M)
@@ -351,7 +352,11 @@ _inert_box(; three = false, tend = 20.0) = PyrolysisProblem(
 @testset "solve returns on the 2D example: $(name), $(energy) form" for (name, build, kw) in
                                                                         (
         ("fixed", _example, (;)),
-        ("moving between slip walls", _example, (; use_ale = true, slip = _SLIP)),
+        (
+            "moving between slip walls",
+            _example,
+            (; use_ale = true, closure = :potential, slip = _SLIP),
+        ),
         (
             "one column, column closure",
             () -> _box(n = 8, M = 1; tend = 1.0),
@@ -441,7 +446,7 @@ end
         kw,
     ) in (
         ("fixed", (;)),
-        ("moving", (; use_ale = true, slip = _SLIP)),
+        ("moving", (; use_ale = true, closure = :potential, slip = _SLIP)),
     ),
     (policy_name, policy) in
     (("Rodas5P", default_policy()), ("KenCarp4", kencarp4_policy())),
@@ -481,7 +486,7 @@ end
         kw,
     ) in (
         ("fixed", (;)),
-        ("moving", (; use_ale = true, slip = _SLIP)),
+        ("moving", (; use_ale = true, closure = :potential, slip = _SLIP)),
     ),
     (policy_name, policy) in
     (("Rodas5P", default_policy()), ("KenCarp4", kencarp4_policy())),
@@ -500,7 +505,13 @@ end
 end
 
 @testset "the steps are those of a solve without outputs" begin
-    cp = setup(_example(); use_ale = true, slip = _SLIP, time_scale = 1e-3)
+    cp = setup(
+        _example();
+        use_ale = true,
+        closure = :potential,
+        slip = _SLIP,
+        time_scale = 1e-3,
+    )
     plain = integrate(cp; dt = 1e-3)
     for kw in
         ((; saveat = [1.0]), (; snapshots = [0.5]), (; saveat = Float64[], snapshots = 0.1))
@@ -512,7 +523,7 @@ end
 end
 
 @testset "an output evaluation writes nothing the integrator's evaluations read" begin
-    cp = setup(_example(); use_ale = true, slip = _SLIP)
+    cp = setup(_example(); use_ale = true, closure = :potential, slip = _SLIP)
     own = Pyrolysis.Outputs._observer_definition(cp.def)
     k = find_kernel(ThermalBoundaryKernel, cp.def.kernels)
     k_own = find_kernel(ThermalBoundaryKernel, own.kernels)
@@ -596,8 +607,10 @@ end
 # The cross-section measure: what is extensive scales with the depth
 # ============================================================================
 
-const _DEPTH_CASES =
-    (("fixed", (;)), ("moving between slip walls", (; use_ale = true, slip = _SLIP)))
+const _DEPTH_CASES = (
+    ("fixed", (;)),
+    ("moving between slip walls", (; use_ale = true, closure = :potential, slip = _SLIP)),
+)
 
 # The factor of each row of the state (`state`) or of the residual (`residual`)
 # between depths: masses, the inventory form's energy and the multipliers'
@@ -900,7 +913,7 @@ end
         (
             "moving under the potential closure, isotropic",
             false,
-            (; use_ale = true, slip = (:right => 1,)),
+            (; use_ale = true, closure = :potential, slip = (:right => 1,)),
         ),
     ),
     energy in (:temperature, :enthalpy)
@@ -970,6 +983,7 @@ function _axis_refusals()
     caught = @test_throws ArgumentError setup(
         _axis_problem(rz);
         use_ale = true,
+        closure = :potential,
         deformation = true,
     )
     @test occursin("the deformation gradient's rows", _message(caught))
@@ -1112,7 +1126,8 @@ end
 @testset "an orientation is refused on a moving mesh" begin
     problem = _oriented(_example(), grain_along(1; radial = 2))
     for run in (setup, solve)
-        caught = @test_throws ArgumentError run(problem; use_ale = true)
+        caught =
+            @test_throws ArgumentError run(problem; use_ale = true, closure = :potential)
         @test occursin(
             "an orientation needs a fixed mesh (use_ale = false)",
             _message(caught),

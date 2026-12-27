@@ -345,7 +345,8 @@ function _kept_declarations()
         @test retagged.topology.columns == columns
         problem = _inert(mesh)
         for use_ale in (true, false)
-            topo = setup(problem; use_ale).def.setup.topology
+            topo =
+                setup(problem; use_ale, closure = use_ale ? :potential : nothing).def.setup.topology
             @test is_fixed(topo) == !use_ale
             @test topo.columns == problem.mesh.topology.columns
         end

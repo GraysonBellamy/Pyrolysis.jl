@@ -217,9 +217,10 @@ its closure's to decide). With `fixed = true` every node is pinned.
 `lagrangian` lists the nodes that always move with the solid.
 
 `columns` declares the lines of nodes the solid moves along, which the column
-closure needs (`solve`'s `closure = :column`): the coordinate axis `k` they all run
-along, or one direction per node (a nonzero vector, normalised here), or `nothing`
-for a mesh that has none. They must be straight columns, or the mesh is refused: at
+closure needs (`solve`'s `closure = :column`, which a moving mesh of quadrilaterals
+that declares them takes where its solve names no closure): the coordinate axis `k`
+they all run along, or one direction per node (a nonzero vector, normalised here), or
+`nothing` for a mesh that has none. They must be straight columns, or the mesh is refused: at
 the node positions every side of a cell that lies between two columns runs along
 them, at each of its nodes, and only the two sides the columns cross do not.
 

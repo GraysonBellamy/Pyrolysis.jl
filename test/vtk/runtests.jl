@@ -125,7 +125,13 @@ const CASES = (
     (
         name = "moving_slab",
         D = 2,
-        sol = solve(_slab(); use_ale = true, slip = (:left => 1, :right => 1), dt = 1e-3),
+        sol = solve(
+            _slab();
+            use_ale = true,
+            closure = :potential,
+            slip = (:left => 1, :right => 1),
+            dt = 1e-3,
+        ),
     ),
     (name = "cylinder", D = 2, sol = solve(_cylinder(); dt = 1e-3)),
     (name = "box", D = 3, sol = solve(_box(); dt = 1e-3)),

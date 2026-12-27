@@ -87,6 +87,7 @@ end
     potential = setup(
         problem(xs);
         use_ale = true,
+        closure = :potential,
         slip = (:left => 1, :right => 1),
         reltol,
         threshold,
@@ -140,7 +141,12 @@ end
         ξ_initial = [x -> 800.0],
         tspan = (0.0, 1.0),
     )
-    kw = (; use_ale = true, slip = (:left => 1, :right => 1), energy_state = energy)
+    kw = (;
+        use_ale = true,
+        closure = :potential,
+        slip = (:left => 1, :right => 1),
+        energy_state = energy,
+    )
     one = setup(problem(1.0); kw...)
     L = one.def.layout
     inventory = energy_state(L) isa EnthalpyState
@@ -219,6 +225,7 @@ function _meridian_tolerances()
     potential = setup(
         problem(rs);
         use_ale = true,
+        closure = :potential,
         slip = (:right => 1,),
         reltol,
         threshold,
@@ -317,7 +324,14 @@ function _annulus_tolerances()
         tspan = (0.0, 1.0),
     )
     reltol, threshold, dt = 1e-6, 1e-2, 1e-3
-    cp = setup(problem; use_ale = true, reltol, threshold, time_scale = dt)
+    cp = setup(
+        problem;
+        use_ale = true,
+        closure = :potential,
+        reltol,
+        threshold,
+        time_scale = dt,
+    )
     L = cp.def.layout
     tol = cp.abstol
     corners = [map(nd -> mesh.positions[nd], c.nodes) for c in topo.cells]

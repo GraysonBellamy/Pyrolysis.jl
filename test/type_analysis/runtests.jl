@@ -601,13 +601,13 @@ const _configurations = (
     planar_fixed = (problem = _slab, options = (;)),
     planar_moving = (
         problem = _slab,
-        options = (use_ale = true, slip = (:left => 1, :right => 1)),
+        options = (use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)),
     ),
     planar_symmetry = (problem = _half_slab, options = (;)),
     axisymmetric_fixed = (problem = _cylinder, options = (;)),
     axisymmetric_moving = (
         problem = () -> _cylinder(pinned = ()),
-        options = (use_ale = true, slip = (:bottom => 2, :top => 2)),
+        options = (use_ale = true, closure = :potential, slip = (:bottom => 2, :top => 2)),
     ),
     annulus_fixed = (problem = _annulus, options = (;)),
     planar_gas = (problem = _gas_box, options = (;)),

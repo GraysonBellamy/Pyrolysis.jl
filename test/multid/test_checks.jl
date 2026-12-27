@@ -158,6 +158,7 @@ _swirl(x, t) = 2e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * cos(t)
             _slab(_wood());
             energy_state = energy,
             use_ale = true,
+            closure = :potential,
             slip = (:left => 1, :right => 1),
         )
         L = cp.def.layout
@@ -487,8 +488,8 @@ end
     s1 = solve(line; use_ale = true, saveat, dt = 0.1)
     @test s1.retcode === :Success
     for (M, kw) in (
-        (1, (; slip = (:left => 1, :right => 1))),
-        (2, (; slip = (:left => 1, :right => 1))),
+        (1, (; closure = :potential, slip = (:left => 1, :right => 1))),
+        (2, (; closure = :potential, slip = (:left => 1, :right => 1))),
         (1, (; closure = :column)),
     )
         s2 = solve(box(M); use_ale = true, saveat, dt = 0.1, kw...)
@@ -571,6 +572,7 @@ const _TRIAL_DECKS = (
             _trial_problem(box_mesh(_XS, _ZS), _wood());
             energy_state = e,
             use_ale = true,
+            closure = :potential,
             slip = (:left => 1, :right => 1),
         ),
     ),
@@ -606,6 +608,7 @@ const _TRIAL_DECKS = (
             _trial_problem(box_mesh(_XS, _ZS; coordinates = Cylindrical()), _wood());
             energy_state = e,
             use_ale = true,
+            closure = :potential,
             slip = (:right => 1,),
         ),
     ),
@@ -630,6 +633,7 @@ const _TRIAL_DECKS = (
             _trial_problem(box_mesh(_X3, _X3, _X3), _wood());
             energy_state = e,
             use_ale = true,
+            closure = :potential,
             slip = (:left => 1, :right => 1),
         ),
     ),
@@ -883,7 +887,10 @@ end
         name,
         kw,
     ) in (
-        ("potential closure between slip walls", (; slip = (:left => 1, :right => 1))),
+        (
+            "potential closure between slip walls",
+            (; closure = :potential, slip = (:left => 1, :right => 1)),
+        ),
         ("prescribed velocity", (; correction = PrescribedCorrection(_squeeze))),
     ),
     energy in (:temperature, :enthalpy)
@@ -895,7 +902,10 @@ end
         name,
         kw,
     ) in (
-        ("potential closure with a slip side", (; slip = (:right => 1,))),
+        (
+            "potential closure with a slip side",
+            (; closure = :potential, slip = (:right => 1,)),
+        ),
         ("prescribed velocity", (; correction = PrescribedCorrection(_squeeze))),
     ),
     energy in (:temperature, :enthalpy)
@@ -1194,6 +1204,7 @@ function _radius_in_the_check(energy)
         _rz_cylinder(_wood());
         energy_state = energy,
         use_ale = true,
+        closure = :potential,
         slip = (:right => 1,),
     )
     L = cp.def.layout
@@ -1314,7 +1325,7 @@ function _axis_as_a_tag()
         @test isempty(axis_faces(cp.def.setup.topology))
     end
     # Under the potential closure the side's nodes keep both components free.
-    cp = setup(box; use_ale = true)
+    cp = setup(box; use_ale = true, closure = :potential)
     topo = cp.def.setup.topology
     side =
         sort(unique(nd for f in boundary_faces(topo, :axis) for nd in topo.faces[f].nodes))
@@ -1523,6 +1534,7 @@ function _axis_bits(energy, name, policy)
         problem;
         energy_state = energy,
         use_ale = true,
+        closure = :potential,
         slip = (:bottom => 2, :top => 2),
     )
     L = cp.def.layout
