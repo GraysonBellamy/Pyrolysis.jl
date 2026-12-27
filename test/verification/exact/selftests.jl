@@ -1894,3 +1894,239 @@ end
         _darcy_quadratic_selftests()
     end
 end
+
+# ----------------------------------------------------------------------------
+# Manufactured solutions on a moving meridian section (exact/meridian_mms.jl)
+# ----------------------------------------------------------------------------
+
+# d/dy of a function of one number, and the divergence (1/r) ∂(r v_r)/∂r +
+# ∂v_z/∂z of a field v(r, z), each component differentiated on its own.
+_ddy(f, y) = ForwardDiff.derivative(f, y)
+_section_divergence(v, r, z) = _ddy(ρ -> ρ * v(ρ, z)[1], r) / r + _ddy(ζ -> v(r, ζ)[2], z)
+
+# −k ∇T at (r, z), the conductivity written out: half the parallel and half
+# the series mean of the solids' by their volumes; the solid's own where the
+# other component is a gas.
+function _section_heat_flux(s, r, z, t)
+    ξ = meridian_mms_ξ(s, SVector(r, z), t)
+    k = one(ξ[1])
+    if s isa InertMeridian
+        v = ξ[1] / 800.0 / (ξ[1] / 800.0 + ξ[2] / 1200.0)
+        k = (v * 1.0 + (1 - v) * 0.5) / 2 + 1 / (v / 1.0 + (1 - v) / 0.5) / 2
+    end
+    T(ρ, ζ) = meridian_mms_T(s, SVector(ρ, ζ), t)
+    return -k * _ddy(ρ -> T(ρ, z), r), -k * _ddy(ζ -> T(r, ζ), z)
+end
+
+function _inert_meridian_selftests(s, r, z, t)
+    x = SVector(r, z)
+    ξ = meridian_mms_ξ(s, x, t)
+    mass = meridian_mms_mass_source(s, x, t)
+    for j = 1:2
+        @test mass[j] ≈ _ddy(τ -> meridian_mms_ξ(s, x, τ)[j], t) rtol = 1e-12
+    end
+    ρc = 1000.0 * ξ[1] + 1400.0 * ξ[2]
+    conduction = _section_divergence((ρ, ζ) -> _section_heat_flux(s, ρ, ζ, t), r, z)
+    @test meridian_mms_energy_source(s, x, t) ≈
+          _ddy(τ -> meridian_mms_T(s, x, τ), t) + conduction / ρc rtol = 1e-11
+    return nothing
+end
+
+function _reacting_meridian_selftests(s, r, z, t)
+    x = SVector(r, z)
+    ξ, T = meridian_mms_ξ(s, x, t), meridian_mms_T(s, x, t)
+    w = meridian_mms_velocity(s, x, t)
+    θ = meridian_mms_strain_rate(s, x, t)
+    # The posed strain rate is the divergence of the posed velocity, and what
+    # the kinetics give for the manufactured concentration of the solid.
+    @test _section_divergence((ρ, ζ) -> meridian_mms_velocity(s, SVector(ρ, ζ), t), r, z) ≈
+          θ rtol = 1e-12
+    A, E = 0.08 * exp(5e4 / (8.31446261815324 * 600.0)), 5e4
+    ω = A * exp(-E / (8.31446261815324 * T)) * ξ[1]
+    @test -ω / 800.0 ≈ θ rtol = 1e-12
+    @test Physics.volume_change_rate((-ω, ω), s.material) ≈ θ rtol = 1e-12
+    # The species sources from the balances at rest, ∂tξ + ∇·(ξ w) − ω̇.
+    mass = meridian_mms_mass_source(s, x, t)
+    for (j, sign) in ((1, 1), (2, -1))
+        carried(ρ, ζ) =
+            meridian_mms_ξ(s, SVector(ρ, ζ), t)[j] *
+            meridian_mms_velocity(s, SVector(ρ, ζ), t)
+        balance =
+            _ddy(τ -> meridian_mms_ξ(s, x, τ)[j], t) +
+            _section_divergence(carried, r, z) +
+            sign * ω
+        @test mass[j] ≈ balance rtol = 1e-10
+    end
+    ρc = 1000.0 * (ξ[1] + ξ[2])
+    conduction = _section_divergence((ρ, ζ) -> _section_heat_flux(s, ρ, ζ, t), r, z)
+    moving =
+        _ddy(τ -> meridian_mms_T(s, x, τ), t) +
+        w[1] * _ddy(ρ -> meridian_mms_T(s, SVector(ρ, z), t), r) +
+        w[2] * _ddy(ζ -> meridian_mms_T(s, SVector(r, ζ), t), z)
+    @test meridian_mms_energy_source(s, x, t) ≈ moving + (conduction + 1e5 * ω) / ρc rtol =
+        1e-11
+    return nothing
+end
+
+# The outline: the distortion keeps every side, and after 5 s the nodes'
+# trajectories have it at the closed form's radius and height, the axis's
+# nodes on the axis and the side the columns start from at rest.
+function _meridian_outline_selftests(s)
+    R, H = MERIDIAN_MMS_R, MERIDIAN_MMS_H
+    R_t, H_t = meridian_mms_outline(s, 5.0)
+    shares = range(0.0, 1.0; length = 5)
+    corner(a, b) = SVector(a * R, b * H)
+    outline = vcat(
+        [corner(a, b) for a in shares, b in (0.0, 1.0)][:],
+        [corner(a, b) for a in (0.0, 1.0), b in shares][:],
+    )
+    moved = meridian_mms_nodes(s, map(x -> meridian_mms_distortion(s, x), outline), 5.0)
+    @test all(zip(outline, moved)) do (x, y)
+        (x[1] == 0 ? y[1] == 0 : x[1] < R || abs(y[1] - R_t) <= 1e-13) &&
+            (x[2] == 0 ? abs(y[2]) <= 1e-13 : x[2] < H || abs(y[2] - H_t) <= 1e-13)
+    end
+    return nothing
+end
+
+@testset "Manufactured solutions on a moving meridian section (exact/meridian_mms.jl)" begin
+    points = ((0.0037, 0.0061, 1.3), (0.0008, 0.0022, 4.1), (0.0071, 0.0079, 2.7))
+    @testset "inert solids, $(name)" for name in (:axial, :radial, :general, :stretch)
+        s = meridian_mms(name)
+        for (r, z, t) in points
+            _inert_meridian_selftests(s, r, z, t)
+        end
+        _meridian_outline_selftests(s)
+    end
+    @testset "uniform fields have no source" begin
+        s = meridian_mms(:uniform)
+        for (r, z, t) in points
+            x = SVector(r, z)
+            @test iszero(meridian_mms_mass_source(s, x, t))
+            @test iszero(meridian_mms_energy_source(s, x, t))
+            @test iszero(meridian_mms_heat_flux(s, x, t))
+        end
+        _meridian_outline_selftests(s)
+    end
+    @testset "a reacting solid, $(name)" for name in (:axial_columns, :radial_columns)
+        s = meridian_mms(name)
+        for (r, z, t) in points
+            _reacting_meridian_selftests(s, r, z, t)
+        end
+        _meridian_outline_selftests(s)
+    end
+end
+
+# The slab of V-GT-14, 5 to 1, and its shape before it shrinks.
+const _FE_SLAB = (W = 0.10, H = 0.02)
+_flat_slab() = ShrunkSlab(; _FE_SLAB..., height = X -> 1.0, slope = X -> 0.0)
+
+# The elements on the rectangle with open ends and an open top against the
+# series: the largest error of u over the nodes below the top, the peak's and
+# the largest of the shares' through the ends and the top, all relative.
+function _darcy_fe_rectangle_errors(ratio, n)
+    (; W, H) = _FE_SLAB
+    s = DarcyRectangle(; S = 1.0, K_x = ratio, K_z = 1.0, W, H, u_0 = 0.0)
+    q = darcy_rectangle_outflow(s)
+    r = darcy_fe(
+        _flat_slab(),
+        5n,
+        n;
+        ratio,
+        source = (X, Z) -> 1.0,
+        open_ends = true,
+        open_top = true,
+    )
+    peak = darcy_rectangle_u(s, W / 2, 0.0)
+    u = [darcy_rectangle_u(s, (i - 1) * W / 5n, (j - 1) * H / n) for i = 1:(5n+1), j = 1:n]
+    return (;
+        nodes = maximum(abs, r.u[:, 1:n] .- u) / peak,
+        peak = abs(r.peak / peak - 1),
+        shares = max(
+            abs(r.left - q.left / q.total),
+            abs(r.right - q.right / q.total),
+            abs(sum(r.quarters) - q.top / q.total),
+        ),
+        total = abs(r.total / q.total - 1),
+    )
+end
+
+# On the rectangle with sealed ends the source 1 + cos(kx), k = π/W, adds to
+# (H² − z²)/2 the mode cos(kx) (1 − cosh(γz)/cosh(γH))/(ρk²), γ = k√ρ: the flux
+# through the top is H + cos(kx) tanh(γH)/γ.
+function _darcy_fe_graded_quarters(ratio)
+    (; W, H) = _FE_SLAB
+    k = π / W
+    γ = k * sqrt(ratio)
+    return ntuple(4) do q
+        1 / 4 +
+        (sin(k * q * W / 4) - sin(k * (q - 1) * W / 4)) * tanh(γ * H) / (k * γ * W * H)
+    end
+end
+
+# The peak in the shrunk slab with sealed ends and a uniform source where the
+# grain conducts without limit: u is then a function U(Z) of the row alone, and
+# the balance of the gas below a row is −(A + B Z²) U′ = h̄ Z with A, B and h̄ the
+# means over X of 1/h, h′²/h and h, so U(0) = h̄ ln(1 + B H²/A)/(2B).
+function _darcy_fe_row_limit(slab; n = 20_000)
+    X = [(k - 0.5) * slab.W / n for k = 1:n]
+    A = mean(1 / slab.height(x) for x in X)
+    B = mean(slab.slope(x)^2 / slab.height(x) for x in X)
+    return mean(slab.height, X) * log(1 + B * slab.H^2 / A) / (2B)
+end
+
+@testset "Steady Darcy flow through a shrunk slab (exact/darcy_fe.jl)" begin
+    # The slab before it shrinks, the ends and the top open, on 100 × 20 and
+    # 200 × 40 elements: second order at the nodes.
+    @testset "the rectangle, K_x/K_z = $(ratio)" for ratio in (0.1, 10.0, 100.0)
+        coarse, fine =
+            _darcy_fe_rectangle_errors(ratio, 20), _darcy_fe_rectangle_errors(ratio, 40)
+        @test 1.9 < log2(coarse.nodes / fine.nodes) < 2.1
+        @test fine.nodes < 1e-3     # observed 2.4e-4, 8.2e-5 and 3.6e-4
+        @test fine.peak < 2.5e-4    # observed 7.3e-8, 8.2e-5 and 2.5e-5
+        @test fine.shares < 2e-3    # observed 2.4e-4, 2.9e-4 and 8.3e-4
+        @test fine.total < 1e-11
+    end
+    # A ratio of 10⁴ leaves under the top a layer 1/γ₁ = 0.016 H thick, held by
+    # the 400 × 80 elements of V-GT-14's reference.
+    @testset "the rectangle, K_x/K_z = 10⁴, on the reference's elements" begin
+        r = _darcy_fe_rectangle_errors(1e4, 80)
+        @test r.nodes < 2.5e-2      # observed 8.7e-3, in the layer
+        @test r.peak < 1e-9         # observed 3.8e-12
+        @test r.shares < 4e-3       # observed 1.3e-3, the top's
+    end
+    @testset "the shares of a graded source, sealed ends" begin
+        r = darcy_fe(
+            _flat_slab(),
+            200,
+            40;
+            ratio = 100.0,
+            source = (X, Z) -> 1 + cospi(X / _FE_SLAB.W),
+            open_ends = false,
+            open_top = true,
+        )
+        @test r.left == r.right == 0
+        # observed at most 3.5e-5
+        @test all(isapprox.(r.quarters, _darcy_fe_graded_quarters(100.0); atol = 1e-4))
+    end
+    # The convected tensor: at a ratio of 10³ the pressure along each row of the
+    # shrunk slab is nearly one, however the row is tilted.
+    @testset "a grain that conducts without limit, tilted rows" for a in (0.3, 0.5)
+        (; W, H) = _FE_SLAB
+        slab = ShrunkSlab(;
+            W,
+            H,
+            height = X -> 1 - a * sinpi(X / W),
+            slope = X -> -a * π / W * cospi(X / W),
+        )
+        r = darcy_fe(
+            slab,
+            200,
+            40;
+            ratio = 1000.0,
+            source = (X, Z) -> 1.0,
+            open_ends = false,
+            open_top = true,
+        )
+        @test r.peak ≈ _darcy_fe_row_limit(slab) rtol = 5e-3   # observed 4.8e-4 and 1.4e-3
+    end
+end

@@ -14,7 +14,7 @@ using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, STEFAN_BOLTZMANN
 using Pyrolysis.Kernels: RadiativeTransferKernel, find_kernel, radiation_crossing
 using Pyrolysis.Materials: gas_component_indices
-using Pyrolysis.Meshes: boundary_faces, boundary_tags, live_face
+using Pyrolysis.Meshes: boundary_faces, boundary_tags, live_face, MeshGeometry, geometry!
 using Pyrolysis.States:
     derive!, energy_index, energy_state, energy_state_value, is_moving, mass_index
 using Pyrolysis.Problem: step_profile, cell_centers, cell_volumes
@@ -100,6 +100,7 @@ if !isdefined(@__MODULE__, :VerificationCase)
         n_cells::Int
         budget_s::Float64            # warm-case target (compilation excluded); asserted at 5× for CI variance
         convergence::Union{Nothing,ConvergenceSpec} = nothing
+        full_tier_only::Bool = false # left out of assert mode where PYROLYSIS_TEST_FAST=1
     end
 
     """
@@ -224,29 +225,80 @@ if !isdefined(@__MODULE__, :VerificationCase)
     observed_orders(errors, hs) =
         [log(errors[i-1] / errors[i]) / log(hs[i-1] / hs[i]) for i = 2:length(errors)]
 
-    """
-        field_error(sol, k, exact) -> (; L2, Linf)
-
-    The error of the cell temperatures of snapshot `k` of `sol` against
-    `exact(x, t)` at the cell centroids [K]: `L2` weighted by the cell volumes,
-    `sqrt(Σ eᵢ² Vᵢ / Σ Vᵢ)`, and `Linf` the largest `|eᵢ|`. The centroids and
-    volumes are the reference ones, so a solve whose mesh moves is refused;
-    snapshot `k` must be at the saved time `k`.
-    """
-    function field_error(sol, k::Integer, exact)
-        is_moving(sol.definition.layout) &&
-            throw(ArgumentError("field_error reads a fixed mesh; this solve's mesh moves"))
+    # The saved time of snapshot `k` of `sol`, which must be the saved time `k`.
+    function _snapshot_time(sol, k::Integer)
         t = sol.t[k]
         snapshot_times(sol)[k] == t || throw(
             ArgumentError(
                 "snapshot $k is not at the saved time $k; keep the default snapshots",
             ),
         )
-        x = cell_centers(sol.problem.mesh)
-        V = cell_volumes(sol.problem.mesh)
-        T = snapshot(sol, k).T
+        return t
+    end
+
+    # The centroids and the volumes of the cells that an error norm of the
+    # snapshot `snap` of `sol` is taken over: the mesh's own on a fixed mesh;
+    # on a moving one the kept state's, the volumes by the package's geometry
+    # from the kept node positions and cross-section measure (the volumes of
+    # revolution on a meridian section).
+    function _error_cells(sol, snap)
+        is_moving(sol.definition.layout) ||
+            return cell_centers(sol.problem.mesh), cell_volumes(sol.problem.mesh)
+        topo = sol.definition.setup.topology
+        g = MeshGeometry{Float64}(topo)
+        geometry!(g, reduce(vcat, snap.x), snap.cross_section, topo)
+        return snap.cell_centers, g.cell_volume
+    end
+
+    _error_norms(e, V) = (; L2 = sqrt(sum(e .^ 2 .* V) / sum(V)), Linf = maximum(abs, e))
+
+    """
+        field_error(sol, k, exact) -> (; L2, Linf)
+
+    The error of the cell temperatures of snapshot `k` of `sol` against
+    `exact(x, t)` at the cell centroids [K]: `L2` weighted by the cell volumes,
+    `sqrt(Σ eᵢ² Vᵢ / Σ Vᵢ)`, and `Linf` the largest `|eᵢ|`. On a fixed mesh
+    the centroids and volumes are the mesh's own; on a moving mesh they are
+    those of the kept state, where the solid is at that time. Snapshot `k`
+    must be at the saved time `k`.
+    """
+    function field_error(sol, k::Integer, exact)
+        t = _snapshot_time(sol, k)
+        snap = snapshot(sol, k)
+        x, V = _error_cells(sol, snap)
+        T = snap.T
         e = [T[i] - exact(x[i], t) for i in eachindex(T)]
-        return (; L2 = sqrt(sum(e .^ 2 .* V) / sum(V)), Linf = maximum(abs, e))
+        return _error_norms(e, V)
+    end
+
+    """
+        concentration_error(sol, k, j, exact) -> (; L2, Linf)
+
+    The relative error of the concentration of component `j` in the cells of
+    snapshot `k` of `sol` against `exact(x, t)` at the cell centroids,
+    `eᵢ = ξⱼᵢ / exact(xᵢ, t) − 1`, in the norms, and at the centroids and
+    volumes, of [`field_error`](@ref).
+    """
+    function concentration_error(sol, k::Integer, j::Integer, exact)
+        t = _snapshot_time(sol, k)
+        snap = snapshot(sol, k)
+        x, V = _error_cells(sol, snap)
+        ξ = snap.ξ
+        e = [ξ[j, i] / exact(x[i], t) - 1 for i in eachindex(x)]
+        return _error_norms(e, V)
+    end
+
+    """
+        node_error(sol, k, exact) -> Float64
+
+    The largest distance [m] of a node of snapshot `k` of `sol` from its exact
+    position at that time, `exact[n]` for node `n` in the order of the mesh's
+    `positions`.
+    """
+    function node_error(sol, k::Integer, exact)
+        _snapshot_time(sol, k)
+        x = snapshot(sol, k).x
+        return maximum(sqrt(sum(abs2, x[n] - exact[n])) for n in eachindex(x))
     end
 
     """

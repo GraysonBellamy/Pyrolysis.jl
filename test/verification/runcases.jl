@@ -22,9 +22,11 @@ if !isdefined(@__MODULE__, :run_case_ci)
     # convergence rate — the workflow for (re)pinning tolerances at 3× observed.
     _print_qois() = get(ENV, "PYROLYSIS_VERIFICATION_PRINT_QOIS", "0") == "1"
 
-    # Set PYROLYSIS_TEST_FAST=1 to skip the convergence spot checks: each case
-    # is then solved at its CI resolution only (the pull-request workflow).
+    # Set PYROLYSIS_TEST_FAST=1 to skip the convergence spot checks and the
+    # cases of the full tier alone (`ci.full_tier_only`): every other case is
+    # then solved at its CI resolution only (the pull-request workflow).
     _fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
+    _runs(case) = !(case.ci.full_tier_only && _fast())
 
     # Set PYROLYSIS_VERIFICATION_ONLY="V-RX-06,V-RX-07" to run the named cases
     # alone; unset runs all of them, an empty or unknown name is an error.
@@ -107,6 +109,6 @@ end
 
     # invokelatest: the case closures are defined during load (world-age).
     for case in Base.invokelatest(_selected_cases, load_verification_cases())
-        Base.invokelatest(run_case_ci, case)
+        Base.invokelatest(_runs, case) && Base.invokelatest(run_case_ci, case)
     end
 end
