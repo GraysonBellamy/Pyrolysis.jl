@@ -282,9 +282,9 @@ function _integrate(
     corr = _layer_correction(def)
     corr === nothing || reset_layer_times!(corr)
     copyto!(ws.T_warm, cp.T0)
-    # Keyed on the topology's type alone: both output paths of one mesh integrate
-    # alike.
-    policy = _resolved(integrator_policy, topo)
+    # Keyed on the topology's and the layout's types alone: both output paths of
+    # one mesh integrate alike.
+    policy = _resolved(integrator_policy, topo, layout)
 
     check = DomainCheck(cp)
     margin, cell = domain_margin(check, u0)
@@ -432,6 +432,7 @@ function _integrate(
     bind_pressure_norm!(pressure_norm, integrator)
     bind_error_test!(check, integrator)
     bind_tolerances!(integrator, cp.abstol)
+    bind_mesh_unknowns!(integrator, layout)
     _start!(outputs, ode.u0, ode.tspan[1])
     raw = SciMLBase.solve!(integrator)
     monitor.cold == 0 ||
@@ -453,6 +454,7 @@ function _integrate(
     _finish!(outputs, raw.t[end], raw.u[end])
     elapsed = time() - started
     s = raw.stats
+    products, wholes = _split_counts(integrator)
     stats = SolverStatistics(
         accepted = s.naccept,
         rejected = s.nreject,
@@ -466,6 +468,8 @@ function _integrate(
         largest_constraint_residual = check.monitor.largest,
         invocations = cells === nothing || isempty(cells.events) ? 0 :
                       last(cells.events).invocation,
+        linear_products = products,
+        whole_factorizations = wholes,
     )
     ended = monitor.outcome === :none ? outcome[] : monitor.outcome
     outputs === nothing && return PyrolysisSolution(

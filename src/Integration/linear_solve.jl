@@ -180,12 +180,17 @@ function LinearSolve.init_cacheval(
     assumptions::LinearSolve.OperatorAssumptions,
 )
     return _union_cache(A) do union, prototype
-        control = UMFPACK.get_umfpack_control(Float64, Int)
-        control[LibSuiteSparse.UMFPACK_STRATEGY+1] =
-            LibSuiteSparse.UMFPACK_STRATEGY_SYMMETRIC
-        control[UMFPACK.JL_UMFPACK_ORDERING] = LibSuiteSparse.UMFPACK_ORDERING_AMD
+        control = _umfpack_control()
         return UMFPACKState(UMFPACK.UmfpackLU(union; control), control), Int[]
     end
+end
+
+# UMFPACK's control of the structured solves: the symmetric strategy, AMD.
+function _umfpack_control()
+    control = UMFPACK.get_umfpack_control(Float64, Int)
+    control[LibSuiteSparse.UMFPACK_STRATEGY+1] = LibSuiteSparse.UMFPACK_STRATEGY_SYMMETRIC
+    control[UMFPACK.JL_UMFPACK_ORDERING] = LibSuiteSparse.UMFPACK_ORDERING_AMD
+    return control
 end
 
 # AMD of the prototype's pattern, zero-based as KLU takes it.
@@ -425,6 +430,531 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::StructuredUMFPACK
     )
 end
 
+"""
+	SplitUMFPACK()
+
+The linear solve of the integrator's `W` on a mesh that moves, split between the
+physics and the mesh. The unknowns of the mesh are its node positions and the
+closure's multipliers (or node velocities); every other unknown is the physics'.
+`W` passes the union filter of [`StructuredUMFPACK`](@ref), and of the union two
+blocks are factored by UMFPACK: the physics' rows on the physics' columns `W_pp`,
+its analysis ordered by the better of AMD and METIS at each growth, and the mesh's
+rows on the mesh's columns `W_mm`, by AMD. The mesh's rows on the physics'
+columns `W_mp` are kept as a matrix. The physics' rows on the mesh's columns,
+which hold half of the whole union's factors on a moving mesh and are weak, are
+left out of both.
+
+A solve is GMRES on the union, right-preconditioned by the block triangular solve
+`x_p = W_pp⁻¹ b_p`, `x_m = W_mm⁻¹ (b_m − W_mp x_p)`, the rows in units of the
+diagonal times the row's tolerance (the unknowns' units cancel in a right-
+preconditioned solve), from zero, without restart. The iteration stops where its
+estimate of the residual in those units has fallen to `SPLIT_TOLERANCE` of the
+right-hand side's, in at most `SPLIT_PRODUCTS` products with the union. The solve
+then forms the solution's own residual with one product more and keeps the
+solution where that residual, in those units, is within `SPLIT_ACCEPT` of the
+right-hand side's: the estimate is the residual in exact arithmetic alone, and
+holds neither the round-off of the products and of the sum that forms the
+solution nor a basis that has lost its orthogonality. A solve the iteration
+serves takes from two to `SPLIT_PRODUCTS + 1` products; a right-hand side of
+zeros takes none.
+
+A solve whose iteration has not converged in its products, whose solution the
+check refuses, or whose blocks do not factor, factors the whole union, as
+[`StructuredUMFPACK`](@ref) does, its ordering the better of AMD and METIS, and
+takes its solution, and so do the other solves of the same `W`, without a
+product. A singular union and a right-hand side that is not finite return
+`Infeasible`, every entry of the solution `NaN`. The products and the matrices
+factored whole are counted (`linear_products`, `whole_factorizations` of
+[`SolverStatistics`](@ref)).
+
+The unknowns of the mesh are those `bind_mesh_unknowns!` hands the solve.
+Unbound, as under a direct `OrdinaryDiffEq` solve, every unknown is the physics'
+and `W_pp` is the whole union: a solve whose first product converges takes two,
+the iteration's and the check's.
+"""
+struct SplitUMFPACK <: LinearSolve.AbstractSparseFactorization
+    # Whether the check refuses every solution, so that every `W` a solve
+    # iterates on is factored whole: the way a test reaches the whole
+    # factorization on a mesh the split serves.
+    refuse::Bool
+    SplitUMFPACK(; refuse::Bool = false) = new(refuse)
+end
+
+"""
+	SPLIT_PRODUCTS
+
+The most products with `W` a [`SplitUMFPACK`](@ref) solve's iteration takes
+before it factors `W` whole; the check of its solution takes one more.
+"""
+const SPLIT_PRODUCTS = 10
+
+"""
+	SPLIT_TOLERANCE
+
+The estimate of the residual that the iteration of a [`SplitUMFPACK`](@ref) solve
+carries, rows in units of the diagonal times the row's tolerance, over the
+right-hand side's in those units, at which the iteration stops. It is the
+residual in exact arithmetic alone: the round-off of the products with `W` and
+of the sum that forms the solution, and a basis that has lost its orthogonality,
+part the two. The residual itself is held by [`SPLIT_ACCEPT`](@ref).
+"""
+const SPLIT_TOLERANCE = 1e-9
+
+"""
+	SPLIT_ACCEPT
+
+The residual of the solution a [`SplitUMFPACK`](@ref) solve's iteration returns,
+formed from the solution with one product, in the units of
+[`SPLIT_TOLERANCE`](@ref) and over the right-hand side's, above which the solve
+factors `W` whole.
+"""
+const SPLIT_ACCEPT = 1e-8
+
+# The split solve's state: the mesh's unknowns (flags) and the two blocks' rows in
+# increasing order, with each unknown's place in its block; the blocks' matrices as
+# UMFPACK holds them, zero-based, and the mesh's rows on the physics' columns;
+# whether the blocks are analysed on the union as it stands; the whole union's
+# factors for the `W` at hand, once a solve of it has taken them, and whether they
+# serve; UMFPACK's control; the diagonal and the rows' scales; the iteration's
+# vectors and matrices; and the counts.
+mutable struct SplitState
+    mesh::BitVector
+    physics::Vector{Int}
+    moving::Vector{Int}
+    place::Vector{Int}
+    pp::UMFPACK.UmfpackLU{Float64,Int}
+    mm::UMFPACK.UmfpackLU{Float64,Int}
+    mp::SparseMatrixCSC{Float64,Int}
+    analysed::Bool
+    whole::UMFPACK.UmfpackLU{Float64,Int}
+    whole_serves::Bool
+    const idle::UMFPACK.UmfpackLU{Float64,Int}
+    const control::Vector{Float64}
+    const diagonal::Vector{Float64}
+    const scale::Vector{Float64}
+    const V::Matrix{Float64}
+    const Z::Matrix{Float64}
+    const H::Matrix{Float64}
+    const g::Vector{Float64}
+    const cs::Vector{Float64}
+    const sn::Vector{Float64}
+    const w::Vector{Float64}
+    bp::Vector{Float64}
+    xp::Vector{Float64}
+    bm::Vector{Float64}
+    xm::Vector{Float64}
+    products::Int
+    wholes::Int
+end
+
+# An n × n identity as UMFPACK holds it, not analysed, which no solve takes as
+# factored.
+function _identity_lu(n::Int, control)
+    F = UMFPACK.UmfpackLU(sparse(1.0I, n, n); control = copy(control))
+    F.status = LibSuiteSparse.UMFPACK_ERROR_invalid_Numeric_object
+    return F
+end
+
+function SplitState(n::Int)
+    control = _umfpack_control()
+    m = SPLIT_PRODUCTS
+    state = SplitState(
+        falses(n),
+        collect(1:n),
+        Int[],
+        collect(1:n),
+        _identity_lu(n, control),
+        _identity_lu(0, control),
+        spzeros(0, n),
+        false,
+        _identity_lu(0, control),
+        false,
+        _identity_lu(0, control),
+        control,
+        zeros(n),
+        ones(n),
+        zeros(n, m + 1),
+        zeros(n, m),
+        zeros(m + 1, m),
+        zeros(m + 1),
+        zeros(m),
+        zeros(m),
+        zeros(n),
+        zeros(n),
+        zeros(n),
+        Float64[],
+        Float64[],
+        0,
+        0,
+    )
+    return state
+end
+
+function LinearSolve.init_cacheval(
+    alg::SplitUMFPACK,
+    A::SparseMatrixCSC{Float64,Int},
+    b,
+    u,
+    Pl,
+    Pr,
+    maxiters::Int,
+    abstol,
+    reltol,
+    verbose::Union{Bool,LinearSolve.LinearVerbosity},
+    assumptions::LinearSolve.OperatorAssumptions,
+)
+    return _union_cache(A) do union, prototype
+        return SplitState(size(prototype, 2)), Int[]
+    end
+end
+
+# The blocks of the unknowns `mesh` flags, their matrices still to be analysed.
+function _bind!(s::SplitState, mesh::BitVector)
+    foreach(F -> (_release!(F.numeric); _release!(F.symbolic)), (s.pp, s.mm))
+    copyto!(s.mesh, mesh)
+    s.physics = findall(!, mesh)
+    s.moving = findall(mesh)
+    for (j, i) in enumerate(s.physics)
+        s.place[i] = j
+    end
+    for (j, i) in enumerate(s.moving)
+        s.place[i] = j
+    end
+    np, nm = length(s.physics), length(s.moving)
+    s.pp = _identity_lu(np, s.control)
+    s.mm = _identity_lu(nm, s.control)
+    s.mp = spzeros(nm, np)
+    s.bp, s.xp, s.bm, s.xm = zeros(np), zeros(np), zeros(nm), zeros(nm)
+    s.analysed = false
+    return s
+end
+
+# The unknowns of the mesh in `layout`: the node positions, and the closure's
+# multipliers or node velocities.
+function _mesh_unknowns(layout::StateLayout)
+    mesh = falses(state_length(layout))
+    is_moving(layout) || return mesh
+    velocities = closure_unknowns(layout) === :velocities
+    for nd = 1:n_nodes(layout), k = 1:dimension(layout)
+        mesh[position_index(layout, nd, k)] = true
+        velocities && (mesh[velocity_index(layout, nd, k)] = true)
+    end
+    if closure_unknowns(layout) === :multipliers
+        for i = 1:n_cells(layout)
+            mesh[multiplier_index(layout, i)] = true
+        end
+    end
+    return mesh
+end
+
+"""
+	bind_mesh_unknowns!(integrator, layout) -> integrator
+
+Hand a [`SplitUMFPACK`](@ref) solve the unknowns of the mesh of `layout`: its node
+positions, and the closure's multipliers or node velocities. Any other linear
+solve is left as it is.
+"""
+function bind_mesh_unknowns!(integrator, layout::StateLayout)
+    c = _structured_cache(integrator.cache)
+    c isa StructuredCache{SplitState} && _bind!(c.inner, _mesh_unknowns(layout))
+    return integrator
+end
+
+# Write the union's blocks into the blocks' matrices, their structure with them
+# where `structure`, and the union's diagonal.
+function _split!(s::SplitState, union::SparseMatrixCSC{Float64,Int}, structure::Bool)
+    mesh, place = s.mesh, s.place
+    rows, vals = rowvals(union), nonzeros(union)
+    pp, mm, mp = s.pp, s.mm, s.mp
+    if structure
+        np = nm = nq = 0
+        @inbounds for col = 1:size(union, 2), k in nzrange(union, col)
+            on_mesh, r = mesh[col], rows[k]
+            if !on_mesh
+                mesh[r] ? (nq += 1) : (np += 1)
+            elseif mesh[r]
+                nm += 1
+            end
+        end
+        resize!(pp.rowval, np)
+        resize!(pp.nzval, np)
+        resize!(mm.rowval, nm)
+        resize!(mm.nzval, nm)
+        colptr = ones(Int, length(s.physics) + 1)
+        colptr[end] = nq + 1
+        mp = SparseMatrixCSC(
+            length(s.moving),
+            length(s.physics),
+            colptr,
+            Vector{Int}(undef, nq),
+            Vector{Float64}(undef, nq),
+        )
+        s.mp = mp
+    end
+    fill!(s.diagonal, 0.0)
+    np = nm = nq = 0
+    @inbounds for col = 1:size(union, 2)
+        on_mesh, c = mesh[col], place[col]
+        for k in nzrange(union, col)
+            r, v = rows[k], vals[k]
+            r == col && (s.diagonal[col] = v)
+            if !on_mesh
+                if mesh[r]
+                    nq += 1
+                    mp.nzval[nq] = v
+                    structure && (mp.rowval[nq] = place[r])
+                else
+                    np += 1
+                    pp.nzval[np] = v
+                    structure && (pp.rowval[np] = place[r] - 1)
+                end
+            elseif mesh[r]
+                nm += 1
+                mm.nzval[nm] = v
+                structure && (mm.rowval[nm] = place[r] - 1)
+            end
+        end
+        if structure
+            if on_mesh
+                mm.colptr[c+1] = nm
+            else
+                pp.colptr[c+1] = np
+                mp.colptr[c+1] = nq + 1
+            end
+        end
+    end
+    return s
+end
+
+# Analyse and factor `F`'s matrix afresh, once its former factors are freed: its
+# columns ordered by AMD or, where `best`, by the better of AMD and METIS by the
+# entries of `L` and `U` the symmetric strategy's analysis counts. UMFPACK's
+# estimates of the factors' entries bound any pivot sequence: on the physics block
+# of a moving mesh they are loose by an order of magnitude and rank the two
+# orderings the wrong way.
+function _analyse!(F::UMFPACK.UmfpackLU{Float64,Int}, best::Bool)
+    _release!(F.numeric)
+    _release!(F.symbolic)
+    _on_one_blas_thread() do
+        F.control[UMFPACK.JL_UMFPACK_ORDERING] = LibSuiteSparse.UMFPACK_ORDERING_AMD
+        UMFPACK.umfpack_symbolic!(F, nothing)
+        if best
+            amd = F.symbolic
+            entries = _estimated_entries(F)
+            F.symbolic = UMFPACK.Symbolic{Float64,Int}(C_NULL)
+            F.control[UMFPACK.JL_UMFPACK_ORDERING] = LibSuiteSparse.UMFPACK_ORDERING_METIS
+            UMFPACK.umfpack_symbolic!(F, nothing)
+            if entries <= _estimated_entries(F)
+                _release!(F.symbolic)
+                F.symbolic = amd
+            else
+                _release!(amd)
+            end
+        end
+        UMFPACK.umfpack_numeric!(F; reuse_numeric = false)
+    end
+    return F
+end
+
+_estimated_entries(F::UMFPACK.UmfpackLU) = F.info[LibSuiteSparse.UMFPACK_SYMMETRIC_LUNZ+1]
+
+# Factor `F`'s values on its analysis, choosing pivots afresh, once the factors
+# they replace are freed.
+function _refactor!(F::UMFPACK.UmfpackLU{Float64,Int})
+    _release!(F.numeric)
+    _on_one_blas_thread() do
+        UMFPACK.umfpack_numeric!(F; reuse_numeric = false)
+    end
+    return F
+end
+
+# The rows' scales: one over the diagonal times the row's tolerance, one over the
+# tolerance where the diagonal is zero; tolerances of one while unbound.
+function _scale_rows!(s::SplitState, τ::Vector{Float64})
+    @inbounds for i in eachindex(s.scale)
+        σ = isempty(τ) ? 1.0 : τ[i]
+        d = abs(s.diagonal[i])
+        s.scale[i] = iszero(d) ? inv(σ) : inv(d * σ)
+    end
+    return s
+end
+
+# Free the whole union's factors of the `W` before.
+function _release_whole!(s::SplitState)
+    s.whole_serves || return s
+    _release!(s.whole.numeric)
+    _release!(s.whole.symbolic)
+    s.whole = s.idle
+    s.whole_serves = false
+    return s
+end
+
+# The block triangular solve: `z_p = W_pp⁻¹ v_p`, `z_m = W_mm⁻¹ (v_m − W_mp z_p)`.
+function _precondition!(z::AbstractVector{Float64}, s::SplitState, v::Vector{Float64})
+    bp, xp = s.bp, s.xp
+    @inbounds for (j, i) in enumerate(s.physics)
+        bp[j] = v[i]
+    end
+    ldiv!(xp, s.pp, bp)
+    @inbounds for (j, i) in enumerate(s.physics)
+        z[i] = xp[j]
+    end
+    isempty(s.moving) && return z
+    bm, xm = s.bm, s.xm
+    @inbounds for (j, i) in enumerate(s.moving)
+        bm[j] = v[i]
+    end
+    mul!(bm, s.mp, xp, -1.0, 1.0)
+    ldiv!(xm, s.mm, bm)
+    @inbounds for (j, i) in enumerate(s.moving)
+        z[i] = xm[j]
+    end
+    return z
+end
+
+# GMRES on the union for `W x = b`, right-preconditioned by the block triangular
+# solve, in the rows' scales, from zero; false where it has not converged in
+# `SPLIT_PRODUCTS` products, or where its solution's own residual is above
+# `SPLIT_ACCEPT` or `refuse` holds.
+function _gmres!(x::Vector{Float64}, s::SplitState, union, b::Vector{Float64}, refuse::Bool)
+    V, Z, H, g, cs, sn, w, ρ = s.V, s.Z, s.H, s.g, s.cs, s.sn, s.w, s.scale
+    n = length(b)
+    fill!(x, 0.0)
+    β = 0.0
+    @inbounds for i = 1:n
+        v = ρ[i] * b[i]
+        V[i, 1] = v
+        β += v * v
+    end
+    β = sqrt(β)
+    iszero(β) && return true
+    @inbounds for i = 1:n
+        V[i, 1] /= β
+    end
+    fill!(g, 0.0)
+    g[1] = β
+    k = 0
+    converged = false
+    @inbounds while k < SPLIT_PRODUCTS
+        k += 1
+        for i = 1:n
+            w[i] = V[i, k] / ρ[i]
+        end
+        z = view(Z, :, k)
+        _precondition!(z, s, w)
+        mul!(w, union, z)
+        s.products += 1
+        for i = 1:n
+            w[i] *= ρ[i]
+        end
+        for j = 1:k
+            h = 0.0
+            for i = 1:n
+                h += V[i, j] * w[i]
+            end
+            H[j, k] = h
+            for i = 1:n
+                w[i] -= h * V[i, j]
+            end
+        end
+        h = 0.0
+        for i = 1:n
+            h += w[i] * w[i]
+        end
+        h = sqrt(h)
+        H[k+1, k] = h
+        if h > 0
+            for i = 1:n
+                V[i, k+1] = w[i] / h
+            end
+        end
+        for j = 1:(k-1)
+            a, c = H[j, k], H[j+1, k]
+            H[j, k] = cs[j] * a + sn[j] * c
+            H[j+1, k] = -sn[j] * a + cs[j] * c
+        end
+        r = hypot(H[k, k], h)
+        iszero(r) && return false
+        cs[k], sn[k] = H[k, k] / r, h / r
+        H[k, k], H[k+1, k] = r, 0.0
+        g[k+1] = -sn[k] * g[k]
+        g[k] = cs[k] * g[k]
+        if abs(g[k+1]) <= SPLIT_TOLERANCE * β
+            converged = true
+            break
+        end
+    end
+    converged || return false
+    @inbounds for j = k:-1:1
+        y = g[j]
+        for l = (j+1):k
+            y -= H[j, l] * g[l]
+        end
+        g[j] = y / H[j, j]
+    end
+    @inbounds for j = 1:k, i = 1:n
+        x[i] += g[j] * Z[i, j]
+    end
+    mul!(w, union, x)
+    s.products += 1
+    r = 0.0
+    @inbounds for i = 1:n
+        r += (ρ[i] * (b[i] - w[i]))^2
+    end
+    return !refuse && sqrt(r) <= SPLIT_ACCEPT * β
+end
+
+function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::SplitUMFPACK; kwargs...)
+    c = cache.cacheval
+    s = c.inner
+    if cache.isfresh
+        from = _prototype_values!(c, cache.A, alg)
+        _release_whole!(s)
+        grown = !_load!(c, from)
+        grown && _grow!(c, from)
+        if grown || !s.analysed
+            _split!(s, c.union, true)
+            _analyse!(s.pp, true)
+            isempty(s.moving) || _analyse!(s.mm, false)
+            s.analysed = true
+        else
+            _split!(s, c.union, false)
+            _refactor!(s.pp)
+            isempty(s.moving) || _refactor!(s.mm)
+        end
+        _scale_rows!(s, c.tolerance)
+        cache.isfresh = false
+    end
+    # A right-hand side that is not finite comes from a stage whose transport
+    # solve failed, and a singular union has no solution: the integrator sees
+    # either by a solution that is not finite, as it sees one the back-solve
+    # returns.
+    b, x = cache.b, cache.u
+    solved = all(isfinite, b)
+    if solved && !s.whole_serves
+        split = issuccess(s.pp) && (isempty(s.moving) || issuccess(s.mm))
+        split && (solved = _gmres!(x, s, c.union, b, alg.refuse))
+        if !(split && solved)
+            s.whole = _analyse!(UMFPACK.UmfpackLU(c.union; control = copy(s.control)), true)
+            s.whole_serves = true
+            s.wholes += 1
+        end
+    end
+    if s.whole_serves
+        solved = all(isfinite, b) && issuccess(s.whole)
+        solved && ldiv!(x, s.whole, b)
+    end
+    solved = solved && all(isfinite, x)
+    solved || fill!(x, NaN)
+    return SciMLBase.build_linear_solution(
+        alg,
+        x,
+        nothing,
+        cache;
+        retcode = solved ? ReturnCode.Success : ReturnCode.Infeasible,
+    )
+end
+
 # The cache of a structured linear solve in an integrator's cache, its own or its
 # nonlinear solver's; `nothing` with any other linear solver.
 function _structured_cache(cache)
@@ -437,9 +967,10 @@ end
 """
 	bind_tolerances!(integrator, abstol) -> integrator
 
-Hand a structured linear solve ([`StructuredKLU`](@ref), [`StructuredUMFPACK`](@ref))
-the solve's per-row `abstol`, the one array an event's permutation reaches, so that
-it can leave negligible entries of `W` out. Unbound, as under a direct
+Hand a structured linear solve ([`StructuredKLU`](@ref), [`StructuredUMFPACK`](@ref),
+[`SplitUMFPACK`](@ref)) the solve's per-row `abstol`, the one array an event's
+permutation reaches, so that it can leave negligible entries of `W` out, and so
+that a split solve can put its rows in their units. Unbound, as under a direct
 `OrdinaryDiffEq` solve, or with a tolerance that is not positive, which gives no
 scale, every nonzero counts.
 """
@@ -449,26 +980,42 @@ function bind_tolerances!(integrator, abstol::Vector{Float64})
     return integrator
 end
 
-"""
-	default_linear_solver(topology)
+# The products with `W` and the matrices factored whole of a split linear solve;
+# none under any other.
+function _split_counts(integrator)
+    c = _structured_cache(integrator.cache)
+    return c isa StructuredCache{SplitState} ? (c.inner.products, c.inner.wholes) : (0, 0)
+end
 
-The linear solve of a policy that names none, on a mesh of `topology`:
-[`StructuredKLU`](@ref) on a line, [`StructuredUMFPACK`](@ref) on a mesh of two or
-three dimensions.
+"""
+	default_linear_solver(topology[, layout])
+
+The linear solve of a policy that names none, on a mesh of `topology` whose state
+has `layout`: [`StructuredKLU`](@ref) on a line; on a mesh of two or three
+dimensions [`SplitUMFPACK`](@ref) where it moves and its state holds the closure's
+multipliers, and [`StructuredUMFPACK`](@ref) otherwise, as without a layout.
 """
 default_linear_solver(::MeshTopology{1}) = StructuredKLU()
 default_linear_solver(::MeshTopology) = StructuredUMFPACK()
+default_linear_solver(topology::MeshTopology, layout::StateLayout) =
+    _splits(layout) ? SplitUMFPACK() : default_linear_solver(topology)
+
+# Whether a mesh's solve splits: one that moves under the closure's multipliers,
+# which a mesh of more dimensions alone holds.
+_splits(layout::StateLayout) =
+    is_moving(layout) && closure_unknowns(layout) === :multipliers
 
 # The linear solver of a policy that names none: the mesh's default, chosen when
 # the integrator is built.
 struct MeshDefaultSolver end
 
-# The policy with the mesh's default linear solver in place of the marker; a policy
-# that names its solver, or whose method solves no linear system, as it is.
-_resolved(policy::IntegratorPolicy, topology::MeshTopology) =
+# The policy with the default linear solver of the mesh and its state's `layout`
+# in place of the marker; a policy that names its solver, or whose method solves
+# no linear system, as it is.
+_resolved(policy::IntegratorPolicy, topology::MeshTopology, layout::StateLayout) =
     hasproperty(policy.alg, :linsolve) && policy.alg.linsolve isa MeshDefaultSolver ?
     IntegratorPolicy(
-        SciMLBase.remake(policy.alg; linsolve = default_linear_solver(topology)),
+        SciMLBase.remake(policy.alg; linsolve = default_linear_solver(topology, layout)),
         policy.restart,
         policy.observer_flag,
         policy.restart_dt,

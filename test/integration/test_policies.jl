@@ -3,6 +3,7 @@ using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, SURFACE_ABSORPTION
 using Pyrolysis.Materials: RADIATIVE_TRANSFER, STEFAN_BOLTZMANN
 using Pyrolysis.States
+using Pyrolysis.States: n_cells, n_nodes
 using Pyrolysis.Integration
 using Pyrolysis.Integration: setup, kencarp4_policy, rodas5p_policy, fbdf_policy
 using Pyrolysis.Integration: DomainCheck, NewtonCap, cap_step!, FAILURE_MEMORY_GROWTH
@@ -124,6 +125,57 @@ _inert_section(nx, ny) = PyrolysisProblem(
     ξ_initial = [x -> 800.0],
     tspan = (0.0, 20.0),
 )
+
+# A wood that chars on `mesh`, heated on top, its gas leaving where it forms: the
+# mesh may move with the solid.
+_charring(mesh) = PyrolysisProblem(
+    mesh = mesh,
+    material = Material(
+        name = :wood,
+        components = (
+            SolidComponent(
+                :wood,
+                ρ = 500.0,
+                c = 1500.0,
+                k = 0.15,
+                ε = 0.9,
+                λ = 0.0,
+                ρ_intrinsic = 1500.0,
+            ),
+            SolidComponent(
+                :char,
+                ρ = 150.0,
+                c = 1100.0,
+                k = 0.08,
+                ε = 0.95,
+                λ = 0.0,
+                ρ_intrinsic = 1800.0,
+            ),
+            GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+        ),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = RadiativeFluxBC(5e4) + RadiativeBC(T_inf = 300.0),),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[end],
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 1.0),
+)
+
+# The nodes of `n` equal cells over `ℓ`, and the wood on a slab of `nx × nz` cells
+# whose columns stand on its bottom.
+_nodes(n, ℓ) = range(0.0, ℓ; length = n + 1)
+_charring_slab(nx, nz) = _charring(box_mesh(_nodes(nx, 0.02), _nodes(nz, 0.01)))
 
 # A domain rejection reaches FBDF between two accepted steps: the history it
 # keeps there must survive for the next proposal, which the floor on
@@ -898,8 +950,9 @@ end
     @test cache.cacheval.growths == 2
 end
 
-# The two structured solvers.
-const _STRUCTURED = (StructuredKLU(), StructuredUMFPACK())
+# The structured solvers. The split solve is given no unknown of a mesh here, so that
+# its physics block is the whole union.
+const _STRUCTURED = (StructuredKLU(), StructuredUMFPACK(), SplitUMFPACK())
 
 # Whether `u` is LAPACK's dense solution of `W u = b` to 1e-12 relative: a sparse
 # LU of these small matrices is exact to a few units of round-off.
@@ -1290,28 +1343,67 @@ end
     end
 end
 
-@testset "a policy that names no linear solver takes the mesh's default" begin
-    line = uniform_mesh(0.01, 4).topology
-    section = box_mesh(range(0.0, 0.01; length = 3), range(0.0, 0.01; length = 3)).topology
-    @test default_linear_solver(line) isa StructuredKLU
-    @test default_linear_solver(section) isa StructuredUMFPACK
+# The topology of a problem's mesh and the layout of its state, as `setup` builds them.
+function _topology_and_layout(problem; options...)
+    def = setup(problem; options...).def
+    return def.setup.topology, def.layout
+end
+
+@testset "a policy that names no linear solver takes the default of the mesh and of its state" begin
+    line = _topology_and_layout(_slab(6))
+    section = _topology_and_layout(_section(4, 3))
+    slab = _topology_and_layout(_charring_slab(6, 5); use_ale = true, closure = :column)
+    @test default_linear_solver(first(line)) isa StructuredKLU
+    @test default_linear_solver(first(section)) isa StructuredUMFPACK
+    # A mesh of more dimensions splits its solve where it moves and its state holds
+    # the closure's multipliers; a line's holds node velocities, and so does that of
+    # a mesh whose velocity is prescribed.
+    @test default_linear_solver(line...) isa StructuredKLU
+    @test default_linear_solver(_topology_and_layout(_slab(6); use_ale = true)...) isa
+          StructuredKLU
+    @test default_linear_solver(section...) isa StructuredUMFPACK
+    prescribed = _topology_and_layout(
+        _inert_section(4, 3);
+        use_ale = true,
+        correction = PrescribedCorrection((x, t) -> -1e-4 * x),
+    )
+    @test is_moving(last(prescribed))
+    @test default_linear_solver(prescribed...) isa StructuredUMFPACK
+    @test default_linear_solver(slab...) isa SplitUMFPACK
+    between_walls = _topology_and_layout(
+        _charring_slab(6, 5);
+        use_ale = true,
+        closure = :potential,
+        slip = (:left => 1, :right => 1),
+    )
+    @test default_linear_solver(between_walls...) isa SplitUMFPACK
+    for mesh in (
+        box_mesh(_nodes(4, 0.02), _nodes(4, 0.01); coordinates = Cylindrical()),
+        box_mesh(_nodes(2, 0.02), _nodes(2, 0.02), _nodes(3, 0.01)),
+    )
+        moving = _topology_and_layout(_charring(mesh); use_ale = true, closure = :column)
+        @test default_linear_solver(moving...) isa SplitUMFPACK
+    end
     for policy in (default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy)
         # On a line, the policy that names the structured KLU, in type and in
         # every field.
         named = policy(StructuredKLU())
-        resolved = Integration._resolved(policy(), line)
+        resolved = Integration._resolved(policy(), line...)
         @test resolved === named
-        @test Integration._resolved(policy(), section).alg.linsolve isa StructuredUMFPACK
+        @test Integration._resolved(policy(), section...).alg.linsolve isa StructuredUMFPACK
+        @test Integration._resolved(policy(), slab...).alg.linsolve isa SplitUMFPACK
         # A policy that names its solver keeps it on every mesh.
         for linsolve in (
             StructuredKLU(),
             StructuredUMFPACK(),
+            SplitUMFPACK(),
             KLUFactorization(),
             UMFPACKFactorization(),
         )
             given = policy(linsolve)
-            @test Integration._resolved(given, line) === given
-            @test Integration._resolved(given, section) === given
+            @test Integration._resolved(given, line...) === given
+            @test Integration._resolved(given, section...) === given
+            @test Integration._resolved(given, slab...) === given
         end
     end
     # On a line, the methods the policies build with the structured KLU named.
@@ -1331,12 +1423,13 @@ end
             ),
         ),
     )
-        resolved = Integration._resolved(policy(), line).alg
+        resolved = Integration._resolved(policy(), line...).alg
         @test resolved === alg
     end
     # A method that solves no linear system passes through.
     explicit = IntegratorPolicy(OrdinaryDiffEq.Tsit5(), :solver_chosen, :keep, 1e-6)
-    @test Integration._resolved(explicit, line) === explicit
+    @test Integration._resolved(explicit, line...) === explicit
+    @test Integration._resolved(explicit, slab...) === explicit
     # A line's integrator is the one its solver named builds: the type each solve's
     # integrator has at every accepted step.
     problem = _slab(6)
@@ -1528,27 +1621,44 @@ end
     @test c.tolerance == ones(n)
 end
 
+# A callback that keeps the structured cache of the integrator's linear solve, with the
+# integrator's tolerances, in `held` at every accepted step.
+_keeping_cache(held) = DiscreteCallback(
+    (u, t, integrator) -> true,
+    integrator -> begin
+        held[] = (Integration._structured_cache(integrator.cache), integrator.opts.abstol)
+    end;
+    save_positions = (false, false),
+)
+
 @testset "a solve binds its tolerances to the structured solvers: $(name)" for (
     name,
     problem,
     kind,
+    options,
 ) in (
-    ("a line", _slab(6), Integration.StructuredCache{<:LinearSolve.LinearCache}),
-    ("a section", _section(4, 3), Integration.StructuredCache{Integration.UMFPACKState}),
+    ("a line", _slab(6), Integration.StructuredCache{<:LinearSolve.LinearCache}, (;)),
+    (
+        "a section",
+        _section(4, 3),
+        Integration.StructuredCache{Integration.UMFPACKState},
+        (;),
+    ),
+    (
+        "a moving slab",
+        _charring_slab(6, 5),
+        Integration.StructuredCache{Integration.SplitState},
+        (; use_ale = true, closure = :column),
+    ),
 )
     for policy in (default_policy(), fbdf_policy(), kencarp4_policy())
         bound = Ref{Any}(nothing)
-        probe = DiscreteCallback(
-            (u, t, integrator) -> true,
-            integrator -> begin
-                bound[] = (
-                    Integration._structured_cache(integrator.cache),
-                    integrator.opts.abstol,
-                )
-            end;
-            save_positions = (false, false),
+        sol = Integration.solve(
+            problem;
+            integrator_policy = policy,
+            callback = _keeping_cache(bound),
+            options...,
         )
-        sol = Integration.solve(problem; integrator_policy = policy, callback = probe)
         @test sol.retcode === :Success
         c, abstol = bound[]
         @test c isa kind
@@ -1556,10 +1666,50 @@ end
         # On the section the reactions of its cold cells are negligible to the
         # solve: their entries stay out of the union.
         name == "a section" && @test count(c.in_union) == nnz(c.union) < nnz(c.prototype)
+        # On the moving slab the split solve holds the mesh's unknowns: both
+        # coordinates of every node and the multiplier of every cell.
+        if name == "a moving slab"
+            layout = setup(problem; options...).def.layout
+            @test c.inner.mesh == Integration._mesh_unknowns(layout)
+            @test count(c.inner.mesh) ==
+                  2 * n_nodes(layout) + n_cells(layout) ==
+                  2 * 42 + 30
+            @test c.inner.moving == findall(c.inner.mesh)
+            @test c.inner.physics == findall(!, c.inner.mesh)
+        end
     end
     # Any other linear solver has no cache to bind.
     @test Integration._structured_cache((; linsolve = (; cacheval = nothing))) === nothing
     @test Integration._structured_cache((;)) === nothing
+end
+
+@testset "a direct solve gives the split solve no unknown of a mesh and takes two products a solve" begin
+    # Diffusion on a line, as a plain `OrdinaryDiffEq` problem. Nothing is bound, so the
+    # physics block is the whole union: its factors' solution is within the iteration's
+    # tolerance at the first product, and the check takes the second.
+    n = 5
+    A = sparse([i == j ? -2.0 : abs(i - j) == 1 ? 1.0 : 0.0 for i = 1:n, j = 1:n])
+    f = OrdinaryDiffEq.ODEFunction(
+        (du, u, p, t) -> LinearAlgebra.mul!(du, A, u);
+        jac = (J, u, p, t) -> copyto!(nonzeros(J), nonzeros(A)),
+        jac_prototype = copy(A),
+    )
+    held = Ref{Any}(nothing)
+    sol = OrdinaryDiffEq.solve(
+        ODEProblem(f, collect(1.0:n), (0.0, 1.0)),
+        rodas5p_policy(SplitUMFPACK()).alg;
+        callback = _keeping_cache(held),
+        reltol = 1e-8,
+        abstol = 1e-10,
+    )
+    @test sol.retcode == OrdinaryDiffEq.ReturnCode.Success
+    @test sol.u[end] ≈ exp(Matrix(A)) * (1.0:n) rtol = 1e-6
+    c = first(held[])
+    @test c isa Integration.StructuredCache{Integration.SplitState}
+    @test isempty(c.tolerance)
+    @test !any(c.inner.mesh) && isempty(c.inner.moving)
+    @test c.inner.wholes == 0
+    @test c.inner.products == 2 * sol.stats.nsolve > 0
 end
 
 # Every snapshot's temperatures, in order.
@@ -1574,20 +1724,51 @@ _snapshot_T(sol) =
 ) in (
     ("a section under KLU", _inert_section(4, 3), StructuredKLU(), StructuredUMFPACK),
     ("a line under UMFPACK", _slab(6), StructuredUMFPACK(), StructuredKLU),
+    (
+        "a fixed section under the split",
+        _inert_section(4, 3),
+        SplitUMFPACK(),
+        StructuredUMFPACK,
+    ),
+    ("a line under the split", _slab(6), SplitUMFPACK(), StructuredKLU),
 )
-    # The error norm is the states' RMS here: the two solves take the same steps,
-    # and their fields differ by the linear solves' round-off, well within the
-    # tolerance.
+    # The error norm is the states' RMS here: two solves by direct solvers take the
+    # same steps, and their fields differ by the linear solves' round-off, well within
+    # the tolerance. The split's iteration stops at a tolerance of its own, so its
+    # step counts are held within the larger of 20 and 3 %.
     options = (; abstol = 1e-8, reltol = 1e-6)
+    splits = named isa SplitUMFPACK
+    held = Ref{Any}(nothing)
     by_default =
         Integration.solve(problem; integrator_policy = default_policy(), options...)
-    by_name =
-        Integration.solve(problem; integrator_policy = default_policy(named), options...)
+    by_name = Integration.solve(
+        problem;
+        integrator_policy = default_policy(named),
+        callback = splits ? _keeping_cache(held) : nothing,
+        options...,
+    )
     @test by_default.retcode === by_name.retcode === :Success
     @test by_default.raw_solution.alg.linsolve isa default_kind
     @test by_name.raw_solution.alg.linsolve isa typeof(named)
-    @test by_name.statistics.accepted == by_default.statistics.accepted
-    @test by_name.statistics.rejected == by_default.statistics.rejected
+    counts, expected = by_name.statistics, by_default.statistics
+    if splits
+        near(a, b) = abs(a - b) <= max(20, 0.03b)
+        @test near(counts.accepted, expected.accepted)
+        @test near(counts.rejected, expected.rejected)
+        # A mesh at rest has no unknown of its own: the physics block is the whole
+        # union, whose factors' solution is within the iteration's tolerance at the
+        # first product, and every solve takes that product and the check's.
+        @test counts.whole_factorizations == 0
+        @test counts.linear_products == 2 * counts.linear_solves > 0
+        @test counts.linear_products <=
+              (Integration.SPLIT_PRODUCTS + 1) * counts.linear_solves
+        c = first(held[])
+        @test c isa Integration.StructuredCache{Integration.SplitState}
+        @test !any(c.inner.mesh) && isempty(c.inner.moving)
+    else
+        @test counts.accepted == expected.accepted
+        @test counts.rejected == expected.rejected
+    end
     @test snapshot_times(by_name) == snapshot_times(by_default)
     T, T_named = _snapshot_T(by_default), _snapshot_T(by_name)
     @test all(abs.(T_named .- T) .<= options.abstol .+ options.reltol .* abs.(T))
@@ -1778,6 +1959,346 @@ end
     )
     @test sol.retcode == OrdinaryDiffEq.ReturnCode.Success
     @test sol.u[end] ≈ [exp(-1.0), exp(-1.0), 1.0 - 2.0exp(-1.0)] rtol = 1e-6
+end
+
+# A split solve's cache for matrices on the structure of `prototype`, bound to the
+# per-row tolerances `τ` and to the unknowns of the mesh that `mesh` flags.
+function _bound_split(prototype, b, τ, mesh; refuse = false)
+    problem = LinearSolve.LinearProblem(copy(prototype), b)
+    cache = LinearSolve.init(problem, SplitUMFPACK(; refuse))
+    Integration.bind_tolerances!((; cache = (; linsolve = cache)), τ)
+    Integration._bind!(cache.cacheval.inner, mesh)
+    return cache
+end
+
+# The products and the whole factorizations a split solve's cache has counted.
+_counted(cache) = (cache.cacheval.inner.products, cache.cacheval.inner.wholes)
+
+# The split solve's scale of each row of `W`: one over the diagonal times the row's
+# tolerance, one over the tolerance where the diagonal is zero.
+_scales(W, τ) = [iszero(W[i, i]) ? inv(τ[i]) : inv(abs(W[i, i]) * τ[i]) for i in axes(W, 1)]
+
+# The residual of `W u = b` in those scales, over the right-hand side's.
+_own_residual(u, W, b, ρ) =
+    LinearAlgebra.norm(ρ .* (W * u - b)) / LinearAlgebra.norm(ρ .* b)
+
+# The least own residual within reach of each product of the split's iteration, up to
+# the one that solves the system: the least squares over the Krylov spaces of `W`
+# preconditioned by itself without the physics' rows on the mesh's columns, from a
+# start of zero, in dense arithmetic.
+function _least_residuals(W, mesh, ρ, b)
+    A = ρ .* Matrix(W)
+    M = copy(A)
+    M[.!mesh, mesh] .= 0.0
+    operator = A / M
+    r = ρ .* b / LinearAlgebra.norm(ρ .* b)
+    basis = zeros(length(b), 0)
+    direction = r
+    least = Float64[]
+    while isempty(least) || last(least) > 1e-14
+        basis = hcat(basis, direction)
+        reached = operator * basis
+        push!(least, LinearAlgebra.norm(r - reached * (reached \ r)))
+        length(least) == length(b) && break
+        direction = operator * direction
+        for _ = 1:2
+            direction -= basis * (basis' * direction)
+        end
+        direction /= LinearAlgebra.norm(direction)
+    end
+    return least
+end
+
+# A `W` of 12 physics and 6 mesh unknowns, every third unknown the mesh's, and their
+# tolerances, which spread over nearly three decades. The physics block and the
+# mesh block are tridiagonal, each dominated by its diagonal. Each row of the mesh
+# holds two entries on the physics' columns, a tenth of its diagonal, and four rows
+# of the physics hold one entry each on the mesh's columns, `coupling` times their
+# diagonal. `phase` moves every value, and `grown` puts one more entry in each of
+# the four blocks.
+const _SPLIT_MESH = BitVector(i % 3 == 2 for i = 1:18)
+const _SPLIT_TOLERANCES = [10.0^(-4 - (5i % 18) / 6) for i = 1:18]
+function _split_matrix(; coupling = 0.1, phase = 0.0, grown = false)
+    p, m = findall(!, _SPLIT_MESH), findall(_SPLIT_MESH)
+    entries = Tuple{Int,Int,Float64}[]
+    for (block, diagonal) in ((p, 4.0), (m, 6.0)), k in eachindex(block)
+        push!(entries, (block[k], block[k], diagonal + sin(k + phase)))
+        k == 1 && continue
+        push!(entries, (block[k], block[k-1], -1.0 + 0.1sin(2k + phase)))
+        push!(entries, (block[k-1], block[k], -1.0 + 0.1cos(3k + phase)))
+    end
+    for k in eachindex(m)
+        push!(entries, (m[k], p[2k-1], 0.6 + 0.1sin(k + phase)))
+        push!(entries, (m[k], p[2k], -0.6 + 0.1cos(k + phase)))
+    end
+    for (row, column) in ((2, 5), (5, 1), (8, 4), (11, 6))
+        push!(entries, (p[row], m[column], coupling * (4.0 + sin(row + phase))))
+    end
+    if grown
+        append!(entries, [(p[1], p[6], 0.5), (m[2], m[6], 0.5)])
+        append!(entries, [(m[1], p[9], 0.5), (p[12], m[1], 0.05)])
+    end
+    return sparse(first.(entries), getindex.(entries, 2), last.(entries), 18, 18)
+end
+
+# A right-hand side whose rows are of one size in the split solve's scales.
+_scaled_rhs(W, τ, phase = 0.0) = sin.((1:size(W, 1)) .+ phase) ./ _scales(W, τ)
+
+@testset "the split solve factors the physics and the mesh apart, keeps the mesh's rows on the physics' columns and leaves the rest out" begin
+    mesh, τ = _SPLIT_MESH, _SPLIT_TOLERANCES
+    p, m = findall(!, mesh), findall(mesh)
+    # The first W's analysis, a W factored on it, and a growth that puts an entry in
+    # each block.
+    sequence = (
+        (_split_matrix(), 1),
+        (_split_matrix(phase = 1.0), 1),
+        (_split_matrix(phase = 2.0, grown = true), 2),
+    )
+    b = _scaled_rhs(first(first(sequence)), τ)
+    cache = _bound_split(_split_matrix(grown = true), b, τ, mesh)
+    s = cache.cacheval.inner
+    @test s.physics == p && s.moving == m
+    held(F) = SparseMatrixCSC(F.m, F.n, F.colptr .+ 1, F.rowval .+ 1, F.nzval)
+    for (W, growths) in sequence
+        cache.A = W
+        @test LinearSolve.solve!(cache).retcode === OrdinaryDiffEq.ReturnCode.Success
+        union = cache.cacheval.union
+        @test cache.cacheval.growths == growths
+        @test nnz(union) == nnz(W)
+        for (block, rows, columns) in ((held(s.pp), p, p), (held(s.mm), m, m), (s.mp, m, p))
+            sliced = union[rows, columns]
+            @test block.colptr == sliced.colptr && rowvals(block) == rowvals(sliced)
+            @test isequal(nonzeros(block), nonzeros(sliced))
+        end
+        # The four of the physics' rows on the mesh's columns, five after the growth,
+        # are in no block.
+        @test nnz(union) - nnz(held(s.pp)) - nnz(held(s.mm)) - nnz(s.mp) ==
+              nnz(union[p, m]) ==
+              3 + growths
+        # The preconditioner is the block triangular solve.
+        v = cos.(1.0:18)
+        z = Integration._precondition!(similar(v), s, v)
+        dense = Matrix(W)
+        physics = dense[p, p] \ v[p]
+        moving = dense[m, m] \ (v[m] - dense[m, p] * physics)
+        @test LinearAlgebra.norm(z[p] - physics) <= 1e-12 * LinearAlgebra.norm(physics)
+        @test LinearAlgebra.norm(z[m] - moving) <= 1e-12 * LinearAlgebra.norm(moving)
+    end
+end
+
+@testset "the split solve's rows are in units of the diagonal times the row's tolerance" begin
+    mesh, τ = _SPLIT_MESH, _SPLIT_TOLERANCES
+    regular = _split_matrix()
+    # A zero diagonal in a row of the physics, whose pivot comes from the next row.
+    zero_diagonal = copy(regular)
+    zero_diagonal[4, 4] = 0.0
+    b = _scaled_rhs(regular, τ)
+    cache = _bound_split(regular, b, τ, mesh)
+    unbound = LinearSolve.init(LinearSolve.LinearProblem(copy(regular), b), SplitUMFPACK())
+    for W in (regular, zero_diagonal),
+        (solver, tolerances) in ((cache, τ), (unbound, ones(18)))
+
+        solver.A = W
+        @test LinearSolve.solve!(solver).retcode === OrdinaryDiffEq.ReturnCode.Success
+        c = solver.cacheval
+        @test isempty(c.tolerance) == (solver === unbound)
+        @test Vector(LinearAlgebra.diag(c.union)) == Vector(LinearAlgebra.diag(W))
+        @test c.inner.scale == _scales(W, tolerances)
+    end
+    @test cache.cacheval.inner.scale[4] == inv(τ[4])
+    @test unbound.cacheval.inner.scale[4] == 1.0
+end
+
+@testset "the split solve accepts the solution of an iteration that converged within its products, and checks it with one product more" begin
+    mesh, τ = _SPLIT_MESH, _SPLIT_TOLERANCES
+    W = _split_matrix(coupling = 0.042)
+    ρ = _scales(W, τ)
+    cache = _bound_split(W, _scaled_rhs(W, τ), τ, mesh)
+    cache.A = W
+    products = 0
+    for phase in (0.0, 2.0)
+        b = _scaled_rhs(W, τ, phase)
+        # The premise: four rows of the physics hold entries on the mesh's columns, so
+        # the fifth product solves the system to round-off, and `coupling` places the
+        # residual of the fourth between the iteration's stop and the check's bound,
+        # where a stop at the check's bound would keep its solution.
+        least = _least_residuals(W, mesh, ρ, b)
+        k = findfirst(<=(Integration.SPLIT_TOLERANCE), least)
+        @test 1 <= k <= Integration.SPLIT_PRODUCTS
+        @test Integration.SPLIT_TOLERANCE < least[k-1] <= Integration.SPLIT_ACCEPT
+        cache.b = b
+        sol = LinearSolve.solve!(cache)
+        @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+        @test _solves(sol.u, W, b)
+        @test _own_residual(sol.u, W, b, ρ) <= Integration.SPLIT_ACCEPT
+        # On this W the estimate is the residual to round-off, so the solution kept
+        # meets the iteration's own stop.
+        @test _own_residual(sol.u, W, b, ρ) <= Integration.SPLIT_TOLERANCE
+        products += k + 1
+        @test _counted(cache) == (products, 0)
+    end
+    cache.b = zeros(18)
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test all(iszero, sol.u)
+    @test _counted(cache) == (products, 0)
+end
+
+# The bytes one more solve of the `W` at hand allocates.
+_solve_bytes(cache) = @allocated LinearSolve.solve!(cache)
+
+@testset "the split solve factors the whole union where its iteration has not converged in its products, and serves that W's other solves from it" begin
+    # `[I −D; I I]`: the preconditioned operator's physics block is `I + D`. With
+    # twelve distinct eigenvalues from 1.1 to 6 the iteration contracts by about 0.4
+    # a product; with one it solves the system in two.
+    n = 12
+    unit = sparse(1.0LinearAlgebra.I, n, n)
+    W(D) = [unit sparse(1:n, 1:n, -D); unit unit]
+    spread, even = W(range(0.1, 5.0; length = n)), W(fill(0.1, n))
+    mesh, τ = BitVector(i > n for i = 1:2n), ones(2n)
+    b, second = sin.(1.0:2n), cos.(1.0:2n)
+    @test _least_residuals(spread, mesh, ones(2n), b)[Integration.SPLIT_PRODUCTS] >
+          Integration.SPLIT_TOLERANCE
+    cache = _bound_split(spread, b, τ, mesh)
+    s = cache.cacheval.inner
+    cache.A = spread
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test _solves(sol.u, spread, b)
+    # An iteration that has not converged leaves no solution to check.
+    @test _counted(cache) == (Integration.SPLIT_PRODUCTS, 1)
+    @test s.whole_serves
+    cache.b = second
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test _solves(sol.u, spread, second)
+    @test _solve_bytes(cache) == 0
+    @test _counted(cache) == (Integration.SPLIT_PRODUCTS, 1)
+    # The next W is within the union, and the split serves it: two products and the
+    # check's.
+    cache.A = even
+    sol = LinearSolve.solve!(cache)
+    @test cache.cacheval.growths == 1
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test _solves(sol.u, even, second)
+    @test !s.whole_serves
+    @test _counted(cache) == (Integration.SPLIT_PRODUCTS + 3, 1)
+end
+
+@testset "a split solve whose blocks do not factor takes the whole union; one whose union is singular, or whose right-hand side is not finite, returns NaN as infeasible" begin
+    n = 4
+    rank(A) = LinearAlgebra.rank(Matrix(A))
+    band = sparse([i == j ? 4.0 : abs(i - j) == 1 ? -1.0 : 0.0 for i = 1:n, j = 1:n])
+    unit = sparse(1.0LinearAlgebra.I, n, n)
+    # A zero block whose diagonal is stored.
+    empty = copy(unit)
+    fill!(nonzeros(empty), 0.0)
+    repeated = copy(band)
+    repeated[2, :] = repeated[1, :]
+    mesh, τ = BitVector(i > n for i = 1:2n), ones(2n)
+    b = sin.(1.0:2n)
+    for (W, blocks, whole, iterated) in (
+        # A saddle point, in the mesh's block and in the physics': the union regular.
+        ([band unit; unit empty], (n, 0), 2n, false),
+        ([empty unit; unit band], (0, n), 2n, false),
+        # Regular blocks of a singular union, whose elimination is exact.
+        ([unit 2.0unit; 0.5unit unit], (n, n), n, true),
+        # A repeated row of the physics, in the physics' block and in the union.
+        ([repeated empty; unit band], (n - 1, n), 2n - 1, false),
+    )
+        @test (rank(W[1:n, 1:n]), rank(W[(n+1):2n, (n+1):2n])) == blocks
+        @test rank(W) == whole
+        cache = _bound_split(W, b, τ, mesh)
+        cache.A = W
+        sol = LinearSolve.solve!(cache)
+        if whole == 2n
+            @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+            @test _solves(sol.u, W, b)
+        else
+            @test sol.retcode === OrdinaryDiffEq.ReturnCode.Infeasible
+            @test all(isnan, sol.u)
+        end
+        products, wholes = _counted(cache)
+        @test wholes == 1
+        @test iterated ? 1 <= products <= Integration.SPLIT_PRODUCTS : products == 0
+    end
+    # A right-hand side that is not finite is not iterated on, and no factorization
+    # is spent on it; the W serves the next one.
+    W = [band unit; 0.1unit band]
+    cache = _bound_split(W, b, τ, mesh)
+    cache.A = W
+    cache.b = vcat(b[1:(2n-1)], NaN)
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Infeasible
+    @test all(isnan, sol.u)
+    @test _counted(cache) == (0, 0)
+    cache.b = b
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test _own_residual(sol.u, W, b, _scales(W, τ)) <= Integration.SPLIT_ACCEPT
+    @test last(_counted(cache)) == 0
+end
+
+# What UMFPACK's analysis of a copy of `A` under `ordering` counts and orders, by the
+# symmetric strategy: the entries of `L` and `U` that strategy counts, its bound on
+# them for any pivots, and the order of the factors' columns.
+function _analysed(A, ordering)
+    LSS = SparseArrays.LibSuiteSparse
+    control = Integration._umfpack_control()
+    control[SparseArrays.UMFPACK.JL_UMFPACK_ORDERING] = ordering
+    F = LinearAlgebra.lu(copy(A); control)
+    @test F.info[LSS.UMFPACK_ORDERING_USED+1] == ordering
+    return (;
+        entries = F.info[LSS.UMFPACK_SYMMETRIC_LUNZ+1],
+        bound = F.info[LSS.UMFPACK_LNZ_ESTIMATE+1] + F.info[LSS.UMFPACK_UNZ_ESTIMATE+1],
+        columns = F.q,
+    )
+end
+
+# A box of 6 × 6 × 7 unknowns, each coupled to the two before and the two after it
+# along every axis, its diagonal dominant.
+function _reaching_box()
+    near(n) = sparse([0 < abs(i - j) <= 2 ? -1.0 : 0.0 for i = 1:n, j = 1:n])
+    unit(n) = sparse(1.0LinearAlgebra.I, n, n)
+    plane = kron(unit(6), near(6)) + kron(near(6), unit(6))
+    return kron(unit(7), plane) + kron(near(7), unit(36)) + 14.0unit(252)
+end
+
+@testset "the split solve analyses the physics block under the better of AMD and METIS by the symmetric strategy's count, the mesh block under AMD" begin
+    LSS = SparseArrays.LibSuiteSparse
+    amd, metis = LSS.UMFPACK_ORDERING_AMD, LSS.UMFPACK_ORDERING_METIS
+    # Two matrices the orderings rank apart, found by listing both counts over small
+    # lattices and Kronecker sums of bands. On a lattice of 18 × 6 cells of two
+    # unknowns AMD has the fewer entries by a fifth, and UMFPACK's bounds rank the
+    # two the other way; on a box whose couplings reach two unknowns METIS has the
+    # fewer by a seventh.
+    lattice, box = _block_lattice(18, 6, 2), _reaching_box()
+    for (physics, moving, better) in ((lattice, box, amd), (box, lattice, metis))
+        np, nm = size(physics, 1), size(moving, 1)
+        coupling = sparse(1:min(np, nm), 1:min(np, nm), 0.1, nm, np)
+        W = [physics coupling'; coupling moving]
+        under = Dict(o => _analysed(physics, o) for o in (amd, metis))
+        other = better == amd ? metis : amd
+        @test under[better].entries < under[other].entries
+        better == amd && @test under[metis].bound < under[amd].bound
+        @test under[amd].columns != under[metis].columns
+        b = sin.(1.0:(np+nm))
+        mesh = BitVector(i > np for i = 1:(np+nm))
+        cache = _bound_split(W, b, ones(np + nm), mesh; refuse = true)
+        cache.A = W
+        sol = LinearSolve.solve!(cache)
+        @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+        s = cache.cacheval.inner
+        @test s.wholes == 1
+        @test s.pp.q == under[better].columns
+        @test s.mm.q == _analysed(moving, amd).columns != _analysed(moving, metis).columns
+        # The whole union, factored where the check refuses the split's solution.
+        union = cache.cacheval.union
+        whole = Dict(o => _analysed(union, o) for o in (amd, metis))
+        @test whole[amd].entries != whole[metis].entries
+        fewer = whole[amd].entries < whole[metis].entries ? amd : metis
+        @test s.whole.q == whole[fewer].columns
+    end
 end
 
 @testset "the time derivative of the right-hand side" begin
@@ -1982,4 +2503,51 @@ _klu(cacheval::Integration.StructuredCache) = cacheval.inner.cacheval
     @test structured.t == plain.t == umfpack.t
     @test maximum(abs, structured.T .- plain.T) <= 1e-9
     @test maximum(abs, structured.T .- umfpack.T) <= 1e-9
+end
+
+include(joinpath(@__DIR__, "..", "helpers", "split_acceptance.jl"))
+
+@testset "the split solve takes the whole factorization where its solution's own residual is above its bound, though its iteration's estimate is below its stop" begin
+    # A preconditioner nearly singular under a well conditioned W: the iteration's
+    # vectors are of the order of 1e10 and cancel in its solution, so the round-off of
+    # its products and of that sum, which its estimate does not hold, is far above the
+    # bound. The iteration stops after k = 7 products on an estimate of 1.9e-12 of the
+    # right-hand side's norm, and the residual of its solution is 1.6e-5 of it (1.4e-12
+    # and 6.2e-6 on Julia 1.10).
+    (; W, mesh, τ, b) = SPLIT_ACCEPTANCE
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(W), copy(b)), SplitUMFPACK())
+    Integration.bind_tolerances!((; cache = (; linsolve = cache)), τ)
+    c = cache.cacheval
+    s = c.inner
+    Integration._bind!(s, mesh)
+    # A residual in the solve's units, over the right-hand side's norm.
+    ρ = 1 ./ (abs.(LinearAlgebra.diag(W)) .* τ)
+    norm = LinearAlgebra.norm
+    residual(x, b) = norm(ρ .* (b - W * x)) / norm(ρ .* b)
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test s.wholes == 1
+    @test residual(sol.u, b) <= Integration.SPLIT_ACCEPT
+    @test _solves(sol.u, W, b)
+    products = s.products
+    # The iteration alone, on the blocks the solve factored: it converges on its
+    # estimate with products to spare, and the check, with one product more, refuses
+    # the solution it forms.
+    @test c.union == W
+    x = zeros(length(b))
+    @test !Integration._gmres!(x, s, c.union, b, false)
+    @test s.products == 2products
+    k = products - 1
+    @test k + 1 < Integration.SPLIT_PRODUCTS
+    @test abs(s.g[k+1]) <= Integration.SPLIT_TOLERANCE * norm(ρ .* b)
+    @test residual(x, b) > Integration.SPLIT_ACCEPT
+    # Another right-hand side of the same W is the whole factors' to solve.
+    products = s.products
+    cache.b = reverse(b)
+    sol = LinearSolve.solve!(cache)
+    @test sol.retcode === OrdinaryDiffEq.ReturnCode.Success
+    @test s.products == products
+    @test s.wholes == 1
+    @test residual(sol.u, cache.b) <= Integration.SPLIT_ACCEPT
+    @test _solves(sol.u, W, cache.b)
 end

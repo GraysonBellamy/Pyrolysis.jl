@@ -16,6 +16,7 @@ using Pyrolysis.Kernels:
     TwoPoint,
     find_kernel,
     transport_rows
+using LinearSolve: LinearSolve
 using SparseArrays: nnz
 using StaticArrays: SVector
 
@@ -921,4 +922,93 @@ end
     energy in (:temperature, :enthalpy)
 
     _validity_allocations(build(), Ends, energy)
+end
+
+# The split linear solve of a moving mesh: wood that chars and releases a gas, 20 × 10
+# cells heated on top.
+function _charring_slab()
+    wood = SolidComponent(
+        :wood,
+        ρ_intrinsic = 1500.0,
+        λ = 0.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+    )
+    char = SolidComponent(
+        :char,
+        ρ_intrinsic = 1800.0,
+        λ = 0.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    charring = Reaction(
+        :pyrolysis,
+        1 => (2, 3);
+        A = 1e10,
+        E = 1.5e5,
+        h = -3e5,
+        yields = (0.25, 0.75),
+    )
+    return PyrolysisProblem(
+        mesh = box_mesh(range(0.0, 0.02; length = 21), range(0.0, 0.01; length = 11)),
+        material = Material(
+            name = :wood,
+            components = (wood, char, gas),
+            reactions = (charring,),
+        ),
+        bc_set = BoundaryConditionSet(thermal = (top = _heated(),)),
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 20.0),
+    )
+end
+
+# The linear solve of the matrix `J − M/(γΔt)` at the start of `cp`, for a coefficient
+# γ = 0.2 and a step of 0.01 s, with the tolerances and the unknowns of the mesh bound as a
+# solve binds them.
+function _bound_solve(cp, solver)
+    L = cp.def.layout
+    W = jac_prototype(cp.jacobian)
+    jacobian!(W, cp.jacobian, cp.u0, 0.0)
+    for i in findall(is_differential(L))
+        W[i, i] -= inv(0.2 * 0.01)
+    end
+    b = sin.(1:size(W, 1))
+    cache = LinearSolve.init(LinearSolve.LinearProblem(W, b), solver)
+    Integration.bind_tolerances!((; cache = (; linsolve = cache)), cp.abstol)
+    Integration._bind!(cache.cacheval.inner, Integration._mesh_unknowns(L))
+    return cache
+end
+
+# The bytes of a solve of an unchanged matrix, after two solves of it, each with a
+# right-hand side of its own.
+function _repeated_solve_allocations(cache)
+    for k = 2:3
+        cache.b = cos.(k .* (1:length(cache.b)))
+        LinearSolve.solve!(cache)
+    end
+    cache.b = cos.(4 .* (1:length(cache.b)))
+    return @allocated LinearSolve.solve!(cache)
+end
+
+@testset "the split solve allocates nothing on a solve of an unchanged W" begin
+    cp = setup(_charring_slab(); use_ale = true, closure = :column)
+    # The iteration serves the solves of the first solver, the factors of the whole
+    # matrix those of the one that refuses every solution of an iteration.
+    for refuse in (false, true)
+        cache = _bound_solve(cp, SplitUMFPACK(; refuse))
+        LinearSolve.solve!(cache)
+        s = cache.cacheval.inner
+        products = s.products
+        @test s.whole_serves == refuse
+        @test _repeated_solve_allocations(cache) == 0
+        @test (s.products > products) == !refuse
+        @test s.wholes == refuse
+        @test all(isfinite, cache.u)
+    end
 end

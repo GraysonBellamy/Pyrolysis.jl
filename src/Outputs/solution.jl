@@ -11,8 +11,14 @@ residual served from the domain test's memory is not one), Jacobian evaluations,
 linear solves, nonlinear-solver failures, the steps the domain test rejected, the
 residual evaluations of step proposals that raised a `TransportFailure` (each
 rejected its step), the largest scaled constraint residual of the accepted
-states (one or below passes; zero for a fixed-step solve), and the deactivation
-callback's invocations that deactivated cells.
+states (one or below passes; zero for a fixed-step solve), the deactivation
+callback's invocations that deactivated cells, and two counts of a split linear
+solve ([`SplitUMFPACK`](@ref)), zero under any other: `linear_products`, the
+products with `W` its solves took, each iteration's and the one more by which a
+solve whose iteration converged checks its solution; and `whole_factorizations`,
+the matrices `W` it factored whole, after an iteration that did not converge in
+its products, after one whose solution the check refused, and where a block did
+not factor, a `W` whose union is singular among them.
 """
 Base.@kwdef struct SolverStatistics
     accepted::Int
@@ -26,6 +32,8 @@ Base.@kwdef struct SolverStatistics
     pressure_error_evaluations::Int = 0
     largest_constraint_residual::Float64
     invocations::Int
+    linear_products::Int = 0
+    whole_factorizations::Int = 0
 end
 
 """

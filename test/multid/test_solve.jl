@@ -469,8 +469,10 @@ end
             integrator_policy = policy,
         )
         @test a.retcode === b.retcode === :Success
-        @test a.raw_solution.alg.linsolve isa StructuredUMFPACK
-        @test b.raw_solution.alg.linsolve isa StructuredUMFPACK
+        @test a.raw_solution.alg.linsolve isa
+              (name == "moving" ? SplitUMFPACK : StructuredUMFPACK)
+        @test b.raw_solution.alg.linsolve isa
+              (name == "moving" ? SplitUMFPACK : StructuredUMFPACK)
         _same_outputs(a, b, energy)
         @test allunique(a.t)
         # A spacing and an empty vector record the start, a vector only what
