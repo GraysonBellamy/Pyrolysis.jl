@@ -1018,7 +1018,11 @@ products, the checks' among them (`linear_products`), and the matrices factored 
 4.99 products on average at $20\times10$ cells and 5.02 at $40\times20$, 6 at most; one of
 1,308 matrices is factored whole at $20\times10$ and none of 1,448 at $40\times20$; and the
 largest $\lVert\boldsymbol b-W\boldsymbol x\rVert_\tau/\lVert\boldsymbol b\rVert_\tau$ of a
-solve is $6.3\times10^{-9}$ and $1.0\times10^{-9}$.
+solve is $6.3\times10^{-9}$ and $1.0\times10^{-9}$. At $100\times50$ and $200\times100$ cells
+a solve takes 5.04 and 4.97 products on average and 6 at most, none of 1,734 and 2,007
+matrices is factored whole, and that largest ratio is $1.0\times10^{-9}$ at both, the
+tolerance the iteration stops at; in the Euclidean norm it is $3.5\times10^{-9}$ and
+$4.4\times10^{-9}$.
 
 At a growth of the union both blocks are analysed and factored afresh under the symmetric
 strategy, their former factors freed first. $W_{mm}$ is ordered by AMD. $W_{pp}$ is

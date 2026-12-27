@@ -451,7 +451,11 @@ tolerances at `pressure_tolerance = 10` Pa, a solve that the iteration serves ta
 products on average at 20 × 10 cells and 5.02 at 40 × 20, the check's among them, and 6
 at most. One of the 1,308 matrices is factored whole at 20 × 10, and none of the 1,448
 at 40 × 20. The largest residual of a solution, in the solver's units, is 6.3e-9 of the
-right-hand side at 20 × 10 and 1.0e-9 at 40 × 20. On nine small decks that move over
+right-hand side at 20 × 10 and 1.0e-9 at 40 × 20. At 100 × 50 and at 200 × 100 cells a
+solve takes 5.04 and 4.97 products on average and 6 at most, none of the 1,734 and 2,007
+matrices is factored whole, and the largest residual is 1.0e-9 at both, the tolerance the
+iteration stops at; as a plain ratio of Euclidean norms it is 3.5e-9 and 4.4e-9. On nine
+small decks that move over
 20 s (slabs of 4 × 8 to 40 × 20 cells, meridian sections, a sector, a box of hexahedra)
 a solve takes 3.00 to 3.17 products on average and 4 at most, and no matrix is factored
 whole. With `StructuredUMFPACK()` named, the section at 20 × 10 takes 1,240 accepted and
@@ -459,10 +463,11 @@ whole. With `StructuredUMFPACK()` named, the section at 20 × 10 takes 1,240 acc
 end state is within 5.8e-7 of the split's, over the field's largest value. The entries
 of the factors on the same section:
 
-| The factors at | 20 × 10, `StructuredUMFPACK` | 20 × 10, `SplitUMFPACK`: physics and mesh | 100 × 50, `SplitUMFPACK`: physics and mesh |
-|---|---|---|---|
-| 1 s | 386,000 | 155,000 and 24,500 | 11.4 million and 2.0 million |
-| 60 s | 559,000 | 284,000 and 24,600 | 20.9 million and 2.1 million |
+| The factors at | 20 × 10, `StructuredUMFPACK` | 20 × 10, `SplitUMFPACK`: physics and mesh | 100 × 50, `SplitUMFPACK`: physics and mesh | 200 × 100, `SplitUMFPACK`: physics and mesh |
+|---|---|---|---|---|
+| 1 s | 386,000 | 155,000 and 24,500 | 11.4 million and 2.0 million | 62.0 million and 10.4 million |
+| 60 s | 559,000 | 284,000 and 24,600 | 20.9 million and 2.1 million | 107.8 million and 12.5 million |
+| 600 s | 576,000 | 321,000 and 25,200 | 27.0 million and 1.7 million | 140.0 million and 9.4 million |
 
 The gain is in the factorizations and in the memory of their factors. A solve on a `W`
 already factored costs more than a back-solve on the whole union's factors, since every

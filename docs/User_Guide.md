@@ -5818,7 +5818,8 @@ sol = solve(section; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 
 
 runs to the end: its rows tilt by up to 20.3°, the flux leaves out at most 0.037 of the
 conductance along the grain, and the rows alternate by at most 0.040. On 40 × 20 cells the
-three are 31.2°, 0.060 and 0.040. With `grain = false`, the isotropic wood, the solve on
+three are 31.2°, 0.060 and 0.040, on 100 × 50 cells 30.6°, 0.059 and 0.030, and on 200 × 100
+cells 30.8°, 0.060 and 0.014. With `grain = false`, the isotropic wood, the solve on
 20 × 10 cells ends `:misaligned` at 446.8 s, at a face tilted by 16.8°, where the flux leaves
 out 0.30 of the conductance.
 
@@ -9385,11 +9386,12 @@ tilt of the rows is a transient that two output times can miss. On the Douglas f
 of §5.11.6, its sides open and its grain along its width, moving with its solid on 20 × 10
 cells over 600 s at a pressure tolerance of 10 Pa, the tilt read at 60, 120, 300 and 600 s
 is 1.3°, 3.4°, 8.6° and 3.3°, while its largest over the accepted steps is 20.3°, at 413 s;
-on 40 × 20 cells that largest is 31.2°, at 423 s. The largest dropped conductance over the
-accepted steps is 0.037 and 0.060 on the two meshes, and the largest alternation of the
-rows 0.040 on both. Ask for output times close together, or for `saveat = Float64[]`, which
-records the series at every accepted step, with `snapshots` naming the few times whose
-states are to be kept (§8.12).
+on 40 × 20 cells that largest is 31.2°, at 423 s, on 100 × 50 cells 30.6°, at 428 s, and on
+200 × 100 cells 30.8°, at 430 s. The largest dropped conductance over the accepted steps is
+0.037, 0.060, 0.059 and 0.060 on the four meshes, and the largest alternation of the rows
+0.040, 0.040, 0.030 and 0.014. Ask for output times close together, or for
+`saveat = Float64[]`, which records the series at every accepted step, with `snapshots`
+naming the few times whose states are to be kept (§8.12).
 
 ---
 
@@ -10885,7 +10887,11 @@ tolerances at `pressure_tolerance = 10` Pa, a solve that the iteration serves ta
 products on average at 20 × 10 cells and 5.02 at 40 × 20, the check's among them, and 6
 at most. One of the 1,308 matrices is factored whole at 20 × 10, and none of the 1,448
 at 40 × 20. The largest residual of a solution, in the solver's units, is 6.3e-9 of the
-right-hand side at 20 × 10 and 1.0e-9 at 40 × 20. On nine small decks that move over
+right-hand side at 20 × 10 and 1.0e-9 at 40 × 20. At 100 × 50 and at 200 × 100 cells a
+solve takes 5.04 and 4.97 products on average and 6 at most, none of the 1,734 and 2,007
+matrices is factored whole, and the largest residual is 1.0e-9 at both, the tolerance the
+iteration stops at; as a plain ratio of Euclidean norms it is 3.5e-9 and 4.4e-9. On nine
+small decks that move over
 20 s (slabs of 4 × 8 to 40 × 20 cells, meridian sections, a sector, a box of hexahedra)
 a solve takes 3.00 to 3.17 products on average and 4 at most, and no matrix is factored
 whole. With `StructuredUMFPACK()` named, the section at 20 × 10 takes 1,240 accepted and
@@ -10893,10 +10899,11 @@ whole. With `StructuredUMFPACK()` named, the section at 20 × 10 takes 1,240 acc
 end state is within 5.8e-7 of the split's, over the field's largest value. The entries
 of the factors on the same section:
 
-| The factors at | 20 × 10, `StructuredUMFPACK` | 20 × 10, `SplitUMFPACK`: physics and mesh | 100 × 50, `SplitUMFPACK`: physics and mesh |
-|---|---|---|---|
-| 1 s | 386,000 | 155,000 and 24,500 | 11.4 million and 2.0 million |
-| 60 s | 559,000 | 284,000 and 24,600 | 20.9 million and 2.1 million |
+| The factors at | 20 × 10, `StructuredUMFPACK` | 20 × 10, `SplitUMFPACK`: physics and mesh | 100 × 50, `SplitUMFPACK`: physics and mesh | 200 × 100, `SplitUMFPACK`: physics and mesh |
+|---|---|---|---|---|
+| 1 s | 386,000 | 155,000 and 24,500 | 11.4 million and 2.0 million | 62.0 million and 10.4 million |
+| 60 s | 559,000 | 284,000 and 24,600 | 20.9 million and 2.1 million | 107.8 million and 12.5 million |
+| 600 s | 576,000 | 321,000 and 25,200 | 27.0 million and 1.7 million | 140.0 million and 9.4 million |
 
 The gain is in the factorizations and in the memory of their factors. A solve on a `W`
 already factored costs more than a back-solve on the whole union's factors, since every
@@ -13053,6 +13060,9 @@ two-point flux leaves out 0.037 and 0.060 of a face's conductance along the grai
 the limit of 0.3 at which a solve ends, a limit that bounds no error of the flux (§6.8.4).
 At 600 s the rows are back to 3.3° and 5.2°.
 These largest tilts are read over every accepted step: output times far apart miss them.
+On 100 × 50 and on 200 × 100 cells the solve reaches its end as well, its columns 0.61 of
+their 12 mm on average: its rows tilt by at most 30.6° and 30.8°, at 428 s and 430 s, where
+the flux leaves out 0.059 and 0.060 of a face's conductance along the grain.
 §15.13.4 sizes such a run.
 
 ---
@@ -14452,7 +14462,10 @@ its state, its closure, its linear solve and the frames that turn with it. Its J
 the residual in dual numbers of its own width, the colors shared evenly over the fewest
 passes of at most 24: 22 for the 219 colors of the moving Douglas fir section, 19 for the 75
 of the fixed one. A session that has solved the fixed section therefore compiles again for
-the first solve of the moving one. Later solves of the same types in the same
+the first solve of the moving one. From a fresh process the moving section's `setup` takes
+28.3 s at 100 × 50 cells and 33.0 s at 200 × 100, the residual's compilation in it, and its
+first `jacobian!` 37.3 s and 40.7 s, where a later one takes 1.1 s and 4.5 s (§15.13.4).
+Later solves of the same types in the same
 session reuse that code.
 
 ### 15.13.3 Sizing a run of two dimensions
@@ -14521,6 +14534,22 @@ the moving mesh's own linear solver, `SplitUMFPACK()` (§8.4):
 |---|---|---|
 | unknowns; prototype entries | 90,302; 16.3 million | 360,602; 66.0 million |
 | colors | 219, in 10 passes | 219, in 10 passes |
+| `setup`, the first of a process; again | 28.3 s; 1.33 s | 33.0 s; 5.74 s |
+| the first `residual!` after it; the first `jacobian!` (its compilation included) | 0.010 s; 37.3 s | 0.036 s; 40.7 s |
+| a `residual!`; a `jacobian!` | 0.010 to 0.011 s; 1.13 to 1.16 s | 0.035 to 0.039 s; 4.49 to 4.67 s |
+| accepted and rejected steps over the 600 s | 1,704 and 30 | 1,960 and 47 |
+| the union at 600 s; its growths | 4.31 million entries; 254 | 17.4 million entries; 279 |
+| the factors at 600 s: physics and mesh | 27.0 million and 1.7 million entries | 140.0 million and 9.4 million entries |
+| the 600 s in a fresh process, `setup` and compilation included | 6,653 s (1.85 h) | 50,888 s (14.14 h) |
+| the resident peak at the solve's end | 5.3 GB, with 601 output times | 13.6 GB, with 61 output times |
+
+The figures were measured as those of §15.13.3 were: alone on one performance core of the
+same laptop, on AC power under its `performance` profile, with one Julia thread and one BLAS
+thread. `setup` evaluates the residual, so the first `residual!` after it is compiled
+already; the first `jacobian!` compiles at its own dual width (§15.13.2). A `residual!` and a
+`jacobian!` allocate nothing. The 600 s at 100 × 50 ran with the system's transparent huge
+pages, those at 200 × 100 and the other rows on 4 kB pages alone: between 1 s and 10 s of
+exposure the section at 100 × 50 takes 406 s with huge pages and 422 s without.
 
 Beside the fixed section's 15 unknowns a cell the state holds one multiplier a cell and two
 positions a node. A cell's rows read up to thirteen cells, those within two faces of it, and
@@ -14531,7 +14560,15 @@ times with 19.
 
 **Steps.** The motion adds few. Over 600 s the moving section takes 1,237 accepted and
 71 rejected steps at 20 × 10 cells and 1,396 and 52 at 40 × 20, where the fixed one takes
-1,222 and 72, and 1,377 and 50: 1.01 times the attempts at both sizes.
+1,222 and 72, and 1,377 and 50: 1.01 times the attempts at both sizes. At 100 × 50 the
+600 s take 1,704 accepted and 30 rejected steps and at 200 × 100 1,960 and 47, which is 1.03
+and 1.07 times the fixed section's attempts (§15.13.3). After the first minute an attempt
+takes 3.96 s on average at 100 × 50 and 27.7 s at 200 × 100. Of it 1.58 s and 17.4 s go to
+the first solve on the attempt's new `W`, which factors its two blocks and analyses them
+again where the union has grown, 0.91 s and 4.6 s to the seven further solves on it, and
+1.15 s and 4.67 s to the `jacobian!` of an accepted step. An attempt costs more as the
+factors grow: 3.43 s between 30 and 60 s and 3.91 s between 300 and 600 s at 100 × 50,
+and 19.0 s and 30.2 s at 200 × 100.
 
 **Memory.** The Jacobian and `W` take 16 bytes an entry of the prototype each: 0.26 GB each
 at 100 × 50 and 1.06 GB each at 200 × 100. The default solve's union filter reads the
@@ -14539,20 +14576,30 @@ structure of `W` itself and keeps no copy of it, so that beside the union and th
 holds a bit an entry and at most three numbers an unknown: 0.13 MB at 20 × 10, where a copy would add
 9.5 MB. A `SplitUMFPACK()` named by the caller keeps the copy, 16 bytes an entry more, and
 takes the same steps to the same values. The Jacobian cache's own arrays take 64 kB a cell
-and the residual workspace with its dual buffers 57 kB a cell, counted at 20 × 10.
+and the residual workspace with its dual buffers 57 kB a cell, counted at 20 × 10: 0.33 GB
+and 0.28 GB at 100 × 50, 1.33 GB and 1.11 GB at 200 × 100. The factors grow with the union,
+at 10 to 11 bytes an entry. At 200 × 100 the physics' block holds 62.0 million entries at
+1 s, 107.8 million at 60 s and 140.0 million at 600 s, and the mesh's block 9.4 to 12.5
+million; at 100 × 50 the two hold 27.0 million and 1.7 million at 600 s (§11.4.3). The
+process's resident peak over the 600 s is 5.3 GB at 100 × 50, with an output saved every
+second, and 13.6 GB at 200 × 100, with one saved every 10 s, of which the first second
+already reaches 12.0 GB.
 
 **Saved output times.** Each output time keeps the whole state, 8 bytes an unknown, and one
-entry of every series: 2.89 MB at 200 × 100. The section's own `output_times`, one a second,
-keep 601 of them over 600 s, 1.74 GB; `output_times = collect(0.0:10.0:600.0)` keeps 61,
-0.18 GB, and takes the same steps. `snapshots` keeps the fields at fewer times than the
-series, and `snapshot_file` keeps them out of memory (§8.12).
+entry of every series: 0.73 MB at 100 × 50 and 2.89 MB at 200 × 100. The section's own
+`output_times`, one a second, keep 601 of them over 600 s, 1.74 GB at 200 × 100;
+`output_times = collect(0.0:10.0:600.0)` keeps 61, 0.18 GB, and takes the same steps.
+`snapshots` keeps the fields at fewer times than the series, and `snapshot_file` keeps them
+out of memory (§8.12).
 
 `scripts/timing/douglas_fir_section_run.jl` makes such a run from the command line
 (`NX NY T_END PRESSURE_TOLERANCE --moving`, with `--output-every S` for the spacing of its
 output times) and prints its counts, the factors' entries and the resident peak as it goes,
 the largest tilt, dropped conductance and alternation of its rows, and the largest residual
 of its linear solves; with `--unit-costs` it adds the bytes each part of the solve holds and
-the time of each part of a step.
+the time of each part of a step. The 600 s of the table are its runs, and their times hold
+its record of every linear solve, 335 s at 100 × 50 and 1,642 s at 200 × 100, which `solve`
+alone does not spend.
 
 ---
 

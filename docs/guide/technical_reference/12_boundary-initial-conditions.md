@@ -1181,7 +1181,8 @@ with open sides and its grain along its width, moving with its solid on $20\time
 over 600 s at a pressure tolerance of 10 Pa
 (`douglas_fir_section(20, 10; grain = true, fixed = false, t_end = 600.0)`), the tilt read
 at 60, 120, 300 and 600 s is 1.3°, 3.4°, 8.6° and 3.3°, and its largest over the accepted
-steps 20.3°, at 413 s; on $40\times20$ cells that largest is 31.2°, at 423 s.
+steps 20.3°, at 413 s; on $40\times20$ cells that largest is 31.2°, at 423 s, on
+$100\times50$ cells 30.6°, at 428 s, and on $200\times100$ cells 30.8°, at 430 s.
 `saveat = Float64[]` records the series at every accepted step.
 
 **On a mesh of more dimensions** the series are not reconstructed afterwards. The

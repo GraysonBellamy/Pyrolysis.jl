@@ -1001,7 +1001,8 @@ sol = solve(section; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 
 
 runs to the end: its rows tilt by up to 20.3°, the flux leaves out at most 0.037 of the
 conductance along the grain, and the rows alternate by at most 0.040. On 40 × 20 cells the
-three are 31.2°, 0.060 and 0.040. With `grain = false`, the isotropic wood, the solve on
+three are 31.2°, 0.060 and 0.040, on 100 × 50 cells 30.6°, 0.059 and 0.030, and on 200 × 100
+cells 30.8°, 0.060 and 0.014. With `grain = false`, the isotropic wood, the solve on
 20 × 10 cells ends `:misaligned` at 446.8 s, at a face tilted by 16.8°, where the flux leaves
 out 0.30 of the conductance.
 

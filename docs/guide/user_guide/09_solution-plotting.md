@@ -881,11 +881,12 @@ tilt of the rows is a transient that two output times can miss. On the Douglas f
 of §5.11.6, its sides open and its grain along its width, moving with its solid on 20 × 10
 cells over 600 s at a pressure tolerance of 10 Pa, the tilt read at 60, 120, 300 and 600 s
 is 1.3°, 3.4°, 8.6° and 3.3°, while its largest over the accepted steps is 20.3°, at 413 s;
-on 40 × 20 cells that largest is 31.2°, at 423 s. The largest dropped conductance over the
-accepted steps is 0.037 and 0.060 on the two meshes, and the largest alternation of the
-rows 0.040 on both. Ask for output times close together, or for `saveat = Float64[]`, which
-records the series at every accepted step, with `snapshots` naming the few times whose
-states are to be kept (§8.12).
+on 40 × 20 cells that largest is 31.2°, at 423 s, on 100 × 50 cells 30.6°, at 428 s, and on
+200 × 100 cells 30.8°, at 430 s. The largest dropped conductance over the accepted steps is
+0.037, 0.060, 0.059 and 0.060 on the four meshes, and the largest alternation of the rows
+0.040, 0.040, 0.030 and 0.014. Ask for output times close together, or for
+`saveat = Float64[]`, which records the series at every accepted step, with `snapshots`
+naming the few times whose states are to be kept (§8.12).
 
 ---
 

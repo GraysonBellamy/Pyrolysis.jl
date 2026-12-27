@@ -998,7 +998,7 @@ ratios, the peak pressure was off by 1.7 to 4.6 % at alternations of 0.20 to 0.3
 second stop is there for what the first does not show, and it can end a solve whose flux is
 still within 5 %. The Douglas fir section of User Guide §5.11.6, moving over 600 s with its
 grain along its width, stays below it: its rows alternate by at most 0.040 on 20 × 10 and on
-40 × 20 cells.
+40 × 20 cells, 0.030 on 100 × 50 and 0.014 on 200 × 100.
 
 A zigzag whose period is longer than two columns can pass both stops, and the flux errs on it
 too. On rows that rise over two columns and fall over the next two, whose alternation is

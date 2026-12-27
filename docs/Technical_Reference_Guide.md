@@ -13583,7 +13583,8 @@ with open sides and its grain along its width, moving with its solid on $20\time
 over 600 s at a pressure tolerance of 10 Pa
 (`douglas_fir_section(20, 10; grain = true, fixed = false, t_end = 600.0)`), the tilt read
 at 60, 120, 300 and 600 s is 1.3°, 3.4°, 8.6° and 3.3°, and its largest over the accepted
-steps 20.3°, at 413 s; on $40\times20$ cells that largest is 31.2°, at 423 s.
+steps 20.3°, at 413 s; on $40\times20$ cells that largest is 31.2°, at 423 s, on
+$100\times50$ cells 30.6°, at 428 s, and on $200\times100$ cells 30.8°, at 430 s.
 `saveat = Float64[]` records the series at every accepted step.
 
 **On a mesh of more dimensions** the series are not reconstructed afterwards. The
@@ -14812,7 +14813,7 @@ ratios, the peak pressure was off by 1.7 to 4.6 % at alternations of 0.20 to 0.3
 second stop is there for what the first does not show, and it can end a solve whose flux is
 still within 5 %. The Douglas fir section of User Guide §5.11.6, moving over 600 s with its
 grain along its width, stays below it: its rows alternate by at most 0.040 on 20 × 10 and on
-40 × 20 cells.
+40 × 20 cells, 0.030 on 100 × 50 and 0.014 on 200 × 100.
 
 A zigzag whose period is longer than two columns can pass both stops, and the flux errs on it
 too. On rows that rise over two columns and fall over the next two, whose alternation is
@@ -18062,7 +18063,11 @@ products, the checks' among them (`linear_products`), and the matrices factored 
 4.99 products on average at $20\times10$ cells and 5.02 at $40\times20$, 6 at most; one of
 1,308 matrices is factored whole at $20\times10$ and none of 1,448 at $40\times20$; and the
 largest $\lVert\boldsymbol b-W\boldsymbol x\rVert_\tau/\lVert\boldsymbol b\rVert_\tau$ of a
-solve is $6.3\times10^{-9}$ and $1.0\times10^{-9}$.
+solve is $6.3\times10^{-9}$ and $1.0\times10^{-9}$. At $100\times50$ and $200\times100$ cells
+a solve takes 5.04 and 4.97 products on average and 6 at most, none of 1,734 and 2,007
+matrices is factored whole, and that largest ratio is $1.0\times10^{-9}$ at both, the
+tolerance the iteration stops at; in the Euclidean norm it is $3.5\times10^{-9}$ and
+$4.4\times10^{-9}$.
 
 At a growth of the union both blocks are analysed and factored afresh under the symmetric
 strategy, their former factors freed first. $W_{mm}$ is ordered by AMD. $W_{pp}$ is

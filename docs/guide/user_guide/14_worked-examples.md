@@ -274,6 +274,9 @@ two-point flux leaves out 0.037 and 0.060 of a face's conductance along the grai
 the limit of 0.3 at which a solve ends, a limit that bounds no error of the flux (§6.8.4).
 At 600 s the rows are back to 3.3° and 5.2°.
 These largest tilts are read over every accepted step: output times far apart miss them.
+On 100 × 50 and on 200 × 100 cells the solve reaches its end as well, its columns 0.61 of
+their 12 mm on average: its rows tilt by at most 30.6° and 30.8°, at 428 s and 430 s, where
+the flux leaves out 0.059 and 0.060 of a face's conductance along the grain.
 §15.13.4 sizes such a run.
 
 ---
