@@ -26,11 +26,12 @@ using ..Properties: primal
 
 include("topology.jl")
 include("generators.jl")
+include("columns.jl")
 include("geometry.jl")
 
 export CoordinateSystem, Planar, Cylindrical, Spherical
 export geometric_dimension, face_area, shell_volume, outer_position
-export Face, Cell, MeshTopology, Mesh
+export Face, Cell, MeshTopology, MeridianTopology, Mesh
 export n_cells, n_faces, n_nodes, boundary_faces, boundary_tags, is_fixed, live_face
 export interior_faces, interior_tags, retag_interior, axis_faces
 export line_mesh, cell_mesh, box_mesh, annulus_mesh, sector_mesh
@@ -39,5 +40,6 @@ export MeshGeometry, geometry!, cell_distance, center_to_face_distance
 export reference_face_centers
 export cell_volume_quadrature
 export corner_jacobians, invalid_corner, cell_valid, cell_extents, cell_corners
+export node_lines
 
 end # module Meshes

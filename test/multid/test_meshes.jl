@@ -844,12 +844,13 @@ function _box_without_keywords(axes...)
     names =
         D == 2 ? ((:left, :right), (:bottom, :top)) :
         ((:left, :right), (:front, :back), (:bottom, :top))
-    reference = cell_mesh(positions, cells; tag = (i, k, s) -> names[k][s+1])
+    reference = cell_mesh(positions, cells; tag = (i, k, s) -> names[k][s+1], columns = D)
     mesh = box_mesh(axes...)
     @test mesh.positions == reference.positions
     topo = mesh.topology
     @test topo isa MeshTopology{D,Planar}
     @test topo.cross_section === 1.0
+    @test topo.columns === D
     for field in fieldnames(MeshTopology)
         @test getfield(topo, field) == getfield(reference.topology, field)
     end
@@ -1096,6 +1097,7 @@ function _sector_spans()
         mesh = sector_mesh(r, θ)
         topo = mesh.topology
         @test n_cells(topo) == (length(r) - 1) * (length(θ) - 1)
+        @test mesh.topology.columns !== nothing
         for c in topo.cells
             @test all(>(0), corner_jacobians(map(nd -> mesh.positions[nd], c.nodes)))
         end
@@ -1107,6 +1109,7 @@ function _sector_spans()
     @test occursin("cell 1 is not valid", err.value.msg)
     @test occursin("corner node 1", err.value.msg)
     half = sector_mesh(r[1:2], [0.0, π])
+    @test half.topology.columns === nothing
     p = map(nd -> half.positions[nd], half.topology.cells[1].nodes)
     J = corner_jacobians(p)
     @test sin(Float64(π)) > 0

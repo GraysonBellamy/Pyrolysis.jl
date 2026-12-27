@@ -82,6 +82,7 @@ function line_mesh(
         Float64(cross_section),
         _shortest_step(x),
         material_axis === nothing ? nothing : Int(material_axis),
+        nothing,
     )
     return Mesh(topology, [SVector{1,Float64}(xi) for xi in x])
 end
@@ -190,7 +191,8 @@ end
 
 """
 	cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section,
-	          pinned = nothing, fixed = false, lagrangian = Int[]) -> Mesh{D}
+	          pinned = nothing, fixed = false, lagrangian = Int[],
+	          columns = nothing) -> Mesh{D}
 
 A mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
 node positions (`SVector{D}` each) and, per cell, its `2^D` node ids in the
@@ -214,6 +216,13 @@ node otherwise (whether a moving mesh without a pinned node is determined is
 its closure's to decide). With `fixed = true` every node is pinned.
 `lagrangian` lists the nodes that always move with the solid.
 
+`columns` declares the lines of nodes the solid moves along, which the column
+closure needs: the coordinate axis `k` they all run along, or one direction per
+node (a nonzero vector, normalised here), or `nothing` for a mesh that has none.
+They must be straight columns, or the mesh is refused: at the node positions every
+side of a cell that lies between two columns runs along them, at each of its nodes,
+and only the two sides the columns cross do not.
+
 `coordinates` is the mesh's coordinate system ([`CoordinateSystem`](@ref)) and
 `cross_section` its measure. A planar mesh of quadrilaterals has the positions
 `(x, y)` and the depth [m] as its measure, its face areas and cell volumes its
@@ -236,6 +245,7 @@ function cell_mesh(
     pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
+    columns = nothing,
 ) where {D,K}
     D in (2, 3) || throw(ArgumentError("cell meshes are two- or three-dimensional"))
     K == 1 << D || throw(ArgumentError("a $(D)D cell has $(1 << D) nodes, not $K"))
@@ -351,6 +361,9 @@ function cell_mesh(
     lag = sort!(unique(Int.(lagrangian)))
     all(n -> 1 <= n <= nn, lag) ||
         throw(ArgumentError("lagrangian node ids must lie in 1:$nn"))
+    columns = _column_declaration(columns, Val(D), nn)
+    bent = _bent_cell(columns, positions, cells)
+    bent == 0 || throw(ArgumentError(_bent_columns(bent)))
 
     CT = Cell{D,2D,K}
     topology = MeshTopology{D,typeof(coordinates),FT,CT}(
@@ -364,8 +377,28 @@ function cell_mesh(
         Float64(cross_section),
         _shortest_face(positions, faces),
         nothing,
+        columns,
     )
     return Mesh(topology, [SVector{D,Float64}(p) for p in positions])
+end
+
+# The columns of a mesh of `nn` nodes as its topology holds them: none, a
+# coordinate axis, or one unit vector per node.
+_column_declaration(::Nothing, ::Val, nn) = nothing
+function _column_declaration(axis::Integer, ::Val{D}, nn) where {D}
+    1 <= axis <= D || throw(ArgumentError("the columns run along an axis in 1:$D"))
+    return Int(axis)
+end
+function _column_declaration(directions::AbstractVector, ::Val{D}, nn) where {D}
+    length(directions) == nn ||
+        throw(ArgumentError("the columns need one direction per node, $nn of them"))
+    return map(enumerate(directions)) do (n, d)
+        v = SVector{D,Float64}(d)
+        ℓ = norm(v)
+        isfinite(ℓ) && ℓ > 0 ||
+            throw(ArgumentError("the column's direction at node $n is zero or not finite"))
+        v / ℓ
+    end
 end
 
 # The reference length of a mesh of quadrilaterals or hexahedra at the node
@@ -389,7 +422,7 @@ _box_tags(::Val{3}) = ((:left, :right), (:front, :back), (:bottom, :top))
 """
 	box_mesh(node_coordinates...; transform = identity, coordinates = Planar(),
 	         cross_section, pinned = nothing, fixed = false,
-	         lagrangian = Int[]) -> Mesh{D}
+	         lagrangian = Int[], columns = nothing) -> Mesh{D}
 
 A structured mesh of quadrilaterals (two vectors of node coordinates) or
 hexahedra (three) on the tensor product of the strictly increasing node
@@ -399,8 +432,18 @@ first axis fastest. The sides are tagged `:left` and `:right` along x, then
 `:bottom` and `:top` along the last axis, and in 3D `:front` and `:back` along
 y. With `coordinates = Cylindrical()` the axes are `r` and `z`: the box is a
 solid cylinder where `r[1] = 0`, its faces on the axis tagged `:axis` in place
-of `:left`, and a hollow one where `r[1] > 0`. Keywords as
-[`cell_mesh`](@ref).
+of `:left`, and a hollow one where `r[1] > 0`.
+
+The box's lines of nodes along its last axis are the columns the solid moves along
+([`cell_mesh`](@ref)), or those along its axis `k` with `columns = k` (`1` for a
+cylinder whose solid moves along its radius). Without a `transform` they run along
+that coordinate axis; with one, a node's direction is that of the chord between its
+neighbours on its line (between the node and its neighbour at a line's ends), or the
+coordinate axis every chord runs along. A `transform` that bends the lines leaves
+the box without columns, and refuses a `columns = k` that asks for them.
+`pinned = nothing` pins the side the columns start from, `:bottom` for the last axis
+and for a box without columns; no node where that side is the axis `r = 0`. Other
+keywords as [`cell_mesh`](@ref).
 """
 function box_mesh(
     node_coordinates::Vararg{AbstractVector{<:Real},D};
@@ -410,8 +453,12 @@ function box_mesh(
     pinned = nothing,
     fixed::Bool = false,
     lagrangian::AbstractVector{<:Integer} = Int[],
+    columns::Union{Nothing,Integer} = nothing,
 ) where {D}
     D in (2, 3) || throw(ArgumentError("box meshes are two- or three-dimensional"))
+    columns === nothing ||
+        1 <= columns <= D ||
+        throw(ArgumentError("the columns run along an axis in 1:$D"))
     for (k, x) in enumerate(node_coordinates)
         length(x) >= 2 || throw(ArgumentError("axis $k needs at least two nodes"))
         all(n -> x[n] > x[n-1], 2:length(x)) ||
@@ -431,6 +478,15 @@ function box_mesh(
         ) for I in CartesianIndices(dims .- 1)
     ][:]
     names = _box_tags(Val(D))
+    if pinned === nothing
+        base = something(columns, D)
+        on_axis =
+            base == 1 &&
+            D == 2 &&
+            coordinates isa Cylindrical &&
+            all(I -> positions[ids[I]][1] == 0, CartesianIndices((1, dims[2])))
+        pinned = on_axis ? () : (names[base][1],)
+    end
     return cell_mesh(
         positions,
         cells;
@@ -440,7 +496,34 @@ function box_mesh(
         pinned,
         fixed,
         lagrangian,
+        columns = _box_columns(positions, cells, dims, columns, transform),
     )
+end
+
+# The columns of a box of `dims` nodes: its lines along the axis `asked` for, by
+# default the last, or none where nothing is asked and a `transform` bends them.
+function _box_columns(positions, cells, dims::NTuple{D,Int}, asked, transform) where {D}
+    k = Int(something(asked, D))
+    transform === identity && return k
+    directions = _line_directions(positions, dims, k)
+    _bent_cell(directions, positions, cells) == 0 && return directions
+    asked === nothing && return nothing
+    throw(ArgumentError("the mesh's lines of nodes along axis $k are not straight columns"))
+end
+
+# The direction at every node of a box of `dims` nodes of its line of nodes along
+# the box's axis `k`: the chord between its neighbours on the line, one-sided at
+# the line's ends. The coordinate axis every chord runs along, where there is one.
+function _line_directions(positions::Vector{SVector{D,Float64}}, dims, k::Int) where {D}
+    ids = LinearIndices(dims)
+    chords = map(vec(collect(CartesianIndices(dims)))) do I
+        at(i) = positions[ids[CartesianIndex(Base.setindex(Tuple(I), i, k))]]
+        at(min(I[k] + 1, dims[k])) - at(max(I[k] - 1, 1))
+    end
+    for a = 1:D
+        all(c -> c[a] != 0 && all(m -> m == a || c[m] == 0, 1:D), chords) && return a
+    end
+    return chords
 end
 
 # ============================================================================
@@ -470,7 +553,10 @@ A full annulus of quadrilaterals in planar coordinates: the nodes at
 cells are numbered with the radial index fastest; a cell's reference axes are
 radial and counter-clockwise. The last ring of cells closes on the first ring's
 nodes, so the mesh has no boundary along `θ`: its boundary faces are the inner
-circle's, tagged `:inner`, and the outer circle's, tagged `:outer`. The chords
+circle's, tagged `:inner`, and the outer circle's, tagged `:outer`. The mesh
+declares no columns: around a closed ring there are as many rays as cells, so the
+cells' volume balances do not determine a motion along the rays (they are
+dependent where `n_θ` is even). The chords
 make the mesh's area `(n_θ/2) sin(2π/n_θ) (r_o² − r_i²)`, which falls short of
 the annulus's by a relative `O(n_θ⁻²)`.
 
@@ -519,9 +605,10 @@ A sector of an annulus of quadrilaterals in planar coordinates: the nodes at
 `(r_i cos θ_j, r_i sin θ_j)` on the strictly increasing radii `r` [m] and the
 strictly increasing node angles `θ` [rad], joined by straight edges. Nodes and
 cells are numbered with the radial index fastest; a cell's reference axes are
-radial and counter-clockwise. The boundary faces are tagged `:inner` and
-`:outer` on the circles, `:start` on the ray at `θ[1]` and `:stop` on the ray
-at `θ[end]`.
+radial and counter-clockwise; the rays are the mesh's columns, but where a cell
+spans a half turn, which leaves the mesh without columns. The boundary faces are
+tagged `:inner` and `:outer` on the circles, `:start` on the ray at `θ[1]` and
+`:stop` on the ray at `θ[end]`.
 
 The inner radius must be positive and the sector must span less than a full
 turn (a full ring is an [`annulus_mesh`](@ref)); a cell spanning π or more is
@@ -556,6 +643,9 @@ function sector_mesh(
             1:(length(θ)-1) for i = 1:(nr-1)
     ]
     names = ((:inner, :outer), (:start, :stop))
+    # The rays are the columns, but where a cell spans a half turn: its sides on the
+    # circles then run along them too.
+    columns = _bent_cell(positions, positions, cells) == 0 ? positions : nothing
     return cell_mesh(
         positions,
         cells;
@@ -564,5 +654,6 @@ function sector_mesh(
         pinned,
         fixed,
         lagrangian,
+        columns,
     )
 end

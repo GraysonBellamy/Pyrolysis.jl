@@ -327,6 +327,7 @@ function _motion(
         topo.cross_section,
         topo.reference_length,
         topo.material_axis,
+        topo.columns,
     )
 end
 

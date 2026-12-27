@@ -136,6 +136,12 @@ shortest side of a mesh of quadrilaterals, the square root of the smallest face
 area of a mesh of hexahedra. It sizes the floors that keep the metric of a
 collapsed face or cell finite (`LENGTH_FLOOR_FRACTION`). `material_axis` is the
 material axis a line runs along (1, 2 or 3; see `PerAxis`), or `nothing`.
+
+`columns` states the lines of nodes the solid moves along on a mesh of two or
+three dimensions, by their direction at every node: the coordinate axis `k`
+where every column runs along it, one unit vector per node otherwise, and
+`nothing` on a mesh that declares none (a line's nodes are one column, which
+needs no declaration).
 """
 struct MeshTopology{D,C<:CoordinateSystem,FT<:Face{D},CT<:Cell{D}}
     coordinates::C
@@ -148,7 +154,16 @@ struct MeshTopology{D,C<:CoordinateSystem,FT<:Face{D},CT<:Cell{D}}
     cross_section::Float64
     reference_length::Float64
     material_axis::Union{Nothing,Int}
+    columns::Union{Nothing,Int,Vector{SVector{D,Float64}}}
 end
+
+"""
+	MeridianTopology
+
+The topology of a meridian section: quadrilaterals in the coordinates `(r, z)` of a
+body of revolution.
+"""
+const MeridianTopology = MeshTopology{2,Cylindrical}
 
 @inline n_cells(t::MeshTopology) = length(t.cells)
 @inline n_faces(t::MeshTopology) = length(t.faces)
@@ -283,6 +298,7 @@ function retag_interior(mesh::Mesh, tags::AbstractVector)
         t.cross_section,
         t.reference_length,
         t.material_axis,
+        t.columns,
     )
     return Mesh(topology, mesh.positions)
 end
