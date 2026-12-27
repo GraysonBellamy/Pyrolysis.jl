@@ -90,21 +90,18 @@ count.
 """
 struct StructuredUMFPACK <: LinearSolve.AbstractSparseFactorization end
 
-# The prototype's structure; which of its entries are in the union and where
-# each lies in the union's matrix (zero outside it); the ordering of every
-# factorization, zero-based, empty where the factorization orders each union
-# itself; each entry's column and each row's diagonal entry in the prototype's
-# stored order (zero if not stored); the stored values of a `W` that holds part of
-# the prototype, spread over it; that matrix; the factorization's own state; the
-# per-row tolerances, empty until bound; and the number of times the union grew.
+# The prototype's structure, whose stored values hold those of a `W` that holds
+# part of it, spread over it; which of its entries are in the union; the ordering
+# of every factorization, zero-based, empty where the factorization orders each
+# union itself; each row's diagonal entry in the prototype's stored order (zero if
+# not stored); the union's matrix, whose stored entries are the prototype's in the
+# union, in the prototype's order; the factorization's own state; the per-row
+# tolerances, empty until bound; and the number of times the union grew.
 mutable struct StructuredCache{C}
     const prototype::SparseMatrixCSC{Float64,Int}
     const in_union::BitVector
-    const slot::Vector{Int}
     const order::Vector{Int}
-    const column::Vector{Int}
     const diagonal::Vector{Int}
-    const spread::Vector{Float64}
     union::SparseMatrixCSC{Float64,Int}
     const inner::C
     tolerance::Vector{Float64}
@@ -120,32 +117,17 @@ const _TAKEN_IN = 1e-3 * _NEGLIGIBLE
 function _union_cache(factorization, A::SparseMatrixCSC{Float64,Int})
     prototype = copy(A)
     in_union = falses(nnz(prototype))
-    column = zeros(Int, nnz(prototype))
     diagonal = zeros(Int, size(prototype, 2))
     rows = rowvals(prototype)
     for col = 1:size(prototype, 2), k in nzrange(prototype, col)
-        column[k] = col
         if rows[k] == col
             in_union[k] = true
             diagonal[col] = k
         end
     end
-    slot = zeros(Int, nnz(prototype))
-    union = _union_matrix!(slot, prototype, in_union, zeros(nnz(prototype)))
+    union = _union_matrix(prototype, in_union, fill!(nonzeros(prototype), 0.0))
     inner, order = factorization(union, prototype)
-    return StructuredCache(
-        prototype,
-        in_union,
-        slot,
-        order,
-        column,
-        diagonal,
-        zeros(nnz(prototype)),
-        union,
-        inner,
-        Float64[],
-        0,
-    )
+    return StructuredCache(prototype, in_union, order, diagonal, union, inner, Float64[], 0)
 end
 
 function LinearSolve.init_cacheval(
@@ -223,9 +205,8 @@ function _fill_reducing_order(prototype::SparseMatrixCSC{Float64,Int})
 end
 
 # The matrix on the prototype's entries in the union, holding `values`, the
-# prototype's stored values, with each entry's place in it written to `slot`.
-function _union_matrix!(
-    slot::Vector{Int},
+# prototype's stored values.
+function _union_matrix(
     prototype::SparseMatrixCSC,
     in_union::BitVector,
     values::Vector{Float64},
@@ -243,9 +224,6 @@ function _union_matrix!(
                 m += 1
                 rowval[m] = rows[k]
                 nzval[m] = values[k]
-                slot[k] = m
-            else
-                slot[k] = 0
             end
         end
         colptr[col+1] = m + 1
@@ -253,16 +231,23 @@ function _union_matrix!(
     return SparseMatrixCSC(size(prototype, 1), n, colptr, rowval, nzval)
 end
 
-# Whether the nonzero of `from` at place `k` stands above `bar`. A comparison that
-# fails, on a NaN, counts, and so does any entry of a row with a zero diagonal.
-@inline function _counts(c::StructuredCache, from::Vector{Float64}, k::Int, bar::Float64)
+# Whether the nonzero of `from` at place `k`, in column `col`, stands above `bar`. A
+# comparison that fails, on a NaN, counts, and so does any entry of a row with a
+# zero diagonal.
+@inline function _counts(
+    c::StructuredCache,
+    from::Vector{Float64},
+    k::Int,
+    col::Int,
+    bar::Float64,
+)
     τ = c.tolerance
     isempty(τ) && return true
     @inbounds begin
         i = rowvals(c.prototype)[k]
         d = c.diagonal[i]
         iszero(d) && return true
-        return !(abs(from[k]) * τ[c.column[k]] <= bar * abs(from[d]) * τ[i])
+        return !(abs(from[k]) * τ[col] <= bar * abs(from[d]) * τ[i])
     end
 end
 
@@ -273,7 +258,8 @@ function _prototype_values!(c::StructuredCache, A::SparseMatrixCSC, alg)
     same_structure(A, prototype) && return nonzeros(A)
     size(A) == size(prototype) ||
         error("$(nameof(typeof(alg))): W is not the size of the Jacobian's prototype")
-    rows, stored, values, spread = rowvals(prototype), rowvals(A), nonzeros(A), c.spread
+    rows, stored, values = rowvals(prototype), rowvals(A), nonzeros(A)
+    spread = nonzeros(prototype)
     fill!(spread, 0.0)
     @inbounds for col = 1:size(A, 2)
         k, last = first(nzrange(prototype, col)), prototype.colptr[col+1] - 1
@@ -291,16 +277,17 @@ function _prototype_values!(c::StructuredCache, A::SparseMatrixCSC, alg)
     return spread
 end
 
-# Copy `from`, stored values on the prototype's structure, into the union's matrix;
-# false when an entry outside the union counts.
+# Copy `from`, stored values on the prototype's structure, into the union's matrix,
+# whose entries come in the prototype's order; false when an entry outside the
+# union counts.
 function _load!(c::StructuredCache, from::Vector{Float64})
     vals = nonzeros(c.union)
-    slot = c.slot
-    @inbounds for k in eachindex(from)
-        s = slot[k]
-        if s > 0
-            vals[s] = from[k]
-        elseif !iszero(from[k]) && _counts(c, from, k, _NEGLIGIBLE)
+    in_union, prototype = c.in_union, c.prototype
+    m = 0
+    @inbounds for col = 1:size(prototype, 2), k in nzrange(prototype, col)
+        if in_union[k]
+            vals[m+=1] = from[k]
+        elseif !iszero(from[k]) && _counts(c, from, k, col, _NEGLIGIBLE)
             return false
         end
     end
@@ -310,13 +297,13 @@ end
 # Take the entries of `from` above the lower bar into the union and rebuild its
 # matrix with `from`'s values.
 function _grow!(c::StructuredCache, from::Vector{Float64})
-    in_union = c.in_union
-    @inbounds for k in eachindex(from)
-        if !in_union[k] && !iszero(from[k]) && _counts(c, from, k, _TAKEN_IN)
+    in_union, prototype = c.in_union, c.prototype
+    @inbounds for col = 1:size(prototype, 2), k in nzrange(prototype, col)
+        if !in_union[k] && !iszero(from[k]) && _counts(c, from, k, col, _TAKEN_IN)
             in_union[k] = true
         end
     end
-    c.union = _union_matrix!(c.slot, c.prototype, in_union, from)
+    c.union = _union_matrix(prototype, in_union, from)
     c.growths += 1
     return c
 end

@@ -950,6 +950,105 @@ _solves(u, W, b) =
     end
 end
 
+# The place of entry `(i, j)` in the stored order of `A`.
+_place(A, i, j) = only(k for k in nzrange(A, j) if rowvals(A)[k] == i)
+
+# The stored values of `W` in the stored order of `prototype`, zero where `W`
+# stores no entry.
+function _over(prototype, W)
+    v = zeros(nnz(prototype))
+    for (i, j, x) in zip(findnz(W)...)
+        v[_place(prototype, i, j)] = x
+    end
+    return v
+end
+
+@testset "the union holds W's values on the entries that counted, in the prototype's order: $(alg)" for alg in
+                                                                                                        _STRUCTURED
+
+    # A prototype of two entries each side of the diagonal, and four W on its
+    # structure, each a diagonal of 4 with the entries named and stored zeros
+    # elsewhere: two growths, a W within the union that is zero on two of its
+    # entries, and a third growth. In columns 1 and 4 an entry outside the union
+    # lies between or before those inside it.
+    n = 6
+    prototype = sparse([abs(i - j) <= 2 ? 1.0 : 0.0 for i = 1:n, j = 1:n])
+    function W(entries...)
+        A = copy(prototype)
+        fill!(nonzeros(A), 0.0)
+        for (i, j, x) in (((i, i, 4.0) for i = 1:n)..., entries...)
+            A[i, j] = x
+        end
+        return A
+    end
+    diagonal = [(i, i) for i = 1:n]
+    first_union = vcat(diagonal, [(3, 1), (2, 3), (6, 4)])
+    second_union = vcat(first_union, [(1, 3), (5, 4)])
+    third_union = vcat(second_union, [(4, 6)])
+    sequence = (
+        (W((3, 1, -1.0), (2, 3, 0.5), (6, 4, -2.0)), 1, first_union),
+        (
+            W((3, 1, -1.5), (2, 3, 0.25), (6, 4, -2.0), (1, 3, 1.0), (5, 4, -0.5)),
+            2,
+            second_union,
+        ),
+        (W((3, 1, 2.0), (1, 3, -1.0), (5, 4, 0.75)), 2, second_union),
+        (W((3, 1, 2.0), (2, 3, 1.0), (4, 6, -1.0)), 3, third_union),
+    )
+    b = collect(1.0:n)
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), alg)
+    c = cache.cacheval
+    for (A, growths, counted) in sequence
+        @test A.colptr == prototype.colptr && rowvals(A) == rowvals(prototype)
+        cache.A = A
+        @test _solves(LinearSolve.solve!(cache).u, A, b)
+        @test c.growths == growths
+        # The union rebuilt from the mask alone: the prototype's entries the mask
+        # keeps, column by column in the prototype's order, with W's values.
+        mask = c.in_union
+        @test findall(mask) == sort!([_place(prototype, i, j) for (i, j) in counted])
+        @test size(c.union) == size(prototype)
+        @test c.union.colptr ==
+              [1 + count(view(mask, 1:(prototype.colptr[j]-1))) for j = 1:(n+1)]
+        @test rowvals(c.union) == rowvals(prototype)[mask]
+        @test isequal(nonzeros(c.union), _over(prototype, A)[mask])
+    end
+end
+
+# The bytes of the arrays a field holds: a sparse matrix's three, a bit vector's
+# chunks, a vector's elements; a number holds none.
+_array_bytes(x::SparseMatrixCSC) = sizeof(x.colptr) + sizeof(x.rowval) + sizeof(x.nzval)
+_array_bytes(x::BitVector) = sizeof(x.chunks)
+_array_bytes(x::Vector) = sizeof(x)
+_array_bytes(::Number) = 0
+
+# What the cache of a structured solver holds beside the union's matrix and the
+# factorization's own state, summed over every other field of its type.
+_filter_bytes(c) =
+    sum(_array_bytes(getfield(c, f)) for f in fieldnames(typeof(c)) if f ∉ (:union, :inner))
+
+@testset "the union filter keeps no map of the prototype's entries: $(alg)" for alg in
+                                                                                _STRUCTURED
+
+    # Beside the union and the factorization, the cache of a prototype of `N` entries
+    # in `n` columns holds the prototype, 16 bytes an entry and a column pointer, a
+    # bit an entry, and at most two integers a column: the ordering and the places
+    # of the diagonal.
+    n = 40
+    prototype = sparse([abs(i - j) <= 3 ? 1.0 : 0.0 for i = 1:n, j = 1:n])
+    N = nnz(prototype)
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), ones(n)), alg)
+    c = cache.cacheval
+    @test isempty(c.tolerance)
+    @test _filter_bytes(c) <= 16N + 8cld(N, 64) + 24(n + 1)
+    # The values of a W on part of the prototype are spread over the prototype's own
+    # stored values.
+    part = sparse(vcat(1:n, 2:n), vcat(1:n, 1:(n-1)), vcat(fill(4.0, n), fill(-1.0, n - 1)))
+    @test nnz(part) < N
+    @test Integration._prototype_values!(c, part, alg) === nonzeros(c.prototype)
+    @test isequal(nonzeros(c.prototype), _over(prototype, part))
+end
+
 @testset "the structured solvers refuse a singular W, a right-hand side that is not finite and an entry outside the prototype: $(alg)" for alg in
                                                                                                                                            _STRUCTURED
 
@@ -1386,6 +1485,25 @@ end
     @test nnz(c.union) == n + 2
     @test LinearSolve.solve!(cache).u ≈ Matrix(A) \ b
 
+    # The lower bar reads the tolerance of the entry's column, as the bar does: with
+    # unknown 2 taken by `s`, its tolerance and its column with it, a growth takes in
+    # an entry of row 3 that stands between the two bars and leaves out one under
+    # the lower bar, whatever `s`. The union is then the diagonal, the entry w₂₁
+    # that grew it and the entry taken in.
+    for s in (1e-12, 1.0, 1e12), (entry, taken) in ((0.5bar, 1), (1e-4bar, 0))
+        cache = fresh()
+        c = cache.cacheval
+        c.tolerance = ones(n)
+        c.tolerance[2] = s
+        d = fill(4.0, n)
+        d[2] /= s
+        A = W(2bar; diagonal = d)
+        A[3, 2] = entry / s
+        grown(cache, A)
+        @test c.growths == 1
+        @test nnz(c.union) == n + 1 + taken
+    end
+
     # A zero diagonal gives no bar, and a NaN does not pass one.
     cache = fresh()
     c = cache.cacheval
@@ -1607,6 +1725,14 @@ end
     cache.A = W
     @test _solves(LinearSolve.solve!(cache).u, W, b)
     @test cache.cacheval.growths == 1
+    # A second W on another part of the prototype, without the entry (3, 1) of the
+    # first, which the union holds: its value there is zero, not the first's.
+    second = sparse([4.0 0.0 1.0 0.0; 0.0 3.0 0.0 0.0; 0.0 0.0 5.0 2.0; 0.0 2.0 0.0 6.0])
+    @test !iszero(W[3, 1]) && nnz(second) == nnz(W)
+    cache.A = second
+    @test _solves(LinearSolve.solve!(cache).u, second, b)
+    @test cache.cacheval.growths == 2
+    @test nnz(cache.cacheval.union) == nnz(W) + 1
     # An entry outside the prototype, or another size, is an error that names
     # the solver.
     name = nameof(typeof(alg))

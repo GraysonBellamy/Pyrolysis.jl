@@ -174,7 +174,9 @@ color_count(def::ResidualDefinition) = last(
 
 One dual-number residual of the colored Jacobian: the state `x`, seeded once
 with its batch of colors, into which every evaluation writes the values alone;
-the residual `y`; the columns the batch reaches, in increasing order, and the
+the residual `y`, one vector every pass of a Jacobian shares, since an
+evaluation writes each of its rows and the pass reads its partials before the
+next pass evaluates; the columns the batch reaches, in increasing order, and the
 slot of each column's color in the batch. The partial of the stored entry of
 row `r` in a column of slot `s` is element `(r − 1)(W + 1) + 1 + s` of `y`
 read as a flat array of floats.
@@ -187,11 +189,12 @@ struct ColoredPass{D}
 end
 
 # The passes of `K` colors, `W` to a batch: the seeds of column `i` in the slot
-# its color takes in its batch, and the batch's columns and their slots. A column of
-# color 0 is seeded in no pass.
+# its color takes in its batch, and the batch's columns and their slots; one
+# residual for all of them. A column of color 0 is seeded in no pass.
 function _colored_passes(colors::Vector{Int}, K::Int, ::Val{W}) where {W}
     D = ForwardDiff.Dual{JacobianTag,Float64,W}
     n = length(colors)
+    y = zeros(D, n)
     return map(1:cld(K, W)) do pass
         slot(i) = colors[i] - (pass - 1) * W
         seed(i) = ForwardDiff.Partials(ntuple(s -> Float64(s == slot(i)), Val(W)))
@@ -201,7 +204,7 @@ function _colored_passes(colors::Vector{Int}, K::Int, ::Val{W}) where {W}
             1 <= slot(col) <= W && (columns[m+=1] = col)
         end
         slots = Int[slot(col) for col in columns]
-        return ColoredPass(D[D(0.0, seed(i)) for i = 1:n], zeros(D, n), columns, slots)
+        return ColoredPass(D[D(0.0, seed(i)) for i = 1:n], y, columns, slots)
     end
 end
 

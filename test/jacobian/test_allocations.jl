@@ -466,17 +466,19 @@ end
     end
 end
 
-# What the colored Jacobian keeps: the pattern, each pass's dual state and
-# residual, and the columns each pass reaches with their slots. On a box
-# exchanging gas that is about 10 bytes a stored entry of the pattern beside
-# the dual vectors, and the pattern the coloring sees is the pattern itself.
-# The colored pattern, its values and their places in the Jacobian belong to
-# the dense rows of a variable cross section alone.
+# What the colored Jacobian keeps: the pattern, each pass's dual state, the one
+# dual residual every pass writes, and the columns each pass reaches with their
+# slots. On a box exchanging gas that is about 10 bytes a stored entry of the
+# pattern beside the dual vectors, and the pattern the coloring sees is the
+# pattern itself. The colored pattern, its values and their places in the
+# Jacobian belong to the dense rows of a variable cross section alone. The dual
+# vectors are counted once each, an array two passes hold being one array.
 function _cache_arrays(cj)
     p = cj.pattern
     own = sizeof(p.colptr) + sizeof(p.rowval) + sizeof(p.nzval)
     own += sum(q -> sizeof(q.columns) + sizeof(q.slots), cj.passes)
-    duals = sum(q -> sizeof(q.x) + sizeof(q.y), cj.passes)
+    vectors = unique(objectid, [v for q in cj.passes for v in (q.x, q.y)])
+    duals = sum(sizeof, vectors)
     return own, duals
 end
 
@@ -488,10 +490,12 @@ function _box_cache()
     @test ColoredJacobian._colored_pattern(pattern, Int[]) === pattern
     @test cj.dense === nothing
     @test !any(f -> hasfield(typeof(cj), f), (:colored, :J_colored, :scatter))
+    @test length(cj.passes) >= 2
+    @test all(q -> q.y === first(cj.passes).y, cj.passes)
     own, duals = _cache_arrays(cj)
     n = size(pattern, 2)
     @test own <= 11 * nnz(pattern)
-    @test duals == 2 * length(cj.passes) * n * sizeof(eltype(cj.passes[1].x))
+    @test duals == (length(cj.passes) + 1) * n * sizeof(eltype(cj.passes[1].x))
     @test sum(q -> length(q.columns), cj.passes) == n
 end
 

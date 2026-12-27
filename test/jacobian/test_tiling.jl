@@ -14,7 +14,8 @@ using Pyrolysis.ColoredJacobian:
     _cell_tiling,
     _conflict_free,
     _pattern_reach,
-    _held_unknowns
+    _held_unknowns,
+    ColoredPass
 using Pyrolysis.Integration: setup
 
 # The colors of a fixed lattice come from a periodic tiling of its cells where
@@ -201,6 +202,9 @@ _heated_box(transform = identity) = _heated(
     x -> 600.0 + 2e4 * x[2],
 )
 
+# The box with its columns sheared, which widens the reach of its pattern.
+_distorted_box() = _heated_box(x -> SVector(x[1] + 0.2 * x[2] * x[1] / 0.01, x[2]))
+
 # A box of 5 × 4 × 6 hexahedra heated on top.
 _heated_hexahedra() = _heated(
     box_mesh(_nodes(5), _nodes(4), _nodes(6)),
@@ -226,12 +230,7 @@ _heated_annulus() = _heated(
 # wrap of its 25 rings.
 const _HEATED = (
     ("a box", _heated_box, 1, 5),
-    (
-        "a distorted box",
-        () -> _heated_box(x -> SVector(x[1] + 0.2 * x[2] * x[1] / 0.01, x[2])),
-        2,
-        13,
-    ),
+    ("a distorted box", _distorted_box, 2, 13),
     ("a box of 5 × 4 × 6 hexahedra", _heated_hexahedra, 1, 7),
     ("an annulus of 4 × 25", _heated_annulus, 1, 5),
 )
@@ -295,4 +294,52 @@ end
 
 @testset "a moving box keeps the greedy coloring" begin
     _moving_box_colors()
+end
+
+# The passes of a Jacobian write their residuals into one vector: an evaluation
+# writes every row, and a pass reads its partials before the next pass evaluates. A
+# second cache that holds the same seeds with a residual vector for each pass gives
+# the same Jacobian in every bit, at the start and at two perturbed states evaluated
+# one after the other.
+function _vector_for_each_pass(cj)
+    passes = [ColoredPass(copy(p.x), copy(p.y), p.columns, p.slots) for p in cj.passes]
+    return ColoredJacobianCache(
+        cj.f!,
+        passes,
+        cj.pattern,
+        cj.dense,
+        cj.n_colors,
+        cj.unseeded,
+    )
+end
+
+function _shared_against_own(build, passes; options...)
+    cp = setup(build(); options...)
+    cj = cp.jacobian
+    @test length(cj.passes) == passes >= 2
+    @test all(p -> p.y === first(cj.passes).y, cj.passes)
+    own = _vector_for_each_pass(cj)
+    @test allunique(objectid(p.y) for p in own.passes)
+    k = 1:length(cp.u0)
+    for u in (cp.u0, cp.u0 .* (1 .+ 0.01 .* sin.(k)), cp.u0 .* (1 .- 0.02 .* cos.(k)))
+        J = jacobian!(jac_prototype(cj), cj, u, 0.5)
+        @test isequal(J, jacobian!(jac_prototype(own), own, u, 0.5))
+    end
+end
+
+# Decks of more than one pass: the distorted box, 52 colors in 3 passes; the
+# hexahedra, 28 in 2; the moving box under the greedy coloring, 96 in 4, whose held
+# columns no pass seeds.
+@testset "one residual vector for every pass gives the Jacobian of a vector for each: $(name)" for (
+    name,
+    build,
+    passes,
+    options,
+) in (
+    ("a distorted box", _distorted_box, 3, (; use_ale = false)),
+    ("a box of 5 × 4 × 6 hexahedra", _heated_hexahedra, 2, (; use_ale = false)),
+    ("a moving box", _heated_box, 4, (; use_ale = true, closure = :potential)),
+)
+
+    _shared_against_own(build, passes; options...)
 end
