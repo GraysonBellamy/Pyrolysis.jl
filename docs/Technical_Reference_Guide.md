@@ -20531,8 +20531,11 @@ environment should not carry.
   `PYROLYSIS_ENERGY_STATE=enthalpy` runs every solve of the suite in the enthalpy
   form (a run of `runtests.jl` in that form runs only the verification cases, since
   the module suites cover both energy forms themselves). `PYROLYSIS_TEST_GROUP`
-  selects a part of the tests (`jacobian`, `multid`, `kernels`, `burnout`,
-  `policies`, `outputs`, `other`, `domains` for the verification cases, or `all`).
+  selects a part of the tests (`jacobian`, `multid`, `solves`, `moving`, `kernels`,
+  `burnout`, `policies`, `outputs`, `other`, `domains` for the verification cases
+  on a line, `domains_multid` for those of two and three dimensions, or `all`). A
+  group of the cases reads their tags and names its cases in
+  `PYROLYSIS_VERIFICATION_ONLY`; a list already in that variable is left as it is.
 - **Continuous integration** (`.github/workflows/tests.yml`) runs a fast matrix on
   every pull request and every push to `main` (the seven module groups and the
   verification cases side by side, in the temperature form, without the spot
