@@ -8,6 +8,7 @@ using Pyrolysis.Kernels:
     GasTransportKernel,
     ThermalBoundaryKernel,
     find_kernel,
+    dropped_conductance,
     gas_orthogonality,
     exchanging_faces
 
@@ -300,6 +301,9 @@ end
     # A line's faces are normal to the line between the centres they join.
     @test all(x->x===0.0, gas.orthogonality)
     @test length(gas.orthogonality)==length(sol.t)
+    # The two-point flux along that line is a face's whole conductance.
+    @test all(x->x===0.0, gas.dropped_conductance)
+    @test length(gas.dropped_conductance)==length(sol.t)
 end
 
 # The smoke wood on a 4 cm × 1 cm box of 6 × 4 cells, its start graded with
@@ -386,10 +390,16 @@ function box_fields(model, shear, energy)
         @test sol.gas.pressure_max[k]==maximum(seen.P)
         @test sol.gas.orthogonality[k] ==
               gas_orthogonality(kernel, seen, topo; exchanging).largest
+        @test sol.gas.dropped_conductance[k] ==
+              dropped_conductance(kernel, seen, topo; exchanging).largest
     end
     # The aligned box's faces lie along its centre lines to round-off, the
     # sheared box's off them by the shear.
     @test all(o->abs(o-deg2rad(shear))<=1e-12, sol.gas.orthogonality)
+    # The wood conducts gas alike in every direction, so what the two-point flux
+    # leaves out of a face's conductance is the tangent of that angle.
+    @test length(sol.gas.dropped_conductance)==length(sol.t)
+    @test all(s->abs(s-tand(shear))<=1e-12, sol.gas.dropped_conductance)
     return nothing
 end
 
@@ -441,6 +451,8 @@ end
         closed.definition.kernels,
     )===nothing
     @test all(isnan, closed.gas.orthogonality)
+    @test length(closed.gas.dropped_conductance)==length(closed.t)
+    @test all(isnan, closed.gas.dropped_conductance)
     for k in eachindex(closed.t)
         @test closed.gas.pressure_min[k]==minimum(closed.gas.pressure[:, k])
         @test closed.gas.pressure_max[k]==maximum(closed.gas.pressure[:, k])
@@ -463,7 +475,12 @@ end
         ),
     )
     @test completed(inert)
-    for series in (inert.gas.pressure_min, inert.gas.pressure_max, inert.gas.orthogonality)
+    for series in (
+        inert.gas.pressure_min,
+        inert.gas.pressure_max,
+        inert.gas.orthogonality,
+        inert.gas.dropped_conductance,
+    )
         @test length(series)==length(inert.t) && all(isnan, series)
     end
     for k in eachindex(inert.t)

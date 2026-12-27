@@ -10,8 +10,9 @@ struct GasBoundaryBinding{B,I,M,N,F,A}
     frames::A
 end
 # `frames` holds the material along each of its three axes where the faces read
-# their transport coefficients along the normal (`FaceFrames`); otherwise
-# `nothing`. The pore channel is closed where it is closed along every axis.
+# their transport coefficients along the normal (`FaceFrames`; `ConvectedFrames`
+# on a moving mesh); otherwise `nothing`. The pore channel is closed where it is
+# closed along every axis.
 function GasBoundaryBinding(bc, material, frames = nothing)
     idx=gas_component_indices(material.components)
     M=SVector{length(idx)}(map(j->molar_mass(material.components[j]), idx))
@@ -441,7 +442,7 @@ end
 # face's weights (`data.w`), each material read by literal index.
 @inline _exchange_coefficients(::Nothing, data, Tpath, material) =
     transport_coefficients(data.ξ, Tpath, material, data.φ)
-@inline function _exchange_coefficients(frames::FaceFrames, data, Tpath, material)
+@inline function _exchange_coefficients(frames::Frames, data, Tpath, material)
     axes=frames.axes
     c1=transport_coefficients(data.ξ, Tpath, axes[1], data.φ)
     c2=transport_coefficients(data.ξ, Tpath, axes[2], data.φ)

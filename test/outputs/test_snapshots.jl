@@ -353,6 +353,7 @@ end
         end
         # No gas moves on this mesh.
         @test isnan(sol.gas.orthogonality[k])
+        @test isnan(sol.gas.dropped_conductance[k])
     end
     # The gas the heated top makes raises the pressure there.
     @test sol.gas.pressure_max[end] > sol.gas.pressure_max[1]
@@ -383,5 +384,7 @@ end
     @test all(isnan, sol.gas.pressure_min)
     @test all(isnan, sol.gas.pressure_max)
     @test all(isnan, sol.gas.orthogonality)
+    @test all(isnan, sol.gas.dropped_conductance)
     @test length(sol.gas.pressure_min) == length(sol.t)
+    @test length(sol.gas.dropped_conductance) == length(sol.t)
 end

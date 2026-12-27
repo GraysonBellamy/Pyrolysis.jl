@@ -1,10 +1,13 @@
 using Test
 using LinearAlgebra: dot
+using Logging: NullLogger, with_logger
+using SparseArrays: nonzeros
 using StaticArrays
 using Pyrolysis
 using Pyrolysis.Meshes
 using Pyrolysis.States
 using Pyrolysis.States: state_length, component_enthalpies
+using Pyrolysis.Physics: TransportFailure
 using Pyrolysis.Assembly: residual!, buffers
 using Pyrolysis.Kernels:
     GasTransportKernel,
@@ -17,11 +20,12 @@ using Pyrolysis.Kernels:
     boundary_condition,
     bound_condition,
     FaceFrames,
+    ConvectedFrames,
     axis_conductivities,
     axis_weights,
     ConductionKernel,
     TwoPoint
-using Pyrolysis.Integration: setup, PreparedProblem
+using Pyrolysis.Integration: setup, consistent_state!, PreparedProblem
 using Pyrolysis.ColoredJacobian:
     dense_jacobian,
     missing_entries,
@@ -30,9 +34,23 @@ using Pyrolysis.ColoredJacobian:
     jacobian!,
     jacobian_pattern
 
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+
+# The full tier runs unless `PYROLYSIS_TEST_FAST=1`.
+_fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
+
 const _MODELS = (:lumped, :darcy, :dusty)
 const _FORMS = (:temperature, :enthalpy)
 const _R = 8.31446261815324
+
+# `problem` set up on a mesh the column closure moves, or on a fixed one. The graded
+# starts leave the cells short of full: a moving set-up warns of it, which the log
+# leaves out.
+const _MOVING = (; use_ale = true, closure = :column)
+_set_up(problem, energy, moving) =
+    moving ?
+    with_logger(() -> setup(problem; _MOVING..., energy_state = energy), NullLogger()) :
+    setup(problem; use_ale = false, energy_state = energy)
 
 # A wood that chars and makes a pyrolysis gas (wood, char, the gas, air in its
 # pores) under one of the three transport models: the lumped law with the gas
@@ -41,9 +59,10 @@ const _R = 8.31446261815324
 # conductivity, the gas transfer coefficient and the permeability per material
 # axis, with ratios up to 1000 between axes and the two solids' anisotropies
 # differing (under the dusty-gas law each axis's permeability a positive
-# constant, from which the capillary diameter follows).
+# constant, from which the capillary diameter follows); `one_conductivity`
+# leaves the conductivity one law along every axis.
 _axes(v, r) = PerAxis(r[1] * v, r[2] * v, r[3] * v)
-function _wood(model; reacting = true, oriented = false)
+function _wood(model; reacting = true, oriented = false, one_conductivity = false)
     λ, κ, transport = if model === :lumped
         1e-5, 0.0, LumpedTransfer()
     elseif model === :darcy
@@ -61,6 +80,7 @@ function _wood(model; reacting = true, oriented = false)
             _axes(3λ, (20.0, 1.0, 1.5)),
             _axes(10κ, (30.0, 1.0, 2.0)),
         ) : ((0.10, 1e-4), 0.08, λ, κ, 3λ, 10κ)
+    one_conductivity && ((kw, kc) = ((0.10, 1e-4), 0.08))
     virgin = SolidComponent(
         :wood;
         ρ_intrinsic = 1500.0,
@@ -150,27 +170,35 @@ _problem(mesh, material, thermal, mass; coord = x -> x[end], orientation = nothi
         orientation,
     )
 
-# A 4 cm × 1 cm box of 6 × 4 cells, its columns sheared by `shear` degrees
+# A 4 cm × 1 cm box of `cells` cells, its columns sheared by `shear` degrees
 # (x ↦ x + z tan(shear)): the top heated, both sides convective, all three
 # open (the top through the film, :left a resistance, :right in direct
 # contact); the bottom adiabatic and impermeable. `oriented`: the per-axis
 # wood with its first axis along x and its second along z, and :left open
-# through the film.
-function _box(model; shear = 0.0, oriented = false)
-    x = collect(range(0.0, 0.04; length = 7))
-    z = collect(range(0.0, 0.01; length = 5))
+# through the film. `sealed`: every side impermeable.
+function _box(
+    model;
+    shear = 0.0,
+    oriented = false,
+    one_conductivity = false,
+    sealed = false,
+    cells = (6, 4),
+)
+    x = collect(range(0.0, 0.04; length = cells[1] + 1))
+    z = collect(range(0.0, 0.01; length = cells[2] + 1))
     a = tand(shear)
     mesh = box_mesh(x, z; transform = p -> SVector(p[1] + a * p[2], p[2]))
+    open = (
+        top = _film(),
+        bottom = ImpermeableBC(),
+        left = oriented ? _film() : _resist(),
+        right = _direct(),
+    )
     return _problem(
         mesh,
-        _wood(model; oriented),
+        _wood(model; oriented, one_conductivity),
         (top = _heated(), bottom = AdiabaticBC(), left = _side(), right = _side()),
-        (
-            top = _film(),
-            bottom = ImpermeableBC(),
-            left = oriented ? _film() : _resist(),
-            right = _direct(),
-        );
+        sealed ? map(_ -> ImpermeableBC(), open) : open;
         orientation = oriented ? grain_along(1; radial = 2) : nothing,
     )
 end
@@ -187,18 +215,20 @@ _annulus(model) = _problem(
     orientation = rings_about((0.0, 0.0)),
 )
 
-# The meridian section from the axis, 4 radial × 6 axial cells of a 2 cm
+# The meridian section from the axis, 4 radial × `layers` axial cells of a 2 cm
 # radius and 1 cm height: the top (heated, the film) and the outer radius
-# (convective, in direct contact) open, the bottom closed.
-_meridian(model) = _problem(
+# (convective, in direct contact) open, the bottom closed. `oriented`: the
+# per-axis wood with its rings about the axis of revolution, its grain along it.
+_meridian(model; layers = 6, oriented = false) = _problem(
     box_mesh(
         collect(range(0.0, 0.02; length = 5)),
-        collect(range(0.0, 0.01; length = 7));
+        collect(range(0.0, 0.01; length = layers + 1));
         coordinates = Cylindrical(),
     ),
-    _wood(model),
+    _wood(model; oriented),
     (top = _heated(), right = _side(), bottom = AdiabaticBC()),
-    (top = _film(), right = _direct(), bottom = ImpermeableBC()),
+    (top = _film(), right = _direct(), bottom = ImpermeableBC());
+    orientation = oriented ? rings_about((0.0, 0.0); grain = 2) : nothing,
 )
 
 # Hexahedra 2 × 2 × 3 (2 cm × 2 cm × 1 cm): the top heated and open through
@@ -278,6 +308,19 @@ function _states(@nospecialize(cp), tag)
         vacuum,
         emptied,
     )
+end
+
+# The state `u` with the nodes whose height `moves` accepts (by default every node
+# off the bottom) moved along their columns by up to `by`, each by its own part of
+# it.
+function _nodes_moved(@nospecialize(cp), u, by; moves = z -> z > 0)
+    L = cp.def.layout
+    v = copy(u)
+    for nd = 1:n_nodes(L)
+        z = position_index(L, nd, 2)
+        moves(v[z]) && (v[z] += by * sin(3.7nd))
+    end
+    return v
 end
 
 # The residual at `u`, and the derived state and contributions it left.
@@ -368,18 +411,25 @@ const _CONTAINMENT_DECKS = (
 )
 
 # At the state `u` the pattern holds every entry of the dense forward-mode
-# Jacobian and the coloured Jacobian equals it.
-function _containment_state(@nospecialize(cp), state, u)
+# Jacobian and the coloured Jacobian equals it to `rtol` of an entry or of its
+# row's largest; on a moving mesh the columns of the positions the closure holds
+# are left out, which the coloured one stores as zeros.
+function _containment_state(@nospecialize(cp), state, u; rtol = 1e-10)
     missed, worst = 0, 0.0
     @testset "$state" begin
         Jd = dense_jacobian(cp.def, cp.ws, u, 0.5)
-        J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
-        missed = length(missing_entries(Jd, cp.jacobian.pattern))
-        same = compare_entries(J, Jd; rtol = 1e-10)
+        # Every stored entry starts off zero, so that one the passes leave
+        # unwritten shows.
+        prototype = jac_prototype(cp.jacobian)
+        fill!(nonzeros(prototype), 1.0)
+        J = Matrix(jacobian!(prototype, cp.jacobian, u, 0.5))
         @test all(isfinite, Jd)
+        Jd = without_held_columns(Jd, cp, u, 0.5; J)
+        missed = length(missing_entries(Jd, cp.jacobian.pattern))
+        same = compare_entries(J, Jd; rtol)
         @test missed == 0
         @test same.passed
-        worst = same.worst_ratio
+        worst = rtol * same.worst_ratio
     end
     return (; missed, worst)
 end
@@ -424,6 +474,159 @@ end
 
     for model in _MODELS, energy in _FORMS
         _containment(name, build, tag, reach, colours, model, energy)
+    end
+end
+
+# States a Newton iterate may reach and no solution does, on a moving lattice of
+# 5 × 5 nodes, the multipliers a smooth nonzero field so that the nodes have
+# velocities: the edge of a face or the line between two cells' centres, which a
+# face's flux and the material's frame there are formed from, shrinks to nothing
+# or turns over. On a `meridian` section also a cell whose outer edge lies on the
+# axis and a node at a negative radius.
+function _trial_states(@nospecialize(cp), meridian)
+    L = cp.def.layout
+    base = copy(cp.u0)
+    for i = 1:n_cells(L)
+        base[multiplier_index(L, i)] = 1e-7 * sin(1.3i)
+    end
+    node(a, b) = a + (b - 1) * 5
+    P(a, b) = SVector(ntuple(k -> cp.u0[position_index(L, node(a, b), k)], 2))
+    function moved(moves...)
+        u = copy(base)
+        for (nd, x) in moves, k = 1:2
+            u[position_index(L, nd, k)] = x[k]
+        end
+        return u
+    end
+    # Cell 5 begins the second row: on a meridian section it lies on the axis.
+    emptied = copy(base)
+    for j = 1:n_components(L)
+        emptied[mass_index(L, 5, j)] = -1e-3 * cp.u0[mass_index(L, 5, j)]
+    end
+    states = [
+        "a stirred start" => base,
+        "a collapsed face" => moved(node(3, 3) => P(3, 4)),
+        "a face 1e-13 of its length" =>
+            moved(node(3, 3) => P(3, 4) - 1e-13 * (P(3, 4) - P(3, 3))),
+        "a flattened cell" => moved(node(3, 4) => P(3, 3), node(4, 4) => P(4, 3)),
+        "an inverted cell" => moved(
+            node(3, 4) => P(3, 3) - 0.6 * (P(3, 4) - P(3, 3)),
+            node(4, 4) => P(4, 3) - 0.6 * (P(4, 4) - P(4, 3)),
+        ),
+        "a cell collapsed to a point" =>
+            moved(node(3, 3) => P(4, 4), node(4, 3) => P(4, 4), node(3, 4) => P(4, 4)),
+        "a bow tie" => moved(node(3, 3) => P(4, 3), node(4, 3) => P(3, 3)),
+        "a cell folded onto its neighbour" =>
+            moved(node(3, 5) => P(3, 3), node(4, 5) => P(4, 3)),
+        "a cell of the second row emptied" => emptied,
+    ]
+    meridian || return states
+    push!(
+        states,
+        "a cell on the axis whose outer edge lies on the axis" =>
+            moved(node(2, 3) => P(1, 3), node(2, 4) => P(1, 4)),
+        "a node at a negative radius" =>
+            moved(node(3, 3) => SVector(-0.2 * P(3, 3)[1], P(3, 3)[2])),
+    )
+    return states
+end
+
+# The states of a moving gas deck: those of the fixed one, the multipliers of the
+# mixed and of the hot one consistent with their strain rates; the same two with
+# their nodes off the bottom moved along their columns by up to a twentieth of a
+# cell, which tilts the rows; and the trial states.
+function _moving_states(@nospecialize(cp), meridian)
+    given = _states(cp, :top)
+    consistent(u) = consistent_state!(copy(u), cp.def, cp.ws, 0.5)
+    tilted(u) = consistent(_nodes_moved(cp, u, 0.05 * 0.01 / 4))
+    return [
+        "the start" => given.start,
+        "a mixed state" => consistent(given.mixed),
+        "a hot state" => consistent(given.hot),
+        "a mixed state on tilted rows" => tilted(given.mixed),
+        "a hot state on tilted rows" => tilted(given.hot),
+        "negative gas inventories" => given.negative,
+        "near vacuum" => given.vacuum,
+        "a cell of the top emptied" => given.emptied,
+        _trial_states(cp, meridian)...,
+    ]
+end
+
+# The decks on 4 × 4 cells: whether each is a meridian section, and whether its
+# gas transport and its conduction read the material's frames convected with the
+# mesh.
+const _MOVING_DECKS = (
+    ("an open-sided box", m -> _box(m; cells = (4, 4)), false, false, false),
+    ("a meridian section from the axis", m -> _meridian(m; layers = 4), true, false, false),
+    (
+        "the open-sided box of the per-axis wood",
+        m -> _box(m; cells = (4, 4), oriented = true),
+        false,
+        true,
+        true,
+    ),
+    (
+        "the open-sided box of the per-axis wood of one conductivity",
+        m -> _box(m; cells = (4, 4), oriented = true, one_conductivity = true),
+        false,
+        true,
+        false,
+    ),
+    (
+        "a meridian section of the per-axis wood with rings about its axis",
+        m -> _meridian(m; layers = 4, oriented = true),
+        true,
+        true,
+        true,
+    ),
+)
+
+# On a mesh the column closure moves a face's flux and its frame read the nodes of
+# its two cells. At every state the residual is finite, and so is the frame of every
+# face in the derived state's buffer, the faces on the axis of a meridian section
+# included, which no flux reads. One state has no residual under the dusty-gas law:
+# the folded cells stand side by side at the floor of their volumes, their gas at
+# 1e25 Pa, and no pressure between them is resolved. The residual refuses it, and a
+# solve rejects the step that met it.
+function _moving_containment(build, meridian, gas, conduction, model, energy)
+    figures = (missed = 0, worst = 0.0, states = 0)
+    @testset "$model, $energy form" begin
+        cp = _set_up(build(model), energy, true)
+        frames(K) = find_kernel(K, cp.def.kernels).frames
+        @test frames(GasTransportKernel) isa (gas ? ConvectedFrames : Nothing)
+        @test frames(ConductionKernel) isa (conduction ? ConvectedFrames : Nothing)
+        for (state, u) in _moving_states(cp, meridian)
+            if model === :dusty && state == "a cell folded onto its neighbour"
+                @test_throws TransportFailure _evaluate(cp, u)
+                continue
+            end
+            r = _containment_state(cp, state, u; rtol = 1e-12)
+            du, ds, _ = _evaluate(cp, u)
+            @test all(isfinite, du)
+            @test size(ds.frame, 1) == (gas ? 6 : 0)
+            @test all(isfinite, ds.frame)
+            figures = (
+                missed = max(figures.missed, r.missed),
+                worst = max(figures.worst, r.worst),
+                states = figures.states + 1,
+            )
+        end
+    end
+    return figures
+end
+
+# The lumped law's two models share one compiled residual; the dusty-gas law's, another
+# to compile on every deck, belongs to the full tier.
+@testset "on a moving mesh the coloured Jacobian of a gas deck equals the dense one: $name" for (
+        name,
+        build,
+        meridian,
+        gas,
+        conduction,
+    ) in _MOVING_DECKS
+
+    for model in (_fast() ? (:lumped, :darcy) : _MODELS), energy in _FORMS
+        _moving_containment(build, meridian, gas, conduction, model, energy)
     end
 end
 
@@ -486,12 +689,14 @@ end
 # `(dH/dt − Σⱼ hⱼ(Tᵢ) dmⱼ/dt)/Cᵢ`) is a rounding of the rate the advected
 # enthalpy alone would give, `Σ_f Σⱼ |A_f F_{j,f} hⱼ(Tᵢ)| / Cᵢ` over the
 # cell's faces, `Cᵢ = Σⱼ mᵢⱼ c_{p,j}` its heat capacity. At the start and with
-# the gas masses perturbed at the same temperature.
-function _isothermal(model, energy)
+# the gas masses perturbed at the same temperature; on a `moving` mesh also with
+# the nodes between the bottom and the top moved along their columns by up to
+# 0.2 mm, which changes the cells' volumes and pressures and no temperature.
+function _isothermal(model, energy; moving = false)
     T0 = 400.0
     worst, flux = 0.0, 0.0
     @testset "$model, $energy form" begin
-        cp = setup(_isothermal_box(model, T0); use_ale = false, energy_state = energy)
+        cp = _set_up(_isothermal_box(model, T0), energy, moving)
         L, topo = cp.def.layout, cp.def.setup.topology
         n, NC = n_cells(L), n_components(L)
         perturbed = copy(cp.u0)
@@ -503,7 +708,12 @@ function _isothermal(model, energy)
             perturbed[energy_index(L, i)] =
                 energy_state_value(energy_state(L), cp.def.setup, T0, m, i)
         end
-        for (state, u) in (("start", cp.u0), ("perturbed", perturbed))
+        states = [cp.u0, perturbed]
+        moving && append!(
+            states,
+            [_nodes_moved(cp, u, 2e-4; moves = z -> 0 < z < 0.01) for u in states],
+        )
+        for u in states
             du, ds, c = _evaluate(cp, u)
             g = ds.geometry
             scale = zeros(n)
@@ -537,6 +747,12 @@ end
 @testset "gas carried at one temperature leaves every cell's temperature unchanged" begin
     for model in _MODELS, energy in _FORMS
         _isothermal(model, energy)
+    end
+end
+
+@testset "on a moving mesh gas carried at one temperature leaves every cell's temperature unchanged" begin
+    for model in _MODELS, energy in _FORMS
+        _isothermal(model, energy; moving = true)
     end
 end
 
@@ -611,9 +827,11 @@ end
 # rows sum to the reaction source less the boundary outflow `Σ_f F_j A_f`
 # (every boundary face's normal points out of its cell); in the inventory
 # form the energy rows sum to the energy sources, the reaction heat carried
-# as `Σⱼ S_{mass,j} hⱼ`, less the boundary energy flux. Each defect relative
-# to the sum of magnitudes: the sources' and every face's flux times its area.
-function _balance_defects(@nospecialize(cp), du, ds, c)
+# as `Σⱼ S_{mass,j} hⱼ`, less the boundary energy flux. The areas are those of
+# the state's own geometry. Each defect relative to the magnitudes of the terms,
+# the sources' and every face's flux times its area, `join`ed: their sum, or
+# under `max` the largest of them.
+function _balance_defects(@nospecialize(cp), du, ds, c; join = +)
     L, topo = cp.def.layout, cp.def.setup.topology
     g = ds.geometry
     n, NC = n_cells(L), n_components(L)
@@ -621,11 +839,11 @@ function _balance_defects(@nospecialize(cp), du, ds, c)
     for j = 1:NC
         rows = sum(du[mass_index(L, i, j)] for i = 1:n)
         source = sum(c.S_mass[j, i] for i = 1:n)
-        scale = sum(abs(c.S_mass[j, i]) for i = 1:n)
+        scale = mapreduce(i -> abs(c.S_mass[j, i]), join, 1:n)
         outflow = 0.0
         for f = 1:n_faces(topo)
             FA = c.F_mass[j, f] * g.face_area[f]
-            scale += abs(FA)
+            scale = join(scale, abs(FA))
             topo.faces[f].cells[2] == 0 && (outflow += FA)
         end
         push!(defects, scale == 0 ? abs(rows) : abs(rows - (source - outflow)) / scale)
@@ -634,14 +852,16 @@ function _balance_defects(@nospecialize(cp), du, ds, c)
         rows = sum(du[energy_index(L, i)] for i = 1:n)
         source =
             sum(c.S_energy[i] + sum(c.S_mass[j, i] * ds.h[j, i] for j = 1:NC) for i = 1:n)
-        scale = sum(
-            abs(c.S_energy[i]) + sum(abs(c.S_mass[j, i] * ds.h[j, i]) for j = 1:NC) for
-            i = 1:n
-        )
+        scale = mapreduce(join, 1:n) do i
+            join(
+                abs(c.S_energy[i]),
+                mapreduce(j -> abs(c.S_mass[j, i] * ds.h[j, i]), join, 1:NC),
+            )
+        end
         outflow = 0.0
         for f = 1:n_faces(topo)
             q = c.F_energy[f] * g.face_area[f]
-            scale += abs(q)
+            scale = join(scale, abs(q))
             topo.faces[f].cells[2] == 0 && (outflow += q)
         end
         push!(defects, abs(rows - (source - outflow)) / scale)
@@ -650,23 +870,30 @@ function _balance_defects(@nospecialize(cp), du, ds, c)
 end
 
 # At the start and at reacting states; the gas crosses the top and both
-# sides. `oriented`: the box of the per-axis wood, each face's coefficients
-# taken along its normal.
-function _conservation(model, energy; oriented = false)
+# sides, or, the box `sealed`, no side. `oriented`: the box of the per-axis wood,
+# each face's coefficients taken along its normal. On a `moving` mesh each state
+# also with its nodes off the bottom moved along their columns by up to a
+# twentieth of a cell, so that the areas of the open sides' faces are those of the
+# state and not the start's, and the defects relative to the largest term.
+function _conservation(model, energy; oriented = false, sealed = false, moving = false)
     worst, crossing = 0.0, 0
     @testset "$model, $energy form" begin
-        cp = setup(_box(model; oriented); use_ale = false, energy_state = energy)
+        cp = _set_up(_box(model; oriented, sealed), energy, moving)
         topo = cp.def.setup.topology
-        states = _states(cp, :top)
-        for state in (:start, :mixed, :hot)
-            du, ds, c = _evaluate(cp, states[state])
+        frames = find_kernel(GasTransportKernel, cp.def.kernels).frames
+        moving && @test frames isa (oriented ? ConvectedFrames : Nothing)
+        given = _states(cp, :top)
+        states = [given.start, given.mixed, given.hot]
+        moving && append!(states, [_nodes_moved(cp, u, 0.05 * 0.01 / 4) for u in states])
+        for u in states
+            du, ds, c = _evaluate(cp, u)
             @test sum(abs, c.S_mass) > 0
             open = count(
                 f -> topo.faces[f].cells[2] == 0 && any(!iszero, c.F_mass[:, f]),
                 1:n_faces(topo),
             )
-            @test open == 14
-            defects = _balance_defects(cp, du, ds, c)
+            @test open == (sealed ? 0 : 14)
+            defects = _balance_defects(cp, du, ds, c; join = moving ? max : +)
             @test length(defects) == n_components(cp.def.layout) + (energy === :enthalpy)
             @test maximum(defects) <= 1e-12
             worst = max(worst, maximum(defects))
@@ -685,6 +912,20 @@ end
 @testset "the rows conserve every component and the energy through open sides, per axis" begin
     for model in _MODELS, energy in _FORMS
         _conservation(model, energy; oriented = true)
+    end
+end
+
+@testset "on a moving mesh the rows conserve every component and the energy: $name" for (
+    name,
+    options,
+) in (
+    ("sealed", (; sealed = true)),
+    ("open sides", (;)),
+    ("open sides, per axis", (; oriented = true)),
+)
+
+    for model in _MODELS, energy in _FORMS
+        _conservation(model, energy; options..., moving = true)
     end
 end
 
@@ -916,6 +1157,27 @@ end
     for tag in (:top, :bottom)
         _pooling_accepted("a line's", uniform_mesh(0.005, 6), (:top, :bottom), tag)
     end
+end
+
+# On a moving mesh of two dimensions the top turns with its nodes, so `setup`
+# refuses the pooling film by name on the tag it sets up on where the mesh is fixed.
+@testset "a pooling film is refused on a moving mesh of two dimensions" begin
+    box = box_mesh(
+        collect(range(0.0, 0.02; length = 5)),
+        collect(range(0.0, 0.005; length = 5)),
+    )
+    problem = _pooled(box, (:top, :bottom, :left, :right), :top)
+    refusal = try
+        setup(problem; _MOVING...)
+        nothing
+    catch e
+        e
+    end
+    @test refusal isa ArgumentError
+    @test occursin(
+        "a pooling film on a moving mesh is a line's: the mesh has 2 dimensions",
+        sprint(show, refusal),
+    )
 end
 
 # ============================================================================

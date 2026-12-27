@@ -97,8 +97,9 @@ in the frame of the face from the conductivities along the material axes the
 conduction kernel stores; `exposed` the tag whose condition the faces element death exposes take there,
 `closed` the faces that exchange no gas (by face; `nothing` for none), and
 `gas_frames` the frames each tag's gas binding reads its transport
-coefficients along the face normal with ([`FaceFrames`](@ref); `nothing`
-where the gas transport laws and the conductivity are one per cell).
+coefficients along the face normal with ([`FaceFrames`](@ref), or
+[`ConvectedFrames`](@ref) on a moving mesh; `nothing` where the gas transport
+laws and the conductivity are one per cell).
 """
 function ThermalBoundaryKernel(
     topo::MeshTopology{D},

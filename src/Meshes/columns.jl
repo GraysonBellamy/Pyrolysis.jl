@@ -140,6 +140,91 @@ function _walk(neighbours::Vector{Vector{Int}}, first::Int)
     end
 end
 
+"""
+	RowFaces
+
+The faces across the columns of a mesh of two dimensions ([`row_faces`](@ref)):
+their ids `faces`, the unit `normal` of each at the reference mesh, and in `beside`
+the places in `faces` of the two that share a node with each, one per node of the
+face, zero where its row ends there.
+"""
+struct RowFaces
+    faces::Vector{Int}
+    normal::Vector{SVector{2,Float64}}
+    beside::Vector{NTuple{2,Int}}
+end
+
+"""
+	row_faces(topology, positions, face_normal) -> RowFaces
+
+The faces across the columns a mesh of two dimensions declares, from the nodes'
+reference `positions` and the faces' unit normals there. A face is across the
+columns where its two nodes lie on two lines of nodes ([`node_lines`](@ref)), and
+two of them are beside each other in a row where they share a node. A mesh that
+declares no columns is refused.
+"""
+function row_faces(
+    topo::MeshTopology{2},
+    positions::AbstractVector{<:SVector{2}},
+    face_normal::AbstractVector{<:SVector{2}},
+)
+    line_of = zeros(Int, n_nodes(topo))
+    for (l, line) in enumerate(node_lines(topo, positions).lines), n in line
+        line_of[n] = l
+    end
+    faces =
+        [f for f = 1:n_faces(topo) if allunique(line_of[n] for n in topo.faces[f].nodes)]
+    at_node = [Int[] for _ = 1:n_nodes(topo)]
+    for (k, f) in enumerate(faces), n in topo.faces[f].nodes
+        push!(at_node[n], k)
+    end
+    beside = map(enumerate(faces)) do (k, f)
+        map(topo.faces[f].nodes) do n
+            others = at_node[n]
+            length(others) == 2 || return 0
+            return others[1] == k ? others[2] : others[1]
+        end
+    end
+    return RowFaces(faces, [SVector{2,Float64}(face_normal[f]) for f in faces], beside)
+end
+
+# The tangent of the signed angle from the reference normal of face `k` of `rows` to
+# its normal in `face_normal`, whichever of its two senses both normals have.
+@inline function _row_slope(rows::RowFaces, face_normal, k::Int)
+    n0, n = rows.normal[k], face_normal[rows.faces[k]]
+    return (n0[1] * n[2] - n0[2] * n[1]) / dot(n0, n)
+end
+
+"""
+	row_alternation(rows::RowFaces, face_normal) -> (; largest, face)
+
+How far the rows of a mesh alternate from one column to the next where its faces
+have the unit normals `face_normal`. With `s` the tangent of a row face's tilt
+from its normal at the reference mesh, signed, a face whose `s` lies above, or
+below, those of both faces beside it in its row alternates by half the smaller of
+its two differences from them; every other face, and one at a row's end, by zero.
+`largest` is the largest over the row faces and `face` the face it sits on, zero
+where none alternates. Rows that zigzag from one column to the next by a slope
+`±t` read `t`; a uniform tilt, a hump and a single bend read zero but for
+round-off, whatever their slope. What it measures is the zigzag whose period is
+two columns: rows that rise over two columns and fall over the next two hold no
+face whose tilt lies beyond those of both faces beside it, and read zero whatever
+their slope.
+"""
+function row_alternation(rows::RowFaces, face_normal::AbstractVector{<:SVector{2}})
+    largest, worst = 0.0, 0
+    for (k, (a, b)) in enumerate(rows.beside)
+        (a == 0 || b == 0) && continue
+        s = _row_slope(rows, face_normal, k)
+        below = s - _row_slope(rows, face_normal, a)
+        above = _row_slope(rows, face_normal, b) - s
+        below * above < 0 || continue
+        r = min(abs(below), abs(above)) / 2
+        r > largest && ((largest, worst) = (r, rows.faces[k]))
+    end
+    return (; largest, face = worst)
+end
+
 # Why a declaration of columns is refused at cell `i`.
 _bent_columns(i) =
     "the mesh's lines of nodes are not straight columns: at cell $i a motion along the " *

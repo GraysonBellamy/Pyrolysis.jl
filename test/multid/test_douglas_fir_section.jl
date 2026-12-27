@@ -75,7 +75,9 @@ if !_fast()
         @test abs(audit.energy.relative) <= 1e-6             # 1.7e-15
         species = gas_species_audit(sol, rec).species
         @test all(s -> abs(s.relative) <= 1e-6, species)     # 2.9e-11 at most
-        # The faces' K-orthogonality defect at every saved time: round-off
+        # The faces' K-orthogonality defect at every saved time, and the share of the
+        # conductance along the grain that their two-point flux leaves out: round-off
         @test all(<=(1e-12), sol.gas.orthogonality)          # 1.5e-13 rad
+        @test all(<=(1e-12), sol.gas.dropped_conductance)    # 1.6e-14
     end
 end

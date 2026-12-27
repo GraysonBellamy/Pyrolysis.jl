@@ -9,9 +9,11 @@ using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME, slo
 using Pyrolysis.Integration: Integration, setup, DomainCheck, least_corner_fraction
 using Pyrolysis.Kernels:
     ConductionKernel,
+    ConvectedFrames,
     FaceFrames,
     GasTransportKernel,
     HeldFaces,
+    HoopStretch,
     ThermalBoundaryKernel,
     TwoPoint,
     find_kernel,
@@ -656,8 +658,10 @@ end
 # A meridian section of 4 × 6 cells from the axis, 2 cm in radius and 1 cm
 # high: the top heated and open to air through the film, the outer radius
 # convective and in direct contact with the reservoir of gas and air, the
-# bottom closed.
-_open_meridian(model) = _moving_gas(
+# bottom closed. `oriented` gives the wood a conductivity, a permeability and a
+# transfer coefficient per material axis, the grain along the axis and the
+# rings about it.
+_open_meridian(model; oriented = false) = _moving_gas(
     box_mesh(
         collect(range(0.0, 0.02; length = 5)),
         collect(range(0.0, 0.01; length = 7));
@@ -665,7 +669,9 @@ _open_meridian(model) = _moving_gas(
     ),
     model,
     (top = _heated(), right = _side(), bottom = AdiabaticBC()),
-    (top = _film(), right = _direct(), bottom = ImpermeableBC()),
+    (top = _film(), right = _direct(), bottom = ImpermeableBC());
+    material = _gas_wood(model; conducts_per_axis = oriented, moves_per_axis = oriented),
+    orientation = oriented ? rings_about((0.0, 0.0); grain = 2) : nothing,
 )
 
 # A box of 2 × 2 × 3 hexahedra, 2 cm × 2 cm × 1 cm: the top heated and open to
@@ -723,15 +729,22 @@ function _reacting_state(cp)
     return u
 end
 
+# The mesh of a deck: fixed, or moved with the solid by the column closure.
+const _fixed = (; use_ale = false)
+const _on_columns = (; use_ale = true, closure = :column)
+
 const _gas_decks = (
-    ("an open-sided box", _open_box),
-    ("the open-sided box sheared by 0.5°", model -> _open_box(model; shear = 0.5)),
-    ("a meridian section from the axis", _open_meridian),
-    ("a box of hexahedra", _open_hexahedra),
+    ("an open-sided box", _open_box, _fixed),
+    ("the open-sided box sheared by 0.5°", m -> _open_box(m; shear = 0.5), _fixed),
+    ("a meridian section from the axis", _open_meridian, _fixed),
+    ("a box of hexahedra", _open_hexahedra, _fixed),
+    ("an open-sided box on a moving mesh", _open_box, _on_columns),
+    ("a meridian section from the axis on a moving mesh", _open_meridian, _on_columns),
 )
 
-function _moving_gas_allocations(build, model, energy)
-    cp = setup(build(model); use_ale = false, energy_state = energy)
+function _moving_gas_allocations(build, mesh, model, energy)
+    cp = setup(build(model); mesh..., energy_state = energy)
+    @test is_moving(cp.def.layout) == mesh.use_ale
     for u in (copy(cp.u0), _reacting_state(cp))
         r, j = _exchanging_allocations(cp, u)
         @test r == 0
@@ -739,14 +752,17 @@ function _moving_gas_allocations(build, model, energy)
     end
 end
 
-# Gas moving on fixed meshes of two and three dimensions, at the start and at
-# a reacting state.
-@testset "allocations moving gas: $(deck), $(model), $(energy) form" for (deck, build) in
-                                                                         _gas_decks,
+# Gas moving on fixed meshes of two and three dimensions and on meshes of two
+# dimensions that move with the solid, at the start and at a reacting state.
+@testset "allocations moving gas: $(deck), $(model), $(energy) form" for (
+        deck,
+        build,
+        mesh,
+    ) in _gas_decks,
     model in (:lumped, :darcy, :dusty),
     energy in (:temperature, :enthalpy)
 
-    _moving_gas_allocations(build, model, energy)
+    _moving_gas_allocations(build, mesh, model, energy)
 end
 
 # Gas moving under the material's frames: the open-sided box whose wood
@@ -768,6 +784,12 @@ end
 # box's conduction holds the frames, fits each cell's gradient and, its top
 # held, holds the top's faces for the fits beside them. The thermal boundary
 # reads the frames in the conduction's form.
+#
+# On a mesh that moves with the solid the decks are the box and a meridian
+# section whose grain lies along its axis: the frames are convected with the
+# mesh and formed at every state, and the conduction fits each cell's gradient.
+# The meridian section's frames take the hoop stretch, and its faces on the axis
+# the mirror datum in the fits.
 const _two_point_frames = ConductionKernel{
     <:TwoPoint{<:FaceFrames{<:Any,<:Any,<:Any,Nothing}},
     true,
@@ -779,29 +801,45 @@ const _fitted_frames =
     ConductionKernel{<:FaceFrames{<:Any,<:Any,<:Any,Nothing},true,Nothing,Nothing}
 const _fitted_held_frames =
     ConductionKernel{<:FaceFrames{<:Any,<:Any,<:Any,<:HeldFaces},true,Nothing,Nothing}
+const _fitted_convected_frames = ConductionKernel{
+    <:ConvectedFrames{<:Any,<:Any,<:Any,Nothing,Nothing},
+    false,
+    Nothing,
+    Nothing,
+}
+const _fitted_convected_meridian_frames = ConductionKernel{
+    <:ConvectedFrames{<:Any,<:Any,<:Any,Nothing,HoopStretch},
+    false,
+    Nothing,
+    Vector{Bool},
+}
 
 const _framed_gas_decks = (
     (
         "the open-sided box, its wood per material axis",
         m -> _open_box(m; oriented = true),
+        _fixed,
         _two_point_frames,
         (:lumped,),
     ),
     (
         "the open-sided box, its wood per material axis, its left side through the film",
         m -> _open_box(m; oriented = true, left = _film()),
+        _fixed,
         _two_point_frames,
         (:darcy, :dusty),
     ),
     (
         "the open-sided box sheared by 0.5°, its wood per material axis",
         m -> _open_box(m; shear = 0.5, oriented = true),
+        _fixed,
         _fitted_frames,
         (:lumped,),
     ),
     (
         "the open-sided box sheared by 0.5°, its wood per material axis, its left side through the film",
         m -> _open_box(m; shear = 0.5, oriented = true, left = _film()),
+        _fixed,
         _fitted_frames,
         (:darcy, :dusty),
     ),
@@ -809,6 +847,7 @@ const _framed_gas_decks = (
         "the open-sided box sheared by 0.5°, its wood per material axis, its top held",
         m ->
             _open_box(m; shear = 0.5, oriented = true, top = DirichletThermalBC(700.0)),
+        _fixed,
         _fitted_held_frames,
         (:lumped,),
     ),
@@ -821,21 +860,46 @@ const _framed_gas_decks = (
             left = _film(),
             top = DirichletThermalBC(700.0),
         ),
+        _fixed,
         _fitted_held_frames,
         (:darcy, :dusty),
     ),
     (
         "a ring-oriented annulus, its gas transport per material axis",
         _open_annulus,
+        _fixed,
         _two_point,
+        (:lumped, :darcy, :dusty),
+    ),
+    (
+        "the open-sided box on a moving mesh, its wood per material axis",
+        m -> _open_box(m; oriented = true),
+        _on_columns,
+        _fitted_convected_frames,
+        (:lumped,),
+    ),
+    (
+        "the open-sided box on a moving mesh, its wood per material axis, its left side through the film",
+        m -> _open_box(m; oriented = true, left = _film()),
+        _on_columns,
+        _fitted_convected_frames,
+        (:darcy, :dusty),
+    ),
+    (
+        "a meridian section from the axis on a moving mesh, its wood per material axis",
+        m -> _open_meridian(m; oriented = true),
+        _on_columns,
+        _fitted_convected_meridian_frames,
         (:lumped, :darcy, :dusty),
     ),
 )
 
-function _framed_gas_allocations(build, model, energy, conduction)
-    cp = setup(build(model); use_ale = false, energy_state = energy)
+function _framed_gas_allocations(build, mesh, model, energy, conduction)
+    cp = setup(build(model); mesh..., energy_state = energy)
+    @test is_moving(cp.def.layout) == mesh.use_ale
     kernels = cp.def.kernels
-    @test find_kernel(GasTransportKernel, kernels).frames isa FaceFrames
+    @test find_kernel(GasTransportKernel, kernels).frames isa
+          (mesh.use_ale ? ConvectedFrames : FaceFrames)
     k = find_kernel(ConductionKernel, kernels)
     @test k isa conduction
     @test find_kernel(ThermalBoundaryKernel, kernels).frames === k.frames
@@ -852,13 +916,14 @@ end
 @testset "allocations moving gas under the material's frames: $(deck), $(model), $(energy) form" for (
         deck,
         build,
+        mesh,
         conduction,
         models,
     ) in _framed_gas_decks,
     model in models,
     energy in (:temperature, :enthalpy)
 
-    _framed_gas_allocations(build, model, energy, conduction)
+    _framed_gas_allocations(build, mesh, model, energy, conduction)
 end
 
 # The margins of a moving mesh of two dimensions that a solve reads at every

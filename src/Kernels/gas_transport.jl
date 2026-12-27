@@ -27,7 +27,8 @@ gas ([`ComponentMask`](@ref)), or is `nothing`.
 Each side of a face enters the interface law with its transport coefficients
 and its floored conductivity along the face normal. Where `frames` is
 `nothing` a cell has one set, the derived state's, at each of its faces. Where
-`frames` holds the material's frames at the faces ([`FaceFrames`](@ref)) a
+`frames` holds the material's frames at the faces ([`FaceFrames`](@ref); on a
+moving mesh [`ConvectedFrames`](@ref), the frames at the state's faces) a
 coefficient `c` of cell `i` at face `f` is `n·C n = Σ_a c_a (p_a·n)²`, `c_a`
 the cell's coefficient along material axis `a` (its wall coefficients,
 molecular resistance, Darcy mobility and conductivity, each from the material
@@ -325,7 +326,8 @@ wall coefficient's: under the lumped law every gas has the same transfer
 coefficient, and under the dusty-gas law every gas's wall coefficient is one
 geometry factor times a constant and the molecular resistance is isotropic
 (the tortuosity is a scalar), so the two hold every direction the law has.
-Under the material's frames ([`FaceFrames`](@ref)) each tensor is
+Under the material's frames ([`FaceFrames`](@ref), or [`ConvectedFrames`](@ref)
+on a moving mesh) each tensor is
 `Σ_a c_a p_a p_aᵀ` in the frame of the face, `c_a` the cell's coefficient
 along material axis `a` at the state ([`axis_coefficients`](@ref)), and a side
 whose tensor carries nothing along the normal (`|C n|` at most
@@ -369,4 +371,77 @@ function gas_orthogonality(
         φ > largest && ((largest, worst) = (φ, f))
     end
     return (; largest, mean = count == 0 ? 0.0 : total / count, face = worst, faces = count)
+end
+
+# Per tensor `C` the transport law reads at face `f` for side `i`, `n` the face
+# normal: `C n` and the conductance of `C` along the grain.
+# Without frames every tensor is a multiple of the identity (under frames:
+# `gas_orientation.jl`).
+@inline _conductances(::Nothing, kernel, ds, f, i, n) = ((n, 1.0),)
+
+# The part of the conductance `C n` along the normal `n` that the two-point
+# flux along the line `d` leaves out, over the conductance `c` of `C` along the
+# grain: `C n = a d̂ + s` with `a = (n·C n)/(n·d̂)`, `s` normal to `n`. A grain
+# that carries nothing has no conductance to weigh `s` by: the share is then
+# infinite wherever `s` is above the round-off of `C n`.
+@inline function _dropped_share(v, c, n, d)
+    s = v - (dot(n, v) / dot(n, d)) * d
+    l = sqrt(dot(s, s))
+    c > 0 && return l / c
+    return l > ALIGNED_TOLERANCE * sqrt(dot(v, v)) ? Inf : 0.0
+end
+
+"""
+	dropped_conductance(kernel::GasTransportKernel, ds, topology; exchanging = nothing)
+	    -> (; largest, tilt, face, faces)
+
+What the two-point flux leaves out of the gas conductances at the faces that
+carry gas at the derived state `ds`. At a face of unit normal `n` whose flux
+is taken along the line `ĉ`, a tensor `C` the transport law reads carries
+`C n = a ĉ + s` along the normal, `s` normal to `n`: the two-point flux is
+`a`'s, and leaves out `s`, the part a pressure gradient along the face drives.
+Per face the share is `|s|` over the conductance of `C` along the grain, the
+first of the material's axes that has a part in the mesh's directions, the
+largest over the face's sides and over the tensors of
+[`gas_orthogonality`](@ref), which reads the same faces and lines; it is
+infinite where the grain carries nothing and `s` is above round-off. Without
+frames every tensor is a multiple of the identity and the share is the
+tangent of the angle between the face normal and the line, a property of the
+mesh. Under the material's frames, a fixed mesh's [`FaceFrames`](@ref) or a
+moving mesh's [`ConvectedFrames`](@ref), with the coefficients `c₁` along the
+grain and `c₂` across it, it is `(c₁ − c₂) sin ψ cos ψ/c₁` on a rectangular
+mesh whose lines the grain leaves by `ψ`, and `c₂ tan θ/c₁` on the faces of
+rows tilted by `θ` whose grain lies along the rows or along the columns, as
+frames convected with the mesh keep it. `largest` is the largest share, `face`
+the face it sits on, `tilt` the angle [rad] between that face's normal and its
+line, and `faces` the number of faces counted.
+"""
+function dropped_conductance(
+    kernel::GasTransportKernel,
+    ds,
+    topo::MeshTopology;
+    exchanging::Union{Nothing,AbstractVector{Bool}} = nothing,
+)
+    g = ds.geometry
+    largest, tilt, worst, count = 0.0, 0.0, 0, 0
+    for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        n = map(primal, g.face_normal[f])
+        sides = if nb == 0
+            (exchanging !== nothing && exchanging[f] && ds.active[o]) || continue
+            ((o, map(primal, g.face_center[f] - g.cell_center[o])),)
+        else
+            (ds.active[o] && ds.active[nb]) || continue
+            _sealed(kernel.sealed, f) && continue
+            d = map(primal, g.cell_center[nb] - g.cell_center[o])
+            ((o, d), (nb, d))
+        end
+        η = 0.0
+        for (i, d) in sides, (v, c) in _conductances(kernel.frames, kernel, ds, f, i, n)
+            η = max(η, _dropped_share(map(primal, v), primal(c), n, d))
+        end
+        count += 1
+        η > largest && ((largest, worst, tilt) = (η, f, _angle(n, last(first(sides)))))
+    end
+    return (; largest, tilt, face = worst, faces = count)
 end

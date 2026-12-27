@@ -25,6 +25,10 @@ transport coefficients carry gas along a face's normal and the line its
 two-point flux is taken along ([`Kernels.gas_orthogonality`](@ref), over the
 interior faces and [`Kernels.exchanging_faces`](@ref)): zero on a line with
 gas transport, where both are the line itself, and NaN without gas transport.
+`dropped_conductance` is, over the same faces, the largest share of a face's
+gas conductance along the grain that its two-point flux leaves out at each
+saved time ([`Kernels.dropped_conductance`](@ref)): zero on a line with gas
+transport, NaN without it.
 """
 struct GasDiagnostics
     species::Vector{Symbol}
@@ -44,6 +48,7 @@ struct GasDiagnostics
     pressure_min::Vector{Float64}
     pressure_max::Vector{Float64}
     orthogonality::Vector{Float64}
+    dropped_conductance::Vector{Float64}
 end
 function GasDiagnostics(material, n, nf, nt, tags)
     species=[c.name for c in material.components if is_gas(c)]
@@ -69,6 +74,7 @@ function GasDiagnostics(material, n, nf, nt, tags)
         (zeros(ng, nt) for _ = 1:4)...,
         fill(NaN, nf, nt),
         fill(NaN, nf, nt),
+        fill(NaN, nt),
         fill(NaN, nt),
         fill(NaN, nt),
         fill(NaN, nt),
@@ -142,6 +148,7 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
                 topo,
             ),
         ).largest
+    _dropped_conductance!(out, k, kernel, def, ds, topo)
     size(out.peclet, 1)==0 && return out
     for f = 1:n_faces(topo)
         r=face_peclet(kernel, ds, topo, f)
@@ -149,4 +156,14 @@ function _gas_diagnostics!(out::GasDiagnostics, k, def, ds::DerivedState{NC}, c)
         out.numerical_diffusion[f, k]=r.diffusion
     end
     return out
+end
+
+# Entry `k` of the dropped conductance: zero on a line, where every face's
+# normal is the line of its flux.
+_dropped_conductance!(out, k, kernel, def, ds, ::MeshTopology{1}) =
+    (out.dropped_conductance[k] = 0.0; nothing)
+function _dropped_conductance!(out, k, kernel, def, ds, topo::MeshTopology)
+    exchanging = exchanging_faces(find_kernel(ThermalBoundaryKernel, def.kernels), topo)
+    out.dropped_conductance[k] = dropped_conductance(kernel, ds, topo; exchanging).largest
+    return nothing
 end

@@ -64,13 +64,29 @@ function _require_supported(
             throw(ArgumentError("closure must be :column or :potential, got :$closure"))
         line = (
             "in-depth radiation" => radiation_model !== SURFACE_ABSORPTION,
-            "gas transport on a moving mesh" => use_ale && moves,
+            "gas transport under a prescribed mesh velocity" =>
+                use_ale && moves && correction isa PrescribedCorrection,
             "deactivation" => deactivation,
             "the equidistribution correction" =>
                 !(correction isa Union{NoCorrection,PrescribedCorrection}),
         )
         for (what, needed) in line
             needed && throw(ArgumentError("$what is a line's: the mesh has $D dimensions"))
+        end
+        if use_ale && moves
+            D == 2 || throw(
+                ArgumentError(
+                    "gas transport on a moving mesh needs a line or a mesh of two " *
+                    "dimensions: the mesh has $D dimensions",
+                ),
+            )
+            closure === :column || throw(
+                ArgumentError(
+                    "gas transport on a moving mesh is supported under the column " *
+                    "closure alone (closure = :column, on a mesh that declares its " *
+                    "columns)",
+                ),
+            )
         end
         _require_axis_free(problem.bc_set, problem.mesh.topology)
     end
@@ -695,11 +711,11 @@ end
 # conductivity differs between its axes (`FaceFrames`; `ConvectedFrames` on a
 # moving mesh), `nothing` otherwise (and on a line); `gas_frames` the frames
 # the gas transport and the gas boundaries read their coefficients along the
-# face normal with (a table of frames), `nothing`
-# where each cell has one set; `aligned` is whether every face of the fixed
-# mesh is K-orthogonal (`_aligned`), which gives the conduction and the thermal
-# boundary their two-point form; `moves` is whether gas moves, which builds
-# the gas transport kernel.
+# face normal with (in the same two forms), `nothing` where each cell has one
+# set; `aligned` is whether every face of the fixed mesh is K-orthogonal
+# (`_aligned`), which gives the conduction and the thermal boundary their
+# two-point form; `moves` is whether gas moves, which builds the gas transport
+# kernel.
 function _kernels(
     problem,
     topo,
@@ -790,14 +806,23 @@ _conduction_form(kernel::ConductionKernel, aligned::Bool, bc_set, topo) =
 const GAS_ORTHOGONALITY_TOLERANCE = deg2rad(1.0)
 
 # The K-orthogonality of the gas transport at the start: reported where it is
-# above round-off, refused above the tolerance, with the angle and the face.
-_check_gas_orthogonality(::Nothing, boundary, ds, topo) = nothing
-_check_gas_orthogonality(::GasTransportKernel, boundary, ds, ::MeshTopology{1}) = nothing
+# above round-off, refused above the tolerance, with the angle and the face. The
+# test is made once, on the mesh as built, whether or not it moves (`moving`): a
+# moving mesh's refusal says what start carries gas.
+_check_gas_orthogonality(::Nothing, boundary, ds, topo, moving::Bool) = nothing
+_check_gas_orthogonality(
+    ::GasTransportKernel,
+    boundary,
+    ds,
+    ::MeshTopology{1},
+    moving::Bool,
+) = nothing
 function _check_gas_orthogonality(
     kernel::GasTransportKernel,
     boundary,
     ds,
     topo::MeshTopology,
+    moving::Bool,
 )
     r = gas_orthogonality(kernel, ds, topo; exchanging = exchanging_faces(boundary, topo))
     r.largest <= GAS_ORTHOGONALITY_TOLERANCE || throw(
@@ -806,7 +831,12 @@ function _check_gas_orthogonality(
             ":$(topo.faces[r.face].tag) the flux direction K n lies " *
             "$(round(rad2deg(r.largest); sigdigits = 4))° off the line the two-point " *
             "flux is taken along (at most 1° is accepted; mean " *
-            "$(round(rad2deg(r.mean); sigdigits = 4))° over $(r.faces) faces)",
+            "$(round(rad2deg(r.mean); sigdigits = 4))° over $(r.faces) faces)" *
+            (
+                moving ?
+                "; a moving mesh carries gas from a start that meets this, its rows " *
+                "normal to its columns and the grain along either" : ""
+            ),
         ),
     )
     r.largest > 1e-8 && @info "setup(): the gas transport is K-orthogonal to within " *
@@ -817,11 +847,20 @@ end
 
 # A pooling film is the model of the flow over an apparatus's upward sample
 # face: on a mesh of more than one dimension it applies on a tag whose faces
-# all look along the mesh's last coordinate direction.
+# all look along the mesh's last coordinate direction. The faces are read at the
+# start alone, so the film is a fixed mesh's there: a face of a moving mesh
+# turns with its nodes.
 _check_pooling_faces(bc_set, ::MeshTopology{1}, g0) = nothing
 function _check_pooling_faces(bc_set, topo::MeshTopology{D}, g0) where {D}
     for tag in boundary_tags(topo)
         Kernels._pooling_member(thermal_condition(bc_set, tag)) === nothing && continue
+        is_fixed(topo) || throw(
+            ArgumentError(
+                "a pooling film on a moving mesh is a line's: the mesh has $D " *
+                "dimensions, and the film of :$tag is the model of a face that keeps " *
+                "looking along the last coordinate direction",
+            ),
+        )
         for f in boundary_faces(topo, tag)
             g0.face_normal[f][D] >= 1 - MIRROR_PRINCIPAL_TOLERANCE || throw(
                 ArgumentError(
@@ -946,6 +985,12 @@ end
 _flux_axes(::Nothing) = (1, 2, 3)
 _flux_axes(frames::FaceFrames) =
     Tuple(a for a = 1:3 if any(P -> norm(P[:, a]) > ALIGNED_TOLERANCE, frames.frame))
+# Convected frames keep an axis normal to the section normal to it at every
+# state (the map is the section's own beside the stretch of the depth or the
+# hoop): the axes of the reference frames.
+_flux_axes(frames::ConvectedFrames{D}) where {D} = Tuple(
+    a for a = 1:3 if any(Q -> norm(Q[SOneTo(D), a]) > ALIGNED_TOLERANCE, frames.reference)
+)
 
 # The transport-support check on a mesh of more than one dimension under an
 # orientation, on the material as the kernels mix it: with a table of frames,
@@ -1664,10 +1709,11 @@ such planes at different places are refused, and so is a tag held across that
 axis whose nodes do not lie in one plane of it. A pinned node is held along its
 column alone.
 In-depth radiation, the equidistribution correction and deactivation are a
-line's, gas transport a line's or a fixed mesh's, and `closure`, `slip`, `history`
-and `deformation` are the other meshes': a problem that names one where it does
-not apply is refused. An orientation on a moving mesh is a mesh's of two
-dimensions under `closure = :column`: there the cells are the solid's, and the
+line's, and `closure`, `slip`, `history` and `deformation` are the other meshes':
+a problem that names one where it does not apply is refused. Gas transport and
+an orientation on a moving mesh are a mesh's of two dimensions under
+`closure = :column` (gas transport a moving line's too): there the cells are the
+solid's, and the
 material's frame at a face is the frame of the start convected by the gradient
 of the mesh map at that face, formed from the face's edge and the line between
 its two cells' centres, with the stretch of the direction the section does not
@@ -1675,17 +1721,23 @@ resolve beside it (the radius on a meridian section, the depth under a lateral
 shrinkage law). The first material axis follows the material line it starts
 on, and the second is kept normal to it ([`Kernels.ConvectedFrames`](@ref)).
 Under `closure = :potential`, under a prescribed mesh velocity and on a moving
-mesh of three dimensions an orientation is refused.
-On a fixed mesh of two or three dimensions gas
+mesh of three dimensions gas transport and an orientation are each refused, and
+a solve with gas transport on a moving mesh of two dimensions ends where the
+two-point flux leaves out too much of a face's gas conductance or the mesh's
+rows alternate too far from one column to the next ([`solve`](@ref)).
+On a mesh of two or three dimensions gas
 transport is refused where the flux direction at a face that carries gas
 lies more than 1° off the line its two-point flux is taken along at the start
-([`Kernels.gas_orthogonality`](@ref); a defect above round-off is reported),
+([`Kernels.gas_orthogonality`](@ref); a defect above round-off is reported), so
+that a moving mesh carries gas from a start with its rows normal to its columns
+and the grain along either,
 and where the orientation turns by more than 50° between the two cells of an
 interior face. Under an orientation there the gas transport reads each
 cell's coefficients along the face normal in the material's frame, and a
 mixing rule's transport support is checked along each material axis that
 lies in the mesh's directions at some face; a pooling film applies on a tag
-whose every face looks along the mesh's last coordinate direction.
+of a fixed mesh whose every face looks along the mesh's last coordinate
+direction, and is refused on a moving mesh of more than one dimension.
 On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
 cells on the axis take the mirror datum in their gradient fits where the
@@ -1832,9 +1884,20 @@ function setup(
     gas = _gas_transport(problem)
     references = _reaction_references(material, m0, condensed0, sources)
     chi = material.lateral_shrinkage_law !== nothing
-    convected =
-        use_ale ? _convected_frames(frames, problem.orientation, topo, g0, chi) : nothing
-    state_setup = StateSetup(topo, material, laws, reference, caloric, gas, mask, convected)
+    convected, gas_convected =
+        use_ale ?
+        _convected_frames(frames, gas_frames, problem.orientation, topo, g0, chi) :
+        (nothing, nothing)
+    state_setup = StateSetup(
+        topo,
+        material,
+        laws,
+        reference,
+        caloric,
+        gas,
+        mask,
+        something(convected, gas_convected, Some(nothing)),
+    )
     history = history || chi
     potential = use_ale && D > 1 && !(correction isa PrescribedCorrection)
     layout = StateLayout(
@@ -1940,7 +2003,7 @@ function setup(
         radiation_model,
         relative,
         something(convected, frames, Some(nothing)),
-        gas_frames,
+        something(gas_convected, gas_frames, Some(nothing)),
         aligned,
         moves,
         pressure_tolerance,
@@ -2011,6 +2074,7 @@ function setup(
         find_kernel(ThermalBoundaryKernel, kernels),
         ws.derived,
         topo,
+        use_ale,
     )
     check=DomainCheck(cp)
     _porosity_out(check, ws.derived, gas) && throw(ArgumentError(check.monitor.message))
@@ -2103,15 +2167,19 @@ function _face_frames(
 end
 
 # The material's frames convected with a moving mesh of two dimensions whose
-# cells are the solid's (`ConvectedFrames`), from the conduction's
-# table `frames` at the reference mesh: the orientation at every reference face
-# centre, the reference geometry `g0`, the materials along the axes and the
-# held faces of the table, and the stretch of the direction the section does
-# not resolve (the radius on a meridian section, the depth on a planar one
-# under a lateral law, `chi`); `nothing` without a table.
-_convected_frames(::Nothing, orientation, topo, g0, chi) = nothing
+# cells are the solid's (`ConvectedFrames`), `(conduction, gas)` from the
+# conduction's table `frames` and the gas transport's `gas_frames` at the
+# reference mesh, each `nothing` without its table: the orientation at every
+# reference face centre, the reference geometry `g0` and the stretch of the
+# direction the section does not resolve (the radius on a meridian section, the
+# depth on a planar one under a lateral law, `chi`), shared by both, with the
+# materials along the axes and the held faces of each table. The two tables
+# hold the same frames, so the frames the residual forms at a state serve both.
+_convected_frames(::Nothing, ::Nothing, orientation, topo::MeshTopology, g0, chi) =
+    (nothing, nothing)
 function _convected_frames(
-    frames::FaceFrames,
+    frames,
+    gas_frames,
     orientation,
     topo::MeshTopology{D},
     g0,
@@ -2122,8 +2190,16 @@ function _convected_frames(
     stretch =
         geometric_dimension(topo) > D ? HoopStretch([x[1] for x in g0.face_center]) :
         chi ? DepthStretch(topo.cross_section) : nothing
-    return ConvectedFrames(reference, topo, g0, frames.axes, frames.held, stretch)
+    table = something(frames, gas_frames)
+    convected = ConvectedFrames(reference, topo, g0, table.axes, table.held, stretch)
+    return _convected_table(convected, frames), _convected_table(convected, gas_frames)
 end
+
+# The convected frames `c` with the materials along the axes and the held faces
+# of the table `table`; `nothing` without one.
+_convected_table(c::ConvectedFrames, ::Nothing) = nothing
+_convected_table(c::ConvectedFrames, table::FaceFrames) =
+    ConvectedFrames(c.reference, c.inverse, table.axes, table.held, c.stretch)
 
 # Whether every face of the fixed mesh is K-orthogonal to round-off at every
 # state, for the conductivity and, where gas moves, for the gas transport

@@ -94,7 +94,16 @@ direction at a face depends on the state ([`Kernels.steady_direction`](@ref)),
 it ends with `:Terminated` and outcome `:misaligned` at the first accepted
 state where the K-orthogonality defect of the gas transport
 ([`Kernels.gas_orthogonality`](@ref)) exceeds 1°, which `setup` held it to at
-the start, with a warning naming the face and the angle. With `deactivation`, cells are deactivated in events
+the start, with a warning naming the face and the angle. On a moving mesh of
+two dimensions with gas transport it ends with `:Terminated` and outcome
+`:misaligned` at the first accepted state where the share of a face's gas
+conductance along the grain that the two-point flux leaves out
+([`Kernels.dropped_conductance`](@ref)) passes
+[`DROPPED_CONDUCTANCE_LIMIT`](@ref), with a warning naming the face, the share
+and the tilt of its row, or where the alternation of the mesh's rows from one
+column to the next ([`row_alternation`](@ref Pyrolysis.Meshes.row_alternation))
+passes [`ROW_ALTERNATION_LIMIT`](@ref), with a warning naming the face, the
+alternation and the limit. With `deactivation`, cells are deactivated in events
 ([`deactivate!`](@ref)): an event is located inside the
 step at the first time a live cell reaches its threshold (the first root of
 [`threshold_margin`](@ref)) and applied at the interpolated state
@@ -683,6 +692,32 @@ cell's map is singular at the corner.
 """
 const CORNER_FRACTION_LIMIT = 0.05
 
+"""
+	DROPPED_CONDUCTANCE_LIMIT
+
+The share of a face's gas conductance along the grain that the two-point flux
+leaves out ([`Kernels.dropped_conductance`](@ref)) at which a solve with gas
+transport on a moving mesh of two dimensions ends: `0.3`, which a material that
+conducts alike in every direction reaches on rows tilted by 17°, a grain along
+rows whose conductance across it is a tenth of that along it at 72°, and one
+whose conductance across it is ten times that along it at 1.7°. It limits what
+the flux leaves out and is no bound on the flux's error.
+"""
+const DROPPED_CONDUCTANCE_LIMIT = 0.3
+
+"""
+	ROW_ALTERNATION_LIMIT
+
+The alternation of a mesh's rows from one column to the next
+([`row_alternation`](@ref Pyrolysis.Meshes.row_alternation)) at which a solve with
+gas transport on a moving mesh of two dimensions ends: `0.2`, which rows that
+zigzag by a slope of 0.2 (11.3°) reach, whatever the material's conductances. The
+error of the two-point flux on such rows follows their slope, and the conductance
+it leaves out does not show it. It limits the zigzag and is no bound on the
+flux's error.
+"""
+const ROW_ALTERNATION_LIMIT = 0.2
+
 # The validity margin of a moving mesh of more than one dimension: the smallest
 # corner fraction of the live cells less its limit, positive on a mesh whose every
 # live cell is valid at its corners. None on a line, whose cells have one
@@ -1058,14 +1093,17 @@ end
 # `setup` held to its tolerance at the start, exceeds it at an accepted state:
 # outcome `:misaligned`, with a warning naming the face and the angle. The
 # defect is read only where the direction of the flux depends on the state
-# (`steady_direction`, on a mesh of more than one dimension); elsewhere the
-# condition is a constant and the callback's types are the same either way.
+# (`steady_direction`, on a fixed mesh of more than one dimension; a moving
+# one's end is `_tilt_end`'s); elsewhere the condition is a constant and the
+# callback's types are the same either way.
 const _MisalignedWrapper = FunctionWrapper{Bool,Tuple{_StateVector,Float64}}
 function _misalignment_end(check::DomainCheck, outcome::Base.RefValue{Symbol})
     def = check.def
     topo = def.setup.topology
     kernel = find_kernel(GasTransportKernel, def.kernels)
     boundary = find_kernel(ThermalBoundaryKernel, def.kernels)
+    _watches_tilt(kernel, def.layout, topo) &&
+        return _tilt_end(check, kernel, boundary, outcome)
     watched =
         kernel !== nothing &&
         !(topo isa MeshTopology{1}) &&
@@ -1090,6 +1128,69 @@ function _misalignment_end(check::DomainCheck, outcome::Base.RefValue{Symbol})
         terminate!;
         save_positions = (false, false),
     )
+end
+
+# On a moving mesh of two dimensions with gas transport the cells are material,
+# so a grain `setup` found on the mesh lines stays on them, and what the solve
+# watches is what the mesh's motion makes the two-point flux leave out. It ends
+# with outcome `:misaligned` at the first accepted state where the dropped
+# conductance ([`dropped_conductance`](@ref)) passes `dropped_limit`, with a
+# warning naming the face, the share and the tilt, or where the rows alternate
+# from one column to the next ([`row_alternation`](@ref)) by more than
+# `alternation_limit`, with a warning naming the face, the alternation and the
+# limit. Such a mesh declares its columns: `setup` takes gas on a moving one
+# under the column closure alone. The row faces are built once, from the
+# reference positions of the definition's set-up.
+_watches_tilt(kernel, layout, ::MeshTopology{1}) = false
+_watches_tilt(kernel, layout, ::MeshTopology) = kernel !== nothing && is_moving(layout)
+function _tilt_end(
+    check::DomainCheck,
+    kernel::GasTransportKernel,
+    boundary,
+    outcome::Base.RefValue{Symbol};
+    dropped_limit::Real = DROPPED_CONDUCTANCE_LIMIT,
+    alternation_limit::Real = ROW_ALTERNATION_LIMIT,
+)
+    def = check.def
+    topo = def.setup.topology
+    exchanging = exchanging_faces(boundary, topo)
+    rows = _reference_rows(topo, def.setup.reference)
+    dropped, alternation = Float64(dropped_limit), Float64(alternation_limit)
+    tilted = _MisalignedWrapper(
+        (u, t) -> begin
+            ds = derive!(check.mapped, u, def.layout, def.setup)
+            r = dropped_conductance(kernel, ds, topo; exchanging)
+            if r.largest > dropped
+                outcome[] = :misaligned
+                @warn "solve(): the solve ends at t = $t, where the two-point flux " *
+                      "leaves out $(round(r.largest; sigdigits = 4)) of the gas " *
+                      "conductance along the grain at the face $(r.face) (its row " *
+                      "tilted by $(round(rad2deg(r.tilt); sigdigits = 4))°): :misaligned"
+                return true
+            end
+            a = row_alternation(rows, ds.geometry.face_normal)
+            a.largest > alternation || return false
+            outcome[] = :misaligned
+            @warn "solve(): the solve ends at t = $t, where the mesh's rows alternate " *
+                  "from one column to the next by a slope of " *
+                  "$(round(a.largest; sigdigits = 4)) at the face $(a.face) (at most " *
+                  "$alternation is accepted): :misaligned"
+            return true
+        end,
+    )
+    return DiscreteCallback(
+        (u, t, integrator) -> tilted(u, t),
+        terminate!;
+        save_positions = (false, false),
+    )
+end
+
+# The faces across the columns of `topo` with their normals at the reference
+# positions.
+function _reference_rows(topo::MeshTopology, reference::CellReference)
+    g = MeshGeometry{Float64}(topo)
+    geometry!(g, reference.positions, reference.cross_section, topo)
+    return row_faces(topo, g.node_position, g.face_normal)
 end
 
 # The margin the transport domain's event locates its root on. A cell exactly at

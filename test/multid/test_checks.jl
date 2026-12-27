@@ -1674,8 +1674,11 @@ using LinearAlgebra: norm
 using Pyrolysis.Kernels:
     find_kernel,
     FaceFrames,
+    ConvectedFrames,
     GasTransportKernel,
     ThermalBoundaryKernel,
+    axis_coefficients,
+    dropped_conductance,
     gas_orthogonality,
     exchanging_faces,
     face_peclet,
@@ -1767,10 +1770,12 @@ _gas_problem(mesh, material, thermal, mass; coord = x -> x[end], kw...) = Pyroly
 # the top heated and open through the analogy film, the left side open
 # through a hydraulic resistance, the right side open to a reservoir in
 # direct contact, the bottom adiabatic and impermeable (`mass` replaces the
-# mass conditions).
+# mass conditions, `material` the wood, under `orientation` where one is given).
 function _gas_box(
     model;
     shear = 0.0,
+    material = _gas_wood(model),
+    orientation = nothing,
     mass = (
         top = _gas_film(),
         bottom = ImpermeableBC(),
@@ -1790,7 +1795,7 @@ function _gas_box(
         left = _gas_side(),
         right = _gas_side(),
     )
-    return _gas_problem(mesh, _gas_wood(model), thermal, mass)
+    return _gas_problem(mesh, material, thermal, mass; orientation)
 end
 
 # `setup` on a fixed mesh with the messages it logs.
@@ -2357,6 +2362,115 @@ end
     _tilted_grain(model)
 end
 
+# The share of its conductance the two-point flux leaves out at each face that
+# carries gas, face => share: `dropped_conductance` read with the cells beside
+# the face alone live, which leaves that face the only one counted.
+function _dropped_shares(cp)
+    topo = cp.def.setup.topology
+    ds = cp.ws.derived
+    exchanging = exchanging_faces(find_kernel(ThermalBoundaryKernel, cp.def.kernels), topo)
+    shares = Pair{Int,Float64}[]
+    alone = true
+    live = copy(ds.active)
+    for f = 1:n_faces(topo)
+        beside = [i for i in topo.faces[f].cells if i != 0]
+        length(beside) == 2 || exchanging[f] || continue
+        fill!(ds.active, false)
+        ds.active[beside] .= true
+        r = dropped_conductance(
+            _gas_kernel(cp),
+            ds,
+            topo;
+            exchanging = [g == f for g = 1:n_faces(topo)],
+        )
+        alone &= r.faces == 1
+        push!(shares, f => r.largest)
+    end
+    copyto!(ds.active, live)
+    @test alone
+    r = dropped_conductance(_gas_kernel(cp), ds, topo; exchanging)
+    @test r.faces == length(shares)
+    @test r.largest == maximum(last, shares)
+    return shares
+end
+
+# On a rectangular mesh the line of centres is the face normal. A grain that
+# leaves the mesh's lines by ψ, with the coefficients c₁ along it and c₂ across
+# it, drives (c₁ − c₂) sin ψ cos ψ along a face, whether the face lies across the
+# grain or along it, so the share is that over c₁: the cells' own coefficients,
+# the larger over the cells beside the face and over the Darcy mobility and the
+# first gas's wall coefficient. The ratios are those the start's tolerance of 1°
+# admits at each angle.
+function _turned_grain_shares(model, ρ, ψ)
+    cp, _ = _logged_setup(
+        _gas_box(model; material = _ratio_wood(model, ρ), orientation = _tilt(ψ)),
+    )
+    kernel = _gas_kernel(cp)
+    @test kernel.frames isa FaceFrames
+    topo = cp.def.setup.topology
+    share(c₁, c₂) = c₁ > 0 ? (c₁ - c₂) * sind(ψ) * cosd(ψ) / c₁ : 0.0
+    closed_form(f) = maximum(i for i in topo.faces[f].cells if i != 0) do i
+        c = axis_coefficients(kernel.frames, kernel, cp.ws.derived, i)
+        max(share(c[1].mob, c[2].mob), share(c[1].K[1], c[2].K[1]))
+    end
+    across, along = Float64[], Float64[]
+    largest = 0.0
+    for (f, η) in _dropped_shares(cp)
+        n = cp.ws.derived.geometry.face_normal[f]
+        push!(abs(n[1]) > abs(n[2]) ? across : along, η - closed_form(f))
+        largest = max(largest, η)
+    end
+    @test length(across) == 28
+    @test length(along) == 24
+    @test maximum(abs, across) <= 1e-12
+    @test maximum(abs, along) <= 1e-12
+    println(
+        "a grain $(ψ)° off the box's lines at a ratio of $ρ, $model: largest share ",
+        "$largest, off the closed form by $(maximum(abs, across)) on the faces across ",
+        "the grain and $(maximum(abs, along)) on those along it; the flux direction ",
+        "$(rad2deg(_gas_report(cp).largest))° off its line",
+    )
+end
+
+@testset "the dropped conductance of a grain off a rectangular mesh's lines by ψ is (c₁ − c₂) sin ψ cos ψ/c₁ across and along it: $model, ratio $(ρ), ψ = $(ψ)°" for model in
+                                                                                                                                                                     _GAS_MODELS,
+    ρ in (1.01, 1.1),
+    ψ in (1.0, 3.0, 10.0)
+
+    _turned_grain_shares(model, ρ, ψ)
+end
+
+# A grain normal to the section leaves the two axes across it in the plane, whose
+# coefficients are equal: the tensor conducts alike in every direction of the
+# plane. The conductance the share is measured against is that of the first axis
+# that has a part in the plane, so on a box sheared by α the share is tan α at
+# every face, whatever the coefficients along the grain.
+function _grain_across_the_section(model)
+    cp, _ = _logged_setup(
+        _gas_box(
+            model;
+            shear = 0.5,
+            material = _ratio_wood(model, 100.0),
+            orientation = grain_along(3; radial = 1),
+        ),
+    )
+    @test _gas_kernel(cp).frames isa FaceFrames
+    shares = last.(_dropped_shares(cp))
+    @test length(shares) == 52
+    @test all(η -> abs(η - tand(0.5)) <= 1e-12, shares)
+    println(
+        "a grain across the section of a box sheared by 0.5°, $model: shares ",
+        "$(extrema(shares)), off tan 0.5° by at most ",
+        "$(maximum(η -> abs(η - tand(0.5)), shares))",
+    )
+end
+
+@testset "the dropped conductance divides by the conductance along the first axis in the section's plane: a grain across the section, $model" for model in
+                                                                                                                                                  _GAS_MODELS
+
+    _grain_across_the_section(model)
+end
+
 # The gas coefficients along the tangential axis of rings about the pith
 # (material axis 3) `ρ` times those along the grain and the radius.
 _ring_wood(ρ) = _laws_wood(PerAxis(1e-6, 1e-6, ρ * 1e-6), PerAxis(1e-13, 1e-13, ρ * 1e-13))
@@ -2389,6 +2503,27 @@ end
 
 @testset "the flux direction is steady without frames and where the frames are aligned with the mesh" begin
     _steady_directions()
+end
+
+# The frames of a moving mesh turn with its faces, so the direction of `C n`
+# changes with the state, on a slab too whose grain lies along the lines of its
+# mesh, where the fixed mesh keeps it.
+function _unsteady_direction()
+    slab = _framed_box(_ratio_wood(:darcy, 10.0), grain_along(1; radial = 2))
+    answer(cp) =
+        steady_direction(_gas_kernel(cp), cp.ws.derived.geometry, cp.def.setup.topology)
+    moving = with_logger(
+        () -> setup(slab; use_ale = true, closure = :column),
+        Logging.NullLogger(),
+    )
+    @test _gas_kernel(moving).frames isa ConvectedFrames
+    @test answer(moving) === false
+    fixed, _ = _logged_setup(slab)
+    @test answer(fixed) === true
+end
+
+@testset "the flux direction is not steady under frames convected with the solid" begin
+    _unsteady_direction()
 end
 
 # Rings about the centre of an annulus of equal spans lie along and across
@@ -2596,6 +2731,201 @@ end
     :enthalpy,
 )
     _misaligned_end(energy)
+end
+
+# ============================================================================
+# Gas transport on a moving mesh
+# ============================================================================
+
+# `run()` throws an `ArgumentError`; its message.
+function _refusal(run)
+    caught = try
+        run()
+        nothing
+    catch e
+        e
+    end
+    @test caught isa ArgumentError
+    return caught === nothing ? "" : sprint(showerror, caught)
+end
+
+# The wood of `_gas_box` under Darcy flow, without its reaction.
+_unreacting_gas_wood() = Material(
+    name = :wood,
+    components = _gas_wood(:darcy).components,
+    gas_transport = LumpedTransfer(),
+)
+
+# Hexahedra 2 × 2 × 3 (2 cm × 2 cm × 1 cm): the top heated and open through the
+# film, the left side convective and open through a resistance, the others closed.
+_gas_hexahedra() = _gas_problem(
+    box_mesh(
+        collect(range(0.0, 0.02; length = 3)),
+        collect(range(0.0, 0.02; length = 3)),
+        collect(range(0.0, 0.01; length = 4)),
+    ),
+    _gas_wood(:darcy),
+    (top = _gas_heated(), left = _gas_side(), bottom = AdiabaticBC()),
+    (top = _gas_film(), left = _gas_resist(), bottom = ImpermeableBC()),
+)
+
+# Gas moves on a slab the column closure moves, the closure of a box that names
+# none.
+function _gas_on_a_moving_slab(energy)
+    problem = _gas_box(:darcy)
+    moved(; options...) = with_logger(
+        () -> setup(problem; energy_state = energy, use_ale = true, options...),
+        Logging.NullLogger(),
+    )
+    named, unnamed = moved(closure = :column), moved()
+    for cp in (named, unnamed)
+        @test is_moving(cp.def.layout)
+        @test _gas_kernel(cp) isa GasTransportKernel
+    end
+    @test unnamed.def.closure isa PotentialClosure{BitVector,Nothing}
+    @test unnamed.def.closure.free == named.def.closure.free
+end
+
+# What gas on a moving mesh is refused for, by `setup` and by `solve`: the
+# potential closure, named on a mesh that declares its columns or the default of
+# one that declares none (an annulus of equal spans, aligned with the gas
+# transport); a prescribed mesh velocity, over a material that does not react, as
+# one moving through a solid at rest needs; three dimensions, under either closure.
+function _moving_gas_refused(energy)
+    column =
+        "gas transport on a moving mesh is supported under the column closure alone " *
+        "(closure = :column, on a mesh that declares its columns)"
+    velocity =
+        "gas transport under a prescribed mesh velocity is a line's: the mesh has 2 " *
+        "dimensions"
+    dimensions =
+        "gas transport on a moving mesh needs a line or a mesh of two dimensions: the " *
+        "mesh has 3 dimensions"
+    at_rest = PrescribedCorrection((x, t) -> zero(x))
+    members = (
+        ("the potential closure named", _gas_box(:darcy), (closure = :potential,), column),
+        ("a mesh without columns", _gas_annulus(_EQUAL_SPANS), (;), column),
+        (
+            "a prescribed mesh velocity",
+            _gas_box(:darcy; material = _unreacting_gas_wood()),
+            (correction = at_rest,),
+            velocity,
+        ),
+        ("hexahedra", _gas_hexahedra(), (;), dimensions),
+        (
+            "hexahedra, the column closure named",
+            _gas_hexahedra(),
+            (closure = :column,),
+            dimensions,
+        ),
+        (
+            "hexahedra, the potential closure named",
+            _gas_hexahedra(),
+            (closure = :potential,),
+            dimensions,
+        ),
+    )
+    @testset "$name" for (name, problem, options, phrase) in members
+        for run in (setup, solve)
+            message = _refusal() do
+                run(problem; energy_state = energy, use_ale = true, options...)
+            end
+            @test occursin(phrase, message)
+        end
+    end
+end
+
+@testset "gas transport on a moving mesh: accepted under the column closure on two dimensions, refused under the potential closure, under a prescribed mesh velocity and on hexahedra: $(energy) form" for energy in
+                                                                                                                                                                                                           (
+    :temperature,
+    :enthalpy,
+)
+    _gas_on_a_moving_slab(energy)
+    _moving_gas_refused(energy)
+end
+
+# A slab of 20 × 4 cells, 10 cm by 2 cm, of an inert wood in air at 300 K,
+# impermeable below and in direct contact with air on its three other sides: the
+# permeability alone carries gas, `ρ` times as large along the grain as across it,
+# the grain turned by `ψ` degrees off the mesh's rows.
+function _turned_slab(ρ, ψ)
+    T, P = 300.0, 101325.0
+    ρ_bulk, ρ_intrinsic = 200.0, 1500.0
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic,
+        ρ = ρ_bulk,
+        c = 1500.0,
+        k = 0.15,
+        ε = 0.9,
+        λ = 0.0,
+        κ = PerAxis(ρ * 1e-13, 1e-13, 1e-13),
+    )
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    contact =
+        AmbientGasBC(GasReservoir(; P, T, mole_fractions = (air = 1.0,)); film = nothing)
+    adiabatic = AdiabaticBC()
+    return PyrolysisProblem(
+        mesh = box_mesh(range(0.0, 0.10; length = 21), range(0.0, 0.02; length = 5)),
+        material = Material(
+            name = :wood,
+            components = (wood, air),
+            gas_transport = LumpedTransfer(),
+            gas_viscosity = 2e-5,
+        ),
+        orientation = _tilt(ψ),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = adiabatic,
+                bottom = adiabatic,
+                left = adiabatic,
+                right = adiabatic,
+            ),
+            mass = (
+                top = contact,
+                bottom = ImpermeableBC(),
+                left = contact,
+                right = contact,
+            ),
+        ),
+        T_initial = x -> T,
+        ξ_initial = [x -> ρ_bulk, x -> _ρ_AIR * (1 - ρ_bulk / ρ_intrinsic)],
+        tspan = (0.0, 1.0),
+    )
+end
+
+# A moving mesh carries gas from a start whose flux direction lies along the line
+# the two-point flux is taken along, as a fixed one does: a grain turned off the
+# mesh's lines is refused with the angle of its flux at the top, on the moving
+# mesh with what its start needs.
+function _turned_grain_refused(ρ, ψ)
+    slab = _turned_slab(ρ, ψ)
+    angle = round(rad2deg(_tilted_defect(ρ, ψ)); sigdigits = 4)
+    text = Regex(
+        "the mesh is not aligned with the gas transport: at the face \\d+ of :top the " *
+        "flux direction K n lies \\Q$(angle)\\E° off the line the two-point flux is " *
+        "taken along \\(at most 1° is accepted; mean [0-9.]+° over 164 faces\\)",
+    )
+    clause =
+        "; a moving mesh carries gas from a start that meets this, its rows normal to " *
+        "its columns and the grain along either"
+    moving = _refusal(() -> setup(slab; use_ale = true, closure = :column))
+    @test occursin(text, moving)
+    @test endswith(moving, clause)
+    fixed = _refusal(() -> setup(slab; use_ale = false))
+    @test occursin(text, fixed)
+    @test !occursin("a moving mesh", fixed)
+end
+
+@testset "a grain turned off the mesh lines is refused at the start on a moving mesh: ψ = $(ψ)°, ratio $(ρ)" for ψ in
+                                                                                                                 (
+        1.0,
+        3.0,
+        10.0,
+    ),
+    ρ in (1e2, 1e3, 1e4)
+
+    _turned_grain_refused(ρ, ψ)
 end
 
 # ============================================================================

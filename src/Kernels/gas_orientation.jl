@@ -12,17 +12,19 @@ which `|C n|` counts as no flux along the normal.
 """
 const ALIGNED_TOLERANCE = 1e-10
 
-# A gas transport kernel that holds the material's frames at the faces.
+# A gas transport kernel that holds the material's frames at the faces: a
+# fixed mesh's table or a moving mesh's convected frames.
 const FramedGasKernel{M,NC,NG} =
-    GasTransportKernel{M,NC,NG,I,L,S,C,O,<:FaceFrames} where {I,L,S,C,O}
+    GasTransportKernel{M,NC,NG,I,L,S,C,O,<:Frames} where {I,L,S,C,O}
 
 """
 	transport_rows(kernels::Tuple) -> Int
 
 The rows the contributions buffer keeps per cell for the gas transport
 coefficients along the material axes: `3 (NG + 3)` where the gas transport
-kernel holds [`FaceFrames`](@ref) (per axis the wall coefficient of each of
-the `NG` gases, the molecular resistance, the Darcy mobility and the unfloored
+kernel holds the material's frames, [`FaceFrames`](@ref) or
+[`ConvectedFrames`](@ref) (per axis the wall coefficient of each of the `NG`
+gases, the molecular resistance, the Darcy mobility and the unfloored
 conductivity), 0 otherwise.
 """
 transport_rows(kernels::Tuple) = _transport_rows(find_kernel(GasTransportKernel, kernels))
@@ -30,14 +32,16 @@ _transport_rows(::Any) = 0
 _transport_rows(::FramedGasKernel{M,NC,NG}) where {M,NC,NG} = 3 * (NG + 3)
 
 """
-	axis_weights(frames::FaceFrames, ds, f) -> SVector{3}
+	axis_weights(frames, ds, f) -> SVector{3}
 
 The squares `(p_a·n)²` of the parts of face `f`'s unit normal in the derived
-state `ds` along the three material axes: the weights of a cell's coefficients
-along the axes in its coefficient along the normal, `n·C n = Σ_a c_a (p_a·n)²`.
-They sum to one for a normal in the mesh's directions.
+state `ds` along the three material axes of the frames `frames`
+([`FaceFrames`](@ref) or [`ConvectedFrames`](@ref)): the weights of a cell's
+coefficients along the axes in its coefficient along the normal,
+`n·C n = Σ_a c_a (p_a·n)²`. They sum to one for a normal in the mesh's
+directions.
 """
-@inline function axis_weights(frames::FaceFrames, ds, f)
+@inline function axis_weights(frames::Frames, ds, f)
     s = _frame(frames, ds, f)' * ds.geometry.face_normal[f]
     return s .* s
 end
@@ -63,7 +67,7 @@ end
 end
 
 """
-	axis_coefficients(frames::FaceFrames, kernel::GasTransportKernel, ds, i) -> NTuple{3}
+	axis_coefficients(frames, kernel::GasTransportKernel, ds, i) -> NTuple{3}
 
 The gas transport coefficients of cell `i` along each of the three material
 axes, `(; K, t, mob)` per axis: the wall coefficients of the kernel's gases,
@@ -72,7 +76,7 @@ that axis at the cell's positive-part concentrations, trial temperature and
 porosity.
 """
 @inline function axis_coefficients(
-    frames::FaceFrames,
+    frames::Frames,
     kernel::GasTransportKernel,
     ds::DerivedState{NC},
     i,
@@ -93,7 +97,7 @@ end
 # The coefficients of every live cell along the material axes into the buffer.
 function _axis_transport!(
     c::Contributions,
-    frames::FaceFrames,
+    frames::Frames,
     kernel::GasTransportKernel{M,NC,NG},
     ds,
     topo,
@@ -127,7 +131,7 @@ end
 # The coefficients of cell `i` along the normal of face `f`, from the buffer
 # the residual filled or (`nothing`) from the derived state.
 @inline function _face_pore(
-    frames::FaceFrames,
+    frames::Frames,
     c::Contributions,
     kernel::GasTransportKernel{M,NC,NG},
     ds,
@@ -146,7 +150,7 @@ end
     return p, (K = K, t = t, mob = mob)
 end
 @inline function _face_pore(
-    frames::FaceFrames,
+    frames::Frames,
     ::Nothing,
     kernel::GasTransportKernel{M,NC,NG},
     ds,
@@ -167,7 +171,7 @@ end
 # The conductivity of cell `i` along the normal of face `f`, smoothly floored
 # after the sum over the axes.
 @inline function _face_conductivity(
-    frames::FaceFrames,
+    frames::Frames,
     c::Contributions,
     kernel::GasTransportKernel{M,NC,NG},
     ds,
@@ -182,13 +186,13 @@ end
         CONDUCTIVITY_FLOOR,
     )
 end
-@inline _face_conductivity(frames::FaceFrames, ::Nothing, kernel, ds, f, i) = smooth_floor(
+@inline _face_conductivity(frames::Frames, ::Nothing, kernel, ds, f, i) = smooth_floor(
     dot(axis_weights(frames, ds, f), axis_conductivities(frames, ds, i)),
     CONDUCTIVITY_FLOOR,
 )
 
 # A boundary face's data with its weights along the material axes.
-@inline _along_normal(frames::FaceFrames, ds, f, data) =
+@inline _along_normal(frames::Frames, ds, f, data) =
     merge(data, (w = axis_weights(frames, ds, f),))
 
 # At a face held at a prescribed temperature that exchanges gas, under frames
@@ -225,10 +229,16 @@ without frames, and under frames where, at each face, the in-plane blocks of
 the projectors of the groups of axes that share their gas transport laws
 ([`transport_groups`](@ref)), applied to the normal, are parallel or zero.
 Where it is false the K-orthogonality defect of [`gas_orthogonality`](@ref)
-changes with the ratio of the coefficients along the axes.
+changes with the ratio of the coefficients along the axes. False under
+[`ConvectedFrames`](@ref): the frames turn with the faces of a moving mesh,
+whose solve reads [`dropped_conductance`](@ref) at every accepted state.
 """
 steady_direction(::GasTransportKernel, g, ::MeshTopology) = true
-function steady_direction(kernel::FramedGasKernel, g, topo::MeshTopology)
+function steady_direction(
+    kernel::GasTransportKernel{M,NC,NG,I,L,S,C,O,<:FaceFrames},
+    g,
+    topo::MeshTopology,
+) where {M,NC,NG,I,L,S,C,O}
     frames = kernel.frames
     groups = transport_groups(frames.axes)
     for f = 1:n_faces(topo)
@@ -246,6 +256,11 @@ function steady_direction(kernel::FramedGasKernel, g, topo::MeshTopology)
     end
     return true
 end
+steady_direction(
+    ::GasTransportKernel{M,NC,NG,I,L,S,C,O,<:ConvectedFrames},
+    g,
+    ::MeshTopology,
+) where {M,NC,NG,I,L,S,C,O} = false
 
 # `C n` of the Darcy mobility's and the first gas's wall coefficient's tensor
 # at face `f` for side `i`, each `Σ_a c_a p_a (p_a·n)` with the cell's
@@ -253,7 +268,7 @@ end
 # ALIGNED_TOLERANCE of its largest coefficient along the axes carries nothing
 # along the normal (an axis closed along it, seen through the round-off of the
 # frame): its conormal is zero, and the side has no defect for it.
-@inline function _conormals(frames::FaceFrames, kernel, ds, f, i, n)
+@inline function _conormals(frames::Frames, kernel, ds, f, i, n)
     co = axis_coefficients(frames, kernel, ds, i)
     P = _frame(frames, ds, f)
     s = P' * n
@@ -265,3 +280,33 @@ end
     v = map(primal, u)
     return sqrt(dot(v, v)) > ALIGNED_TOLERANCE * maximum(map(primal, c)) ? u : zero(u)
 end
+
+# The Darcy mobility's and the first gas's wall coefficient's `C n` at face `f`
+# for side `i`, as `_conormals` forms them, each with its tensor's conductance
+# along the grain ([`dropped_conductance`](@ref)): the frame of the face is read
+# here.
+@inline function _conductances(frames::Frames, kernel, ds, f, i, n)
+    co = axis_coefficients(frames, kernel, ds, i)
+    P = _frame(frames, ds, f)
+    s = P' * n
+    mob = SVector(co[1].mob, co[2].mob, co[3].mob)
+    wall = SVector(co[1].K[1], co[2].K[1], co[3].K[1])
+    return (P * (mob .* s), _grain_coefficient(P, mob)),
+    (P * (wall .* s), _grain_coefficient(P, wall))
+end
+
+# The conductance along the grain of the tensor `Σ_a c_a p_a p_aᵀ` whose axes
+# have the parts `p_a` (the columns of `P`) in the mesh's directions: the grain
+# is the first of the axes that has such a part, the one the frame is convected
+# along first, and the conductance is the tensor's along that part's direction,
+# which is `c_a` itself where the axis lies in the mesh's directions. On three
+# dimensions the parts are the axes themselves and it is `c_1`.
+@inline function _grain_coefficient(P::SMatrix{2,3}, c)
+    w = map(primal, c)
+    q = P[:, _grain_axis(P)]
+    return sum(w[a] * dot(P[:, a], q)^2 for a = 1:3) / dot(q, q)
+end
+@inline _grain_coefficient(P::SMatrix{3,3}, c) = primal(c[1])
+@inline _grain_axis(P::SMatrix{2,3}) =
+    dot(P[:, 1], P[:, 1]) > ALIGNED_TOLERANCE ? 1 :
+    dot(P[:, 2], P[:, 2]) > ALIGNED_TOLERANCE ? 2 : 3

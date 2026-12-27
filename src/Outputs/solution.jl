@@ -246,8 +246,8 @@ The solution at the saved times:
 - `extras`: the [`SolutionExtras`](@ref) series
 - `gas`: the [`GasDiagnostics`](@ref); on a mesh of more than one dimension
   its per-tag exchange series and its series of the extrema of the pore
-  pressure and of the K-orthogonality defect, its cell and face arrays
-  empty
+  pressure, of the K-orthogonality defect and of the dropped conductance,
+  its cell and face arrays empty
 - `snapshots`: on a mesh of more than one dimension the
   [`SnapshotStore`](@ref) of the states kept at the `snapshots` schedule
   ([`snapshot`](@ref)); `nothing` on a line
@@ -264,8 +264,14 @@ The solution at the saved times:
   down to [`CORNER_FRACTION_LIMIT`](@ref Pyrolysis.Integration.CORNER_FRACTION_LIMIT)
   of its mean over the corners), the end of the transport domain
   (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`) or, on a mesh of
-  more than one dimension, the gas transport's K-orthogonality defect above
-  1° at an accepted state (`:misaligned`); or the domain test
+  more than one dimension with gas transport, an accepted state the two-point
+  flux is not held to (`:misaligned`): on a fixed mesh the K-orthogonality
+  defect above 1°; on a moving one the share of a face's gas conductance
+  along the grain that the flux leaves out above
+  [`DROPPED_CONDUCTANCE_LIMIT`](@ref Pyrolysis.Integration.DROPPED_CONDUCTANCE_LIMIT),
+  or the alternation of the mesh's rows from one column to the next above
+  [`ROW_ALTERNATION_LIMIT`](@ref Pyrolysis.Integration.ROW_ALTERNATION_LIMIT);
+  or the domain test
   was rejecting a gas-bearing cell when the integrator stopped (`:pore_closure`,
   `:negative_gas_pressure`, `:negative_surface_pressure`), or on a moving mesh
   of more than one dimension a cell that is not valid (`:invalid_cell`, the
