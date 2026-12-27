@@ -655,18 +655,15 @@ rows, by closure:
   the last the sweep of the node corrections, `a` the velocity tolerance of
   its node times its face area; the pinned node's row and a
   prescribed-velocity row: `S = |wₙ|`, `a` the node's velocity tolerance;
-- on a mesh of more dimensions, the balance row of cell `k` of a single
-  column: `S = (|θₖ| + |θ_A|) Vₖ + Σ_f Σ_q |s_{q,f} · w_q|`, `a` the velocity
-  tolerance of its node times the derivative of the row along a change of
-  the velocity of the nodes the cell adds to the column, which keeps their
-  ties (the area of its top face on a flat-topped column); every other
-  velocity row, lateral, pinned, tied or prescribed: `S = |w|`, `a` its
+- on a mesh of more dimensions, a prescribed velocity's row: `S = |w|`, `a` its
   tolerance;
-- the potential closure's multiplier row of each live cell: `S` as the
-  column's balance row, `a` the multiplier's tolerance times the row's
-  derivative in its own multiplier, `Σ_n Σ_k (Σ_f σ s_{q(n),f})_k² / W_n` over
-  the cell's nodes `n` of positive lumped volume `W_n` and their free
-  components `k`; where that sum is not positive and finite, the velocity
+- the potential closure's multiplier row of each live cell `k`:
+  `S = (|θₖ| + |θ_A|) Vₖ + Σ_f Σ_q |s_{q,f} · w_q|`, `a` the multiplier's
+  tolerance times the row's derivative in its own multiplier,
+  `Σ_n |P_n Σ_f σ s_{q(n),f}|² / W_n` over the cell's nodes `n` of positive
+  lumped volume `W_n`, `P_n` the projection on the node's free subspace, times
+  the cell's weight where the cells are weighted; where that is not positive and
+  finite, the velocity
   tolerance of the cell's size, the multiplier's tolerance over the cell's
   size, times the sum of its face areas.
 
@@ -752,9 +749,11 @@ end
     return S
 end
 
+# A prescribed mesh velocity's rows, each a velocity component against its
+# prescribed value.
 function _closure_residual(
     check::DomainCheck,
-    cl::BalanceRowClosure,
+    ::BalanceRowClosure,
     topo::MeshTopology{D},
     ds,
     c,
@@ -763,22 +762,10 @@ function _closure_residual(
     du, tol, rtol = check.du, check.abstol, check.reltol
     mask = layout.mask
     worst = 0.0
-    g = ds.geometry
     @inbounds for nd = 1:n_nodes(layout), k = 1:D
         row = velocity_index(layout, nd, k)
         mask[row] || continue
-        cell = k == D ? check.balance_cell[nd] : 0
-        if cell == 0
-            S, a = abs(ds.w[D*(nd-1)+k]), tol[row]
-        else
-            S = _balance_scale(ds, c, topo, cell)
-            slope = zero(eltype(g.face_area))
-            for n in Closures._new_nodes(cl, cell)
-                slope += Closures._coefficient(g, topo, cell, n, D)
-            end
-            a = tol[row] * abs(slope)
-        end
-        worst = max(worst, abs(du[row]) / (rtol * S + a))
+        worst = max(worst, abs(du[row]) / (rtol * abs(ds.w[D*(nd-1)+k]) + tol[row]))
     end
     return worst
 end
@@ -800,20 +787,7 @@ function _closure_residual(
         row = multiplier_index(layout, i)
         mask[row] || continue
         S = _balance_scale(ds, c, topo, i)
-        # The row's derivative in its own multiplier, from the free components
-        # and the node weights the closure's velocities read.
-        slope = zero(eltype(g.face_area))
-        for nd in topo.cells[i].nodes
-            W = Closures._node_weight(cl, g, ds.active, nd)
-            W > 0 || continue
-            G = zero(eltype(g.face_sweep))
-            for (j, f, q, σ) in cl.sweeps[nd]
-                j == i && (G += σ * g.face_sweep[q, f])
-            end
-            for k = 1:D
-                cl.free[D*(nd-1)+k] && (slope += G[k]^2 / W)
-            end
-        end
+        slope = Closures._multiplier_slope(cl, topo, g, ds.active, i)
         a = if slope > 0 && isfinite(slope)
             tol[row] * slope
         else

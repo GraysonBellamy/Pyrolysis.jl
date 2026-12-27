@@ -66,8 +66,9 @@ end
 @testset "the tolerances of a stretched moving mesh of two dimensions" begin
     # Columns 2 mm wide over rows 1, 2, 3 and 4 mm tall: each node's position
     # tolerance along an axis is the share of the narrowest cell around it
-    # along that axis, its velocity tolerance that over the first step, and
-    # each cell's multiplier tolerance that velocity times its least extent.
+    # along that axis, and each cell's multiplier tolerance the share of its
+    # least extent squared over the first step, under the potential closure and
+    # under the column closure of a single column.
     xs = [0.0, 0.002, 0.004, 0.006]
     zs = [0.0, 0.001, 0.003, 0.006, 0.010]
     problem(xs) = PyrolysisProblem(
@@ -94,7 +95,7 @@ end
     column = setup(
         problem(xs[1:2]);
         use_ale = true,
-        closure = :balance,
+        closure = :column,
         reltol,
         threshold,
         time_scale = dt,
@@ -111,16 +112,10 @@ end
             hz = min(b > 1 ? zs[b] - zs[b-1] : Inf, b < length(zs) ? zs[b+1] - zs[b] : Inf)
             @test tol[position_index(L, nd, 1)] ≈ share * 0.002 rtol = 1e-13
             @test tol[position_index(L, nd, 2)] ≈ share * hz rtol = 1e-13
-            if cp === column
-                @test tol[velocity_index(L, nd, 1)] ≈ share * 0.002 / dt rtol = 1e-13
-                @test tol[velocity_index(L, nd, 2)] ≈ share * hz / dt rtol = 1e-13
-            end
         end
-        if cp === potential
-            for i = 1:n_cells(L)
-                e = cp.def.setup.reference.thickness[i]
-                @test tol[multiplier_index(L, i)] ≈ share * e^2 / dt rtol = 1e-13
-            end
+        for i = 1:n_cells(L)
+            e = cp.def.setup.reference.thickness[i]
+            @test tol[multiplier_index(L, i)] ≈ share * e^2 / dt rtol = 1e-13
         end
     end
 end
@@ -204,7 +199,9 @@ end
 function _meridian_tolerances()
     # Rings 1, 2 and 3 mm wide from the axis over rows 2, 1 and 2 mm tall:
     # each node's position tolerance along r and along z is the share of the
-    # narrowest cell around it along that axis, an axis node's included.
+    # narrowest cell around it along that axis, an axis node's included, and
+    # each cell's multiplier tolerance the share of its least extent squared
+    # over the first step.
     rs = [0.0, 0.001, 0.003, 0.006]
     zs = [0.0, 0.002, 0.003, 0.005]
     problem(rs) = PyrolysisProblem(
@@ -231,7 +228,7 @@ function _meridian_tolerances()
     column = setup(
         problem(rs[1:2]);
         use_ale = true,
-        closure = :balance,
+        closure = :column,
         reltol,
         threshold,
         time_scale = dt,
@@ -249,16 +246,10 @@ function _meridian_tolerances()
             hz = min(b > 1 ? zs[b] - zs[b-1] : Inf, b < length(zs) ? zs[b+1] - zs[b] : Inf)
             @test tol[position_index(L, nd, 1)] ≈ share * hr rtol = 1e-13
             @test tol[position_index(L, nd, 2)] ≈ share * hz rtol = 1e-13
-            if cp === column
-                @test tol[velocity_index(L, nd, 1)] ≈ share * hr / dt rtol = 1e-13
-                @test tol[velocity_index(L, nd, 2)] ≈ share * hz / dt rtol = 1e-13
-            end
         end
-        if cp === potential
-            for i = 1:n_cells(L)
-                e = cp.def.setup.reference.thickness[i]
-                @test tol[multiplier_index(L, i)] ≈ share * e^2 / dt rtol = 1e-13
-            end
+        for i = 1:n_cells(L)
+            e = cp.def.setup.reference.thickness[i]
+            @test tol[multiplier_index(L, i)] ≈ share * e^2 / dt rtol = 1e-13
         end
     end
 end

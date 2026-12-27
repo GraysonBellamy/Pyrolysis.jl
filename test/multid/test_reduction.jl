@@ -1,12 +1,13 @@
 using Test
+using LinearAlgebra: dot, norm
 using StaticArrays
 using Pyrolysis
 using Pyrolysis.Meshes
 using Pyrolysis.States
 using Pyrolysis.States: state_length
 using Pyrolysis.Assembly: residual!
-using Pyrolysis.Closures: BalanceRowClosure, PotentialClosure
-using Pyrolysis.Integration: setup, consistent_state!
+using Pyrolysis.Closures: NodeDirections, PotentialClosure
+using Pyrolysis.Integration: DiscreteCallback, consistent_state!, integrate, setup
 using Pyrolysis.ColoredJacobian:
     dense_jacobian,
     missing_entries,
@@ -60,7 +61,8 @@ _point(p::Copies, s, x) = p.along == 2 ? SVector(x, s) : SVector(s, x)
 # the inventory form, which is extensive, one for a temperature.
 _energy_factors(p::Copies, L) = energy_state(L) isa EnthalpyState ? p.a : ones(n_copies(p))
 
-function _wood()
+# A wood that chars to `char` of its mass and gives the rest off as gas.
+function _wood(; char = 0.25)
     virgin = SolidComponent(
         :wood,
         ρ_intrinsic = 1500.0,
@@ -70,7 +72,7 @@ function _wood()
         k = 0.15,
         ε = 0.9,
     )
-    char = SolidComponent(
+    residue = SolidComponent(
         :char,
         ρ_intrinsic = 1800.0,
         λ = 0.0,
@@ -86,9 +88,9 @@ function _wood()
         A = 1e10,
         E = 1.5e5,
         h = -3e5,
-        yields = (0.25, 0.75),
+        yields = (char, 1 - char),
     )
-    return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
+    return Material(name = :wood, components = (virgin, residue, gas), reactions = (rxn,))
 end
 
 _top() =
@@ -427,22 +429,26 @@ function _fixed_member(
     end
 end
 
-# The position rows across the line are exactly zero on the outer copy lines
-# (slip walls, the axis), their component not being free, and the round-off of
-# the pairs of a face along the line inside; the radial rows of the nodes on
-# the axis are exactly zero.
-function _across_rows(d2, L2, p::Copies, s, axis)
-    M = n_copies(p)
-    @test all(iszero, _across(d2, L2, p, (1, M + 1)))
-    @test _small("position across inside", _across(d2, L2, p, 2:M), s)
+# The copy lines whose nodes' component across the line the closure holds: every
+# one under the column closure (`columns`), whose nodes keep to their columns, the
+# outer two between slip walls, the axis being one.
+_held_lines(p::Copies, columns) = columns ? (1:(n_copies(p)+1)) : [1, n_copies(p) + 1]
+_free_lines(p::Copies, columns) = columns ? (1:0) : (2:n_copies(p))
+
+# The position rows across the line are exactly zero on the copy lines held
+# across it, and the round-off of the pairs of a face along the line on the
+# others; the radial rows of the nodes on the axis are exactly zero.
+function _across_rows(d2, L2, p::Copies, s, axis, columns)
+    @test all(iszero, _across(d2, L2, p, _held_lines(p, columns)))
+    @test _small("position across inside", _across(d2, L2, p, _free_lines(p, columns)), s)
     @test all(nd -> iszero(d2[position_index(L2, nd, 1)]), axis)
     return nothing
 end
 
 # The consistent state of each side: the box's derived node velocities along
 # the line are the line's velocities at every copy line; across it they are
-# exactly zero on the outer copy lines and the round-off inside; radially
-# exactly zero on the axis.
+# exactly zero on the copy lines held across it and round-off on the others;
+# radially exactly zero on the axis.
 function _consistent_state(
     @nospecialize(cp1),
     @nospecialize(cp2),
@@ -451,6 +457,7 @@ function _consistent_state(
     u1c,
     u2c,
     top,
+    columns,
 )
     L1, L2 = cp1.def.layout, cp2.def.layout
     p = _copies(copies, n_cells(L1))
@@ -464,7 +471,7 @@ function _consistent_state(
     @test all(isfinite, d1) && all(isfinite, d2)
     _cells_agree(d1, d2, L1, L2, p)
     _empty_cells(name, d1, d2, L1, L2, p, top)
-    _across_rows(d2, L2, p, _along(d1, d2, L1, L2, p), axis)
+    _across_rows(d2, L2, p, _along(d1, d2, L1, L2, p), axis, columns)
     along = [
         (u1c[velocity_index(L1, b)], _w(w2, _node(p, b, a), p.along)) for b = 1:(p.N+1)
         for a = 1:(M+1)
@@ -472,9 +479,36 @@ function _consistent_state(
     @test _agrees("node velocity", along; floor = θV / A)
     s_w = max(maximum(q -> abs(q[1]), along), θV / A)
     across(lines) = [_w(w2, _node(p, b, a), 3 - p.along) for b = 1:(p.N+1) for a in lines]
-    @test all(iszero, across((1, M + 1)))
-    @test _small("node velocity across inside", across(2:M), s_w)
+    @test all(iszero, across(_held_lines(p, columns)))
+    @test _small("node velocity across inside", across(_free_lines(p, columns)), s_w)
     @test all(nd -> iszero(_w(w2, nd, 1)), axis)
+    return nothing
+end
+
+# The box state `u2c` with its multipliers level by level: those of copy 1, moved
+# off by a part that varies along the line, in every copy.
+function _level_multipliers(u2c, L2, p::Copies)
+    u2 = copy(u2c)
+    for l = 1:p.N
+        φ = u2c[multiplier_index(L2, _cell(p, l, 1))] * (1 + 0.2sin(l))
+        for c = 1:n_copies(p)
+            u2[multiplier_index(L2, _cell(p, l, c))] = φ
+        end
+    end
+    return u2
+end
+
+# The box's multiplier rows, divided by their copy's factor, against the line's
+# balance rows, on the scale of the largest volume change rate `θV` at least.
+function _balance_rows(d1, d2, @nospecialize(cp1), L2, p::Copies, θV)
+    L1, row_node = cp1.def.layout, cp1.def.closure.row_node
+    rows = [
+        (
+            d1[velocity_index(L1, row_node[l])],
+            d2[multiplier_index(L2, _cell(p, l, c))] / p.a[c],
+        ) for l = 1:p.N for c = 1:n_copies(p)
+    ]
+    @test _agrees("multiplier against balance", rows; floor = θV)
     return nothing
 end
 
@@ -484,19 +518,21 @@ end
 # are the line's balance rows, the same expression of the same velocities,
 # strain rates and volumes, carrying the copy's factor `a` as the volumes do,
 # and every node of a level moves with copy line 1 to round-off.
-function _level_state(@nospecialize(cp1), @nospecialize(cp2), copies, name, u1, u2c, top)
+function _level_state(
+    @nospecialize(cp1),
+    @nospecialize(cp2),
+    copies,
+    name,
+    u1,
+    u2c,
+    top,
+    columns,
+)
     L1, L2 = cp1.def.layout, cp2.def.layout
     p = _copies(copies, n_cells(L1))
     N, M = p.N, n_copies(p)
     A = cp1.def.setup.reference.cross_section
-    row_node = cp1.def.closure.row_node
-    u2 = copy(u2c)
-    for l = 1:N
-        φ = u2c[multiplier_index(L2, _cell(p, l, 1))] * (1 + 0.2sin(l))
-        for c = 1:M
-            u2[multiplier_index(L2, _cell(p, l, c))] = φ
-        end
-    end
+    u2 = _level_multipliers(u2c, L2, p)
     d2 = _residual(cp2, u2)
     w2 = copy(cp2.ws.derived.w)
     v1 = copy(u1)
@@ -508,10 +544,8 @@ function _level_state(@nospecialize(cp1), @nospecialize(cp2), copies, name, u1, 
     @test all(isfinite, d1) && all(isfinite, d2)
     _cells_agree(d1, d2, L1, L2, p)
     _empty_cells(name, d1, d2, L1, L2, p, top)
-    _across_rows(d2, L2, p, _along(d1, d2, L1, L2, p), _axis_nodes(cp2))
-    multiplier(l, c) = d2[multiplier_index(L2, _cell(p, l, c))] / p.a[c]
-    rows = [(d1[velocity_index(L1, row_node[l])], multiplier(l, c)) for l = 1:N for c = 1:M]
-    @test _agrees("multiplier against balance", rows; floor = θV)
+    _across_rows(d2, L2, p, _along(d1, d2, L1, L2, p), _axis_nodes(cp2), columns)
+    _balance_rows(d1, d2, cp1, L2, p, θV)
     s_w = max(maximum(b -> abs(v1[velocity_index(L1, b)]), 1:(N+1)), θV / A)
     along(b, a) = _w(w2, _node(p, b, a), p.along)
     spread = [along(b, a) - along(b, 1) for b = 1:(N+1) for a = 1:(M+1)]
@@ -525,11 +559,11 @@ function _potential_start(@nospecialize(cp1), @nospecialize(cp2), copies)
     return nothing
 end
 
-# The box under the potential closure between slip walls against the line
-# under its balance rows. The closure's unknowns are one multiplier per cell
-# and its node velocities are derived, so the rows are compared at two
-# algebraic states: the consistent state of each side, and level-lifted
-# multipliers.
+# The box under the potential closure, between slip walls or with every node kept
+# to its column (`columns`), against the line under its balance rows. The
+# closure's unknowns are one multiplier per cell and its node velocities are
+# derived, so the rows are compared at two algebraic states: the consistent state
+# of each side, and level-lifted multipliers.
 function _potential_member(
     @nospecialize(cp1),
     @nospecialize(cp2),
@@ -538,73 +572,36 @@ function _potential_member(
     top,
     energy;
     member = "potential",
+    columns = false,
 )
     M = n_copies(_copies(copies, n_cells(cp1.def.layout)))
     @testset "$member, M = $M, lifted start, $energy form" begin
         _potential_start(cp1, cp2, copies)
     end
-    for (name, u1) in pairs(states)
-        u1c = copy(u1)
-        consistent_state!(u1c, cp1.def, cp1.ws, _T_EVAL)
-        u2c = _lift(u1c, cp1, cp2, copies)
-        consistent_state!(u2c, cp2.def, cp2.ws, _T_EVAL)
-        @testset "$member (consistent), M = $M, $name, $energy form" begin
-            _consistent_state(cp1, cp2, copies, name, u1c, u2c, top)
-        end
-        @testset "$member (level-lifted), M = $M, $name, $energy form" begin
-            _level_state(cp1, cp2, copies, name, u1, u2c, top)
-        end
-    end
+    _potential_states(cp1, cp2, copies, states, top, energy, member, columns)
 end
 
-function _balance_start(@nospecialize(cp1), @nospecialize(cp2), copies)
-    @test cp2.def.closure isa BalanceRowClosure
-    @test length(cp2.def.closure.ties) == n_cells(cp1.def.layout)
-    _lifted_start(cp1, cp2, copies)
-    return nothing
-end
-
-# The single column under its balance rows, on copy lines 1 and 2: the rows
-# of its leading nodes (copy line 1) are the line's balance rows, carrying
-# the copy's factor `a` as the volumes do; the rows of its pinned nodes are
-# the line's pinned row, the node's velocity, exactly; the ties (copy line 2)
-# and the rows across the line vanish on a lifted state.
-function _balance_state(@nospecialize(cp1), @nospecialize(cp2), copies, name, u1, top)
-    L1, L2 = cp1.def.layout, cp2.def.layout
-    p = _copies(copies, n_cells(L1))
-    N = p.N
-    d1 = _residual(cp1, u1)
-    θV = _θV(cp1)
-    d2 = _residual(cp2, _lift(u1, cp1, cp2, p))
-    @test all(isfinite, d1) && all(isfinite, d2)
-    _cells_agree(d1, d2, L1, L2, p)
-    _empty_cells(name, d1, d2, L1, L2, p, top)
-    _along(d1, d2, L1, L2, p)
-    @test all(iszero, _across(d2, L2, p, 1:2))
-    @test all(nd -> iszero(d2[position_index(L2, nd, 1)]), _axis_nodes(cp2))
-    row(b, a) = d2[velocity_index(L2, _node(p, b, a), p.along)]
-    balance = [(d1[velocity_index(L1, b)], row(b, 1) / p.a[1]) for b = 2:(N+1)]
-    @test _agrees("velocity", balance; floor = θV)
-    @test row(1, 1) == row(1, 2) == d1[velocity_index(L1, 1)]
-    @test all(b -> iszero(row(b, 2)), 2:(N+1))
-    @test all(nd -> iszero(d2[velocity_index(L2, nd, 3 - p.along)]), 1:n_nodes(L2))
-    return nothing
-end
-
-function _balance_member(
+function _potential_states(
     @nospecialize(cp1),
     @nospecialize(cp2),
     copies,
     states,
     top,
     energy,
+    member,
+    columns,
 )
-    @testset "balance, M = 1, lifted start, $energy form" begin
-        _balance_start(cp1, cp2, copies)
-    end
+    M = n_copies(_copies(copies, n_cells(cp1.def.layout)))
     for (name, u1) in pairs(states)
-        @testset "balance, M = 1, $name, $energy form" begin
-            _balance_state(cp1, cp2, copies, name, u1, top)
+        u1c = copy(u1)
+        consistent_state!(u1c, cp1.def, cp1.ws, _T_EVAL)
+        u2c = _lift(u1c, cp1, cp2, copies)
+        consistent_state!(u2c, cp2.def, cp2.ws, _T_EVAL)
+        @testset "$member (consistent), M = $M, $name, $energy form" begin
+            _consistent_state(cp1, cp2, copies, name, u1c, u2c, top, columns)
+        end
+        @testset "$member (level-lifted), M = $M, $name, $energy form" begin
+            _level_state(cp1, cp2, copies, name, u1, u2c, top, columns)
         end
     end
 end
@@ -655,10 +652,17 @@ end
         _fixed_member(cp1f, cp2, M, fixed_states, top, energy)
         cp2 = _moving(box; energy_state = energy, slip = _SLIP)
         _potential_member(cp1m, cp2, M, moving_states, top, energy)
-        if M == 1
-            cp2 = _moving(box; energy_state = energy, closure = :balance)
-            _balance_member(cp1m, cp2, 1, moving_states, top, energy)
-        end
+        cp2 = _moving(box; energy_state = energy, closure = :column)
+        _potential_member(
+            cp1m,
+            cp2,
+            M,
+            moving_states,
+            top,
+            energy;
+            member = "column",
+            columns = true,
+        )
     end
 end
 
@@ -681,8 +685,13 @@ _radii(shift) = [x[1] + shift for x in stretched_mesh(0.01, 8, 1.1).positions]
 # radially. The box pins no node on a solid section (`setup` holds the axis
 # nodes' radius) and its inner face on a hollow one, and under the potential
 # closure it slides along its ends in `z`.
-_section_mesh(r, p) =
-    box_mesh(r, p.x; coordinates = Cylindrical(), pinned = r[1] == 0 ? () : (:left,))
+_section_mesh(r, p; kwargs...) = box_mesh(
+    r,
+    p.x;
+    coordinates = Cylindrical(),
+    pinned = r[1] == 0 ? () : (:left,),
+    kwargs...,
+)
 
 const _ENDS_SLIP = (:bottom => 2, :top => 2)
 
@@ -744,8 +753,9 @@ const _RING_RADII =
     (0.5 .* [0.0, 1.0], 0.5 .* [0.0, 0.6, 1.0], 0.5 .* [0.0, 0.3, 0.6, 0.8, 1.0])
 
 # On a moving mesh the box's `:bottom` is pinned, as the line's first node is;
-# under the potential closure it slides along its side, and `setup` holds the
-# axis nodes' radius.
+# under the potential closure it slides along its side, under the column closure
+# its nodes keep to their columns along the axis, and `setup` holds the axis
+# nodes' radius.
 function _radially_uniform(energy)
     line = _deck_line()
     cp1 = setup(line; energy_state = energy)
@@ -764,10 +774,17 @@ function _radially_uniform(energy)
         _fixed_member(cp1, cp2, p, states, top, energy)
         cp2 = _moving(box; energy_state = energy, slip = (:right => 1,))
         _potential_member(cp1m, cp2, p, moving_states, top, energy)
-        if n_copies(p) == 1
-            cp2 = _moving(box; energy_state = energy, closure = :balance)
-            _balance_member(cp1m, cp2, p, moving_states, top, energy)
-        end
+        cp2 = _moving(box; energy_state = energy, closure = :column)
+        _potential_member(
+            cp1m,
+            cp2,
+            p,
+            moving_states,
+            top,
+            energy;
+            member = "column",
+            columns = true,
+        )
     end
 end
 
@@ -777,6 +794,299 @@ end
     :enthalpy,
 )
     _radially_uniform(energy)
+end
+
+# The column closure in every geometry whose columns are lines, on eight and on
+# twenty stretched cells: planar columns, unit and of unequal widths, the
+# columns of a meridian section along its axis and along its radius, solid and
+# hollow, and columns oblique to the coordinates. The four physical states of
+# `_states` alone.
+_heights(N) = [x[1] for x in stretched_mesh(0.01, N, N == 8 ? 1.1 : 1.05).positions]
+_physical(s) = (; s.start, s.mixed, s.hot, s.perturbed)
+
+# Planar columns of the widths `b` [m] and unit depth.
+_widths(N, b) = Copies(N, [0.0; cumsum(b)], b, 2)
+const _UNEQUAL = ([0.005], [0.003, 0.007], [0.005, 0.003, 0.007, 0.004])
+
+const _INNER_FILM = ConvectiveBC(h = 15.0, T_inf = 300.0)
+
+# The volumes of the box's cells, the areas of their faces across the columns and
+# their lumped volumes at either end of the column against the line's cells, each
+# divided by its copy's factor.
+function _column_metrics(@nospecialize(cp1), @nospecialize(cp2), p::Copies)
+    _residual(cp1, cp1.u0)
+    _residual(cp2, cp2.u0)
+    g1, g2 = cp1.ws.derived.geometry, cp2.ws.derived.geometry
+    t1, t2 = cp1.def.setup.topology, cp2.def.setup.topology
+    volume, area, lumped = ntuple(_ -> NTuple{2,Float64}[], 3)
+    for l = 1:p.N, c = 1:n_copies(p)
+        i = _cell(p, l, c)
+        push!(volume, (g1.cell_volume[l], g2.cell_volume[i] / p.a[c]))
+        for s = 1:2
+            node = t1.cells[l].nodes[s]
+            f1 = only(f for f in t1.cells[l].faces if node in t1.faces[f].nodes)
+            f2 = t2.cells[i].faces[2(p.along-1)+s]
+            push!(area, (g1.face_area[f1], g2.face_area[f2] / p.a[c]))
+            corners = p.along == 2 ? (2s - 1, 2s) : (s, s + 2)
+            W = sum(a -> g2.cell_node_volume[a, i], corners)
+            push!(lumped, (g1.cell_node_volume[s, l], W / p.a[c]))
+        end
+    end
+    @test _agrees("cell volume", volume)
+    @test _agrees("face area", area)
+    @test _agrees("lumped volume", lumped)
+    return nothing
+end
+
+# The line `line` against each `copies => box` of `boxes` under the column closure,
+# whose holds are coordinate components and whose cells are weighted where
+# `weighted`.
+function _column_rows(energy, line, boxes, member; weighted = false)
+    cp1 = _moving(line; energy_state = energy)
+    top = _top_cell(cp1)
+    states = _physical(_states(cp1, top))
+    for (p, box) in boxes
+        cp2 = _moving(box; energy_state = energy, closure = :column)
+        M = n_copies(p)
+        @testset "the column closure reproduces the line's rows: $member, M = $M, $energy form" begin
+            @testset "the closure and the metrics" begin
+                closure = cp2.def.closure
+                @test closure isa PotentialClosure && closure.free isa BitVector
+                @test (closure.cell_weight !== nothing) == weighted
+                _maps(cp1, cp2, p)
+                _column_metrics(cp1, cp2, p)
+            end
+            _potential_states(cp1, cp2, p, states, top, energy, "column", true)
+        end
+    end
+end
+
+function _planar_columns(energy, N)
+    z = _heights(N)
+    sides =
+        (top = _top(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC())
+    for (width, copies) in (
+        "1 m wide" => [_copies(M, N) for M in (1, 2, 4)],
+        "of unequal widths" => [_widths(N, b) for b in _UNEQUAL],
+    )
+        boxes = [p => _deck_box(box_mesh(p.x, z), 2, sides) for p in copies]
+        _column_rows(energy, _deck_line(line_mesh(z)), boxes, "columns $width, N = $N")
+    end
+end
+
+function _axial_columns(energy, N)
+    z = _heights(N)
+    sides = (top = _top(), bottom = AdiabaticBC(), right = AdiabaticBC())
+    boxes = map(_RING_RADII) do ρ
+        _rings(N, ρ) => _deck_box(box_mesh(ρ, z; coordinates = Cylindrical()), 2, sides)
+    end
+    member = "unequal rings, axial columns, N = $N"
+    _column_rows(energy, _deck_line(line_mesh(z)), boxes, member; weighted = true)
+end
+
+function _radial_columns(energy, N, shift)
+    r = _heights(N) .+ shift
+    solid = iszero(shift)
+    inner = solid ? AdiabaticBC() : _INNER_FILM
+    ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
+    sides = solid ? ends : merge(ends, (left = inner,))
+    boxes = map((1, 2, 4)) do M
+        p = _rows(N, M)
+        p => _deck_box(_section_mesh(r, p; columns = 1), 1, sides)
+    end
+    line = _deck_line(line_mesh(r; coordinates = Cylindrical()); bottom = inner)
+    member = "radial columns, $(solid ? "from the axis" : "hollow"), N = $N"
+    _column_rows(energy, line, boxes, member)
+end
+
+# Columns oblique to the coordinates: node line `a` of the copies runs from
+# `base[a]` along the unit vector `direction[a]`, its node at the line's
+# coordinate `s` at `base[a] + s direction[a]`.
+struct Oblique
+    copies::Copies
+    base::Vector{SVector{2,Float64}}
+    direction::Vector{SVector{2,Float64}}
+end
+_copies(o::Oblique, N) = o.copies
+
+# A line state as a state of the oblique columns: `_lift`'s cells, every node on
+# its column.
+function _lift_oblique(u1, @nospecialize(cp1), @nospecialize(cp2), o::Oblique)
+    L1, L2 = cp1.def.layout, cp2.def.layout
+    p = o.copies
+    u2 = _lift(u1, cp1, cp2, o)
+    for b = 1:(p.N+1), a = 1:(n_copies(p)+1)
+        x = o.base[a] + u1[position_index(L1, b)] * o.direction[a]
+        for k = 1:2
+            u2[position_index(L2, _node(p, b, a), k)] = x[k]
+        end
+    end
+    return u2
+end
+
+# The part along its column of each node's vector `v2(node)` against the line's
+# `v1(line node)`, and the part across it, which is round-off.
+function _oblique_rows(kind, v1, v2, o::Oblique; floor = 0.0)
+    p = o.copies
+    along, across = NTuple{2,Float64}[], Float64[]
+    for b = 1:(p.N+1), a = 1:(n_copies(p)+1)
+        v, d = v2(_node(p, b, a)), o.direction[a]
+        push!(along, (v1(b), dot(v, d)))
+        push!(across, norm(v - dot(v, d) * d))
+    end
+    @test _agrees("$kind along the column", along; floor)
+    @test _small("$kind across the column", across, max(maximum(abs ∘ first, along), floor))
+    return nothing
+end
+
+# The cell rows; the energy rows' largest difference on their scale is returned
+# and asserted only where `conducts`.
+function _oblique_cells(d1, d2, L1, L2, o::Oblique, conducts)
+    difference = 0.0
+    for (kind, pairs) in _cell_kinds(d1, d2, L1, L2, o)
+        if kind == "energy" && !conducts
+            difference = maximum(q -> abs(q[1] - q[2]), pairs) / maximum(abs ∘ first, pairs)
+        else
+            @test _agrees(kind, pairs)
+        end
+    end
+    return difference
+end
+
+# The two algebraic states of `_potential_member` on oblique columns: the
+# consistent state of each side, and level-lifted multipliers with the line moving
+# as copy line 1 does.
+function _oblique_state(
+    @nospecialize(cp1),
+    @nospecialize(cp2),
+    o::Oblique,
+    u1,
+    conducts::Bool,
+)
+    L1, L2 = cp1.def.layout, cp2.def.layout
+    p = o.copies
+    A = cp1.def.setup.reference.cross_section
+    rows(d) = nd -> SVector(d[position_index(L2, nd, 1)], d[position_index(L2, nd, 2)])
+    velocities(w) = nd -> SVector(_w(w, nd, 1), _w(w, nd, 2))
+    compared(v1, d1, d2, w2, θV) = begin
+        @test all(isfinite, d1) && all(isfinite, d2)
+        _oblique_rows("position", b -> d1[position_index(L1, b)], rows(d2), o)
+        _oblique_rows(
+            "node velocity",
+            b -> v1[velocity_index(L1, b)],
+            velocities(w2),
+            o;
+            floor = θV / A,
+        )
+        _oblique_cells(d1, d2, L1, L2, o, conducts)
+    end
+
+    u1c = copy(u1)
+    consistent_state!(u1c, cp1.def, cp1.ws, _T_EVAL)
+    u2c = _lift_oblique(u1c, cp1, cp2, o)
+    consistent_state!(u2c, cp2.def, cp2.ws, _T_EVAL)
+    d1 = _residual(cp1, u1c)
+    θV = _θV(cp1)
+    d2 = _residual(cp2, u2c)
+    consistent = compared(u1c, d1, d2, cp2.ws.derived.w, θV)
+
+    d2 = _residual(cp2, _level_multipliers(u2c, L2, p))
+    w2 = copy(cp2.ws.derived.w)
+    v1 = copy(u1c)
+    for b = 1:(p.N+1)
+        v1[velocity_index(L1, b)] = dot(velocities(w2)(_node(p, b, 1)), o.direction[1])
+    end
+    d1 = _residual(cp1, v1)
+    θV = _θV(cp1)
+    lifted = compared(v1, d1, d2, w2, θV)
+    _balance_rows(d1, d2, cp1, L2, p, θV)
+    return max(consistent, lifted)
+end
+
+function _oblique_columns(energy, line, boxes, member; conducts = true)
+    cp1 = _moving(line; energy_state = energy)
+    states = _physical(_states(cp1, _top_cell(cp1)))
+    for (o, box) in boxes
+        M = n_copies(o.copies)
+        cp2 = _moving(box; energy_state = energy, closure = :column)
+        @testset "the column closure reproduces the line's rows: $member, M = $M, $energy form" begin
+            @test cp2.def.closure.free isa NodeDirections
+            @test cp2.def.closure.cell_weight === nothing
+            energies = map(states) do u1
+                _oblique_state(cp1, cp2, o, u1, conducts)
+            end
+            conducts ||
+                @info "energy rows against the line's, not asserted ($member, M = $M, $energy form)" energies
+        end
+    end
+end
+
+# The slab of unequal columns turned by 30°.
+function _turned_columns(energy, N)
+    z = _heights(N)
+    R = SMatrix{2,2}(cosd(30), sind(30), -sind(30), cosd(30))
+    up = R * SVector(0.0, 1.0)
+    sides =
+        (top = _top(), bottom = AdiabaticBC(), left = AdiabaticBC(), right = AdiabaticBC())
+    boxes = map(_UNEQUAL) do b
+        p = _widths(N, b)
+        box = PyrolysisProblem(
+            mesh = box_mesh(p.x, z; transform = y -> R * y),
+            material = _wood(),
+            bc_set = BoundaryConditionSet(thermal = sides),
+            T_initial = x -> _T(dot(x, up)),
+            ξ_initial = [x -> f(dot(x, up)) for f in _ξ],
+            tspan = (0.0, 1.0),
+        )
+        Oblique(p, [R * SVector(x, 0.0) for x in p.x], fill(up, length(p.x))) => box
+    end
+    member = "a slab turned by 30°, N = $N"
+    _oblique_columns(energy, _deck_line(line_mesh(z)), boxes, member)
+end
+
+# A hollow sector between its symmetry planes against the cylindrical line, whose
+# measure is a unit axial length: the sector's cells have straight chords, so a cell
+# of angle `δ` has `sin(δ)/2π` of its line cell's volume and its faces across the
+# rays the same share of the line's sweep. Conduction reads the distances from the
+# cells' centroids, which on chords are not the circles', so the energy rows
+# differ from the line's by the chords' error, which is shown.
+function _sector_columns(energy, N)
+    r = _heights(N) .+ 0.004
+    θ = [0.0, 0.15, 0.5, 0.6, 1.0]
+    boxes = map((1, 2, 4)) do M
+        angles = θ[1:(M+1)]
+        p = Copies(N, angles, sin.(diff(angles)) ./ 2π, 1)
+        box = PyrolysisProblem(
+            mesh = sector_mesh(r, angles; pinned = (:inner,)),
+            material = _wood(),
+            bc_set = BoundaryConditionSet(
+                thermal = (outer = _top(), inner = _INNER_FILM),
+                symmetry = (:start, :stop),
+            ),
+            T_initial = x -> _T(norm(x)),
+            ξ_initial = [x -> f(norm(x)) for f in _ξ],
+            tspan = (0.0, 1.0),
+        )
+        rays = [SVector(cos(a), sin(a)) for a in angles]
+        Oblique(p, zero(rays), rays) => box
+    end
+    line = _deck_line(line_mesh(r; coordinates = Cylindrical()); bottom = _INNER_FILM)
+    member = "a sector's radial columns, N = $N"
+    _oblique_columns(energy, line, boxes, member; conducts = false)
+end
+
+@testset "the column closure reproduces the line's rows: $(energy) form" for energy in (
+    :temperature,
+    :enthalpy,
+)
+    for N in (8, 20)
+        _planar_columns(energy, N)
+        _axial_columns(energy, N)
+        _radial_columns(energy, N, 0.0)
+        _radial_columns(energy, N, 0.004)
+        _turned_columns(energy, N)
+        _sector_columns(energy, N)
+    end
 end
 
 # A box under the material's frame against the line along one of its axes.
@@ -1786,11 +2096,11 @@ _columns() = [(M, _integrated_box(M)) for M in (1, 2, 4)]
 # back series the axis.
 _cylinder() = _integrated_line(uniform_mesh(0.01, _N; coordinates = Cylindrical()))
 
-function _rows_box(M)
+function _rows_box(M; kwargs...)
     r = [x[1] for x in uniform_mesh(0.01, _N; coordinates = Cylindrical()).positions]
     p = _rows(_N, M)
     ends = (right = _top(), bottom = AdiabaticBC(), top = AdiabaticBC())
-    return p, _integrated_box(_section_mesh(r, p), ends)
+    return p, _integrated_box(_section_mesh(r, p; kwargs...), ends)
 end
 
 const _AXIS_SERIES = (surface = :right, back = :axis)
@@ -1913,22 +2223,25 @@ function _default_first_step(
     end
 end
 
+_shown(d) = (; d.T, d.top, d.spread)
+
 # A moving box against the line under its balance rows: the box's error
 # norms average over rows the line does not have, so the steps differ and the
 # difference is the integrators' error, falling with the tolerance.
 function _falls(@nospecialize(lines), @nospecialize(boxes), copies, member)
     M = n_copies(_copies(copies, _N))
-    @info "steps of the line and the box ($member, M = $M), reltol 1e-6 and 1e-8" line =
-        _counts.(lines) box = _counts.(boxes)
     @test all(s -> s.retcode === :Success, (lines..., boxes...))
     @test all(k -> snapshot_times(boxes[k]) == boxes[k].t == lines[k].t, 1:2)
     coarse = _differences(lines[1], boxes[1], copies)
     fine = _differences(lines[2], boxes[2], copies)
+    residuals = map(b -> b.statistics.largest_constraint_residual, Tuple(boxes))
+    @info "the line and the box ($member, M = $M), reltol 1e-6 and 1e-8" counts =
+        map(_counts, (lines..., boxes...)) coarse = _shown(coarse) fine = _shown(fine) residuals
     @test coarse.T <= 3e-5 && fine.T <= 1e-6
     @test fine.T <= coarse.T / 10
     @test coarse.top <= 1e-10 && fine.top <= coarse.top / 10
     @test coarse.spread <= 1e-10 && fine.spread <= 1e-10
-    @test all(b -> b.statistics.largest_constraint_residual <= 1, boxes)
+    @test all(<=(1), residuals)
     return nothing
 end
 
@@ -1940,17 +2253,26 @@ function _moving_solves(problem, energy; kwargs...)
     return [solved(reltol) for reltol in (1e-6, 1e-8)]
 end
 
+# The box `problem` under the column closure against the moving `lines`. The
+# solves are the testset's own, so one that throws fails its member alone.
+function _column_after_integration(energy, lines, problem, copies, member; series = (;))
+    M = n_copies(_copies(copies, _N))
+    @testset "the column closure reproduces the moving line after integration: $member, M = $M, $energy form" begin
+        boxes = _moving_solves(problem, energy; closure = :column, series...)
+        _falls(lines, boxes, copies, "column, $member")
+    end
+end
+
 function _moving_members(energy)
     lines = _moving_solves(_integrated_line(), energy)
+    for M in (1, 2, 4)
+        _column_after_integration(energy, lines, _integrated_box(M), M, "planar")
+    end
     for M in (1, 2, 4)
         boxes = _moving_solves(_integrated_box(M), energy; slip = _SLIP)
         @testset "potential, M = $M, after integration, $energy form" begin
             _falls(lines, boxes, M, "potential")
         end
-    end
-    boxes = _moving_solves(_integrated_box(1), energy; closure = :balance)
-    @testset "balance, M = 1, after integration, $energy form" begin
-        _falls(lines, boxes, 1, "balance")
     end
 end
 
@@ -1982,15 +2304,26 @@ function _radially_uniform_moving(energy)
     end
 end
 
-# The planar column against the box of one ring about the axis on its node
-# heights, both under their balance rows: the ring is a single column of
-# cells, its `:bottom` pinned as the line's first node is.
-function _radially_uniform_balance(energy)
+# Both sections under the column closure: the planar column against the box of `M`
+# unequal rings, its columns along the axis, and the cylinder against the box of
+# `M` rows, its columns along the radius from the axis.
+function _sections_by_columns(energy)
     lines = _moving_solves(_integrated_line(), energy)
-    p, box = _rings_box(_RING_RADII[1])
-    boxes = _moving_solves(box, energy; closure = :balance)
-    @testset "balance, one ring, after integration, $energy form" begin
-        _falls(lines, boxes, p, "balance, one ring")
+    for ρ in _RING_RADII
+        p, box = _rings_box(ρ)
+        _column_after_integration(energy, lines, box, p, "unequal rings, axial columns")
+    end
+    lines = _moving_solves(_cylinder(), energy)
+    for M in (1, 2, 4)
+        p, box = _rows_box(M; columns = 1)
+        _column_after_integration(
+            energy,
+            lines,
+            box,
+            p,
+            "radial columns from the axis";
+            series = _AXIS_SERIES,
+        )
     end
 end
 
@@ -2011,9 +2344,184 @@ if !_fast()
         :temperature,
         :enthalpy,
     )
+        _sections_by_columns(energy)
         _axially_uniform_moving(energy)
         _radially_uniform_moving(energy)
-        _radially_uniform_balance(energy)
+    end
+end
+
+# A square of 6 × 6 cells of side 1 cm, uniform at 650 K and adiabatic, whose wood
+# chars to half its volume within a minute: every cell reacts as a cell alone, so
+# the temperature, the concentrations and the volume ratios stay uniform however
+# the columns share the motion. The columns run along axis `k`; where `shifted`
+# every node inside moves along its column by up to half a cell, so the rows
+# across the columns are bent.
+function _uniform_reacting(coordinates, k, shifted)
+    L = 0.01
+    bend(x) = 0.0008 * sin(π * x[k] / L) * sin(2π * x[3-k] / L + 0.5)
+    along = SVector(k == 1, k == 2)
+    grid = range(0.0, L; length = 7)
+    mesh = box_mesh(
+        grid,
+        grid;
+        coordinates,
+        columns = k,
+        transform = shifted ? (x -> x + bend(x) * along) : identity,
+    )
+    tags = filter(!=(:axis), collect(boundary_tags(mesh.topology)))
+    return PyrolysisProblem(
+        mesh = mesh,
+        material = _wood(char = 0.15),
+        bc_set = BoundaryConditionSet(
+            thermal = NamedTuple(tag => AdiabaticBC() for tag in tags),
+        ),
+        T_initial = x -> 650.0,
+        ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.5],
+        tspan = (0.0, 60.0),
+    )
+end
+
+# A callback that keeps the state of every accepted step in `states`.
+_keeping(states) = DiscreteCallback(
+    (u, t, integrator) -> true,
+    integrator -> (push!(states, copy(integrator.u)); nothing);
+    save_positions = (false, false),
+)
+
+# The largest spreads over the cells at the accepted steps, the concentrations on
+# the scale of the solid's and of the gas's at the start.
+function _uniform_spreads(@nospecialize(problem), energy, reltol)
+    cp = setup(problem; use_ale = true, closure = :column, reltol, energy_state = energy)
+    states = [copy(cp.u0)]
+    sol = integrate(cp; callback = _keeping(states))
+    ds = cp.ws.derived
+    spread(v) = maximum(v) - minimum(v)
+    T, ξ, ratio = 0.0, zeros(3), 0.0
+    derive!(ds, states[1], cp.def.layout, cp.def.setup)
+    V₀ = copy(ds.V)
+    for u in states
+        derive!(ds, u, cp.def.layout, cp.def.setup)
+        T = max(T, spread(ds.T))
+        for (j, scale) in enumerate((500.0, 500.0, 0.5))
+            ξ[j] = max(ξ[j], spread(ds.ξ[j, :]) / scale)
+        end
+        ratio = max(ratio, spread(ds.V ./ V₀))
+    end
+    return (;
+        sol.retcode,
+        steps = length(states) - 1,
+        T,
+        ξ = Tuple(ξ),
+        ratio,
+        left = maximum(ds.V ./ V₀),
+    )
+end
+
+function _stays_uniform(energy)
+    for (name, coordinates, k) in (
+            ("planar", Planar(), 2),
+            ("a section with axial columns", Cylindrical(), 2),
+            ("a section with radial columns", Cylindrical(), 1),
+        ),
+        shifted in (false, true),
+        reltol in (1e-4, 1e-6, 1e-8)
+
+        rows = shifted ? "shifted rows" : "straight rows"
+        @testset "$name, $rows, reltol $reltol, $energy form" begin
+            s = _uniform_spreads(_uniform_reacting(coordinates, k, shifted), energy, reltol)
+            @info "spreads over the cells ($name, $rows, reltol $reltol, $energy form)" s
+            @test s.retcode === :Success
+            @test s.left <= 0.51
+            @test s.T <= 1e3 * reltol
+            @test all(<=(1e2 * reltol), s.ξ)
+            @test s.ratio <= 1e2 * reltol
+        end
+    end
+end
+
+# A slab of 4 × 8 cells, 2 cm × 1 cm, uniform across its columns: the least norm
+# moves every level as one, so holding the nodes to their columns and letting them
+# slide between walls give the same motion, and the same steps.
+_slab_between_walls() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 9)),
+    material = _wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _top(),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> _T(x[2]),
+    ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+    tspan = (0.0, 60.0),
+)
+
+function _column_against_walls(energy, reltol)
+    solved(; kwargs...) = _solved(
+        _slab_between_walls();
+        energy_state = energy,
+        reltol,
+        dt = 0.1,
+        use_ale = true,
+        kwargs...,
+    )
+    states = Vector{Float64}[]
+    column = solved(closure = :column, callback = _keeping(states))
+    walls = solved(closure = :potential, slip = _SLIP)
+    counts(s) = (
+        s.statistics.accepted,
+        s.statistics.rejected,
+        s.statistics.jacobians,
+        s.statistics.linear_solves,
+    )
+    @test column.retcode === walls.retcode === :Success
+    @test snapshot_times(column) == snapshot_times(walls) == column.t
+    @test counts(column) == counts(walls)
+    T, x = 0.0, zeros(2)
+    for k in eachindex(column.t)
+        a, b = snapshot(column, k), snapshot(walls, k)
+        T = max(T, maximum(abs, a.T .- b.T))
+        for i = 1:2
+            x[i] = max(x[i], maximum(n -> abs(a.x[n][i] - b.x[n][i]), eachindex(a.x)))
+        end
+    end
+    # At the accepted steps: an output between two of them is interpolated, which
+    # rounds even a component at rest.
+    L = column.definition.layout
+    x₀ = column.problem.mesh.positions
+    lateral = maximum(
+        abs(u[position_index(L, nd, 1)] - x₀[nd][1]) for u in states for nd = 1:n_nodes(L)
+    )
+    @info "the column closure and slip walls (reltol $reltol, $energy form)" column =
+        counts(column) walls = counts(walls) T x = Tuple(x) lateral
+    @test T <= 1e3 * reltol
+    @test x[1] <= 1e2 * reltol * 0.02
+    @test x[2] <= 1e2 * reltol * 0.01
+    @test length(states) > 100
+    @test lateral == 0
+    return nothing
+end
+
+if !_fast()
+    @testset "a uniform reacting state stays uniform under the column closure: $(energy) form" for energy in
+                                                                                                   (
+        :temperature,
+        :enthalpy,
+    )
+        _stays_uniform(energy)
+    end
+    @testset "the column closure and the potential closure between slip walls agree on a laterally uniform slab: $(energy) form" for energy in
+                                                                                                                                     (
+        :temperature,
+        :enthalpy,
+    )
+        for reltol in (1e-6, 1e-8)
+            @testset "reltol $reltol" begin
+                _column_against_walls(energy, reltol)
+            end
+        end
     end
 end
 
@@ -2425,10 +2933,10 @@ end
             moving_states,
         ),
         (
-            "balance rows, M = 1",
+            "column closure, M = 2",
             cp1m,
-            _moving(_deck_box(1, z); energy_state = energy, closure = :balance),
-            1,
+            _moving(box; energy_state = energy, closure = :column),
+            2,
             moving_states,
         ),
     )

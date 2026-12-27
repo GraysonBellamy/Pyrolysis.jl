@@ -40,10 +40,7 @@ gradients; the two-point form, [`TwoPoint`](@ref), has none), one otherwise.
   node, the masses and energy of its cell (through the strain rate), the
   area and the lateral rate, and under a [`LayerCorrection`](@ref) what the
   corrections of its cell's two nodes read: the positions of the nodes of
-  the cells beside it. On a column of more than one dimension a lateral or pinned
-  component reaches itself, a tied component its leader's, a balance row
-  every velocity component and position of its cell's nodes and its cell's
-  masses and energy; a prescribed velocity its node's position.
+  the cells beside it. A prescribed velocity reaches its node's position.
 - A multiplier row reaches the multipliers of the cells that share a node
   with its cell, the positions of their nodes (through the velocities of its
   cell's nodes), and its cell's masses and energy.
@@ -338,21 +335,6 @@ function _velocity_pattern!(
                 add!(r, position_index(layout, nd, m))
             end
         end
-    end
-    correction isa PrescribedCorrection && return nothing
-    for (nd, leader) in closure.ties
-        add!(velocity_index(layout, nd, D), velocity_index(layout, leader, D))
-    end
-    for k in closure.order
-        r = velocity_index(layout, closure.row_node[k], D)
-        for m in topo.cells[k].nodes, a = 1:D
-            add!(r, velocity_index(layout, m, a))
-            add!(r, position_index(layout, m, a))
-        end
-        for j = 1:n_components(layout)
-            add!(r, mass_index(layout, k, j))
-        end
-        add!(r, energy_index(layout, k))
     end
     return nothing
 end

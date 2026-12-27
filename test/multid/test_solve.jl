@@ -289,13 +289,13 @@ end
         )
         _same_rows(cp1, cp2, M)
     end
-    @testset "moving, one column, balance rows" begin
+    @testset "moving, one column, column closure" begin
         cp1 = setup(_line(n = 8; material); energy_state = energy, use_ale = true)
         cp2 = setup(
             _box(n = 8, M = 1; material);
             energy_state = energy,
             use_ale = true,
-            closure = :balance,
+            closure = :column,
         )
         _same_rows(cp1, cp2, 1)
     end
@@ -353,9 +353,9 @@ _inert_box(; three = false, tend = 20.0) = PyrolysisProblem(
         ("fixed", _example, (;)),
         ("moving between slip walls", _example, (; use_ale = true, slip = _SLIP)),
         (
-            "one column",
+            "one column, column closure",
             () -> _box(n = 8, M = 1; tend = 1.0),
-            (; use_ale = true, closure = :balance),
+            (; use_ale = true, closure = :column),
         ),
         (
             "a prescribed mesh velocity",

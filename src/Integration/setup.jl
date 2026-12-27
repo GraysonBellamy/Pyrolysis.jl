@@ -60,8 +60,8 @@ function _require_supported(
                 throw(ArgumentError("`$name` applies to meshes of two or three dimensions"))
         end
     else
-        closure in (:potential, :balance) ||
-            throw(ArgumentError("closure must be :potential or :balance, got :$closure"))
+        closure in (:column, :potential) ||
+            throw(ArgumentError("closure must be :column or :potential, got :$closure"))
         line = (
             "in-depth radiation" => radiation_model !== SURFACE_ABSORPTION,
             "gas transport on a moving mesh" => use_ale && moves,
@@ -1021,49 +1021,110 @@ _floored_areas(kernel, ::MeshTopology{1}, g0) = kernel
 _floored_areas(kernel, topo::MeshTopology{D}, g0) where {D} =
     geometric_dimension(topo) > D ? with_area_floors(kernel, g0) : kernel
 
-# The coordinate axis each symmetry tag of a moving mesh is normal to, as
-# `tag => k`: every face of the tag has `|n_k| ≥ 1 − 10⁻¹²` at the reference
-# positions. The velocity component `k` of the tag's nodes is then held at
-# zero, so the plane stays in place; a tag normal to no coordinate axis is
-# refused. None on a line.
-function _symmetry_axes(bc_set, topo::MeshTopology{D}, g0) where {D}
-    held = Pair{Symbol,Int}[]
+# The direction each symmetry tag of a moving mesh is normal to, whose velocity
+# component the tag's nodes hold at zero, so the plane stays in place: the
+# coordinate axis `k` (`tag => k`) where every face of the tag has
+# `|n_k| ≥ 1 − 10⁻¹²` at the reference positions, else the unit normal its faces
+# share to the same bound; a tag whose faces share none is refused. None on a
+# line.
+function _symmetry_normals(bc_set, topo::MeshTopology{D}, g0) where {D}
+    held = Pair{Symbol,Union{Int,SVector{D,Float64}}}[]
     D == 1 && return held
     for tag in bc_set.symmetry
-        faces = boundary_faces(topo, tag)
-        k = findfirst(k -> all(f -> abs(g0.face_normal[f][k]) >= 1 - 1e-12, faces), 1:D)
-        k === nothing && throw(
+        normal = _plane_normal(topo, g0, tag)
+        normal === nothing && throw(
             ArgumentError(
-                "the symmetry tag :$tag is not normal to a coordinate axis: a symmetry " *
-                "face of a moving mesh must be",
+                "the symmetry tag :$tag is not a plane: a symmetry face of a moving " *
+                "mesh must be",
             ),
         )
-        push!(held, tag => k)
+        push!(held, tag => normal)
     end
     return held
 end
 
+# The normal the faces of boundary tag `tag` share at the reference geometry `g0`: the
+# coordinate axis `k` where every face has `|n_k| ≥ 1 − 10⁻¹²`, else the unit normal of
+# its first face where every face's lies along it to the same bound; `nothing` where
+# the faces share none.
+function _plane_normal(topo::MeshTopology{D}, g0, tag) where {D}
+    normals = [g0.face_normal[f] for f in boundary_faces(topo, tag)]
+    k = findfirst(k -> all(n -> abs(n[k]) >= 1 - 1e-12, normals), 1:D)
+    k === nothing || return k
+    plane = first(normals)
+    return all(n -> abs(dot(n, plane)) >= 1 - 1e-12, normals) ? plane : nothing
+end
+
+# The weight of each cell in the column closure's norm: on a mesh with a revolved
+# direction whose columns are declared as the axis of revolution, the inverse square
+# of the mean radius of the cell's nodes over the section's outer radius, so that the
+# freedom of a level of cells does not grow towards the axis; none elsewhere, where the
+# cells of a level count alike. The radius is the first coordinate and the axis the
+# last. The outer radius makes the weight a number of the order of one at the outer
+# surface: the multipliers keep the units, and there the size, their tolerance is
+# stated in.
+function _cell_weights(topo::MeshTopology{D}, positions) where {D}
+    geometric_dimension(topo) > D && topo.columns === D || return nothing
+    r = [
+        sum(nd -> positions[nd][1], cell.nodes) / length(cell.nodes) for cell in topo.cells
+    ]
+    return (maximum(first, positions) ./ r) .^ 2
+end
+
+# The column closure needs one node at rest on every line of nodes along the columns,
+# at one of its ends: with none the line floats, and one held inside it, or both its
+# ends, take the freedom the cells' balances leave their level. A refusal names the
+# line and, where it holds too much, the tags that do.
+function _require_held_lines(cl::PotentialClosure, topo::MeshTopology, positions)
+    rest = nodes_at_rest(cl, topo)
+    (; lines, tags) = node_lines(topo, positions; at_rest = rest)
+    for (line, ends) in zip(lines, tags)
+        count(nd -> rest[nd], line) == 1 && rest[line[1]] && continue
+        name = _line_name(line, ends)
+        any(nd -> rest[nd], line) || throw(
+            ArgumentError(
+                "$name has no node at rest: under the column closure one end of every " *
+                "line is held, by a pinned tag, a symmetry plane or the axis",
+            ),
+        )
+        beyond = [nd for nd in line[2:end] if rest[nd]]
+        holding = sort!(
+            unique(
+                topo.faces[f].tag for fs in values(topo.boundary_tags) for
+                f in fs if any(in(beyond), topo.faces[f].nodes) &&
+                    all(nd -> rest[nd], topo.faces[f].nodes)
+            ),
+        )
+        throw(
+            ArgumentError(
+                "$name has $(count(nd -> rest[nd], line)) nodes at rest" *
+                (isempty(holding) ? "" : ", held by $(join(repr.(holding), ", "))") *
+                ": under the column closure every line has one, at one of its ends",
+            ),
+        )
+    end
+    return nothing
+end
+
+# A line of nodes along a mesh's columns, by its two ends and their boundary tags.
+_line_name(line, ends) =
+    "the line of nodes from node $(line[1]) ($(repr(ends[1]))) to node $(line[end]) " *
+    "($(repr(ends[2])))"
+
 # The (node, component) pairs the symmetry tags and the axis `held` hold at
-# zero under a prescribed mesh velocity. The balance rows of a column hold
-# the lateral components of every node and the pinned nodes already: there a
-# tag is accepted on a lateral side or where its nodes are pinned, and refused
-# otherwise.
-function _held_by_node(held, topo::MeshTopology{D}, correction) where {D}
+# zero under a prescribed mesh velocity, which holds coordinate components
+# alone. None on a line.
+function _held_by_node(held, topo::MeshTopology)
     bound = Tuple{Int,Int}[]
     for (tag, k) in held
+        k isa Int || throw(
+            ArgumentError(
+                "the symmetry tag :$tag is not normal to a coordinate axis: under a " *
+                "prescribed mesh velocity a symmetry face must be",
+            ),
+        )
         nodes = unique(nd for f in boundary_faces(topo, tag) for nd in topo.faces[f].nodes)
-        if correction isa PrescribedCorrection
-            append!(bound, ((nd, k) for nd in nodes))
-        else
-            k < D ||
-                all(in(topo.pinned), nodes) ||
-                throw(
-                    ArgumentError(
-                        "the balance rows hold the symmetry tag :$tag only on a lateral " *
-                        "side of the column or where its nodes are pinned",
-                    ),
-                )
-        end
+        append!(bound, ((nd, k) for nd in nodes))
     end
     return unique!(sort!(bound))
 end
@@ -1421,13 +1482,16 @@ each below `band` (by default [`CORRECTION_BAND`](@ref) there), going with it
 `threshold` also scales the mass tolerances; `sources` is the external-source
 hook.
 
-On a mesh of quadrilaterals or hexahedra the closure is `:potential` (the
-default), one multiplier per cell with the node velocities of minimum
-lumped-volume norm that satisfy every cell's volume balance
-([`PotentialClosure`](@ref)), the pinned nodes at rest and on each `tag => k`
-of `slip` the component `k` zero; or `:balance`, the balance rows of a single
-column of cells; the potential closure is meant for a slab between slip walls with
-one free surface, not for a body shrinking freely on several sides. `history`
+On a mesh of quadrilaterals or hexahedra both closures hold one multiplier per
+cell, with the node velocities of minimum lumped-volume norm that satisfy every
+cell's volume balance ([`PotentialClosure`](@ref)), the pinned nodes at rest and
+on each `tag => k` of `slip` the component `k` zero. Under `:column` every node
+keeps to the direction of its column, which the mesh declares, so all of a
+cell's volume change goes along the columns, and every line of nodes along them is
+held at one end, by a pinned tag, a symmetry plane or the axis; under `:potential`
+(the default) a node moves in every direction no wall holds, which is meant for a
+slab between slip walls with one free surface, not for a body shrinking freely on
+several sides. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
 mass) and `deformation` the deformation gradient (the identity at the
 start) on a moving mesh. In-depth radiation, the variable cross section,
@@ -1448,7 +1512,11 @@ On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
 cells on the axis take the mirror datum in their gradient fits where the
 conduction fits gradients, the axis takes no boundary condition, and
-`deformation` is refused. Under an orientation the normal of every face of a
+`deformation` is refused; under `:column` on a section whose columns are declared as
+its axial coordinate each cell counts in the norm by the inverse square of its mean
+radius at the start, so that the motion near the axis does not grow with the mesh
+(columns given node by node count every cell alike). Under an orientation the normal
+of every face of a
 symmetry tag or the axis is a principal direction of the material's frame
 there, in either form of the conduction, or the problem is refused.
 """
@@ -1585,7 +1653,7 @@ function setup(
     state_setup = StateSetup(topo, material, laws, reference, caloric, gas, mask)
     chi = material.lateral_shrinkage_law !== nothing
     history = history || chi
-    potential = use_ale && closure === :potential && !(correction isa PrescribedCorrection)
+    potential = use_ale && D > 1 && !(correction isa PrescribedCorrection)
     layout = StateLayout(
         NC,
         topo,
@@ -1604,11 +1672,18 @@ function setup(
     ]
     lateral = chi ? LateralShrinkage(material, topo.cross_section, sum(M0)) : nothing
     held =
-        use_ale ? vcat(_symmetry_axes(problem.bc_set, topo, g0), _axis_hold(topo)) :
+        use_ale ? vcat(_symmetry_normals(problem.bc_set, topo, g0), _axis_hold(topo)) :
         Pair{Symbol,Int}[]
     cl =
         !use_ale ? nothing :
-        potential ? PotentialClosure(topo; slip = (slip..., held...)) :
+        potential ?
+        PotentialClosure(
+            topo;
+            slip = (slip..., held...),
+            columns = closure === :column,
+            cell_weight = closure === :column ? _cell_weights(topo, mesh.positions) :
+                          nothing,
+        ) :
         hold_components(
             BalanceRowClosure(
                 topo;
@@ -1622,8 +1697,11 @@ function setup(
                 ),
                 lateral,
             ),
-            _held_by_node(held, topo, correction),
+            _held_by_node(held, topo),
         )
+    potential &&
+        closure === :column &&
+        _require_held_lines(cl::PotentialClosure, topo, mesh.positions)
     cl === nothing ||
         rank_check(cl, topo, g0) ||
         throw(ArgumentError("the closure's rows do not determine the mesh's motion"))

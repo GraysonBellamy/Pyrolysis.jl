@@ -193,7 +193,18 @@ end
     )
     @test setup(_example(material = _wood(λ = 1e-5), distorted = false)) isa
           Pyrolysis.Integration.PreparedProblem
-    @test_throws ArgumentError setup(p; use_ale = true, closure = :balance)
+    # The slab's lines of nodes are bent inside its outline, so its mesh declares
+    # no columns.
+    @test_throws "the column closure needs a mesh that declares its columns" setup(
+        p;
+        use_ale = true,
+        closure = :column,
+    )
+    @test_throws "closure must be :column or :potential, got :balance" setup(
+        p;
+        use_ale = true,
+        closure = :balance,
+    )
     @test_throws ArgumentError setup(
         p;
         use_ale = true,
@@ -333,6 +344,115 @@ end
     @info "largest per-cell balance residual at the accepted states, $(energy) form" r2 r1
     @test all(>(3.5), log2.(r2[1:(end-1)] ./ r2[2:end]))
     @test all(r2 .<= 5 .* r1)
+end
+
+# The solid at 750 K on `mesh`, insulated on every face but an axis of
+# revolution's, which takes no condition.
+function _insulated(mesh; energy, kw...)
+    topo = mesh.topology
+    axis = isempty(axis_faces(topo)) ? () : (:axis,)
+    tags = filter(t -> !(t in axis), Tuple(boundary_tags(topo)))
+    problem = PyrolysisProblem(
+        mesh = mesh,
+        material = _wood(),
+        bc_set = BoundaryConditionSet(
+            thermal = NamedTuple{tags}(map(t -> AdiabaticBC(), tags)),
+        ),
+        T_initial = x -> 750.0,
+        ξ_initial = [x -> 450.0, x -> 15.0, x -> 0.5],
+        tspan = (0.0, 1.0),
+    )
+    return setup(
+        problem;
+        energy_state = energy,
+        use_ale = true,
+        abstol = 1e-10,
+        reltol = 1e-10,
+        kw...,
+    )
+end
+
+# The cells' balances of the mesh `box` under the column closure, its columns
+# along the axis `k`, beside those of the line `line` of the same cells along a
+# column, for the fixed steps `steps`, each half the one before. The steps
+# `outside` are run and their figures printed, not asserted.
+function _column_balance_order(name, box, line, k, steps, energy; outside = ())
+    cp = _insulated(box; energy, closure = :column)
+    cp1 = _insulated(line; energy)
+    layout = cp.def.layout
+    du = zeros(state_length(layout))
+    residual!(du, cp.u0, cp.def, 0.0, cp.ws)
+    c, ds = cp.ws.contributions, cp.ws.derived
+    @test maximum(abs, c.r_multiplier) <= 1e-12 * maximum(abs, c.θ .* ds.V_eval)
+    free_end = position_index(layout, n_nodes(layout), k)
+    dts = (outside..., steps...)
+    r2, r1 = Float64[], Float64[]
+    for dt in dts
+        worst, sol = _algebraic_residuals(cp, dt)
+        push!(r2, worst)
+        push!(r1, first(_algebraic_residuals(cp1, dt)))
+        @test sol.u[end][free_end] < cp.u0[free_end]
+    end
+    orders = log2.(r2[1:(end-1)] ./ r2[2:end])
+    line_orders = log2.(r1[1:(end-1)] ./ r1[2:end])
+    @info "largest per-cell balance residual at the accepted states under the column " *
+          "closure, $(name), $(energy) form" dts r2 = Tuple(r2) r1 = Tuple(r1) orders =
+        Tuple(orders) line_orders = Tuple(line_orders) over_the_line = Tuple(r2 ./ r1)
+    first_step = length(outside) + 1
+    @test all(>(3.5), orders[first_step:end])
+    @test all(r2[first_step:end] .<= 5 .* r1[first_step:end])
+end
+
+# The insulated slab of uniform temperature on meshes that move by the column
+# closure: columns up a slab and along a meridian section's axis, each the
+# planar line, and radial columns from the axis, the cylindrical line. From a
+# step of 0.1 s the cylindrical line's own error does not fall at the method's
+# order, so the radial columns' steps start at 0.05 s.
+@testset "the per-cell volume balance at the integrator's order under the column closure: $(name), $(energy) form" for (
+        name,
+        box,
+        line,
+        k,
+        steps,
+        outside,
+    ) in (
+        (
+            "a slab",
+            () -> box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4)),
+            () -> uniform_mesh(0.01, 3),
+            2,
+            (0.1, 0.05, 0.025),
+            (),
+        ),
+        (
+            "a meridian section, axial columns",
+            () -> box_mesh(
+                range(0.0, 0.02; length = 5),
+                range(0.0, 0.01; length = 4);
+                coordinates = Cylindrical(),
+            ),
+            () -> uniform_mesh(0.01, 3),
+            2,
+            (0.1, 0.05, 0.025),
+            (),
+        ),
+        (
+            "a meridian section, radial columns",
+            () -> box_mesh(
+                range(0.0, 0.01; length = 4),
+                range(0.0, 0.01; length = 5);
+                coordinates = Cylindrical(),
+                columns = 1,
+            ),
+            () -> line_mesh(range(0.0, 0.01; length = 4); coordinates = Cylindrical()),
+            1,
+            (0.05, 0.025, 0.0125),
+            (0.1,),
+        ),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _column_balance_order(name, box(), line(), k, steps, energy; outside)
 end
 
 # The largest number of stored entries in a row: the lower bound of any

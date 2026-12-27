@@ -63,9 +63,9 @@ callbacks. `progress` draws a progress bar, a read-only observer as well.
 
 `use_ale`, `correction`, `lagrangian`, `deactivation`, `band`, `closure` and
 `slip` are those of [`setup`](@ref). On a mesh of two or three
-dimensions a moving mesh is a slab between slip walls with one free surface
-(the potential closure with `slip`), a single column of cells
-(`closure = :balance`) or a prescribed mesh velocity; the potential closure
+dimensions a moving mesh keeps its nodes to their columns (`closure = :column`),
+is a slab between slip walls with one free surface (the potential closure with
+`slip`), or moves with a prescribed velocity; the potential closure
 without walls runs, and is not a model of a body shrinking freely on several
 sides. A proposed state with a live cell whose map has a non-positive
 Jacobian determinant at a corner is rejected, and a solve that fails on such

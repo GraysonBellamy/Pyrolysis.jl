@@ -1588,32 +1588,52 @@ function _symmetry_refusals()
         symmetry = :left,
     )
     @test_throws ArgumentError _symmetric_setup(box; symmetry = (:middle,))
-    # An oblique symmetry face of a moving mesh; the same face on a fixed one.
+    # An oblique symmetry face: on a moving mesh the closure holds its normal, which a
+    # prescribed mesh velocity, holding coordinate components alone, does not; a side
+    # that is no plane has no one normal to hold.
     slanted = box_mesh([0.0, 0.3, 0.6, 1.0], [0.0, 0.4, 1.0]; transform = _shear)
-    @test_throws "not normal to a coordinate axis" _symmetric_setup(
+    @test _symmetric_setup(slanted) isa Pyrolysis.Integration.PreparedProblem
+    @test _symmetric_setup(
         slanted;
         use_ale = true,
         slip = (:bottom => 2,),
+        closure = :potential,
+    ) isa Pyrolysis.Integration.PreparedProblem
+    @test_throws "not normal to a coordinate axis: under a prescribed mesh velocity" _symmetric_setup(
+        slanted;
+        use_ale = true,
+        correction = PrescribedCorrection((x, t) -> zero(x)),
     )
-    @test _symmetric_setup(slanted) isa Pyrolysis.Integration.PreparedProblem
-    # Under the balance rows of a column a symmetry face across its axis needs
-    # its nodes pinned; on a lateral side it is held already.
+    curved = box_mesh(
+        [0.0, 0.3, 0.6, 1.0],
+        [0.0, 0.4, 1.0];
+        transform = x -> SVector(x[1] + 0.1x[2]^2, x[2]),
+    )
+    @test_throws "is not a plane" _symmetric_setup(
+        curved;
+        use_ale = true,
+        slip = (:bottom => 2,),
+        closure = :potential,
+    )
+    # Under the column closure a symmetry face across the columns holds their ends, so
+    # it is refused where the other ends are pinned, and accepted on the pinned base;
+    # a face along the columns holds what the columns hold already.
     column = box_mesh([0.0, 1.0], [0.0, 0.4, 1.0])
-    @test_throws "only on a lateral side" _symmetric_setup(
+    @test_throws "has 2 nodes at rest, held by :top" _symmetric_setup(
         column;
         symmetry = (:top,),
         thermal = (right = HeatFluxBC(2e4),),
         use_ale = true,
-        closure = :balance,
+        closure = :column,
     )
-    @test _symmetric_setup(column; use_ale = true, closure = :balance) isa
+    @test _symmetric_setup(column; use_ale = true, closure = :column) isa
           Pyrolysis.Integration.PreparedProblem
     @test _symmetric_setup(
         column;
         symmetry = (:bottom,),
         thermal = (top = HeatFluxBC(2e4),),
         use_ale = true,
-        closure = :balance,
+        closure = :column,
     ) isa Pyrolysis.Integration.PreparedProblem
 end
 

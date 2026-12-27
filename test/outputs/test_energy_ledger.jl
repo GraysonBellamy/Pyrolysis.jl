@@ -279,8 +279,9 @@ _swirl(x, t) = 1e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * sin(2π * t)
 # Heat through three tags, a flux that varies along the top; the cross term of
 # the face fluxes on distorted cells of a wood and char whose axes are turned
 # by 30° in the section; a moving metric with the reaction's strain rates
-# under the potential closure and the column's balance rows; a prescribed mesh
-# velocity over a solid at rest, whose faces carry mass and its enthalpy.
+# under the potential closure and under the column closure, of one column and
+# of four; a prescribed mesh velocity over a solid at rest, whose faces carry
+# mass and its enthalpy.
 const _PLANAR_DECKS = (
     "open sides" => (
         () -> _planar(
@@ -303,7 +304,9 @@ const _PLANAR_DECKS = (
     ),
     "potential closure" =>
         (() -> _planar(), (; use_ale = true, slip = (:left => 1, :right => 1))),
-    "column balance" => (() -> _planar(nx = 1), (; use_ale = true, closure = :balance)),
+    "column closure, one column" =>
+        (() -> _planar(nx = 1), (; use_ale = true, closure = :column)),
+    "column closure" => (() -> _planar(), (; use_ale = true, closure = :column)),
     "prescribed velocity" => (
         () -> _planar(inert = true, top = HeatFluxBC(2e4)),
         (; use_ale = true, correction = PrescribedCorrection(_swirl)),
@@ -723,9 +726,9 @@ _swirl_meridian(x, t) =
 # the cross term of the face fluxes on distorted cells of a wood and char
 # whose axes turn about the azimuth away from the axis; an inner face of
 # nonzero area; a moving metric weighted by the radius under the potential
-# closure and the column's balance rows, with the reaction's strain rates; a
-# prescribed mesh velocity over a solid at rest, whose moving faces carry mass
-# and its enthalpy.
+# closure and under the column closure, of one ring and of four, with the
+# reaction's strain rates; a prescribed mesh velocity over a solid at rest,
+# whose moving faces carry mass and its enthalpy.
 const _MERIDIAN_DECKS = (
     "from the axis, a flux map on top, the side convective" =>
         (() -> _meridian(thermal = _heated()), (;)),
@@ -751,10 +754,12 @@ const _MERIDIAN_DECKS = (
         () -> _meridian(thermal = _heated()),
         (; use_ale = true, slip = (:right => 1,)),
     ),
-    "column balance" => (
+    "column closure, one ring" => (
         () -> _meridian(nr = 1, thermal = _heated()),
-        (; use_ale = true, closure = :balance),
+        (; use_ale = true, closure = :column),
     ),
+    "column closure" =>
+        (() -> _meridian(thermal = _heated()), (; use_ale = true, closure = :column)),
     "prescribed velocity" => (
         () -> _meridian(
             inert = true,

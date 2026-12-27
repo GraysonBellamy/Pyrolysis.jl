@@ -8,7 +8,8 @@ using Pyrolysis.States
 using Pyrolysis.States: StateLayout, state_length
 using Pyrolysis.Kernels: Contributions
 using Pyrolysis.Closures
-using Pyrolysis.Closures: PotentialClosure, consistent_multipliers, multiplier_rows!
+using Pyrolysis.Closures:
+    PotentialClosure, WeightedPotentialClosure, consistent_multipliers, multiplier_rows!
 
 # A single inert solid on a moving `mesh`: its derived state at the mesh's
 # positions and empty contributions, the closure's unknowns `unknowns`.
@@ -39,10 +40,11 @@ function _state(mesh; unknowns = :velocities)
     return (; ds, c, setup, topo, D, n)
 end
 
-# The potential closure's velocities and balance residuals at strain rates θ.
-function _potential(mesh, θ; slip = ())
+# The potential closure's velocities and balance residuals at strain rates θ, every
+# node kept to its column with `columns`.
+function _potential(mesh, θ; slip = (), columns = false)
     s = _state(mesh; unknowns = :multipliers)
-    cl = PotentialClosure(s.topo; slip)
+    cl = PotentialClosure(s.topo; slip, columns)
     s.c.θ .= θ
     s.ds.multiplier .= consistent_multipliers(cl, s.c, s.ds, s.topo)
     correction!(s.ds, cl, s.setup)
@@ -240,8 +242,8 @@ end
     @test maximum(abs, r.c.r_multiplier) < 1e-14
 end
 
-@testset "a column of more than one dimension: the balance rows equal the line's: $(D)D" for D in
-                                                                                             (
+@testset "a column of more than one dimension under the column closure moves as the line's balance rows: $(D)D" for D in
+                                                                                                                    (
     2,
     3,
 )
@@ -249,28 +251,19 @@ end
     width = 0.3
     mesh = D == 2 ? box_mesh([0.0, width], z) : box_mesh([0.0, width], [0.0, 1.0], z)
     θ = [0.3, -0.1, 0.5, 0.2, 0.4]
-    s = _state(mesh)
-    cl = BalanceRowClosure(s.topo)
-    @test rank_check(cl, s.topo, s.ds.geometry)
-    @test cl.order == collect(1:5)
-    s.c.θ .= θ
-    w = consistent_velocities!(zeros(D * n_nodes(s.topo)), cl, s.c, s.ds, s.topo, 0.0)
+    r = _potential(mesh, θ; columns = true)
+    @test rank_check(r.cl, r.topo, r.ds.geometry)
     line = _state(line_mesh(z; cross_section = D == 2 ? width : width * 1.0))
     lc = BalanceRowClosure(line.topo)
     line.c.θ .= θ
     w1 = consistent_velocities!(zeros(6), lc, line.c, line.ds, line.topo, 0.0)
-    W = reshape(w, D, :)
-    @test norm(W[1:(D-1), :]) == 0
+    @test norm(r.w[1:(D-1), :]) == 0
     for (nd, p) in enumerate(mesh.positions)
         level = findfirst(==(p[D]), z)
-        @test W[D, nd] ≈ w1[level] rtol = 1e-13 atol = 1e-16
+        @test r.w[D, nd] ≈ w1[level] rtol = 1e-13 atol = 1e-16
     end
-    # The rows vanish at the consistent velocities.
-    s.ds.w .= w
-    Closures._velocity_rows!(s.c, cl, cl.correction, s.ds, s.topo, 0.0)
-    @test maximum(abs, s.c.r_velocity) < 1e-15
-    # A mesh of two columns is refused.
-    @test_throws ArgumentError BalanceRowClosure(box_mesh(0:0.5:1.0, z).topology)
+    # The balances vanish at the consistent multipliers.
+    @test maximum(abs, r.c.r_multiplier) < 1e-15
 end
 
 # ============================================================================
@@ -466,8 +459,8 @@ end
 end
 
 # One column of cells from the axis to the side under a uniform strain rate
-# θ: the rows hold every radial component at zero, and the cross sections,
-# each the disc of radius R, rise at the axial velocity θ z.
+# θ: the nodes keep to their columns, so every radial component is zero, and the
+# cross sections, each the disc of radius R, rise at the axial velocity θ z.
 function _axis_column()
     R = 0.004
     z = [0.0, 0.001, 0.0025, 0.0045, 0.007, 0.01]
@@ -482,20 +475,19 @@ function _axis_column()
         ξ_initial = [x -> 1000.0],
         tspan = (0.0, 1.0),
     )
-    cp = setup(problem; use_ale = true, closure = :balance)
+    cp = setup(problem; use_ale = true, closure = :column)
     cl = cp.def.closure
-    @test cl isa BalanceRowClosure
+    @test cl isa WeightedPotentialClosure
+    @test all(==(first(cl.cell_weight)), cl.cell_weight)
     topo = cp.def.setup.topology
     @test length(_axis_nodes(topo)) == length(z)
     ds, c = cp.ws.derived, cp.ws.contributions
     θ = 0.7
     c.θ .= θ
-    W = reshape(
-        consistent_velocities!(zeros(2 * n_nodes(topo)), cl, c, ds, topo, 0.0),
-        2,
-        :,
-    )
-    @test all(iszero, W[1, :])
+    ds.multiplier .= consistent_multipliers(cl, c, ds, topo)
+    correction!(ds, cl, cp.def.setup)
+    W = reshape(copy(ds.w), 2, :)
+    @test all(w -> w === 0.0, W[1, :])
     for (nd, p) in enumerate(problem.mesh.positions)
         @test abs(W[2, nd] - θ * p[2]) <= 1e-12 * θ * z[end]
     end

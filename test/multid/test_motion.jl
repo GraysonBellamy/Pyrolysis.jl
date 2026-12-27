@@ -7,7 +7,7 @@ using Pyrolysis
 using Pyrolysis.Meshes
 using Pyrolysis.States
 using Pyrolysis.States: state_length
-using Pyrolysis.Assembly: residual!
+using Pyrolysis.Assembly: Assembly, residual!
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.Integration: setup, rodas5p_policy, default_linear_solver
 
@@ -149,7 +149,9 @@ end
 
 # A single skewed cell whose node velocities follow a linear field `v = L x`:
 # the cell's mean velocity gradient is `L` exactly, and its deformation
-# gradient's row is `L F`.
+# gradient's row is `L F`. The closure derives the node velocities from its
+# multipliers, so the field is written over the derived ones and the
+# deformation rows are evaluated alone.
 @testset "the deformation gradient's row carries L F: $(D)D" for D in (2, 3)
     s = SolidComponent(:s, ρ = 800.0, c = 1000.0, k = 0.3)
     shear(x) =
@@ -169,7 +171,7 @@ end
         ξ_initial = [x -> 800.0],
         tspan = (0.0, 1.0),
     )
-    cp = setup(problem; use_ale = true, closure = :balance, deformation = true)
+    cp = setup(problem; use_ale = true, deformation = true)
     layout = cp.def.layout
     u = copy(cp.u0)
     @test [u[deformation_index(layout, 1, a, b)] for a = 1:D, b = 1:D] == I(D)
@@ -179,14 +181,17 @@ end
     F =
         D == 2 ? (@SMatrix [1.1 0.2; -0.1 0.9]) :
         (@SMatrix [1.1 0.2 0.0; -0.1 0.9 0.3; 0.05 0.0 1.2])
-    for (nd, x) in enumerate(mesh.positions), k = 1:D
-        u[velocity_index(layout, nd, k)] = (L*x)[k]
-    end
     for a = 1:D, b = 1:D
         u[deformation_index(layout, 1, a, b)] = F[a, b]
     end
     du = zeros(state_length(layout))
     residual!(du, u, cp.def, 0.0, cp.ws)
+    ds = cp.ws.derived
+    for (nd, x) in enumerate(mesh.positions), k = 1:D
+        ds.w[D*(nd-1)+k] = (L*x)[k]
+    end
+    fill!(du, 0.0)
+    Assembly._deformation_rows!(du, ds, layout, cp.def.setup.topology)
     Ḟ = [du[deformation_index(layout, 1, a, b)] for a = 1:D, b = 1:D]
     @test Ḟ ≈ L * F atol = 1e-14
 end

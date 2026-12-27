@@ -214,15 +214,14 @@ _swirl(x, t) = 2e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * cos(t)
             @test _scaled(check, v) > 1
         end
     end
-    @testset "the balance rows of a single column" begin
+    @testset "the column closure of a single column" begin
         cp = setup(
             _slab(_wood(); nx = 1, transform = identity);
             energy_state = energy,
             use_ale = true,
-            closure = :balance,
+            closure = :column,
         )
         L = cp.def.layout
-        cl = cp.def.closure
         check = DomainCheck(cp)
         u = copy(cp.u0)
         for i = 1:n_cells(L)
@@ -230,21 +229,9 @@ _swirl(x, t) = 2e-4 * SVector(-(x[2] - 0.005), x[1] - 0.01) * cos(t)
         end
         consistent_state!(u, cp.def, cp.ws, 0.5)
         @test _scaled(check, u) <= 1
-        # One balance row: the velocity of the nodes the cell adds, ties kept.
-        k = cl.order[3]
-        new = [cl.row_node[k]; [nd for (nd, leader) in cl.ties if leader == cl.row_node[k]]]
-        @test length(new) == 2
-        v = copy(u)
-        for nd in new
-            row = velocity_index(L, nd, 2)
-            v[row] += 100 * cp.abstol[velocity_index(L, cl.row_node[k], 2)]
-        end
-        @test _scaled(check, v) > 1
-        # One tie, one pinned node, one lateral component.
-        tied = first(cl.ties)[1]
-        for (nd, c) in ((tied, 2), (first(cl.pinned), 2), (n_nodes(L), 1))
+        for i = 1:n_cells(L)
             v = copy(u)
-            row = velocity_index(L, nd, c)
+            row = multiplier_index(L, i)
             v[row] += 100 * cp.abstol[row]
             @test _scaled(check, v) > 1
         end
@@ -403,7 +390,7 @@ end
     for (M, kw) in (
         (1, (; slip = (:left => 1, :right => 1))),
         (2, (; slip = (:left => 1, :right => 1))),
-        (1, (; closure = :balance)),
+        (1, (; closure = :column)),
     )
         s2 = solve(box(M); use_ale = true, saveat, dt = 0.1, kw...)
         @test s2.retcode === :Success
@@ -425,7 +412,9 @@ end
 
 using LinearAlgebra: dot, norm
 using Pyrolysis.Assembly: residual!
-using Pyrolysis.ColoredJacobian: dense_jacobian, jacobian!, jac_prototype, compare_entries
+using Pyrolysis.Closures
+using Pyrolysis.ColoredJacobian:
+    dense_jacobian, jacobian!, jac_prototype, compare_entries, missing_entries
 
 const _XS = collect(range(0.0, 0.02; length = 5))
 const _ZS = collect(range(0.0, 0.01; length = 5))
@@ -436,23 +425,23 @@ _heated() =
     RadiativeBC(T_inf = 300.0) +
     ConvectiveBC(h = 10.0, T_inf = 300.0)
 
-# The problem of the trial states on `mesh`: heated on top, `sides` on the
-# right, adiabatic elsewhere; the axis of a meridian section takes no
-# condition.
-function _trial_problem(mesh, material; sides = AdiabaticBC())
+# The problem of the trial states on `mesh`: heated on the tag `heated`, `sides`
+# on the right, adiabatic elsewhere; the axis of a meridian section and the
+# planes `symmetry` take no condition.
+function _trial_problem(mesh, material; sides = AdiabaticBC(), heated = :top, symmetry = ())
     D = length(first(mesh.positions))
     topo = mesh.topology
     axis = isempty(axis_faces(topo)) ? () : (:axis,)
     thermal = (;
         (
-            t => (t === :top ? _heated() : t === :right ? sides : AdiabaticBC()) for
-            t in boundary_tags(topo) if !(t in axis)
+            t => (t === heated ? _heated() : t === :right ? sides : AdiabaticBC()) for
+            t in boundary_tags(topo) if !(t in axis || t in symmetry)
         )...
     )
     return PyrolysisProblem(
         mesh = mesh,
         material = material,
-        bc_set = BoundaryConditionSet(thermal = thermal),
+        bc_set = BoundaryConditionSet(; thermal, symmetry),
         T_initial = x -> 600.0 + 2e4 * x[D] + 3e3 * x[1],
         ξ_initial = material.name === :wood ? [x -> 450.0, x -> 15.0, x -> 0.5] :
                     [x -> 800.0],
@@ -727,13 +716,13 @@ end
 # both cells are not finite, which the fit's branch on a determinant that is
 # not positive turns into the zero gradient. On the planar box they differ in
 # a last bit and the weight is finite.
-function _folded_pair(coordinates, kw, energy)
+function _folded_pair(coordinates, kw, energy; columns = nothing, base = cp -> copy(cp.u0))
     rz = coordinates isa Cylindrical
     a = 2.0^-7
     xs = [-3a, -a, a, 3a]
     nd(i, j) = i + (j - 1) * 4
     problem = PyrolysisProblem(
-        mesh = box_mesh(rz ? xs .+ 3a : xs, xs; coordinates),
+        mesh = box_mesh(rz ? xs .+ 3a : xs, xs; coordinates, columns),
         material = _inert(),
         bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
         T_initial = x -> 600.0,
@@ -748,7 +737,7 @@ function _folded_pair(coordinates, kw, energy)
     cA = cell([nd(2, 2), nd(3, 2), nd(2, 3), nd(3, 3)])
     cB = cell([nd(2, 3), nd(3, 3), nd(2, 4), nd(3, 4)])
     f = findfirst(fc -> Set(fc.nodes) == Set([nd(2, 3), nd(3, 3)]), topo.faces)
-    u = _moved(cp, cp.u0, [nd(2, 4) => _at(cp, nd(2, 2)), nd(3, 4) => _at(cp, nd(3, 2))])
+    u = _moved(cp, base(cp), [nd(2, 4) => _at(cp, nd(2, 2)), nd(3, 4) => _at(cp, nd(3, 2))])
     for j = 1:n_components(L)
         u[mass_index(L, cB, j)] = u[mass_index(L, cA, j)]
     end
@@ -778,6 +767,7 @@ function _folded_pair(coordinates, kw, energy)
     J = Matrix(jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5))
     @test all(isfinite, Jd)
     @test all(isfinite, J)
+    @test isempty(missing_entries(Jd, cp.jacobian.pattern))
     @test compare_entries(J, Jd; rtol = 1e-12).passed
     if rz
         @test iszero(J - Jd)
@@ -808,6 +798,190 @@ end
     energy in (:temperature, :enthalpy)
 
     _folded_pair(Cylindrical(), kw, energy)
+end
+
+@testset "a cell folded onto its neighbour under the column closure: $name, $(energy) form" for (
+        name,
+        coordinates,
+        columns,
+    ) in (
+        ("planar", Planar(), 2),
+        ("a meridian section, axial columns", Cylindrical(), 2),
+        ("a meridian section, radial columns", Cylindrical(), 1),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _folded_pair(coordinates, (; closure = :column), energy; columns, base = _stirred)
+end
+
+# Meshes that move by the column closure, heated on the free end of their
+# columns and, on a box, on the side beside it, each with the form the closure
+# holds its free subspaces and its cells' weights in: a flag per component
+# where the columns run along an axis, a projector per node where they do not,
+# a weight per cell on a meridian section whose columns run along its axis.
+const _COLUMN_DECKS = (
+    (
+        "a slab",
+        :quad,
+        PotentialClosure{BitVector,Nothing},
+        () -> _trial_problem(box_mesh(_XS, _ZS), _wood(); sides = _heated()),
+    ),
+    (
+        "a meridian section, axial columns",
+        :meridian,
+        PotentialClosure{BitVector,Vector{Float64}},
+        () -> _trial_problem(
+            box_mesh(_XS, _ZS; coordinates = Cylindrical()),
+            _wood();
+            sides = _heated(),
+        ),
+    ),
+    (
+        "a meridian section, radial columns",
+        :meridian,
+        PotentialClosure{BitVector,Nothing},
+        () -> _trial_problem(
+            box_mesh(_XS, _ZS; coordinates = Cylindrical(), columns = 1),
+            _wood();
+            sides = _heated(),
+        ),
+    ),
+    (
+        "a sector between symmetry planes",
+        :quad,
+        PotentialClosure{<:NodeDirections,Nothing},
+        () -> _trial_problem(
+            sector_mesh(
+                range(0.01, 0.02; length = 5),
+                range(0.0, π / 3; length = 5);
+                pinned = (:inner,),
+            ),
+            _wood();
+            heated = :outer,
+            symmetry = (:start, :stop),
+        ),
+    ),
+    (
+        "a box sheared by 20°",
+        :quad,
+        PotentialClosure{<:NodeDirections,Nothing},
+        () -> _trial_problem(
+            box_mesh(_XS, _ZS; transform = x -> SVector(x[1] + tand(20.0) * x[2], x[2])),
+            _wood();
+            sides = _heated(),
+        ),
+    ),
+    (
+        "a box of hexahedra",
+        :hex,
+        PotentialClosure{BitVector,Nothing},
+        () -> _trial_problem(box_mesh(_X3, _X3, _X3), _wood(); sides = _heated()),
+    ),
+)
+
+# Every cell hot, partly converted and at its own temperature, the multipliers
+# consistent with its strain rates.
+function _hot_state(cp)
+    L = cp.def.layout
+    s = cp.def.setup
+    u = copy(cp.u0)
+    for i = 1:n_cells(L)
+        m = (300.0, 40.0, 1.0) .* s.reference.volume[i]
+        for j in eachindex(m)
+            u[mass_index(L, i, j)] = m[j]
+        end
+        u[energy_index(L, i)] =
+            energy_state_value(energy_state(L), s, 850.0 + 20.0 * sin(i), m, i)
+    end
+    consistent_state!(u, cp.def, cp.ws, 0.5)
+    return u
+end
+
+function _column_containment(kind, form, build, energy)
+    cp = setup(build(); energy_state = energy, use_ale = true, closure = :column)
+    @test cp.def.closure isa form
+    def, ws, cj = cp.def, cp.ws, cp.jacobian
+    states = [
+        "the initial state" => copy(cp.u0),
+        "a hot state" => _hot_state(cp),
+        _trial_states(cp, kind)...,
+    ]
+    worst = 0.0
+    for (state, u) in states
+        @testset "$state" begin
+            du = zeros(length(u))
+            residual!(du, u, def, 0.5, ws)
+            @test all(isfinite, du)
+            Jd = dense_jacobian(def, ws, u, 0.5)
+            J = Matrix(jacobian!(jac_prototype(cj), cj, u, 0.5))
+            @test all(isfinite, Jd)
+            @test all(isfinite, J)
+            @test isempty(missing_entries(Jd, cj.pattern))
+            compared = compare_entries(J, Jd; rtol = 1e-12)
+            @test compared.passed
+            worst = max(worst, 1e-12 * compared.worst_ratio)
+        end
+    end
+    return length(states), worst
+end
+
+@testset "the column closure's colored Jacobian equals the dense one at physical and trial states: $name, $(energy) form" for (
+        name,
+        kind,
+        form,
+        build,
+    ) in _COLUMN_DECKS,
+    energy in (:temperature, :enthalpy)
+
+    states, worst = _column_containment(kind, form, build, energy)
+    @info "column closure, $name, $(energy) form: largest difference of the colored " *
+          "Jacobian from the dense one over its row's largest entry" states worst
+end
+
+# At a reacting state whose multipliers are consistent: the slope the constraint
+# test scales each multiplier row by is the row's diagonal entry of the
+# Jacobian, and the test tells a multiplier 100 of its tolerances off.
+function _constraint_slope(name, form, build, energy)
+    cp = setup(build(); energy_state = energy, use_ale = true, closure = :column)
+    cl, L, topo = cp.def.closure, cp.def.layout, cp.def.setup.topology
+    @test cl isa form
+    check = DomainCheck(cp)
+    u = _hot_state(cp)
+    @test _scaled(check, u) <= 1
+    @test all(check.ws.derived.active)
+    ds = check.ws.derived
+    slopes = [
+        Closures._multiplier_slope(cl, topo, ds.geometry, ds.active, i) for i = 1:n_cells(L)
+    ]
+    @test all(>(0), slopes)
+    J = jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 0.5)
+    diagonal = [J[multiplier_index(L, i), multiplier_index(L, i)] for i = 1:n_cells(L)]
+    @test all(abs.(slopes .- diagonal) .<= 1e-12 .* abs.(diagonal))
+    scaled = map(1:n_cells(L)) do i
+        v = copy(u)
+        row = multiplier_index(L, i)
+        v[row] += 100 * cp.abstol[row]
+        _scaled(check, v)
+    end
+    @test all(>(1), scaled)
+    @info "constraint test under the column closure, $name, $(energy) form" largest_slope_error =
+        maximum(abs.(slopes ./ diagonal .- 1)) consistent = _scaled(check, u) perturbed =
+        extrema(scaled)
+end
+
+@testset "the constraint test's slope is the balance row's derivative in its own multiplier: $name, $(energy) form" for (
+        name,
+        _,
+        form,
+        build,
+    ) in _COLUMN_DECKS[[
+        1,
+        2,
+        4,
+    ]],
+    energy in (:temperature, :enthalpy)
+
+    _constraint_slope(name, form, build, energy)
 end
 
 @testset "the metric of a collapsed face and cell" begin

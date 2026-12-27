@@ -15,8 +15,8 @@ abstract type Closure end
 """
 	BalanceRowClosure{C,X} <: Closure
 
-The node velocities of a line, or of a single column of cells, from the
-discrete volume balance of every cell. The pinned node is at rest, `0 = w_p`; cell `k`'s balance sits on the
+The node velocities of a line from the discrete volume balance of every cell.
+The pinned node is at rest, `0 = w_p`; cell `k`'s balance sits on the
 velocity row of its node farther from the pinned node,
 
 	0 = Σ_f A_f ((w − c)·n)_f − (θ_k − θ_A) V_k,
@@ -39,15 +39,11 @@ row is `0 = w_n − w(x_n, t)` instead: a prescribed mesh velocity, for
 verification, under which the mesh moves over a solid at rest. `lateral` is
 the variable cross section's [`LateralShrinkage`](@ref), or `nothing`.
 
-On a mesh of more than one dimension the closure holds a single column of
-cells along the last axis in column mode: the lateral velocity components are
-zero, the pinned nodes are at rest, cell `k`'s balance sits on the axial
-velocity of one node of the face it adds to the column, and the face's other
-nodes move with that node (`0 = w_n − w_leader`, the pairs in `ties`), so
-the column's levels stay level and the rows are the 1D rows.
+On a mesh of more than one dimension it holds a prescribed mesh velocity alone:
+the cells' balances are the [`PotentialClosure`](@ref)'s there.
 
 `pinned` lists the nodes at rest, `row_node[k]` the node whose velocity row
-carries cell `k`'s balance and `order` the cells from the pinned nodes
+carries cell `k`'s balance and `order` the cells from the pinned node
 outward. `bound` lists the (node, component) pairs a prescribed mesh
 velocity holds at zero (see [`hold_components`](@ref)), `nothing` where it
 holds none.
@@ -56,23 +52,14 @@ struct BalanceRowClosure{C<:Correction,X,B} <: Closure
     pinned::Vector{Int}
     row_node::Vector{Int}
     order::Vector{Int}
-    ties::Vector{Tuple{Int,Int}}
     correction::C
     lateral::X
     bound::B
 end
 
 # The closure that holds no component at zero beyond its own rows.
-BalanceRowClosure(pinned, row_node, order, ties, correction::C, lateral::X) where {C,X} =
-    BalanceRowClosure{C,X,Nothing}(
-        pinned,
-        row_node,
-        order,
-        ties,
-        correction,
-        lateral,
-        nothing,
-    )
+BalanceRowClosure(pinned, row_node, order, correction::C, lateral::X) where {C,X} =
+    BalanceRowClosure{C,X,Nothing}(pinned, row_node, order, correction, lateral, nothing)
 
 """
 	hold_components(closure::BalanceRowClosure, bound) -> BalanceRowClosure
@@ -91,7 +78,6 @@ function hold_components(cl::BalanceRowClosure, bound::Vector{Tuple{Int,Int}})
         cl.pinned,
         cl.row_node,
         cl.order,
-        cl.ties,
         cl.correction,
         cl.lateral,
         bound,
@@ -139,66 +125,29 @@ function BalanceRowClosure(
     end
     length(order) == n ||
         throw(ArgumentError("the sweep from the pinned node does not reach every cell"))
-    return BalanceRowClosure([p], row_node, order, Tuple{Int,Int}[], correction, lateral)
+    return BalanceRowClosure([p], row_node, order, correction, lateral)
 end
 
 """
-	BalanceRowClosure(topology::MeshTopology{D}; correction = NoCorrection())    (D ≥ 2)
+	BalanceRowClosure(topology::MeshTopology{D}; correction)    (D ≥ 2)
 
-The balance-row closure of a single column of cells along the last axis,
-swept from the pinned nodes: each cell must share a whole face with the
-nodes already reached, and adds the nodes of the opposite face. The
-correction is [`NoCorrection`](@ref), or a [`PrescribedCorrection`](@ref),
-`w(x::SVector, t) -> SVector`, which prescribes every node's velocity on any
-mesh.
+A prescribed mesh velocity on a mesh of more than one dimension: `correction` is
+a [`PrescribedCorrection`](@ref), `w(x::SVector, t) -> SVector`, every node's
+velocity.
 """
-function BalanceRowClosure(
-    topo::MeshTopology{D};
-    correction::Correction = NoCorrection(),
-    lateral = nothing,
-) where {D}
+function BalanceRowClosure(topo::MeshTopology; correction::Correction, lateral = nothing)
     is_fixed(topo) && throw(ArgumentError("a fixed mesh has no node velocities to close"))
-    correction isa Union{NoCorrection,PrescribedCorrection} || throw(
-        ArgumentError("a column of more than one dimension takes no layer correction"),
-    )
+    correction isa PrescribedCorrection ||
+        throw(ArgumentError("the balance rows are a line's: this mesh has more dimensions"))
     lateral === nothing ||
-        throw(ArgumentError("the variable cross section is a line's model"))
-    n = n_cells(topo)
-    correction isa PrescribedCorrection && return BalanceRowClosure(
+        throw(ArgumentError("a prescribed mesh velocity takes no variable cross section"))
+    return BalanceRowClosure(
         sort(topo.pinned),
-        zeros(Int, n),
+        zeros(Int, n_cells(topo)),
         Int[],
-        Tuple{Int,Int}[],
         correction,
         lateral,
     )
-    isempty(topo.pinned) && throw(ArgumentError("the column needs pinned nodes"))
-    K = length(topo.cells[1].nodes)
-    reached = falses(n_nodes(topo))
-    reached[topo.pinned] .= true
-    visited = falses(n)
-    row_node = zeros(Int, n)
-    order = Int[]
-    ties = Tuple{Int,Int}[]
-    while length(order) < n
-        next = [
-            i for i = 1:n if
-            !visited[i] && count(nd -> reached[nd], topo.cells[i].nodes) == K ÷ 2
-        ]
-        length(next) == 1 || throw(
-            ArgumentError(
-                "the balance rows on more than one dimension need a single column of cells",
-            ),
-        )
-        i = only(next)
-        new = [nd for nd in topo.cells[i].nodes if !reached[nd]]
-        visited[i] = true
-        reached[new] .= true
-        row_node[i] = new[1]
-        append!(ties, ((nd, new[1]) for nd in new[2:end]))
-        push!(order, i)
-    end
-    return BalanceRowClosure(sort(topo.pinned), row_node, order, ties, correction, lateral)
 end
 
 # The sweep coefficient σ A_f n_f of node `nd` in the balance of cell `k`: the
@@ -264,29 +213,6 @@ under a [`LayerCorrection`](@ref).
     end
     return s
 end
-
-# The coefficient of node `nd`'s component `axis` in the balance of cell `k`.
-@inline function _coefficient(
-    g::MeshGeometry{D},
-    topo::MeshTopology{D},
-    k::Int,
-    nd::Int,
-    axis::Int,
-) where {D}
-    a = zero(eltype(g.face_area))
-    for f in topo.cells[k].faces
-        σ = topo.faces[f].cells[1] == k ? 1 : -1
-        nodes = topo.faces[f].nodes
-        for q in eachindex(nodes)
-            nodes[q] == nd && (a += σ * g.face_sweep[q, f][axis])
-        end
-    end
-    return a
-end
-
-# The nodes cell `k` adds to the column: its row node and the nodes tied to it.
-_new_nodes(cl::BalanceRowClosure, k::Int) =
-    [cl.row_node[k]; [nd for (nd, leader) in cl.ties if leader == cl.row_node[k]]]
 
 """
 	closure_rows!(c, closure, ds, topology, material, t)
@@ -362,34 +288,6 @@ end
 )
     @inbounds for nd in eachindex(ds.w)
         c.r_velocity[nd] = ds.w[nd] - corr.w(ds.x[nd], t)
-    end
-    return nothing
-end
-
-# A column of more than one dimension: the lateral components and the pinned
-# nodes at rest, the ties, and the balances on the column axis.
-function _velocity_rows!(
-    c,
-    cl::BalanceRowClosure,
-    ::NoCorrection,
-    ds,
-    topo::MeshTopology{D},
-    t,
-) where {D}
-    g = ds.geometry
-    θ_A = ds.θ_A[]
-    @inbounds for nd = 1:n_nodes(topo), k = 1:(D-1)
-        c.r_velocity[D*(nd-1)+k] = ds.w[D*(nd-1)+k]
-    end
-    @inbounds for p in cl.pinned
-        c.r_velocity[D*p] = ds.w[D*p]
-    end
-    @inbounds for (nd, leader) in cl.ties
-        c.r_velocity[D*nd] = ds.w[D*nd] - ds.w[D*leader]
-    end
-    @inbounds for k in cl.order
-        c.r_velocity[D*cl.row_node[k]] =
-            _sweep_rate(g, topo, k, ds.w) - (c.θ[k] - θ_A) * ds.V_eval[k]
     end
     return nothing
 end
@@ -593,37 +491,6 @@ function _held_consistent_velocities!(w, cl, corr, ds, topo::MeshTopology{D}, t)
     return w
 end
 
-# A column of more than one dimension: the lateral components and the pinned
-# nodes at rest; each cell's balance then fixes the common axial velocity of
-# the nodes it adds, from those already reached.
-function _consistent_velocities!(
-    w,
-    cl::BalanceRowClosure,
-    ::NoCorrection,
-    c,
-    ds,
-    topo::MeshTopology{D},
-    t,
-) where {D}
-    g = ds.geometry
-    θ_A = ds.θ_A[]
-    fill!(w, 0)
-    for k in cl.order
-        new = _new_nodes(cl, k)
-        ds.active[k] || continue
-        known = zero(eltype(w))
-        for nd in topo.cells[k].nodes
-            nd in new || (known += _coefficient(g, topo, k, nd, D) * w[D*nd])
-        end
-        lead = sum(nd -> _coefficient(g, topo, k, nd, D), new)
-        v = ((c.θ[k] - θ_A) * ds.V_eval[k] - known) / lead
-        for nd in new
-            w[D*nd] = v
-        end
-    end
-    return w
-end
-
 """
 	rank_check(closure, topology, geometry) -> Bool
 
@@ -636,10 +503,5 @@ function rank_check(cl::BalanceRowClosure, topo::MeshTopology{1}, g::MeshGeometr
     return all(k -> _coefficient(g, topo, k, cl.row_node[k]) != 0, cl.order)
 end
 
-function rank_check(cl::BalanceRowClosure, topo::MeshTopology{D}, g::MeshGeometry) where {D}
-    cl.correction isa PrescribedCorrection && return true
-    return all(
-        k -> sum(nd -> _coefficient(g, topo, k, nd, D), _new_nodes(cl, k)) != 0,
-        cl.order,
-    )
-end
+# Beyond a line the closure prescribes every velocity.
+rank_check(::BalanceRowClosure, ::MeshTopology, ::MeshGeometry) = true
