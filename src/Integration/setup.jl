@@ -1044,9 +1044,10 @@ end
 # coordinate axis the columns do not run along. A meridian section shrinks towards
 # its axis of revolution, whether or not the mesh reaches it. A planar section
 # shrinks towards the one plane across the lateral axis that holds it, a symmetry
-# plane (`held`), else towards the middle of its lateral extent at the start. A
-# slip wall across the axis must lie on that plane: off it the law would drag the
-# wall's nodes along it, and between two such planes the section cannot shrink.
+# plane (`held`) or a slip wall, else towards the middle of its lateral extent at the
+# start. Between two such planes the section cannot shrink, and a tag held across
+# the axis whose nodes do not share one coordinate of it is no plane: the law would
+# move its nodes along the axis the tag holds.
 function _lateral_stretch(
     law::LateralShrinkage,
     topo::MeshTopology{D},
@@ -1056,8 +1057,9 @@ function _lateral_stretch(
 ) where {D}
     axis = only(k for k = 1:D if k != topo.columns)
     lo, hi = extrema(p -> p[axis], positions)
-    planes = Tuple{Symbol,Float64,Bool}[]
-    for (holds, plane) in ((slip, false), (held, true)), (tag, k) in holds
+    at(x, y) = abs(x - y) <= 1e-12 * (hi - lo)
+    planes = Tuple{Symbol,Float64}[]
+    for holds in (slip, held), (tag, k) in holds
         k isa Integer || throw(
             ArgumentError(
                 "a lateral shrinkage law needs every wall and symmetry plane normal to a " *
@@ -1065,12 +1067,19 @@ function _lateral_stretch(
             ),
         )
         k == axis || continue
-        nd = first(topo.faces[first(boundary_faces(topo, tag))].nodes)
-        push!(planes, (tag, positions[nd][axis], plane))
+        faces = boundary_faces(topo, tag)
+        x = positions[first(topo.faces[first(faces)].nodes)][axis]
+        all(f -> all(nd -> at(positions[nd][axis], x), topo.faces[f].nodes), faces) ||
+            throw(
+                ArgumentError(
+                    "a lateral shrinkage law needs every wall and symmetry plane across " *
+                    "axis $axis to lie in one plane of it; the nodes of :$tag do not",
+                ),
+            )
+        push!(planes, (tag, x))
     end
-    at(x, y) = abs(x - y) <= 1e-12 * (hi - lo)
     if topo isa MeridianTopology
-        for (tag, x, _) in planes
+        for (tag, x) in planes
             at(x, 0.0) || throw(
                 ArgumentError(
                     "a lateral shrinkage law shrinks a meridian section towards its " *
@@ -1080,7 +1089,7 @@ function _lateral_stretch(
         end
         return LateralStretch(law, axis, 0.0, (3 - geometric_dimension(topo)) / 2)
     end
-    for (tag, x, _) in planes, (other, y, _) in planes
+    for (tag, x) in planes, (other, y) in planes
         at(x, y) || throw(
             ArgumentError(
                 "a lateral shrinkage law shrinks the section towards one plane across " *
@@ -1088,17 +1097,7 @@ function _lateral_stretch(
             ),
         )
     end
-    symmetric = findfirst(last, planes)
-    origin = symmetric === nothing ? (lo + hi) / 2 : planes[symmetric][2]
-    for (tag, x, _) in planes
-        at(x, origin) || throw(
-            ArgumentError(
-                "the wall :$tag lies across axis $axis off the plane $axis = $origin the " *
-                "lateral shrinkage law shrinks the section towards: the law would drag " *
-                "its nodes along it",
-            ),
-        )
-    end
+    origin = isempty(planes) ? (lo + hi) / 2 : planes[1][2]
     return LateralStretch(law, axis, origin, (3 - geometric_dimension(topo)) / 2)
 end
 
@@ -1653,9 +1652,11 @@ quadrilaterals under `:column` alone, its columns along a coordinate axis (on a
 meridian section along the axis of revolution): its depth, or on a meridian
 section its radii, follow the law, every node moving along the other axis by the
 uniform stretch: on a meridian section towards the axis of revolution, whether
-or not the mesh reaches it; on a planar one towards the symmetry plane across
-that axis, or else the middle of the section at the start. A pinned node is held
-along its column alone, and a slip wall across that axis must lie on that plane.
+or not the mesh reaches it; on a planar one towards the symmetry plane or the
+slip wall across that axis, or else the middle of the section at the start. Two
+such planes at different places are refused, and so is a tag held across that
+axis whose nodes do not lie in one plane of it. A pinned node is held along its
+column alone.
 In-depth radiation, the equidistribution correction and deactivation are a
 line's, gas transport a line's or a fixed mesh's, and `closure`, `slip`, `history`
 and `deformation` are the other meshes': a problem that names one where it does
