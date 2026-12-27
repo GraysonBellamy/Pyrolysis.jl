@@ -1321,7 +1321,7 @@ How a solve ends:
 | `:Terminated` | `:none` | a callback of yours called `terminate!` |
 | `:Failure` | `:none` | the domain test gave up, a fixed step left the physical domain, or a deactivation event left the state inadmissible or the node velocities inconsistent; `solve` warns with the reason |
 | `:MaxIters` | `:none` | `maxiters` steps before the end |
-| `:DtLessThanMin` | `:none` | the step fell below `dtmin` |
+| `:DtLessThanMin` | `:none` | the step fell below `dtmin`: every proposal was rejected, as where a boundary's surface solve fails in every proposal, and `solve` then warns with the failure's reason (§15.10) |
 | `:DtLessThanMin` | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the step fell below `dtmin` while the domain test rejected a cell under gas transport; `solve` warns naming the cell (§8.3, §10.7) |
 | `:DtLessThanMin` | `:invalid_cell` | on a moving mesh of two or three dimensions the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance; `solve` warns naming the cell and the corner node, or the node and its radius |
 

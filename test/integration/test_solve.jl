@@ -1,5 +1,6 @@
 using Test
 using LinearAlgebra
+using Logging
 using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, STEFAN_BOLTZMANN
 using Pyrolysis.States
@@ -571,4 +572,374 @@ end
     energy in (:temperature, :enthalpy)
 
     _line_symmetry(build, energy, options)
+end
+
+# ============================================================================
+# A failure of a face's transport solve
+# ============================================================================
+
+# The fast tier takes the temperature form alone.
+_fast() = get(ENV, "PYROLYSIS_TEST_FAST", "0") == "1"
+
+# A hydraulic resistance, 1e3 Pa m² s/kg at every surface temperature, that counts
+# its evaluations and raises a transport failure at the `at`-th, and at every later
+# one where `on`. The surface solve evaluates it in every residual, in plain and in
+# dual numbers.
+mutable struct _FailingResistance <: Function
+    calls::Int
+    at::Int
+    on::Bool
+end
+
+_FailingResistance() = _FailingResistance(0, typemax(Int), false)
+
+function (r::_FailingResistance)(T)
+    r.calls += 1
+    (r.calls == r.at || r.on && r.calls > r.at) &&
+        throw(Pyrolysis.Physics.TransportFailure(:planted, "evaluation $(r.calls)"))
+    return 1e3
+end
+
+# A 1 cm line of a hydrate losing its water under a heated top, its steam and
+# nitrogen exchanged with a reservoir of nitrogen behind `resistance`.
+function _resisted_gas_line(resistance)
+    φ = 1 - 500.0 / 2300.0
+    nitrogen = 101325.0 * 0.028 * φ / (8.314462618 * 450.0)
+    return PyrolysisProblem(
+        mesh = uniform_mesh(0.01, 12),
+        material = Material(
+            name = :hydrate,
+            components = (
+                SolidComponent(
+                    :hydrate,
+                    ρ = 500.0,
+                    ρ_intrinsic = 2300.0,
+                    λ = 1e-7,
+                    c = 1000.0,
+                    k = 0.3,
+                    κ = 1e-14,
+                ),
+                SolidComponent(
+                    :dry,
+                    ρ = 425.0,
+                    ρ_intrinsic = 2600.0,
+                    λ = 1e-7,
+                    c = 800.0,
+                    k = 0.1,
+                    κ = 1e-13,
+                ),
+                GaseousComponent(:steam, M = 0.018, c = 2000.0, k = 0.025),
+                GaseousComponent(:N2, M = 0.028, c = 1040.0, k = 0.026),
+            ),
+            reactions = (
+                Reaction(
+                    :dehydrate,
+                    :hydrate => (:dry, :steam);
+                    A = 6.17e9,
+                    E = 9.08e4,
+                    h = 5.7e5,
+                    yields = (0.85, 0.15),
+                ),
+            ),
+            gas_transport = LumpedTransfer(),
+        ),
+        bc_set = BoundaryConditionSet(
+            thermal = (
+                top = RadiativeFluxBC(2e4) +
+                      RadiativeBC(T_inf = 300.0) +
+                      ConvectiveBC(h = 10.0, T_inf = 300.0),
+                bottom = AdiabaticBC(),
+            ),
+            mass = (
+                top = ConvectivePressureBC(
+                    GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (N2 = 1.0,));
+                    resistance,
+                    flow = :mass,
+                ),
+                bottom = ImpermeableBC(),
+            ),
+        ),
+        T_initial = z -> 400.0 + 5000.0 * z,
+        ξ_initial = [z -> 500.0, z -> 0.0, z -> 0.0, z -> nitrogen],
+        tspan = (0.0, 2.0),
+    )
+end
+
+# The set-up line's solve with its resistance's failure at evaluation `at` of the
+# solve; its warnings; and the evaluations of the resistance up to its last accepted
+# step, those after it being the outputs'.
+function _resisted_solve(
+    cp,
+    resistance,
+    at = typemax(Int),
+    on = false;
+    recorder = nothing,
+    options...,
+)
+    resistance.calls, resistance.at, resistance.on = 0, at, on
+    last_step = Ref(0)
+    counting = OrdinaryDiffEq.DiscreteCallback(
+        (u, t, integrator) -> true,
+        integrator -> (last_step[] = resistance.calls);
+        save_positions = (false, false),
+    )
+    logger = TestLogger(min_level = Logging.Warn)
+    sol = with_logger(logger) do
+        Integration.integrate(
+            cp;
+            saveat = range(0.0, 2.0; length = 9),
+            callback = recorder === nothing ? counting : (recorder, counting),
+            options...,
+        )
+    end
+    return sol, [string(l.message) for l in logger.logs], last_step[]
+end
+
+# Whether `warnings` say that the solve stopped after a transport failure of `reason`.
+_stopped_by(warnings, reason) = any(
+    contains(
+        Regex(
+            "^solve\\(\\): stopped at t = .* after the last accepted state, .*" *
+            "raised gas transport $reason: ",
+        ),
+    ),
+    warnings,
+)
+
+function _failing_line(energy, options, recorded, places)
+    resistance = _FailingResistance()
+    cp = Integration.setup(
+        _resisted_gas_line(resistance);
+        use_ale = true,
+        energy_state = energy,
+    )
+    recorder = recorded ? ConservationRecorder() : nothing
+    plain, warnings, within = _resisted_solve(cp, resistance; recorder, options...)
+    @test plain.retcode === :Success
+    @test plain.statistics.transport_rejections == 0
+    @test isempty(warnings)
+    @test !recorded || isfinite(recorder.energy_inflow) && isfinite(recorder.mass_outflow)
+    @test all(<(within), places)
+    for at in places, on in (false, true)
+        sol, warnings, _ = _resisted_solve(cp, resistance, at, on; recorder, options...)
+        failures = sol.statistics.transport_rejections
+        if get(options, :adaptive, true)
+            # Met once, a failure rejects its step: the solve goes on, or ends where the
+            # Jacobian of an accepted state failed, which the integrator keeps over the
+            # rejections. Met from there on, it leaves no step to accept.
+            @test sol.retcode in (on ? (:DtLessThanMin,) : (:Success, :DtLessThanMin))
+        else
+            # A fixed step is not retried.
+            @test sol.retcode === :Failure
+            @test any(
+                contains(r"^solve\(\): the fixed step accepted at t = \S+ is inadmissible"),
+                warnings,
+            )
+        end
+        # The closing warning names the last failure: after one met once, that may be the
+        # one of a state the first left not finite.
+        @test sol.retcode === :Success || _stopped_by(warnings, on ? "planted" : "\\w+")
+        if recorded
+            unknown =
+                any(contains("the conservation ledger is unknown from t = "), warnings)
+            @test unknown == isnan(recorder.energy_inflow) == isnan(recorder.mass_outflow)
+            # A failure the solve did not meet is one the recorder met, and the
+            # trajectory is the unfailing solve's.
+            @test failures > 0 || unknown && sol.raw_solution.u == plain.raw_solution.u
+        else
+            @test failures > 0
+        end
+    end
+end
+
+# The solve's kind, the energy form, the integration's options, whether a recorder
+# reads the steps, and the places of the failure among the evaluations of the
+# resistance after the set-up. A place is of the kind named on the machine it was read
+# on; what is asserted holds at any place.
+const _FAILING_LINES = (
+    (
+        "adaptive steps, temperature form",
+        :temperature,
+        (;),
+        false,
+        (
+            1,    # the right-hand side at the start
+            153,  # a stage
+            456,  # a Jacobian
+            760,  # the domain test's proposal
+            3339, # a stage
+            5766, # a Jacobian
+            8193, # the domain test's proposal
+        ),
+    ),
+    (
+        "adaptive steps, enthalpy form",
+        :enthalpy,
+        (;),
+        false,
+        (
+            1,    # the right-hand side at the start
+            432,  # a stage
+            4171, # the domain test's proposal
+            4890, # a Jacobian
+            5177, # the domain test's proposal
+            6759, # a Jacobian
+            7621, # a Jacobian
+        ),
+    ),
+    (
+        "adaptive steps and a recorder, temperature form",
+        :temperature,
+        (;),
+        true,
+        (
+            1,     # the right-hand side at the start
+            593,   # a Jacobian
+            988,   # the recorder's rates on the interpolant
+            2568,  # the domain test's proposal
+            3358,  # a stage
+            6913,  # a Jacobian
+            7308,  # the recorder's rates on the interpolant
+            10467, # the recorder's rates on the interpolant
+        ),
+    ),
+    (
+        "adaptive steps and a recorder, enthalpy form",
+        :enthalpy,
+        (;),
+        true,
+        (
+            1,     # the right-hand side at the start
+            556,   # the recorder's derivatives along the stages
+            833,   # the recorder's rates at a stage
+            2498,  # the recorder's derivatives along the stages
+            4440,  # the domain test's proposal
+            6936,  # a Jacobian
+            8323,  # the recorder's rates at a stage
+            12484, # a Jacobian
+        ),
+    ),
+    (
+        "fixed steps, temperature form",
+        :temperature,
+        (; adaptive = false, dt = 0.01),
+        false,
+        (
+            1,     # the right-hand side at the start
+            1100,  # a Jacobian
+            1832,  # a stage
+            4763,  # the admissibility of an accepted step
+            9524,  # a Jacobian
+            13187, # the admissibility of an accepted step
+            18682, # a stage
+        ),
+    ),
+    (
+        "fixed steps, enthalpy form",
+        :enthalpy,
+        (; adaptive = false, dt = 0.01),
+        false,
+        (
+            1,     # the right-hand side at the start
+            1100,  # a Jacobian
+            1832,  # a stage
+            4763,  # the admissibility of an accepted step
+            9524,  # a Jacobian
+            13187, # the admissibility of an accepted step
+            18682, # a stage
+        ),
+    ),
+)
+
+@testset "a failure of a local solve on a line ends the solve by a return code: $(case)" for (
+    case,
+    energy,
+    options,
+    recorded,
+    places,
+) in filter(
+    line -> !_fast() || line[2] === :temperature,
+    _FAILING_LINES,
+)
+    _failing_line(energy, options, recorded, places)
+end
+
+# The paths of `leaves` that differ from `expected` outside the saved times `unknown`,
+# and those of the series whose entries there are not all unknown: NaN, or -1 for a
+# count. The cells' fields and the node positions are read off the state the residual
+# maps before it raises, and are known at every saved time.
+function _unknown_entries(leaves, expected, unknown, nt)
+    differ, known, series = String[], String[], 0
+    others = setdiff(1:nt, unknown)
+    entries(x, k) = selectdim(x, ndims(x), k)
+    fields = ("t", "T", "ξ", "m", "z", "correction_velocity", "cell_centers")
+    for ((name, x), (_, y)) in zip(leaves, expected)
+        if name in fields || !(x isa AbstractArray && size(x, ndims(x)) == nt)
+            isequal(x, y) || push!(differ, name)
+            continue
+        end
+        series += 1
+        isequal(entries(x, others), entries(y, others)) || push!(differ, name)
+        all(v -> v isa Integer ? v == -1 : isnan(v), entries(x, unknown)) ||
+            push!(known, name)
+    end
+    return differ, known, series
+end
+
+# A failure the solve's own evaluations do not meet: the residuals that reduce the
+# saved states to the solution's series raise it, once or from an evaluation on.
+function _failing_outputs(energy)
+    resistance = _FailingResistance()
+    cp = Integration.setup(
+        _resisted_gas_line(resistance);
+        use_ale = true,
+        energy_state = energy,
+    )
+    plain, warnings, within = _resisted_solve(cp, resistance)
+    total = resistance.calls
+    @test plain.retcode === :Success
+    @test isempty(warnings)
+    expected = _solution_leaves(plain)
+    @test within < total
+    nt = length(plain.t)
+    @test nt == 9
+    middle = (within + 1 + total) ÷ 2
+    # The first evaluation of the first saved time, the last of the last, and one in
+    # between.
+    for (at, on, first_unknown) in (
+        (within + 1, false, 1:1),
+        (middle, false, 2:(nt-1)),
+        (total, false, nt:nt),
+        (within + 1, true, 1:1),
+        (middle, true, 2:(nt-1)),
+        (total, true, nt:nt),
+    )
+        sol, warnings, _ = _resisted_solve(cp, resistance, at, on)
+        @test sol.retcode === :Success
+        @test sol.statistics.transport_rejections == 0
+        @test sol.raw_solution.u == plain.raw_solution.u
+        k = findfirst(isnan, sol.surface_T)
+        @test k in first_unknown
+        unknown = on ? (k:nt) : (k:k)
+        differ, known, series =
+            _unknown_entries(_solution_leaves(sol), expected, unknown, nt)
+        @test isempty(differ)
+        @test isempty(known)
+        @test series > 30
+        @test length(warnings) == length(unknown)
+        for (warning, t) in zip(warnings, plain.t[unknown])
+            @test startswith(
+                warning,
+                "integrate(): the outputs at t = $t are unknown: the residual there " *
+                "raised gas transport planted: evaluation ",
+            )
+        end
+    end
+end
+
+@testset "a failure of a local solve on a line ends the solve by a return code: met by the outputs alone, $(energy) form" for energy in
+                                                                                                                              (
+    _fast() ? (:temperature,) : (:temperature, :enthalpy)
+)
+    _failing_outputs(energy)
 end

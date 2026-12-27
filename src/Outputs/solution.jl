@@ -9,8 +9,9 @@ Counters of a solve: accepted and rejected steps, right-hand-side evaluations
 (the integrator's, its time derivative's and the domain test's that ran, so a
 residual served from the domain test's memory is not one), Jacobian evaluations,
 linear solves, nonlinear-solver failures, the steps the domain test rejected, the
-residual evaluations of step proposals that raised a `TransportFailure` (each
-rejected its step), the largest scaled constraint residual of the accepted
+evaluations of the residual and of its Jacobian that raised a `TransportFailure`
+(each rejected its step, or ended the solve where it tested a fixed step or the
+state a deactivation left), the largest scaled constraint residual of the accepted
 states (one or below passes; zero for a fixed-step solve), the deactivation
 callback's invocations that deactivated cells, and two counts of a split linear
 solve ([`SplitUMFPACK`](@ref)), zero under any other: `linear_products`, the
@@ -881,8 +882,16 @@ function PyrolysisSolution(
     du = zeros(state_length(layout))
     for (k, u) in enumerate(states)
         deactivation === nothing || replay_events!(deactivation, layout, t[k])
-        residual!(du, u, def, t[k], ws)
-        _reduce!(series, k, u, t[k], def, ws, ctx)
+        # A residual that raises a transport failure has mapped the state first:
+        # the cells' fields are known, the series' entry is not.
+        try
+            residual!(du, u, def, t[k], ws)
+            _reduce!(series, k, u, t[k], def, ws, ctx)
+        catch failure
+            failure isa TransportFailure || rethrow()
+            _unknown_entry!(series, k)
+            @warn "integrate(): the outputs at t = $(t[k]) are unknown: the residual there raised $(sprint(showerror, failure))"
+        end
         store === nothing || (take_snapshot!(store, t[k], u); continue)
         @views T[:, k] .= ds.T
         @views ξ[:, :, k] .= ds.ξ

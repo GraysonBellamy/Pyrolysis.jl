@@ -138,9 +138,10 @@ steps it rejected on admissibility or on a constraint (`rejections`), the
 current run of consecutive constraint rejections, the live cell at or below
 absolute zero in the last proposal if it was rejected for one (`cold`, zero
 otherwise) and its time, and, once the solve cannot go on, the diagnostic the
-step observer ends it with. `transport` counts the residual evaluations of step
-proposals that raised a `TransportFailure`, each of which rejected its step;
-`transport_message` and `transport_t` describe the last of them.
+step observer ends it with. `transport` counts the evaluations of the residual
+and of its Jacobian that raised a `TransportFailure`: each rejected its step,
+or ended the solve where it tested a fixed step or the state a deactivation
+left; `transport_message` and `transport_t` describe the last of them.
 """
 mutable struct ConstraintMonitor
     last::Float64
@@ -160,7 +161,7 @@ end
 ConstraintMonitor() =
     ConstraintMonitor(0.0, 0.0, 0, 0, 0, NaN, false, "", :none, 0, "", NaN)
 
-# A residual evaluation of a step proposal raised a transport failure.
+# An evaluation of the residual or of its Jacobian raised a transport failure.
 function _transport_failed!(m::ConstraintMonitor, failure::TransportFailure, t)
     m.transport += 1
     m.transport_message = sprint(showerror, failure)
@@ -440,6 +441,30 @@ No flux of a failed solve is assembled.
         fill!(du, NaN)
     end
     return du
+end
+
+"""
+	evaluate_jacobian!(J, check::DomainCheck, cj, u, t) -> J
+
+The Jacobian at `(u, t)` into `J`. Its dual numbers can lose a face's transport
+root at a state whose residual keeps it. That `TransportFailure` is recorded as
+the residual's is, and `J` is left with NaN on its stored diagonal and zero
+elsewhere: no linear solve with it is finite, so the step is rejected. The
+other entries are zero because a structured linear solve keeps, for the rest
+of the solve, a place for every entry that has once counted, and a NaN counts.
+"""
+function evaluate_jacobian!(J, check::DomainCheck, cj, u, t)
+    try
+        jacobian!(J, cj, u, t)
+    catch failure
+        failure isa TransportFailure || rethrow()
+        _transport_failed!(check.monitor, failure, t)
+        fill!(nonzeros(J), 0.0)
+        for col in axes(J, 2), k in nzrange(J, col)
+            rowvals(J)[k] == col && (nonzeros(J)[k] = NaN)
+        end
+    end
+    return J
 end
 
 """

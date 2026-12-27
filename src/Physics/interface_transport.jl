@@ -262,6 +262,85 @@ function bounded_transport_root(
     )
 end
 
+"""
+    bracketed_transport_start(f, x0, k, ends; lower, admissible, tolerance)
+
+A start for [`bounded_transport_root`](@ref) where equation `k` of `f` rises
+through its root in unknown `k`: that unknown is held, the others are solved
+at it from `x0`, and equation `k` alone is bracketed and reduced to
+`tolerance` by a regula falsi whose bracket halves at least every third
+iteration. The bracket is `ends`, in either order; where the root lies below
+them its lower end is `lower[k]`, and where it lies above them the upper end
+is doubled until it holds the root. The start carries no qualification of its
+own. A solve of the other unknowns that fails raises its `TransportFailure`,
+and so does a function whose equation `k` changes sign nowhere on the
+extended bracket (`:unbracketed_interface`).
+"""
+function bracketed_transport_start(
+    f::F,
+    x0::S,
+    k::Int,
+    ends;
+    lower,
+    admissible::A,
+    tolerance,
+) where {F,S<:StaticVector,A}
+    rest=deleteat(lower, k)
+    # The other unknowns at the held one `p`, from the start `w`, and equation
+    # `k` there. It assigns no variable of the body below: a name assigned in
+    # both would be one boxed variable, and the start would lose its type.
+    function held(p, w)
+        root=bounded_transport_root(
+            y->deleteat(f(insert(y, k, p)), k),
+            w;
+            lower = rest,
+            admissible = y->admissible(insert(y, k, p)),
+            tolerance,
+        )
+        z=insert(root.x, k, p)
+        return z, f(z)[k]
+    end
+    a, b=minmax(ends...)
+    xa, ra=held(a, deleteat(x0, k))
+    if ra>0
+        b, xb, rb=a, xa, ra
+        a=lower[k]
+        xa, ra=held(a, deleteat(xb, k))
+    else
+        xb, rb=held(b, deleteat(xa, k))
+        for _ = 1:60
+            rb<0 || break
+            a, xa, ra=b, xb, rb
+            b*=2
+            xb, rb=held(b, deleteat(xb, k))
+        end
+    end
+    ra<=0<=rb || throw(
+        TransportFailure(:unbracketed_interface, "no bracket of the held unknown's root"),
+    )
+    abs(ra)<=tolerance && return xa
+    abs(rb)<=tolerance && return xb
+    x=xb
+    side=0
+    for iter = 1:200
+        c=iter%3==0 ? (a+b)/2 : (a*rb-b*ra)/(rb-ra)
+        a<c<b || (c=(a+b)/2)
+        a<c<b || break
+        x, r=held(c, deleteat(x, k))
+        abs(r)<=tolerance && break
+        if r>0
+            b, rb=c, r
+            side==1 && (ra/=2)
+            side=1
+        else
+            a, ra=c, r
+            side==-1 && (rb/=2)
+            side=-1
+        end
+    end
+    return x
+end
+
 # Differentiate the converged equations, never the stopping criterion or the
 # sequence of damped iterates. This also handles an exact initial root.
 @inline function implicit_transport_root(f::F, root::Q) where {F,Q}

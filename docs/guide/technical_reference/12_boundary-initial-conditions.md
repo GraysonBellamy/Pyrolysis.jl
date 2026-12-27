@@ -143,6 +143,20 @@ correction and nonsingular local Jacobian are required. Failure is explicit;
 no exhausted Newton iterate supplies a flux. The initial guess is independent
 of diagnostic `BoundaryState` contents.
 
+Behind a hydraulic resistance the search over all the unknowns together can
+end without a root that exists, by its line search or its iteration count,
+near where the half cell's flux passes through zero and its donor changes. The
+solve then starts again from a bracketed surface pressure. With $P_s$ held the
+other unknowns are solved, and the hydraulic residual alone is a function of
+$P_s$ that rises through its root: it is bracketed from the reservoir's
+pressure and the cell's, the bracket taken down to vacuum or doubled upward
+where the root lies outside them, and reduced to the solve's tolerance by a
+regula falsi that bisects every third iteration. That supplies a start and
+nothing more: the root is the one the Newton solve qualifies from it by the
+tests above. A hydraulic residual that changes sign nowhere on the extended
+bracket, and a solve of the other unknowns that fails, are failures as
+explicit as the first.
+
 The thermal residual of a gas-free face is the balance divided by its local
 scale: the largest of the applied and conducted fluxes at the iterate, of
 1 W m⁻², and of the round-off of the conduction difference at $T_s$. Where

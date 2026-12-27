@@ -645,7 +645,10 @@ and the step is rejected (`statistics.transport_rejections`, §8.14), on a line
 as on a mesh of two dimensions. A grain that ends at such a face meets it where
 its permeability reaches that size: a wood of `1e-13` m² across the grain and a
 thousand times that along it does, its grain along the normal of a face under the
-resistance. The Douglas fir
+resistance. A larger resistance meets the limit at a smaller permeability, the
+balance's slope in the surface pressure growing with their product: under a
+resistance to the mass flux near `3e8` Pa m² s/kg a wood of `1e-12` m² meets it
+at some states, whose steps are rejected and retried. The Douglas fir
 section of §5.11.6, whose grain ends at its open sides, exchanges there through an
 `AmbientGasBC` and its film, and every surface solve of its sides converges within
 that tolerance.

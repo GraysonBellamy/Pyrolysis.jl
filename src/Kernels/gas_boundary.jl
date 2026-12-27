@@ -461,6 +461,7 @@ end
 
 coupled_gas_boundary(bound::GasBoundaryBinding, thermal, data, material, laws, t, rad) =
     _coupled_gas_boundary(
+        _newton_start,
         _resolve_film(bound.film, thermal),
         bound,
         thermal,
@@ -471,7 +472,74 @@ coupled_gas_boundary(bound::GasBoundaryBinding, thermal, data, material, laws, t
         rad,
     )
 
+# Behind a hydraulic resistance Newton's search over all the surface unknowns
+# together can end without a root that exists, by its line search or its
+# iteration count. The surface solve is then made again from a bracketed start
+# (`_bracketed_start`); every other failure is raised as it is.
+function coupled_gas_boundary(
+    bound::GasBoundaryBinding{<:ConvectivePressureBC},
+    thermal,
+    data,
+    material,
+    laws,
+    t,
+    rad,
+)
+    film=_resolve_film(bound.film, thermal)
+    try
+        return _coupled_gas_boundary(
+            _newton_start,
+            film,
+            bound,
+            thermal,
+            data,
+            material,
+            laws,
+            t,
+            rad,
+        )
+    catch failure
+        failure isa TransportFailure &&
+        failure.reason in (:interface_line_search, :interface_iterations) || rethrow()
+    end
+    return _coupled_gas_boundary(
+        _bracketed_start,
+        film,
+        bound,
+        thermal,
+        data,
+        material,
+        laws,
+        t,
+        rad,
+    )
+end
+
+# Where the surface solve starts. Newton's search starts from `z0`, the
+# reservoir's composition and pressure and the cell's temperature.
+@inline _newton_start(f, z0, k, plain, pscale, lower, admissible, tolerance) = z0
+# Behind a hydraulic resistance the surface pressure is unknown `k` and its
+# balance `P_s − P_r − R m` equation `k`: with `P_s` held and the other unknowns
+# solved, the balance's root is bracketed from the reservoir's and the cell's
+# pressures, the bracket extended where the root lies outside them
+# (`bracketed_transport_start`). That supplies a start alone, and the root is
+# the one `bounded_transport_root` qualifies from it.
+function _bracketed_start(
+    f::F,
+    z0,
+    k,
+    plain,
+    pscale,
+    lower,
+    admissible::A,
+    tolerance,
+) where {F,A}
+    ends=(Float64(plain.Pr/pscale), Float64(sum(plain.pl)/pscale))
+    return bracketed_transport_start(f, z0, k, ends; lower, admissible, tolerance)
+end
+
 function _coupled_gas_boundary(
+    start::S,
     film,
     bound::GasBoundaryBinding{B,I,<:StaticVector{NG}},
     thermal,
@@ -480,7 +548,7 @@ function _coupled_gas_boundary(
     laws,
     t,
     rad,
-) where {B,I,NG}
+) where {S,B,I,NG}
     bc=bound.bc
     nf=film===nothing ? 0 : NG-1
     hydraulic=_hydraulic(bc)
@@ -547,7 +615,7 @@ function _coupled_gas_boundary(
     feasible=z->nf==0 || sum((z[k] for k = 1:nf); init = zero(z[end]))<=1
     root=bounded_transport_root(
         fp,
-        z0;
+        start(fp, z0, nf+1, plain, pscale, lower, feasible, 2e-12);
         lower = lower,
         admissible = feasible,
         tolerance = 2e-12,

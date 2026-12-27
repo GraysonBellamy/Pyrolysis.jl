@@ -4171,7 +4171,10 @@ and the step is rejected (`statistics.transport_rejections`, §8.14), on a line
 as on a mesh of two dimensions. A grain that ends at such a face meets it where
 its permeability reaches that size: a wood of `1e-13` m² across the grain and a
 thousand times that along it does, its grain along the normal of a face under the
-resistance. The Douglas fir
+resistance. A larger resistance meets the limit at a smaller permeability, the
+balance's slope in the surface pressure growing with their product: under a
+resistance to the mass flux near `3e8` Pa m² s/kg a wood of `1e-12` m² meets it
+at some states, whose steps are rejected and retried. The Douglas fir
 section of §5.11.6, whose grain ends at its open sides, exchanges there through an
 `AmbientGasBC` and its film, and every surface solve of its sides converges within
 that tolerance.
@@ -7990,7 +7993,7 @@ Common return codes:
 | `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's flux direction more than 1° off the line of a face's two-point flux on a mesh of two or three dimensions (`:misaligned`, §6.8.4) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature; for `:misaligned`, align the mesh with the material's axes |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
-| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3) | Read the warning that names the cell or the node; check the problem before lowering `dtmin` |
+| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3); a boundary's surface solve that fails in every proposal ends a solve so too (§5.5) | Read the warning that names the cell, the node or the transport failure; check the problem before lowering `dtmin` |
 
 `succeeded(solution)` is `true` for `:Success` and for `:Terminated` with the
 outcome `:burned_out` or `:min_thickness`; it is `false` for `:interior`, for the
@@ -8000,8 +8003,9 @@ accepted, which is saved.
 
 `solution.statistics` holds the solve's counters: `accepted` and `rejected`
 steps, `rhs_evaluations`, `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections`, `transport_rejections` (the step proposals rejected because
-a face's transport solve failed, §5.5), `largest_constraint_residual` and
+`domain_rejections`, `transport_rejections` (the evaluations of the residual and
+of its Jacobian in which a face's transport solve failed, each of which rejected
+its step, §5.5), `largest_constraint_residual` and
 `invocations` (the deactivation callback's invocations that deactivated cells).
 `solution.solve_time` is the wall time in seconds. For `:Failure`,
 `:MaxIters` or `:DtLessThanMin`, see the troubleshooting guidance in
@@ -12702,7 +12706,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `:Success` | reached `tspan[2]` | — | — |
 | `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a fixed mesh, a cell below the deactivation threshold inward of a live one (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); on a mesh of two or three dimensions, the gas transport's K-orthogonality defect past 1° at an accepted state (`:misaligned`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7, below |
 | `:Failure` | the solve's own checks ended it | more than 50 consecutive proposals rejected on a constraint residual; an inadmissible state, or no consistent node velocities, after a deactivation event; an inadmissible state accepted by a fixed-step solve | §15.3, §15.4.4 |
-| `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`) | §15.3.2, §15.8.1 |
+| `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`), a boundary's surface solve that fails in every proposal (`statistics.transport_rejections`) | §15.3.2, §15.8.1, §15.10 |
 | `:MaxIters` | the step count reached `maxiters` (default `1_000_000`) | a step size that collapsed long before the end | §15.3 |
 | `:Unstable`, `:DtNaN` | a non-finite state or step | a property law, rate or boundary function of yours returning `NaN` or `Inf` | §15.6.3 |
 
@@ -13429,9 +13433,14 @@ coefficients carry gas (§9.3): `setup` holds it to 1° at the start, and a solv
 defect passes 1° ends `:misaligned` (§15.1.1).
 
 A local `TransportFailure` identifies an unresolved interface or surface root.
-Raised on a step's intermediate states, it rejects the step, which is retried
-smaller; `sol.statistics.transport_rejections` counts these. A solve that stops
-after one warns with the failure reason. Check coefficient support, complete
+Raised in a residual of a step's intermediate states or in the step's Jacobian,
+it rejects the step, which is retried smaller;
+`sol.statistics.transport_rejections` counts these evaluations, those of the
+step's later stages at the state a first failure left not finite among them. A
+solve whose every proposal fails so ends `:DtLessThanMin`, and a solve that
+stops after a failure warns with the reason of the failure raised last, which
+can be such a later stage's (`nonfinite_local_residual`, or
+`coefficient_overflow` under the dusty-gas law) and not the first. Check coefficient support, complete
 reservoir data, physical pore volume and the reported failure reason. Very strong nearly isobaric coupling may exceed
 Float64 pressure resolution. A failed root is not an accepted boundary flux. A hydraulic
 resistance (`ConvectivePressureBC`) on a face whose permeability along its normal is
@@ -15012,7 +15021,7 @@ How a solve ends:
 | `:Terminated` | `:none` | a callback of yours called `terminate!` |
 | `:Failure` | `:none` | the domain test gave up, a fixed step left the physical domain, or a deactivation event left the state inadmissible or the node velocities inconsistent; `solve` warns with the reason |
 | `:MaxIters` | `:none` | `maxiters` steps before the end |
-| `:DtLessThanMin` | `:none` | the step fell below `dtmin` |
+| `:DtLessThanMin` | `:none` | the step fell below `dtmin`: every proposal was rejected, as where a boundary's surface solve fails in every proposal, and `solve` then warns with the failure's reason (§15.10) |
 | `:DtLessThanMin` | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the step fell below `dtmin` while the domain test rejected a cell under gas transport; `solve` warns naming the cell (§8.3, §10.7) |
 | `:DtLessThanMin` | `:invalid_cell` | on a moving mesh of two or three dimensions the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance; `solve` warns naming the cell and the corner node, or the node and its radius |
 

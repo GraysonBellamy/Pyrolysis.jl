@@ -28,6 +28,7 @@ using ..Physics:
     _pore_half_flux,
     _total_pressure_difference,
     bounded_transport_root,
+    bracketed_transport_start,
     implicit_transport_root,
     primal,
     TransportFailure

@@ -1047,7 +1047,7 @@ Common return codes:
 | `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's flux direction more than 1° off the line of a face's two-point flux on a mesh of two or three dimensions (`:misaligned`, §6.8.4) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature; for `:misaligned`, align the mesh with the material's axes |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
-| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3) | Read the warning that names the cell or the node; check the problem before lowering `dtmin` |
+| `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3); a boundary's surface solve that fails in every proposal ends a solve so too (§5.5) | Read the warning that names the cell, the node or the transport failure; check the problem before lowering `dtmin` |
 
 `succeeded(solution)` is `true` for `:Success` and for `:Terminated` with the
 outcome `:burned_out` or `:min_thickness`; it is `false` for `:interior`, for the
@@ -1057,8 +1057,9 @@ accepted, which is saved.
 
 `solution.statistics` holds the solve's counters: `accepted` and `rejected`
 steps, `rhs_evaluations`, `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections`, `transport_rejections` (the step proposals rejected because
-a face's transport solve failed, §5.5), `largest_constraint_residual` and
+`domain_rejections`, `transport_rejections` (the evaluations of the residual and
+of its Jacobian in which a face's transport solve failed, each of which rejected
+its step, §5.5), `largest_constraint_residual` and
 `invocations` (the deactivation callback's invocations that deactivated cells).
 `solution.solve_time` is the wall time in seconds. For `:Failure`,
 `:MaxIters` or `:DtLessThanMin`, see the troubleshooting guidance in

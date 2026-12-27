@@ -1,6 +1,10 @@
 using Test, Pyrolysis, StaticArrays, LinearAlgebra, ForwardDiff, Random
 using Pyrolysis.Physics:
-    interface_flux, TransportFailure, bounded_transport_root, pore_half_flux
+    interface_flux,
+    TransportFailure,
+    bounded_transport_root,
+    bracketed_transport_start,
+    pore_half_flux
 using Pyrolysis.Materials: R_GAS
 
 # Independent full friction matrices. Every dependent quantity, including the
@@ -132,6 +136,105 @@ end
         only(Pyrolysis.Physics.implicit_transport_root(x->SVector(2x[1]-parameter-1), root))
     end
     @test derivative==0.5
+end
+
+# Two equations in two unknowns: `p`, unknown `k` of the vector, and `y`, the
+# other one. Equation `k` is `balance(p, y)`, the other `closure(p, y)`.
+two_unknowns(k, balance, closure) = x->begin
+    p, y=x[k], x[3-k]
+    b, c=balance(p, y), closure(p, y)
+    return k==1 ? SVector(b, c) : SVector(c, b)
+end
+# `y (1 + y) = 2/(1 + p)`, which has one root `y` in (0, 1] at every `p >= 0`.
+smooth_closure(p, y) = y*(1+y)-2/(1+p)
+smooth_y(p) = (sqrt(1+8/(1+p))-1)/2
+# An equation that rises through its one root `p = root`, `y = y_root`, its
+# slope in `p` falling fortyfold at `kink`, as a half cell's flux changes slope
+# where its donor changes.
+function kinked_balance(root, kink; y_root = smooth_y(root))
+    rise(p) = p<kink ? 40(p-kink) : p-kink
+    return (p, y)->rise(p)-rise(root)-(y-y_root)
+end
+
+# The transport failure a call ends by, `nothing` where it returns.
+function transport_failure(call)
+    try
+        call()
+    catch failure
+        failure isa TransportFailure || rethrow()
+        return failure
+    end
+    return nothing
+end
+
+function starts_bracketed_in_one_unknown()
+    tolerance=2e-12
+    @testset "the held unknown is unknown $k" for k in (1, 2)
+        lower=SVector(0.0, 0.0)
+        x0=k==1 ? SVector(0.2, 0.5) : SVector(0.5, 0.2)
+        # Holds for the unknowns in their own places alone: `p` goes past 2.
+        admissible=x->x[3-k]<=2
+        options=(; lower, admissible, tolerance)
+
+        @testset "$name" for (name, root, kink, ends) in (
+            ("the root inside `ends`", 1.3, 2.1, (0.4, 3.0)),
+            ("the root below `ends`", 0.6, 1.1, (2.0, 3.0)),
+            ("the root above `ends`", 1.7, 1.2, (0.5, 1.0)),
+            ("the root three doublings above `ends`", 7.3, 5.0, (0.5, 1.0)),
+            ("equal ends above the root", 0.6, 1.1, (2.0, 2.0)),
+            ("equal ends below the root", 3.1, 2.1, (0.5, 0.5)),
+        )
+            f=two_unknowns(k, kinked_balance(root, kink), smooth_closure)
+            x=@inferred bracketed_transport_start(f, x0, k, ends; options...)
+            @test x isa typeof(x0)
+            @test abs(f(x)[k])<=tolerance
+            @test abs(f(x)[3-k])<=tolerance
+            @test x[k]≈root atol=1e-9 rtol=0
+            @test isequal(
+                x,
+                @inferred(bracketed_transport_start(f, x0, k, reverse(ends); options...))
+            )
+            # The start is within the tolerance of both equations, which the
+            # search over both unknowns then qualifies.
+            qualified=bounded_transport_root(f, x; options...)
+            @test qualified.residual<=tolerance
+            @test qualified.iterations<=2
+        end
+
+        # `y (1 + p) = 1` is linear in `y`: its root 1/2 at `p = 1` is exact.
+        @testset "the root at an end of `ends` exactly: $ends" for ends in (
+            (1.0, 3.0),
+            (0.25, 1.0),
+            (1.0, 1.0),
+        )
+            f=two_unknowns(k, kinked_balance(1.0, 2.1; y_root = 0.5), (p, y)->y*(1+p)-1)
+            x=@inferred bracketed_transport_start(f, x0, k, ends; options...)
+            @test x[k]==1.0
+            @test f(x)[k]==0
+        end
+
+        @testset "no root: equation $k $sign" for (sign, balance) in (
+            ("positive", (p, y)->1+y),
+            ("negative", (p, y)->-1-y),
+        )
+            f=two_unknowns(k, balance, smooth_closure)
+            start() = bracketed_transport_start(f, x0, k, (0.4, 3.0); options...)
+            @test_throws TransportFailure start()
+            @test transport_failure(start).reason===:unbracketed_interface
+        end
+
+        # `y^2 = (p - 1)(p - 2)` has a root at both ends of the bracket and none
+        # between 1 and 2, where equation `k` changes sign.
+        @testset "a solve of the other unknown that fails" begin
+            f=two_unknowns(k, (p, y)->p-1.5, (p, y)->y^2-(p-1)*(p-2))
+            start() = bracketed_transport_start(f, x0, k, (0.5, 3.0); options...)
+            @test_throws TransportFailure start()
+            @test transport_failure(start).reason!==:unbracketed_interface
+        end
+    end
+end
+@testset "a start bracketed in one held unknown" begin
+    starts_bracketed_in_one_unknown()
 end
 
 @testset "equilibrium and resolved ulp-sized interface gradients" begin

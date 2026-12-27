@@ -9574,6 +9574,23 @@ residual evaluated without failure. The solution's statistics count these
 rejections (`transport_rejections`); a solve that stops after one reports the
 failure.
 
+The Jacobian of a step is evaluated in dual numbers at an accepted state, and
+its dual numbers can lose a face's root where the residual keeps it. That
+failure is counted with the others, and the Jacobian is left with a value that
+is not a number on its diagonal and zero on its other entries: no linear solve
+with it is finite, so the step is rejected. The other entries are zero because
+the structured linear solve keeps a place for every entry that has once
+counted (§15.10). The default integrator keeps the Jacobian of an accepted state
+across the rejections of the step from it, so a solve whose Jacobian fails
+there ends with the return code `DtLessThanMin`.
+
+A failure in a stage or in the Jacobian leaves the step's later stages at
+states that are not finite, and their residuals raise failures of their own,
+each counted. The closing warning of a solve that stops names the failure
+raised last, which is then such a later one (a local residual that is not
+finite, or under the dusty-gas law a coefficient beyond its finite envelope)
+and not the first.
+
 The derivatives used by the global Jacobian follow from the converged local
 equations. If $F(p^*,u)=0$ describes an interface system depending on surrounding
 state $u$, then
@@ -12059,6 +12076,20 @@ physical accepted states are checked separately. A converged residual, resolved
 correction and nonsingular local Jacobian are required. Failure is explicit;
 no exhausted Newton iterate supplies a flux. The initial guess is independent
 of diagnostic `BoundaryState` contents.
+
+Behind a hydraulic resistance the search over all the unknowns together can
+end without a root that exists, by its line search or its iteration count,
+near where the half cell's flux passes through zero and its donor changes. The
+solve then starts again from a bracketed surface pressure. With $P_s$ held the
+other unknowns are solved, and the hydraulic residual alone is a function of
+$P_s$ that rises through its root: it is bracketed from the reservoir's
+pressure and the cell's, the bracket taken down to vacuum or doubled upward
+where the root lies outside them, and reduced to the solve's tolerance by a
+regula falsi that bisects every third iteration. That supplies a start and
+nothing more: the root is the one the Newton solve qualifies from it by the
+tests above. A hydraulic residual that changes sign nowhere on the extended
+bracket, and a solve of the other unknowns that fails, are failures as
+explicit as the first.
 
 The thermal residual of a gas-free face is the balance divided by its local
 scale: the largest of the applied and conducted fluxes at the iterate, of

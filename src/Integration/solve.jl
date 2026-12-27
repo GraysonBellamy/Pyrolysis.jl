@@ -306,9 +306,9 @@ function _integrate(
         end
     end
     J0 = jac_prototype(cj)
-    jac! = let cj = cj
+    jac! = let cj = cj, check = check
         (J, u, p, t) -> begin
-            jacobian!(J, cj, u, t)
+            evaluate_jacobian!(J, check, cj, u, t)
             return nothing
         end
     end
@@ -334,6 +334,7 @@ function _integrate(
                 v=_violation(u, layout, setup, abstol)
                 v==0 || return v
                 ds=_derived(check, u, t)
+                ds===nothing && return -1
                 return _porosity_out(check, ds, setup.gas) ||
                        any(x->x<0, check.ws.contributions.surface_pressure_raw) ?
                        -1 : 0
@@ -830,7 +831,8 @@ end
 # left the physical domain, the step cap after a Newton failure, then the
 # policy's flag rule. The domain test runs on adaptive steps only, so a
 # fixed-step solve records no residual and its accepted states are held to
-# admissibility here.
+# admissibility here, a state whose residual raises a transport failure being
+# inadmissible.
 function _observe!(integrator, m::ConstraintMonitor, cap::NewtonCap, policy, violation)
     m.largest = max(m.largest, m.last)
     if !integrator.opts.adaptive
@@ -1161,8 +1163,9 @@ function _deactivation_callback(cp::PreparedProblem, check::DomainCheck, policy)
     # Deactivates in place with the threshold widened by `slack` and returns
     # `:transferred`, `:burned_out`, `:interior`, `:inconsistent` when the
     # sweep leaves a velocity row above round-off, or `:inadmissible` when the
-    # result is not admissible. A void found after a merge ends on the sweep of
-    # what was merged.
+    # result is not admissible, a result whose sweep or residual raises a
+    # transport failure among them. A void found after a merge ends on the sweep
+    # of what was merged.
     deactivate = FunctionWrapper{Symbol,Tuple{_StateVector,Float64,Float64}}(
         (u, t, slack) -> begin
             made = length(cells.events)
@@ -1171,10 +1174,18 @@ function _deactivation_callback(cp::PreparedProblem, check::DomainCheck, policy)
             status === :transferred ||
                 (status === :interior && length(cells.events) > made) ||
                 return status
-            _consistent_algebraic!(u, def, ws, t) === nothing || return :inconsistent
-            inadmissible(u, layout, def.setup, check.abstol) && return :inadmissible
-            _porosity_out(check, _derived(check, u, t), def.setup.gas) &&
+            left = try
+                _consistent_algebraic!(u, def, ws, t)
+            catch failure
+                failure isa TransportFailure || rethrow()
+                _transport_failed!(check.monitor, failure, t)
                 return :inadmissible
+            end
+            left === nothing || return :inconsistent
+            inadmissible(u, layout, def.setup, check.abstol) && return :inadmissible
+            ds = _derived(check, u, t)
+            ds === nothing && return :inadmissible
+            _porosity_out(check, ds, def.setup.gas) && return :inadmissible
             first(check.margin[]) < 0 && return :inadmissible
             return status
         end,
@@ -1294,8 +1305,16 @@ function _layer_time_callback(cp::PreparedProblem, check::DomainCheck, policy)
     )
 end
 
-# The derived state at `u`, from one residual evaluation into the check's buffer.
+# The derived state at `u`, from one residual evaluation into the check's buffer;
+# `nothing`, recorded, where that evaluation raises a transport failure.
 function _derived(check::DomainCheck, u, t)
-    evaluate!(check, u, t)
+    try
+        evaluate!(check, u, t)
+    catch failure
+        failure isa TransportFailure || rethrow()
+        forget!(check)
+        _transport_failed!(check.monitor, failure, t)
+        return nothing
+    end
     return check.ws.derived
 end

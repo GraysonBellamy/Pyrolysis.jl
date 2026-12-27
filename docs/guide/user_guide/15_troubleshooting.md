@@ -48,7 +48,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `:Success` | reached `tspan[2]` | — | — |
 | `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a fixed mesh, a cell below the deactivation threshold inward of a live one (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); on a mesh of two or three dimensions, the gas transport's K-orthogonality defect past 1° at an accepted state (`:misaligned`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7, below |
 | `:Failure` | the solve's own checks ended it | more than 50 consecutive proposals rejected on a constraint residual; an inadmissible state, or no consistent node velocities, after a deactivation event; an inadmissible state accepted by a fixed-step solve | §15.3, §15.4.4 |
-| `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`) | §15.3.2, §15.8.1 |
+| `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`), a boundary's surface solve that fails in every proposal (`statistics.transport_rejections`) | §15.3.2, §15.8.1, §15.10 |
 | `:MaxIters` | the step count reached `maxiters` (default `1_000_000`) | a step size that collapsed long before the end | §15.3 |
 | `:Unstable`, `:DtNaN` | a non-finite state or step | a property law, rate or boundary function of yours returning `NaN` or `Inf` | §15.6.3 |
 
@@ -775,9 +775,14 @@ coefficients carry gas (§9.3): `setup` holds it to 1° at the start, and a solv
 defect passes 1° ends `:misaligned` (§15.1.1).
 
 A local `TransportFailure` identifies an unresolved interface or surface root.
-Raised on a step's intermediate states, it rejects the step, which is retried
-smaller; `sol.statistics.transport_rejections` counts these. A solve that stops
-after one warns with the failure reason. Check coefficient support, complete
+Raised in a residual of a step's intermediate states or in the step's Jacobian,
+it rejects the step, which is retried smaller;
+`sol.statistics.transport_rejections` counts these evaluations, those of the
+step's later stages at the state a first failure left not finite among them. A
+solve whose every proposal fails so ends `:DtLessThanMin`, and a solve that
+stops after a failure warns with the reason of the failure raised last, which
+can be such a later stage's (`nonfinite_local_residual`, or
+`coefficient_overflow` under the dusty-gas law) and not the first. Check coefficient support, complete
 reservoir data, physical pore volume and the reported failure reason. Very strong nearly isobaric coupling may exceed
 Float64 pressure resolution. A failed root is not an accepted boundary flux. A hydraulic
 resistance (`ConvectivePressureBC`) on a face whose permeability along its normal is

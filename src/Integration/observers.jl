@@ -58,11 +58,18 @@ MethodDerivative(u0::AbstractVector, algebraic::_AlgebraicWrapper) =
     MethodDerivative(zeros(length(u0)), zeros(length(u0)), false, 0, algebraic)
 
 # The algebraic rows of a state at time `t` from their constraints given its
-# differential rows (`_consistent_algebraic!`), in a workspace of its own.
+# differential rows (`_consistent_algebraic!`), in a workspace of its own. Where
+# a residual of that solve raises a transport failure, the rows it has not
+# reached keep the interpolant's values, and the reader's own evaluation of the
+# state meets the failure again.
 function _algebraic_rows(def::ResidualDefinition, T0)
     ws = ResidualWorkspace(def, T0)
     return _AlgebraicWrapper((u, t) -> begin
-        _consistent_algebraic!(u, def, ws, t)
+        try
+            _consistent_algebraic!(u, def, ws, t)
+        catch failure
+            failure isa TransportFailure || rethrow()
+        end
         return nothing
     end)
 end
@@ -176,8 +183,9 @@ end
 
 # A conservation recorder bound to a set-up problem: the recorded rates at a
 # state, their derivative in time there and their derivatives along given
-# directions, and the live region's inventories, each from a residual
-# evaluation in a workspace of its own so the integrator's is untouched; the
+# directions, each from a residual evaluation, and the live region's
+# inventories, from the mapped state alone, all in a workspace of its own so the
+# integrator's is untouched; the
 # conditions of the events that can end a step early (a located deactivation,
 # the thickness stop), each crossing zero downward; the integrals of the step
 # read last, whole and up to such a crossing; and whether the live
@@ -235,14 +243,14 @@ function _BoundRecorder(rec::ConservationRecorder, cp::PreparedProblem, crossing
         end,
     )
     inventories = _PairWrapper((u, t) -> begin
-        residual!(du, u, def, t, ws)
         ds, _ = buffers(ws, def, Float64)
+        derive!(ds, u, def.layout, def.setup)
         return live_inventories(def, ext, ds, u)
     end)
     species_inventories = _SpeciesWrapper(
         (u, t) -> begin
-            residual!(du, u, def, t, ws)
             ds, _ = buffers(ws, def, Float64)
+            derive!(ds, u, def.layout, def.setup)
             [
                 sum((ds.m[j, i] for i in eachindex(ds.active) if ds.active[i]); init = 0.0) for j in ids
             ]

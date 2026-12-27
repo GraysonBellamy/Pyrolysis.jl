@@ -9,6 +9,8 @@ using Pyrolysis.Integration: setup, kencarp4_policy, rodas5p_policy, fbdf_policy
 using Pyrolysis.Integration: DomainCheck, NewtonCap, cap_step!, FAILURE_MEMORY_GROWTH
 using Pyrolysis.Integration: FAILURE_MEMORY_STEPS
 using Pyrolysis.Assembly: residual!
+using Pyrolysis.ColoredJacobian: jacobian!, jac_prototype
+using Pyrolysis.Physics: TransportFailure
 import OrdinaryDiffEq
 using OrdinaryDiffEq: ODEProblem, DiscreteCallback, CallbackSet, init, step!
 using OrdinaryDiffEq: derivative_discontinuity!
@@ -16,6 +18,7 @@ using OrdinaryDiffEqSDIRK: KenCarp4
 using OrdinaryDiffEq.SciMLBase: get_proposed_dt
 using LinearSolve: LinearSolve, KLUFactorization, UMFPACKFactorization
 using SparseArrays
+import ForwardDiff
 import LinearAlgebra
 using LinearAlgebra: BLAS
 
@@ -2550,4 +2553,196 @@ include(joinpath(@__DIR__, "..", "helpers", "split_acceptance.jl"))
     @test s.wholes == 1
     @test residual(sol.u, cache.b) <= Integration.SPLIT_ACCEPT
     @test _solves(sol.u, W, cache.b)
+end
+
+# ============================================================================
+# A Jacobian whose evaluation raises a transport failure
+# ============================================================================
+
+# `problem` with the thermal condition `top` on its top.
+_with_top(problem, top) = PyrolysisProblem(
+    mesh = problem.mesh,
+    material = problem.material,
+    bc_set = BoundaryConditionSet(
+        thermal = merge(problem.bc_set.thermal, (; top)),
+        mass = problem.bc_set.mass,
+    ),
+    T_initial = problem.T_initial,
+    ξ_initial = problem.ξ_initial,
+    tspan = problem.tspan,
+)
+
+# A heat flux that raises a transport failure between 1 and 2 s, and an error of
+# another kind between 3 and 4 s.
+function _failing_flux(t)
+    1 < t < 2 && throw(TransportFailure(:planted, "flux at t = $t"))
+    3 < t < 4 && error("flux at t = $t")
+    return 3e4
+end
+
+# A line and a fixed section with gas, and a section that moves, whose state holds
+# positions the closure never moves; each with the linear solver it is solved by.
+const _FAILING_JACOBIANS = (
+    ("a line with gas", _slab(6; κ = 1e-12), (; use_ale = true), StructuredKLU()),
+    ("a section with gas", _section(4, 3; κ = 1e-12), (;), StructuredUMFPACK()),
+    (
+        "a moving section",
+        _charring_slab(6, 5),
+        (; use_ale = true, closure = :column),
+        SplitUMFPACK(),
+    ),
+)
+
+function _failed_jacobian(problem, options)
+    cp = setup(_with_top(problem, HeatFluxBC(_failing_flux)); options...)
+    check, cj, u = DomainCheck(cp), cp.jacobian, cp.u0
+    monitor = check.monitor
+    expected = copy(jac_prototype(cj))
+    jacobian!(expected, cj, u, 0.5)
+    J = copy(jac_prototype(cj))
+    @test Integration.evaluate_jacobian!(J, check, cj, u, 0.5) === J
+    @test isequal(J, expected)
+    @test all(isfinite, nonzeros(J))
+    @test monitor.transport == 0
+    # The pattern holds the diagonal of every column, and that alone where the closure
+    # never moves the unknown.
+    prototype = jac_prototype(cj)
+    @test all(col -> col in rowvals(prototype)[nzrange(prototype, col)], axes(prototype, 2))
+    held = Pyrolysis.ColoredJacobian._held_unknowns(cp.def)
+    held === nothing || @test all(
+        col -> rowvals(prototype)[nzrange(prototype, col)] == [col],
+        findall(held),
+    )
+    # The failure is recorded, and is NaN on the diagonal alone.
+    @test Integration.evaluate_jacobian!(J, check, cj, u, 1.5) === J
+    @test J.colptr == prototype.colptr && rowvals(J) == rowvals(prototype)
+    diagonal = [rowvals(J)[k] == col for col in axes(J, 2) for k in nzrange(J, col)]
+    @test count(diagonal) == size(J, 2) < nnz(J)
+    @test all(isnan, nonzeros(J)[diagonal])
+    @test all(iszero, nonzeros(J)[.!diagonal])
+    @test monitor.transport == 1
+    @test monitor.transport_t == 1.5
+    @test monitor.transport_message == "gas transport planted: flux at t = 1.5"
+    # An error that is no transport failure leaves the call.
+    @test_throws ErrorException("flux at t = 3.5") Integration.evaluate_jacobian!(
+        J,
+        check,
+        cj,
+        u,
+        3.5,
+    )
+    @test monitor.transport == 1
+    return held
+end
+
+@testset "a Jacobian whose evaluation raises a transport failure holds NaN on its diagonal alone: $(name)" for (
+        name,
+        problem,
+        options,
+        _,
+    ) in _FAILING_JACOBIANS
+
+    held = _failed_jacobian(problem, options)
+    # Both coordinates of the seven nodes the columns start from, and the lateral one of
+    # every other node.
+    @test (held === nothing ? 0 : count(held)) == (name == "a moving section" ? 49 : 0)
+end
+
+# A linear solve of the matrix the integrator forms from a Jacobian, then of the one it
+# forms from a failed Jacobian, then of the first again.
+function _failed_union(problem, options, solver)
+    cp = setup(_with_top(problem, HeatFluxBC(_failing_flux)); options...)
+    check, cj, layout = DomainCheck(cp), cp.jacobian, cp.def.layout
+    prototype = jac_prototype(cj)
+    M = all(States.is_differential(layout)) ? LinearAlgebra.I : States.mass_matrix(layout)
+    function W(t)
+        J = Integration.evaluate_jacobian!(copy(prototype), check, cj, cp.u0, t)
+        A = copy(prototype)
+        Integration.OrdinaryDiffEqDifferentiation.jacobian2W!(A, M, 1e-3, J)
+        return A
+    end
+    b = zeros(length(cp.u0))
+    residual!(b, cp.u0, cp.def, 0.5, cp.ws)
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(prototype), b), solver)
+    integrator = (; cache = (; linsolve = cache))
+    Integration.bind_tolerances!(integrator, cp.abstol)
+    Integration.bind_mesh_unknowns!(integrator, layout)
+    c = cache.cacheval
+    solution(A) = (cache.A = A; copy(LinearSolve.solve!(cache).u))
+    @test all(isfinite, solution(W(0.5)))
+    in_union, growths = copy(c.in_union), c.growths
+    @test size(prototype, 2) < count(in_union) < nnz(prototype)
+    @test !any(isfinite, solution(W(1.5)))
+    @test check.monitor.transport == 1
+    @test c.in_union == in_union
+    @test c.growths == growths
+    @test nnz(c.union) == count(in_union)
+    @test all(isfinite, solution(W(0.5)))
+    return nothing
+end
+
+@testset "a failed Jacobian leaves the structured solve's union as it was: $(nameof(typeof(solver))), $(name)" for (
+        name,
+        problem,
+        options,
+        solver,
+    ) in _FAILING_JACOBIANS
+
+    _failed_union(problem, options, solver)
+end
+
+# An emissivity of 0.9 at every surface temperature that, once `armed`, raises a
+# transport failure at the first evaluation that carries a Jacobian's partials, and at
+# no other.
+mutable struct _FailingEmissivity <: Function
+    armed::Bool
+    raised::Int
+end
+
+function (ε::_FailingEmissivity)(T)
+    if ε.armed && T isa ForwardDiff.Dual{Pyrolysis.ColoredJacobian.JacobianTag}
+        ε.armed = false
+        ε.raised += 1
+        throw(TransportFailure(:planted, "emissivity"))
+    end
+    return 0.9
+end
+
+# The solve of a line whose Jacobian fails once, at the start of the step after the
+# accepted step `at`, and its linear solve's cache as the solve leaves it.
+function _solve_failing_jacobian(at)
+    emissivity = _FailingEmissivity(false, 0)
+    problem = _with_top(
+        _slab(6; κ = 1e-12),
+        HeatFluxBC(3e4) + RadiativeBC(ε = emissivity, T_inf = 300.0),
+    )
+    steps, held = Ref(0), Ref{Any}(nothing)
+    arming = DiscreteCallback(
+        (u, t, integrator) -> true,
+        integrator -> begin
+            steps[] += 1
+            steps[] == at && (emissivity.armed = true)
+            held[] = Integration._structured_cache(integrator.cache)
+        end;
+        save_positions = (false, false),
+    )
+    sol = Integration.solve(problem; use_ale = true, callback = arming)
+    return sol, held[], emissivity.raised
+end
+
+@testset "a solve whose Jacobian fails once ends by a return code, its union no larger" begin
+    clean, c_clean, raised = _solve_failing_jacobian(0)
+    @test clean.retcode === :Success
+    @test clean.statistics.transport_rejections == raised == 0
+    @test nnz(c_clean.union) < nnz(c_clean.prototype)
+    failed, c, raised =
+        @test_logs (:warn, r"^solve\(\): stopped at t = .* raised gas transport ") match_mode =
+            :any _solve_failing_jacobian(clean.statistics.accepted ÷ 2)
+    @test raised == 1
+    # The integrator keeps the Jacobian of an accepted state over the rejections of the
+    # step from it.
+    @test failed.retcode === :DtLessThanMin
+    @test failed.statistics.transport_rejections > 0
+    @test nnz(c.union) == count(c.in_union) <= nnz(c_clean.union)
+    @test c.growths <= c_clean.growths
 end
