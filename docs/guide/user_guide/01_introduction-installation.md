@@ -22,14 +22,15 @@ Pyrolysis.jl solves the coupled heat-transfer, reaction-kinetics, and
 gas-transport equations governing a one-dimensional (through-thickness) slab of
 decomposing material; on meshes of two dimensions (a planar section, the
 meridian section of an axisymmetric body, or a polar cross-section) and of
-hexahedra the same `solve` runs conduction, reactions and, on a fixed mesh,
-gas transport (§6.8). You
+hexahedra the same `solve` runs conduction, reactions and gas transport, on a
+fixed mesh or on one that moves with the solid (gas transport on a moving mesh
+of two dimensions whose nodes keep to its columns; §6.8). You
 describe the composition by the per-component mass
 concentrations `ξ_j` (kg/m³) and the temperature `T` (K); the integrator carries,
 per cell, the component masses and an energy state (the temperature by default,
 or the cell's enthalpy inventory), and integrates them forward in time with stiff
 solvers from the SciML ecosystem (OrdinaryDiffEq.jl). Because the masses
-themselves are the states, mass is conserved exactly.
+themselves are the states, the discretization conserves mass exactly.
 
 The model is built on a cell-centered **finite-volume** discretization (see
 Technical Reference §13) on a mesh that can move with the solid, the
@@ -73,7 +74,7 @@ When transferring an existing model, work through the checks in this order:
 | Thermal boundaries and radiation | §§5.2–5.6 | §§7.8, 8.9, 12.11 |
 | Gas transport, storage and carried energy | §§7.5–7.7 | §9.12 |
 | Deformation and burnout criteria | Chapters 6 and 10 | §§10.11, 11.9, 14.8 |
-| Numerical controls and reported observables | §§9.5, 9.7–9.8, 12.6 | §§13.11, 15.14, 16.9 |
+| Numerical controls and reported observables | §§9.5, 9.7–9.8, 12.6 | §§13.11, 15.13, 16.9 |
 
 Matching a parameter name or an initial value is only a starting point.
 Check the resulting laws over the temperature and composition range of the
@@ -83,21 +84,31 @@ run, then compare the same physical observable.
 
 To set expectations up front, the model does **not** support:
 
-- In-depth radiation, burnout and lateral shrinkage in two or three
-  dimensions, and gas transport on a moving mesh of two or three dimensions —
-  a mesh of more than one dimension runs conduction and reactions, on a fixed
-  mesh or in three moving configurations, and gas transport on a fixed mesh
-  whose faces carry the gas along the line between the cell centres to within
-  1° (§6.8.4); planar and axisymmetric (r–z) 2D are verified, and 3D runs on
-  the same code, its steady conduction alone verified by a case (V-HC-13;
-  §6.8). An axisymmetric solve holds a body, a material and loads that are
-  symmetric about the axis: nothing that varies around it, and a material
-  conducting or passing gas along its axes only in a frame that keeps the
-  azimuth a principal direction (§6.8.5).
-- Conduction and gas transport along a material's axes on a moving mesh of
-  two or three dimensions (an orientation needs a fixed mesh), and on any
-  such mesh a layered material whose axes change from one layer to the next
-  (§6.8.5).
+- In-depth radiation and burnout in two or three dimensions. A mesh of more
+  than one dimension runs conduction, reactions and gas transport, on a fixed
+  mesh or on one that moves in one of three ways: under the column closure,
+  every node keeping to its column; under the potential closure, between slip
+  walls; or, for verification, with a prescribed velocity over a solid that does
+  not react (§6.8.4). Planar and axisymmetric (r–z) sections are verified, fixed
+  and moving; meshes of hexahedra run on the same code, their steady conduction
+  alone verified by a case (V-HC-13; §6.8). An axisymmetric solve holds a body,
+  a material and loads that are symmetric about the axis: nothing that varies
+  around it, and a material conducting or passing gas along its axes only in a
+  frame that keeps the azimuth a principal direction (§6.8.5).
+- Gas transport, conduction along a material's axes and lateral shrinkage on a
+  moving mesh of two or three dimensions, other than on two dimensions under
+  the column closure (§6.8.4); a pooling film on any such mesh that moves
+  (§5.3.3).
+- A body of two or three dimensions that shrinks freely on several sides, with
+  no wall and no held end: the potential closure without walls runs, and its
+  velocities of least norm are not the body's mechanics (§6.8.4).
+- The part of a gas flux that runs along a face of a mesh of more than one
+  dimension: a mesh whose faces at the start carry the gas more than 1° off the
+  line between the cell centres is refused, and on a moving mesh, whose rows can
+  tilt further, a solve ends where they tilt or zigzag too far, which does not
+  bound the error of one that runs on (§6.8.4).
+- A layered material whose axes change from one layer to the next on a mesh of
+  more than one dimension (§6.8.5).
 - An interface with a contact resistance or a seal on a mesh of more than one
   dimension (§6.8.4), and so there a region that holds gas meeting one that
   holds none (§7.1.4).
@@ -124,17 +135,17 @@ To set expectations up front, the model does **not** support:
 | 1D condensed-phase heat conduction | Always on | TR §7 |
 | Multi-component materials (solid / liquid / gas) | `SolidComponent`, `LiquidComponent`, `GaseousComponent` | TR §4 |
 | Temperature-dependent properties | `LinearProperty`, `PolynomialProperty`, `TableProperty`, … | TR §4 |
-| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, conduction and gas transport along the material's axes in a frame that may turn from face to face (growth rings about a pith) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
+| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, and on one of two dimensions that moves under the column closure, conduction and gas transport along the material's axes in a frame that may turn from face to face (growth rings about a pith) and turns with the moving solid | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
 | Multi-step Arrhenius kinetics | A tuple of `Reaction`s on the `Material` | TR §6 |
 | Moisture: two-way evaporation, condensation and sorption toward equilibrium | A tuple of `PhaseChange`s on the `Material`, with `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid` or `ActivityFunction` | UG 4.14, TR §6.7 |
 | Effective (mixture) properties, mixing rules | `MixingSpec`, `MaterialMixing` | TR §5 |
 | Surface absorption / radiative transfer in the solid | `solve(...; radiation_model = …)` + `RadiativeFluxBC`, `RadiativeBC` | TR §8 |
-| Pressure-driven gas transport, on a line or a fixed mesh of two or three dimensions | Set `κ > 0` on a solid/liquid component | TR §9, UG 6.8.4 |
+| Pressure-driven gas transport, on a line, on a fixed mesh of two or three dimensions and on a mesh of two dimensions that moves under the column closure | Set `κ > 0` on a solid/liquid component | TR §9, UG 6.8.4 |
 | Volume change, swelling, intumescence | Bulk density `ρ` of the condensed components (a light product swells) | TR §10 |
-| Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
+| Lateral shrinkage / variable cross-section, on a line and on a mesh of quadrilaterals under the column closure | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | UG 7.6, TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
 | Planar, cylindrical, or spherical geometry on a line; planar or axisymmetric (r–z) on a mesh of two dimensions | `coordinates` and `cross_section` keywords of the mesh constructors | UG 6.4, UG 6.8 |
-| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, and gas transport on a fixed mesh, isotropic or, on a fixed mesh, along a material's axes under an orientation; polar cross-sections; symmetry planes; gas exchange through any boundary tag | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, UG 5.11.6, TR §1.2.2 |
+| Planar and axisymmetric sections of two dimensions: conduction, reactions and gas transport, isotropic or along a material's axes under an orientation, on a fixed mesh or on one that moves under the column closure; conduction and reactions on a mesh that moves under the potential closure; polar cross-sections; symmetry planes and slip walls at any angle; gas exchange through any boundary tag | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, UG 5.11.6, TR §1.2.2 |
 | Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
 | Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
@@ -154,9 +165,10 @@ appear:
   a radiative condition on an end of the line, where the radiation enters, and
   refuses some inputs that surface absorption takes (§5.6; Technical Reference
   §8.4.4).
-- **Burnout** (`deactivation = true`) removes cells whose condensed mass falls
-  below a fraction of their initial condensed mass, in events located inside
-  the step. The state keeps its size; an event is a discrete change of the
+- **Burnout** (`deactivation = true`, on a line) removes cells whose reactive
+  inventory, the mass of the reactions' condensed reactants, falls below a
+  fraction of what they started with, in events located inside the step.
+  The state keeps its size; an event is a discrete change of the
   state, so a derivative of an output with respect to a parameter is taken by
   finite differences of whole solves (UG 10, UG 13, Technical Reference §14 and
   §17). Its verified envelope is stated in UG 10.
@@ -407,9 +419,10 @@ Without `Plots` loaded there is no `plot` function to call; the recipes are
 covered in UG 9. Without `WriteVTK` loaded, `write_vtk` raises an error naming
 the package to load (UG 11.6).
 
-The linear solvers need no extension: the two structured solvers,
-`StructuredKLU()` (the default on a line) and `StructuredUMFPACK()` (the default
-on a mesh of two or three dimensions), are exported, and a LinearSolve
+The linear solvers need no extension: the three structured solvers,
+`StructuredKLU()` (the default on a line), `StructuredUMFPACK()` (the default on
+a fixed mesh of two or three dimensions) and `SplitUMFPACK()` (the default on
+one that moves with the solid), are exported, and a LinearSolve
 factorization such as `UMFPACKFactorization()` is passed as a policy's argument
 after `Pkg.add("LinearSolve")` and `using LinearSolve` (UG 8, UG 11).
 Sensitivity analysis needs none either: it takes finite differences of ordinary
@@ -550,8 +563,8 @@ stable, user-facing API. The top-level exports cover:
 - **The mesh correction and the integrator:** `NoCorrection`,
   `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` (UG 8,
   UG 10); the integrator policies `default_policy`, `rodas5p_policy`,
-  `fbdf_policy`, `kencarp4_policy`, and the linear solvers `StructuredKLU` and
-  `StructuredUMFPACK` (UG 11).
+  `fbdf_policy`, `kencarp4_policy`, and the linear solvers `StructuredKLU`,
+  `StructuredUMFPACK` and `SplitUMFPACK` (UG 11).
 - **The solution's accessors and the conservation audit:** `succeeded`,
   `completed`, `get_profile`, `interior_events`, `displaced_residue`,
   `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange`,
@@ -588,8 +601,9 @@ A couple of practical notes you will encounter later in the guide:
   not types you pick. `setup` decides them from the material (a permeable
   component selects gas transport, a `lateral_shrinkage_law` the
   cross-section rows), from the problem (on a mesh of two or three dimensions
-  its `orientation`, and on a fixed one whether its faces are aligned with the
-  transport, §6.8.4) and from the `solve` keywords (`use_ale`,
+  its `orientation`, on a fixed one whether its faces are aligned with the
+  transport, and on a moving one of two dimensions whether it declares its
+  columns, §6.8.4) and from the `solve` keywords (`use_ale`,
   `radiation_model`, `energy_state`, `deactivation`, and on a mesh of two or
   three dimensions `closure` and `slip`) (UG 7).
 - Symbols reached through `Internal` or a submodule are **not** part of the stable

@@ -49,7 +49,8 @@ domain test (admissibility, porosity and the constraint residuals of the
 algebraic rows, on the proposals its error test accepts). `dt` is the first
 step, and with `adaptive = false` the fixed step. `integrator_policy` holds the
 method and its linear solver ([`rodas5p_policy`](@ref) and its siblings); a policy
-that names no linear solver takes the mesh's ([`default_linear_solver`](@ref)). A per-step
+that names no linear solver takes the default of the mesh and of its state's
+unknowns ([`default_linear_solver`](@ref)). A per-step
 observer records the largest constraint residual of the accepted states, ends
 the solve with `ReturnCode.Failure` when the domain test gave up, caps the step
 after a nonlinear failure of a Newton-based policy
@@ -70,9 +71,10 @@ is a slab between slip walls with one free surface (the potential closure with
 without walls runs, and is not a model of a body shrinking freely on several
 sides. There every accepted state holds a valid mesh: a proposed state with a
 live cell whose map has a non-positive Jacobian determinant at a corner is
-rejected, and the solve ends with return code `:Terminated` and outcome
-`:invalid_cell`, a warning naming the cell, where a live cell's smallest corner
-determinant falls to [`CORNER_FRACTION_LIMIT`](@ref) of their mean. A mesh that
+rejected and the step taken again, shorter. The solve ends with return code
+`:Terminated` and outcome `:invalid_cell`, a warning naming the cell, where the
+smallest corner determinant of a live cell falls to
+[`CORNER_FRACTION_LIMIT`](@ref) of the mean over that cell's corners. A mesh that
 starts with a live cell within that limit is refused, whichever moves it: the
 column closure, the potential closure or a prescribed mesh velocity.
 On a moving mesh the solve ends with return code
@@ -220,8 +222,10 @@ Integrate a set-up problem from the state `u0`, whose algebraic rows must be
 consistent ([`consistent_state!`](@ref)), with the tolerances it was set up
 with. The keywords are those of [`solve`](@ref); `started` is the time the
 reported solve time counts from. An [`inadmissible`](@ref) `u0` is refused, and
-so is one with mass of a component in a cell whose region does not hold it, or
-one outside the declared transport domain; a fixed-step solve,
+so is one with mass of a component in a cell whose region does not hold it,
+one outside the declared transport domain, or on a moving mesh of more than one
+dimension one no thicker than `min_thickness` or with a cell about to fold
+([`CORNER_FRACTION_LIMIT`](@ref)); a fixed-step solve,
 which the domain test never sees, ends with `ReturnCode.Failure` at the
 first accepted state that is inadmissible. A solve that fails ends on the
 last state it accepted. Every call starts with every cell live and, in the inventory
@@ -688,7 +692,8 @@ end
 
 The corner fraction of a cell ([`corner_fraction`](@ref Pyrolysis.Meshes.corner_fraction))
 at which a solve on a moving mesh of more than one dimension ends, before the
-cell's map is singular at the corner.
+cell's map is singular at the corner: `0.05`. A mesh that starts with a live cell
+at or below it is refused.
 """
 const CORNER_FRACTION_LIMIT = 0.05
 
@@ -719,8 +724,8 @@ flux's error.
 const ROW_ALTERNATION_LIMIT = 0.2
 
 # The validity margin of a moving mesh of more than one dimension: the smallest
-# corner fraction of the live cells less its limit, positive on a mesh whose every
-# live cell is valid at its corners. None on a line, whose cells have one
+# corner fraction of the live cells less its limit, positive while every live cell
+# stays clear of folding by that limit. None on a line, whose cells have one
 # determinant, or on a fixed mesh.
 _folding_margins(layout::StateLayout, ::MeshTopology{1}) = ()
 _folding_margins(layout::StateLayout, topo::MeshTopology) =
@@ -1038,7 +1043,8 @@ end
 
 # A mesh of more than one dimension starts with every column longer, or every live
 # cell thicker where it declares none, than `min_thickness`, so its stop is a
-# crossing from above; a line's stop is the line's own.
+# crossing from above; a line's stop is the line's own. Nor may a live cell start
+# at or below the corner fraction the folding stop ends on.
 _refuse_thin_start(u0, layout, ::MeshTopology{1}, min_thickness) = nothing
 function _refuse_thin_start(u0, layout, topo::MeshTopology, min_thickness, ends)
     is_moving(layout) || return nothing

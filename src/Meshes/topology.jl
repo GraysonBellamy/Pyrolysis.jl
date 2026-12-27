@@ -17,7 +17,14 @@ coordinates are a line's.
 """
 abstract type CoordinateSystem end
 
-"Planar coordinates: face area `A`, cell volume `A (x₊ − x₋)`."
+"""
+	Planar
+
+Planar coordinates. On a line the face area is the measure `A` and the cell volume
+`A (x₊ − x₋)`; on a mesh of quadrilaterals the measure is the depth [m], which
+multiplies the edges' lengths and the cells' areas; hexahedra hold their own areas
+and volumes, and their measure is 1.
+"""
 struct Planar <: CoordinateSystem end
 
 """

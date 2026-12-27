@@ -21,7 +21,12 @@ Kernels.gradient_support
 Kernels.GasTransportKernel
 Kernels.face_peclet
 Kernels.gas_orthogonality
+Kernels.dropped_conductance
 Kernels.steady_direction
+Kernels.ConvectedFrames
+Kernels.HoopStretch
+Kernels.DepthStretch
+Kernels.face_map_gradient
 Kernels.RadiativeTransferKernel
 Kernels.MirrorBack
 Kernels.OpenBack
@@ -49,8 +54,12 @@ Kernels.van_albada
 ```@docs
 Closures.BalanceRowClosure
 Closures.PotentialClosure
+Closures.NodeDirections
+Closures.nodes_at_rest
+Closures.held_positions
 Closures.LayerCorrection
 Closures.LateralShrinkage
+Closures.LateralStretch
 Closures.Correction
 Closures.PrescribedCorrection
 Closures.bind_correction

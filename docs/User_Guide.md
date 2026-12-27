@@ -51,14 +51,15 @@ Pyrolysis.jl solves the coupled heat-transfer, reaction-kinetics, and
 gas-transport equations governing a one-dimensional (through-thickness) slab of
 decomposing material; on meshes of two dimensions (a planar section, the
 meridian section of an axisymmetric body, or a polar cross-section) and of
-hexahedra the same `solve` runs conduction, reactions and, on a fixed mesh,
-gas transport (§6.8). You
+hexahedra the same `solve` runs conduction, reactions and gas transport, on a
+fixed mesh or on one that moves with the solid (gas transport on a moving mesh
+of two dimensions whose nodes keep to its columns; §6.8). You
 describe the composition by the per-component mass
 concentrations `ξ_j` (kg/m³) and the temperature `T` (K); the integrator carries,
 per cell, the component masses and an energy state (the temperature by default,
 or the cell's enthalpy inventory), and integrates them forward in time with stiff
 solvers from the SciML ecosystem (OrdinaryDiffEq.jl). Because the masses
-themselves are the states, mass is conserved exactly.
+themselves are the states, the discretization conserves mass exactly.
 
 The model is built on a cell-centered **finite-volume** discretization (see
 Technical Reference §13) on a mesh that can move with the solid, the
@@ -102,7 +103,7 @@ When transferring an existing model, work through the checks in this order:
 | Thermal boundaries and radiation | §§5.2–5.6 | §§7.8, 8.9, 12.11 |
 | Gas transport, storage and carried energy | §§7.5–7.7 | §9.12 |
 | Deformation and burnout criteria | Chapters 6 and 10 | §§10.11, 11.9, 14.8 |
-| Numerical controls and reported observables | §§9.5, 9.7–9.8, 12.6 | §§13.11, 15.14, 16.9 |
+| Numerical controls and reported observables | §§9.5, 9.7–9.8, 12.6 | §§13.11, 15.13, 16.9 |
 
 Matching a parameter name or an initial value is only a starting point.
 Check the resulting laws over the temperature and composition range of the
@@ -112,21 +113,31 @@ run, then compare the same physical observable.
 
 To set expectations up front, the model does **not** support:
 
-- In-depth radiation, burnout and lateral shrinkage in two or three
-  dimensions, and gas transport on a moving mesh of two or three dimensions —
-  a mesh of more than one dimension runs conduction and reactions, on a fixed
-  mesh or in three moving configurations, and gas transport on a fixed mesh
-  whose faces carry the gas along the line between the cell centres to within
-  1° (§6.8.4); planar and axisymmetric (r–z) 2D are verified, and 3D runs on
-  the same code, its steady conduction alone verified by a case (V-HC-13;
-  §6.8). An axisymmetric solve holds a body, a material and loads that are
-  symmetric about the axis: nothing that varies around it, and a material
-  conducting or passing gas along its axes only in a frame that keeps the
-  azimuth a principal direction (§6.8.5).
-- Conduction and gas transport along a material's axes on a moving mesh of
-  two or three dimensions (an orientation needs a fixed mesh), and on any
-  such mesh a layered material whose axes change from one layer to the next
-  (§6.8.5).
+- In-depth radiation and burnout in two or three dimensions. A mesh of more
+  than one dimension runs conduction, reactions and gas transport, on a fixed
+  mesh or on one that moves in one of three ways: under the column closure,
+  every node keeping to its column; under the potential closure, between slip
+  walls; or, for verification, with a prescribed velocity over a solid that does
+  not react (§6.8.4). Planar and axisymmetric (r–z) sections are verified, fixed
+  and moving; meshes of hexahedra run on the same code, their steady conduction
+  alone verified by a case (V-HC-13; §6.8). An axisymmetric solve holds a body,
+  a material and loads that are symmetric about the axis: nothing that varies
+  around it, and a material conducting or passing gas along its axes only in a
+  frame that keeps the azimuth a principal direction (§6.8.5).
+- Gas transport, conduction along a material's axes and lateral shrinkage on a
+  moving mesh of two or three dimensions, other than on two dimensions under
+  the column closure (§6.8.4); a pooling film on any such mesh that moves
+  (§5.3.3).
+- A body of two or three dimensions that shrinks freely on several sides, with
+  no wall and no held end: the potential closure without walls runs, and its
+  velocities of least norm are not the body's mechanics (§6.8.4).
+- The part of a gas flux that runs along a face of a mesh of more than one
+  dimension: a mesh whose faces at the start carry the gas more than 1° off the
+  line between the cell centres is refused, and on a moving mesh, whose rows can
+  tilt further, a solve ends where they tilt or zigzag too far, which does not
+  bound the error of one that runs on (§6.8.4).
+- A layered material whose axes change from one layer to the next on a mesh of
+  more than one dimension (§6.8.5).
 - An interface with a contact resistance or a seal on a mesh of more than one
   dimension (§6.8.4), and so there a region that holds gas meeting one that
   holds none (§7.1.4).
@@ -153,17 +164,17 @@ To set expectations up front, the model does **not** support:
 | 1D condensed-phase heat conduction | Always on | TR §7 |
 | Multi-component materials (solid / liquid / gas) | `SolidComponent`, `LiquidComponent`, `GaseousComponent` | TR §4 |
 | Temperature-dependent properties | `LinearProperty`, `PolynomialProperty`, `TableProperty`, … | TR §4 |
-| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, conduction and gas transport along the material's axes in a frame that may turn from face to face (growth rings about a pith) | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
+| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, and on one of two dimensions that moves under the column closure, conduction and gas transport along the material's axes in a frame that may turn from face to face (growth rings about a pith) and turns with the moving solid | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
 | Multi-step Arrhenius kinetics | A tuple of `Reaction`s on the `Material` | TR §6 |
 | Moisture: two-way evaporation, condensation and sorption toward equilibrium | A tuple of `PhaseChange`s on the `Material`, with `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid` or `ActivityFunction` | UG 4.14, TR §6.7 |
 | Effective (mixture) properties, mixing rules | `MixingSpec`, `MaterialMixing` | TR §5 |
 | Surface absorption / radiative transfer in the solid | `solve(...; radiation_model = …)` + `RadiativeFluxBC`, `RadiativeBC` | TR §8 |
-| Pressure-driven gas transport, on a line or a fixed mesh of two or three dimensions | Set `κ > 0` on a solid/liquid component | TR §9, UG 6.8.4 |
+| Pressure-driven gas transport, on a line, on a fixed mesh of two or three dimensions and on a mesh of two dimensions that moves under the column closure | Set `κ > 0` on a solid/liquid component | TR §9, UG 6.8.4 |
 | Volume change, swelling, intumescence | Bulk density `ρ` of the condensed components (a light product swells) | TR §10 |
-| Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
+| Lateral shrinkage / variable cross-section, on a line and on a mesh of quadrilaterals under the column closure | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | UG 7.6, TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
 | Planar, cylindrical, or spherical geometry on a line; planar or axisymmetric (r–z) on a mesh of two dimensions | `coordinates` and `cross_section` keywords of the mesh constructors | UG 6.4, UG 6.8 |
-| Planar and axisymmetric 2D conduction and reactions, on a fixed or moving mesh, and gas transport on a fixed mesh, isotropic or, on a fixed mesh, along a material's axes under an orientation; polar cross-sections; symmetry planes; gas exchange through any boundary tag | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, UG 5.11.6, TR §1.2.2 |
+| Planar and axisymmetric sections of two dimensions: conduction, reactions and gas transport, isotropic or along a material's axes under an orientation, on a fixed mesh or on one that moves under the column closure; conduction and reactions on a mesh that moves under the potential closure; polar cross-sections; symmetry planes and slip walls at any angle; gas exchange through any boundary tag | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, UG 5.11.6, TR §1.2.2 |
 | Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
 | Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
@@ -183,9 +194,10 @@ appear:
   a radiative condition on an end of the line, where the radiation enters, and
   refuses some inputs that surface absorption takes (§5.6; Technical Reference
   §8.4.4).
-- **Burnout** (`deactivation = true`) removes cells whose condensed mass falls
-  below a fraction of their initial condensed mass, in events located inside
-  the step. The state keeps its size; an event is a discrete change of the
+- **Burnout** (`deactivation = true`, on a line) removes cells whose reactive
+  inventory, the mass of the reactions' condensed reactants, falls below a
+  fraction of what they started with, in events located inside the step.
+  The state keeps its size; an event is a discrete change of the
   state, so a derivative of an output with respect to a parameter is taken by
   finite differences of whole solves (UG 10, UG 13, Technical Reference §14 and
   §17). Its verified envelope is stated in UG 10.
@@ -436,9 +448,10 @@ Without `Plots` loaded there is no `plot` function to call; the recipes are
 covered in UG 9. Without `WriteVTK` loaded, `write_vtk` raises an error naming
 the package to load (UG 11.6).
 
-The linear solvers need no extension: the two structured solvers,
-`StructuredKLU()` (the default on a line) and `StructuredUMFPACK()` (the default
-on a mesh of two or three dimensions), are exported, and a LinearSolve
+The linear solvers need no extension: the three structured solvers,
+`StructuredKLU()` (the default on a line), `StructuredUMFPACK()` (the default on
+a fixed mesh of two or three dimensions) and `SplitUMFPACK()` (the default on
+one that moves with the solid), are exported, and a LinearSolve
 factorization such as `UMFPACKFactorization()` is passed as a policy's argument
 after `Pkg.add("LinearSolve")` and `using LinearSolve` (UG 8, UG 11).
 Sensitivity analysis needs none either: it takes finite differences of ordinary
@@ -579,8 +592,8 @@ stable, user-facing API. The top-level exports cover:
 - **The mesh correction and the integrator:** `NoCorrection`,
   `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` (UG 8,
   UG 10); the integrator policies `default_policy`, `rodas5p_policy`,
-  `fbdf_policy`, `kencarp4_policy`, and the linear solvers `StructuredKLU` and
-  `StructuredUMFPACK` (UG 11).
+  `fbdf_policy`, `kencarp4_policy`, and the linear solvers `StructuredKLU`,
+  `StructuredUMFPACK` and `SplitUMFPACK` (UG 11).
 - **The solution's accessors and the conservation audit:** `succeeded`,
   `completed`, `get_profile`, `interior_events`, `displaced_residue`,
   `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange`,
@@ -617,8 +630,9 @@ A couple of practical notes you will encounter later in the guide:
   not types you pick. `setup` decides them from the material (a permeable
   component selects gas transport, a `lateral_shrinkage_law` the
   cross-section rows), from the problem (on a mesh of two or three dimensions
-  its `orientation`, and on a fixed one whether its faces are aligned with the
-  transport, §6.8.4) and from the `solve` keywords (`use_ale`,
+  its `orientation`, on a fixed one whether its faces are aligned with the
+  transport, and on a moving one of two dimensions whether it declares its
+  columns, §6.8.4) and from the `solve` keywords (`use_ale`,
   `radiation_model`, `energy_state`, `deactivation`, and on a mesh of two or
   three dimensions `closure` and `slip`) (UG 7).
 - Symbols reached through `Internal` or a submodule are **not** part of the stable
@@ -1122,7 +1136,7 @@ code, also with other parameter values (UG 15).
 | `use_ale` | `false` | moves the mesh with the solid (surface recession); with `false` the condensed phase degrades at constant volume: the porosity rises and the geometry does not recede; `setup` says so, once a session, when a reaction changes the condensed volume |
 | `radiation_model` | `SURFACE_ABSORPTION` | absorbs the cone flux at the surface |
 | `min_thickness` | `1e-6` | on a moving mesh, ends the solve when the thickness falls below it [m] |
-| `deactivation` | `false` | deactivates a cell once its condensed mass falls below `threshold` (default `1e-2`) of its initial condensed mass |
+| `deactivation` | `false` | deactivates a cell once its reactive inventory, the mass of the reactions' condensed reactants, falls below `threshold` (default `1e-2`) of its reference (UG 10) |
 | `progress` | `false` | progress bar |
 
 With `use_ale = true` and `deactivation = true` on a layer that can burn out
@@ -1172,14 +1186,14 @@ UG 8):
 - **`integrator_policy`** (default `default_policy()`, the `Rodas5P` Rosenbrock
   method; `fbdf_policy` and `kencarp4_policy` are the alternatives) — the time
   integrator. Its argument is the sparse linear solver; without one the policy
-  takes the mesh's, `StructuredKLU()` on a line and `StructuredUMFPACK()` on a
-  mesh of two or three dimensions, and with one (`StructuredKLU()`,
-  `StructuredUMFPACK()` or LinearSolve's `UMFPACKFactorization()`) it keeps it
-  on every mesh (UG 8.4, UG 11).
+  takes the mesh's, `StructuredKLU()` on a line, `StructuredUMFPACK()` on a
+  fixed mesh of two or three dimensions and `SplitUMFPACK()` on one that moves
+  with the solid, and with one (any of the three, or LinearSolve's
+  `UMFPACKFactorization()`) it keeps it on every mesh (UG 8.4, UG 11).
 - **`energy_state`** (default `:temperature`) — `:enthalpy` integrates each
   cell's enthalpy inventory instead of its temperature.
 - **`threshold`** (default `1e-2`) — the deactivation threshold `ε_m`, a fraction
-  of each cell's initial condensed mass, which also scales the mass tolerances
+  of each cell's reference inventory, which also scales the mass tolerances
   (UG 10).
 - **`saveat`** (default `problem.output_times`), **`dtmax`**, **`maxiters`** —
   saving and step control.
@@ -1211,7 +1225,7 @@ UG 8):
 | `solution.surface_T` | `Vector{Float64}` | solved surface temperature per time [K] |
 | `solution.mass_loss_rate` | `Vector{Float64}` | mass leaving through every boundary face, per unit current area of the top face [kg/(m²·s)] |
 | `solution.retcode` | `Symbol` | integrator status (`:Success`, `:Terminated`, `:Failure`, …) |
-| `solution.outcome` | `Symbol` | `:none` unless burnout or the thickness stop ended the solve |
+| `solution.outcome` | `Symbol` | which event of the solve ended it (burnout, the thickness stop, …) or what its domain test was rejecting when it stopped; `:none` otherwise |
 | `solution.events` | `Vector` | the deactivation events, in order |
 | `solution.statistics` | `SolverStatistics` | accepted and rejected steps, Jacobians, deactivation invocations, … |
 | `solution.solve_time` | `Float64` | wall-clock solve time [s] |
@@ -2016,8 +2030,9 @@ is formed in the frame at that face: the conduction from each cell's tensor
 `Σₐ cₐ (eₐ·n)²` of its values `cₐ` along the axes `eₐ` of that frame (§6.8.5).
 `setup` works on the material along its first axis for everything else
 (`along_axis(material, 1)`). The material above, whose wood has a positive permeability
-along every axis, is therefore accepted on a fixed mesh of two dimensions under an
-orientation as on a line; §5.11.6 runs a planar section of a wood with its grain along it.
+along every axis, is therefore accepted on a mesh of two dimensions under an orientation
+as on a line, the mesh fixed or moving under the column closure (§6.8.5); §5.11.6 runs a
+planar section of a wood with its grain along it.
 
 What is refused, with an `ArgumentError`:
 
@@ -2401,9 +2416,10 @@ Material(; name::Symbol,
   against the `components` tuple's name→index map. An unknown name raises a clear
   error naming the offending reaction and component.
 - **`lateral_shrinkage_law`** is the variable-cross-section (intumescence/shrink)
-  hook; it must be a `Function` of the column-average pyrolysis progress `χ̄`, or
-  `nothing`. Most simulations leave it `nothing`. A material that carries a law
-  must be solved on a moving mesh (`use_ale = true`) in planar coordinates; `setup`
+  hook; it must be a `Function` of the pyrolysis progress `χ̄` averaged over the
+  body, or `nothing`. Most simulations leave it `nothing`. A material that carries a
+  law must be solved on a moving mesh (`use_ale = true`): a planar line, or a planar
+  or meridian section of quadrilaterals under the column closure (§7.6.2). `setup`
   refuses it otherwise. See Technical Reference §10.5 and Chapters 6 and 7.
 - **`gas_viscosity`** matters only in lumped gas transport mode, where it enters as the
   mobility `κ/μ` — so getting μ wrong by a factor is exactly the same as getting
@@ -3661,8 +3677,9 @@ composition, the part of `K n` along the face must be within `1e-8` of `|K n|` (
 face … of :left takes the mirror datum, but at the start the material's conductivities
 turn the flux through it off its normal: the tangential part is … of the flux, above
 1.0e-8`). The mirror datum is then exact to `1e-8` of the flux at the start, and at a
-later state to `1e-8` times that state's ratio of the largest to the smallest
-conductivity along the axes. Where gas moves, the normal must also be a principal
+later state of a fixed mesh to `1e-8` times that state's ratio of the largest to the smallest
+conductivity along the axes; on a moving mesh, whose frames follow the solid, only the
+start is tested. Where gas moves, the normal must also be a principal
 direction of each group of axes that share a permeability and a gas transfer coefficient
 law, to the same `1e-8`, whatever the conductivity (`the face … of :left takes the
 mirror datum, but its normal is not a principal direction of the material's frame there
@@ -3672,13 +3689,16 @@ moves, one permeability and one gas transfer coefficient law along every axis. O
 fixed mesh aligned with the transport no cell fits a gradient: a symmetry face conducts
 nothing, as an adiabatic one does, and the temperature reported at it is its cell's.
 
-On a moving mesh the velocity component of the tag's nodes along its normal is held at
-zero under every closure, a prescribed mesh velocity included, so the plane stays in
-place. Every face of the tag must then be normal to the same coordinate axis (`the
-symmetry tag :… is not normal to a coordinate axis: a symmetry face of a moving mesh must
-be`), and under `closure = :balance` the tag must lie on a lateral side of the column or
-have its nodes pinned. On a line a symmetry tag is an adiabatic, impermeable tag, as one
-the set does not name.
+On a moving mesh of two or three dimensions the velocity component of the tag's nodes along
+its normal is held at zero under either closure (§8.7) and under a prescribed mesh velocity,
+so the plane stays in place. Every face of the tag must then share one normal (`the symmetry
+tag :… is not a plane: a symmetry face of a moving mesh must be`), at any angle to the
+coordinate axes. Under the column closure the plane contains the columns of its nodes, or is
+normal to them and holds their end at rest; one that crosses them obliquely is refused
+(§15.2.3). Under a prescribed mesh velocity the normal must be a coordinate axis (`the
+symmetry tag :… is not normal to a coordinate axis: under a prescribed mesh velocity a
+symmetry face must be`), and so it must under a lateral shrinkage law (§7.6.2). On a line a
+symmetry tag is an adiabatic, impermeable tag, as one the set does not name.
 
 The axis of a meridian section (§6.8) is a symmetry line the mesh carries itself. Its
 faces, which the mesh constructor tags `:axis`, have zero area: the axis carries no flux
@@ -4094,12 +4114,16 @@ of the free-stream gas alone and a face with no other convective condition. An
 explicit `MassTransferFilm` there is rejected, since it would leave the gas
 exchange without the `ψ` the heat exchange applies, and `AnalogyFilm(Le = ...)`
 must keep `Le = 1`. The model is that of an apparatus's upward sample face: on a
-mesh of two or three dimensions a `PoolingFilm` applies only on a tag whose every
+mesh of two or three dimensions a `PoolingFilm` applies only on a fixed mesh and on
+a tag whose every
 face has its outward normal along the mesh's last coordinate direction, as the
 `:top` of a `box_mesh` has, and `setup` refuses it on any other (`the pooling film
 of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions
 it applies on a flat tag that looks along the last coordinate direction, and the
-face … does not`). Lumped volatiles are counted at the surrogate's molar mass
+face … does not`) and on a moving mesh, whose faces turn with their nodes (`a
+pooling film on a moving mesh is a line's: the mesh has 2 dimensions, and the film
+of :… is the model of a face that keeps looking along the last coordinate
+direction`). Lumped volatiles are counted at the surrogate's molar mass
 in this film, whatever the material's gas components carry for pore transport.
 
 The reservoir must be the model's free-stream gas alone. A purge of air works
@@ -4277,15 +4301,19 @@ two-flux sweep agrees with a diffuse heater at the attenuation of Technical Refe
 Mesh motion is **not configured through boundary conditions** — there are no
 mesh-motion BC types, and the `thermal` and `mass` slots of a
 `BoundaryConditionSet` say nothing about it. With `solve(problem; use_ale = true)`
-the mesh's pinned node (on a line the back node, `z = 0`) stays at rest and
+the mesh's pinned nodes (on a line the back node, `z = 0`) stay at rest and
 every other node moves with the solid velocity plus a correction, `w = v_s + c`.
 The solid velocity follows from the cells' volumetric strain rates through one
 algebraic balance row per cell (on a mesh of two or three dimensions through the
 closure of §8.7), so the top surface follows the material as it shrinks or
-swells. On a moving mesh of two dimensions velocity components are also held
-without a condition: a symmetry tag of the set holds its nodes' component along
-its normal, and the axis of a meridian section the radial component of its
-nodes, whose radius stays zero (§5.1.1). The correction
+swells. On a moving mesh of two or three dimensions velocity components are also
+held without a condition: a symmetry tag of the set holds its nodes' component
+along its normal, the axis of a meridian section the radial component of its
+nodes, whose radius stays zero (§5.1.1), and a wall named by the `slip` keyword of
+`solve` the component it gives (§8.7). Under the column closure every node keeps
+to its column besides, and every line of nodes along the columns is held at one
+end, by a pinned tag, by a symmetry plane or a slip wall normal to them, or by the
+axis. The correction
 `c` is zero unless an equidistribution correction is installed, which `setup`
 does where the mesh moves, cells are deactivated and a layer can vanish; it
 moves the nodes inside a vanishing layer so that its cells thin together, and
@@ -4636,8 +4664,9 @@ radiation of its own condition (§5.6).
 
 A sample 5 cm wide and 12 mm deep, heated over its top and open to the ambient air
 through its top and its two sides, on an insulating, gas-tight holder: a fixed planar
-section (`fixed = true` pins every node; gas transport on a mesh of two dimensions needs a
-fixed mesh, §6.8.4). The sides convect and re-radiate to the room and exchange gas with
+section (`fixed = true` pins every node; a section that moves with the solid carries its gas
+under the column closure, §6.8.4).
+The sides convect and re-radiate to the room and exchange gas with
 its air through the film their `ConvectiveBC` gives by the heat–mass transfer analogy
 (§5.3.3), the top does the same under the heater, and the bottom is adiabatic and
 impermeable:
@@ -4704,7 +4733,8 @@ pressure.
 `examples/douglas_fir_deck.jl` builds this deck for the Douglas fir of the cone
 calorimeter at 50 kW/m² (fourteen components, five pyrolysis steps and the phase change
 of its moisture, the ambient air humid): `douglas_fir_section(nx, ny; sides = :open,
-grain = true)` is the section 5 cm wide and 12 mm deep, its top that of the 12 mm line
+grain = true)` is the section 5 cm wide and 12 mm deep on a fixed mesh, its top that of the
+12 mm line
 `douglas_fir_line` (the heater, convection and re-radiation, an `AmbientGasBC` reservoir
 through an explicit film), its sides open as above, its grain along the width with ten
 times the transfer coefficient and a thousand times the permeability it has across it;
@@ -4726,6 +4756,10 @@ one, to 1.0075e5 Pa, and the sides draw air in while they vent: over the minute
 1.65e-3 kg of air enters and 1.86e-3 kg of it leaves, per metre of depth. The sealed
 section reproduces the line's mean mass-loss rate to seven digits. These are the figures
 of this mesh, not converged values.
+
+With `fixed = false` the deck builds the section to move with the solid, its bottom held
+and its columns the lines of nodes through its depth; `use_ale = true` then solves it
+(§14.3), and §15.13.4 sizes such a run.
 
 ---
 
@@ -4788,15 +4822,12 @@ energy the solver integrates. A full solve runs on a **line**: a one-dimensional
 cells stacked along `z`, together with a coordinate system and a cross-section measure
 that turn node positions into face areas and cell volumes; a mesh of two
 dimensions (a planar section, the meridian section of an axisymmetric body or a polar
-cross-section) or of hexahedra runs conduction and reactions, and on a fixed mesh gas
-transport (§6.8). The mesh holds geometry and
+cross-section) or of hexahedra runs conduction, reactions and gas transport, fixed or
+moving with the solid (gas transport on a moving mesh of two dimensions whose nodes keep
+to its columns; §6.8). The mesh holds geometry and
 nothing else. It carries no component count and no initial state: the problem's
 `T_initial` and `ξ_initial` are evaluated at the cell centres when `setup` builds the
-problem the integrator runs (Chapter 7). This chapter shows how to create meshes (uniform,
-stretched and from a list of nodes), how to choose the resolution, what the coordinate
-system and the cross section mean in a one-dimensional model, how a material's lateral
-shrinkage law makes the cross section vary, how to inspect a mesh, where the mesh appears
-in the solved state, and how the nodes move when the mesh moves with the solid. For the
+problem the integrator runs (Chapter 7). For the
 finite-volume discretization see Technical Reference §13; for the moving-mesh (ALE)
 formulation, Technical Reference §11.
 
@@ -5006,9 +5037,11 @@ sample.
   the peak mass-loss rate, the ignition time and the solve time against the cell size, so
   you can see where the answer stops moving.
 - **Cost grows with the state.** Each cell carries `NC + 1` unknowns (its `NC` component
-  masses and its energy state); a moving mesh adds two per node (position and velocity),
-  radiative transfer two per face plus one per beam of a collimated or cone heater, a
-  variable cross section two per cell and two for the column (§6.6, §7.8). The state is ordered so that the Jacobian is banded, its bandwidth
+  masses and its energy state); a moving line adds two per node (position and velocity), a
+  mesh of two or three dimensions that moves with the solid the coordinates of each node and
+  one multiplier per cell, radiative transfer two per face plus one per beam of a collimated
+  or cone heater, a variable cross section two per cell and two for the whole mesh (§6.6,
+  §7.8). On a line the state is ordered so that the Jacobian is banded, its bandwidth
   set by the component count rather than the cell count (a variable cross section adds two
   dense rows), so the work of each step grows roughly in proportion to the cells. Time a
   short run at two resolutions rather than guessing.
@@ -5102,12 +5135,14 @@ ball = uniform_mesh(0.01, 40; coordinates = Spherical())   # the whole sphere, 4
 ```
 
 Conduction, reactions, gas transport, surface absorption and the moving mesh are
-implemented in every coordinate system of a line; on a mesh of two dimensions either
-coordinate system runs conduction, reactions, surface absorption and the moving mesh, and
-gas transport on a fixed mesh (§6.8.4). Deactivation is not refused on a radial line, but
-the burnout path of Chapter 10 is verified on planar decks only. Two models need planar
-coordinates and are refused with an `ArgumentError` otherwise: radiative transfer
-(`radiation_model = RADIATIVE_TRANSFER`) and the variable cross section (§6.4.3).
+implemented in every coordinate system of a line, and in either coordinate system of a
+mesh of two dimensions, where gas moves on a fixed mesh or on one that moves under the
+column closure (§6.8.4). Deactivation is not refused on a radial line, but
+the burnout path of Chapter 10 is verified on planar decks only. Two models of a line need
+planar coordinates and are refused with an `ArgumentError` otherwise: radiative transfer
+(`radiation_model = RADIATIVE_TRANSFER`) and the variable cross section (§6.4.3). On a mesh
+of two dimensions a lateral shrinkage law runs in either coordinate system, on a meridian
+section with the columns along the axis of revolution (§7.6.2).
 
 ### 6.4.2 The cross-section measure `A₀`
 
@@ -5137,7 +5172,8 @@ face area varies with the radius, and `A` is the axial length or the solid angle
 it. The per-area outputs divide by the current area of the surface faces (`:top` by
 default, §9.2).
 
-On a mesh of two dimensions the measure is a constant of the mesh. A planar mesh's depth
+On a mesh of two dimensions the measure is a constant of the mesh, but for the depth of a
+planar section under a lateral shrinkage law (§6.4.3). A planar mesh's depth
 is a gauge as a planar line's area is: the extensive outputs (the masses of a snapshot,
 `boundary_area`, `boundary_outflow`, `live_mass`, `live_energy`, the audit's terms) are
 those of the depth, 1 m by default, and the intensive ones (temperatures, concentrations,
@@ -5150,8 +5186,8 @@ mesh's cross-section measure", it is in this sense.
 ### 6.4.3 The variable cross section (lateral shrinkage)
 
 A charring sample in a cone calorimeter shrinks (or, if intumescent, swells) laterally as well
-as through its thickness. A one-dimensional model represents this with a **variable cross
-section**: the area follows the column's pyrolysis progress,
+as through its thickness. The **variable cross section** represents this by one law for the
+whole body: the area follows the body's pyrolysis progress,
 
 ```
 A(t) = A₀ · law(χ̄),          χ̄ = Σ_i G_i / Σ_i M_i
@@ -5162,11 +5198,19 @@ produced (the gases the solids give off through the reactions, §7.6.1) and `M_i
 initial dry solid mass. The law is not a mesh setting: it is the material's `lateral_shrinkage_law`
 (Chapter 7, §7.6), and `setup` adds the cross-section rows whenever the material carries one.
 The law must be a smooth function (its derivative is taken by automatic differentiation),
-positive and finite on `[−0.001, 1.001]`, and equal to one at zero conversion; a variable
-cross section needs a moving, planar line (`use_ale = true`).
+positive and finite on `[−0.001, 1.001]`, and equal to one at zero conversion. A variable
+cross section needs a moving mesh (`use_ale = true`): a planar line, or a mesh of
+quadrilaterals under the column closure whose columns run along a coordinate axis (§7.6.2).
 
-The area history is reported in `sol.extras.cross_section_area_history` [m²]. With a
-variable area, `sol.mass_loss_rate` is per unit **current** area of the surface faces and
+On a planar line `A` is the area of every face. On a mesh of two dimensions the ratio
+`A/A₀ = λ²` is that of the area across the columns, and `λ` the stretch of each of its two
+directions: a planar section's width follows `λ` and its depth is `A₀ λ`, while a meridian
+section's radii follow `λ` and its wedge angle stays.
+`sol.extras.cross_section_area_history` reports the measure in force: the area [m²] on a
+planar line, the depth [m] on a planar section, the constant wedge angle [rad] on a
+meridian one.
+
+With a variable area, `sol.mass_loss_rate` is per unit **current** area of the surface faces and
 `sol.extras.MLR_gauge` per unit **initial** area, which keeps the latter comparable with a
 fixed-area run and with a load-cell measurement on the original sample face. See Technical
 Reference §10 for the model.
@@ -5270,17 +5314,20 @@ banded.
 
 | Block | Holds | Present when |
 |---|---|---|
-| node `k` | position `x_k` [m], velocity `w_k` [m/s] | moving mesh (`use_ale = true`) |
+| node `k` | position `x_k` [m], its `D` coordinates on a mesh of `D` dimensions | moving mesh (`use_ale = true`) |
+| node `k` | velocity `w_k` [m/s], `D` components | moving line, or a prescribed mesh velocity (§8.7) |
 | node `k` | the radiative fluxes of the face at that node: `I⁻_k` toward the back, `I⁺_k` toward the exposed face, then one beam per heater direction [W/m²] | `radiation_model = RADIATIVE_TRANSFER` |
 | cell `i` | masses `m_{i,1} … m_{i,NC}` [kg], energy state (`T_i` [K] or `H_i` [J]) | always |
-| cell `i` | conversion history `G_i`, `M_i` [kg] | variable cross section |
-| global | cross section `A` [m²], lateral strain rate `θ_A` [1/s] | variable cross section |
+| cell `i` | conversion history `G_i`, `M_i` [kg] | variable cross section, or `setup`'s `history = true` on a mesh of two or three dimensions |
+| cell `i` | the `D × D` deformation gradient `F_i`, column by column | `setup`'s `deformation = true` on a moving mesh of two or three dimensions |
+| cell `i` | multiplier `φ_i` [m²/s] of the mesh closure | mesh of two or three dimensions that moves with the solid, under either closure (§8.7) |
+| global | cross section `A` (a line's area [m²]; on a mesh of two dimensions its measure at the start, the depth [m] of a planar section or the wedge angle [rad] of a meridian one, times the lateral law's ratio), lateral strain rate `θ_A` [1/s] | variable cross section |
 
-The node velocities, the radiative face fluxes, `A` and `θ_A` are algebraic unknowns (rows of the
-system without a time derivative); the others are differential. A fixed mesh carries no node
-unknowns at all: its geometry is constant. Never compute an index by hand; the layout of a
-set-up problem gives every index through functions of `Pyrolysis.States` (reachable through
-`Pyrolysis.Internal`):
+The node velocities, the multipliers, the radiative face fluxes, `A` and `θ_A` are algebraic
+unknowns (rows of the system without a time derivative); the others are differential. A fixed
+mesh carries no node unknowns at all: its geometry is constant. Never compute an index by
+hand; the layout of a set-up problem gives every index through functions of
+`Pyrolysis.States` (reachable through `Pyrolysis.Internal`):
 
 ```julia
 using Pyrolysis.Internal: mass_index, energy_index, position_index, velocity_index,
@@ -5294,6 +5341,10 @@ cp.u0[mass_index(layout, 50, 1)]             # its mass of component 1 [kg]
 cp.u0[position_index(layout, 51)]            # the surface node's position [m]
 cp.u0[velocity_index(layout, 51)]            # and its velocity [m/s]
 ```
+
+On a mesh of two or three dimensions the block of a cell follows those of its nodes that no
+earlier cell has placed; `position_index(layout, k, a)` gives the row of coordinate `a` of
+node `k`, and `multiplier_index(layout, i)` that of the multiplier of cell `i`.
 
 Chapter 11 describes the layout, the residual and the other building blocks `Internal`
 exposes; Technical Reference §13 the state mapping from these unknowns to concentrations,
@@ -5332,8 +5383,10 @@ with outcome `:interior`. A material that regresses belongs on the moving mesh.
 
 ### 6.7.2 Moving mesh: `use_ale = true`
 
-With `use_ale = true`, the node positions and velocities become part of the solved state.
-The back node stays pinned at rest, and every other node moves with the velocity
+With `use_ale = true`, the node positions become part of the solved state, and with them the
+unknowns that move the nodes: on a line the node velocities, on a mesh of two or three
+dimensions that moves with the solid one multiplier per cell (§6.6, §8.7). On a line the
+back node stays pinned at rest, and every other node moves with the velocity
 
 ```
 w = v_s + c
@@ -5368,8 +5421,9 @@ sol = solve(problem; use_ale = true)         # the mesh follows the solid
 
 The solve ends with return code `:Terminated` and outcome `:min_thickness` when the
 thickness, from the back node to the outermost live node, falls below `min_thickness`
-(default `1e-6` m); on a mesh of two or three dimensions the stop reads the smallest
-extent of a live cell instead (§6.8). Use a moving mesh when surface regression or volume change is an output
+(default `1e-6` m); on a mesh of two or three dimensions the stop reads the shortest line
+of nodes along the columns the mesh declares (§6.8.1), or the smallest extent of a live
+cell where it declares none (§8.7). Use a moving mesh when surface regression or volume change is an output
 you want resolved geometrically, and whenever a material recedes; a variable cross section
 requires it (§6.4.3).
 
@@ -5382,15 +5436,17 @@ A moving-mesh solution on a line records the geometry at every saved time:
 | `sol.z` | Node positions, `n_nodes × n_times` [m]; `NaN` beyond the outermost live node. `0 × 0` on a fixed mesh. |
 | `get_profile(sol, :z, k)` | The node positions at saved time `k`; on a fixed mesh the mesh's positions. |
 | `sol.cell_centers` | Cell centres, `n_cells × n_times` [m]; `NaN` in a deactivated cell. |
-| `sol.cell_centers[:, k]` | The cell centres at saved time `k` (default the last); `at = 1` gives the initial centres. |
+| `sol.cell_centers[:, k]` | The cell centres at saved time `k`. |
 | `sol.correction_velocity` | The node corrections `c = w − v_s`, `n_nodes × n_times` [m/s]; zero without a correction, `0 × 0` on a fixed mesh. |
 | `sol.extras.thickness_history` | The distance from the first node to the outermost live one [m]. |
 | `sol.extras.min_cell_thickness` | The smallest extent of a live cell, on a line the thickness of the thinnest live cell [m]. |
 
-On a mesh of two or three dimensions these arrays are empty and `thickness_history` is
-`NaN`: the node positions and cell centres of snapshot `k` are `snapshot(sol, k).x` and
+On a mesh of two or three dimensions the arrays of positions and corrections are empty:
+the node positions and cell centres of snapshot `k` are `snapshot(sol, k).x` and
 `snapshot(sol, k).cell_centers`, and `sol.boundary_position[tag]` follows each boundary
-tag (§9.2, §9.4).
+tag (§9.2, §9.4). A moving mesh that declares its columns (§6.8.1) reports the thickness of
+each of them in `sol.columns` and their mean in `thickness_history`, which is `NaN` on every
+other mesh of two or three dimensions (§9.7).
 
 ```julia
 sol = solve(problem; use_ale = true)
@@ -5415,14 +5471,14 @@ solution object and its interpolation.
 Four constructors build meshes of quadrilaterals, and the first two meshes of hexahedra:
 
 - `box_mesh(xs, ys[, zs]; transform = identity, coordinates = Planar(), cross_section,
-  pinned = nothing, fixed = false, lagrangian = Int[])` on the tensor product of strictly
-  increasing node coordinates, each node optionally moved by
+  pinned = nothing, fixed = false, lagrangian = Int[], columns = nothing)` on the tensor
+  product of strictly increasing node coordinates, each node optionally moved by
   `transform(x::SVector) -> SVector`, with the sides tagged `:left`/`:right` along x,
   `:bottom`/`:top` along the last axis and, in 3D, `:front`/`:back` along y;
 - `cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section,
-  pinned = nothing, fixed = false, lagrangian = Int[])` from node positions and each
-  cell's corner nodes, the faces found by matching node sets, each boundary face tagged by
-  `tag(i, k, s)` (cell `i`, axis `k`, side `s`);
+  pinned = nothing, fixed = false, lagrangian = Int[], columns = nothing)` from node
+  positions and each cell's corner nodes, the faces found by matching node sets, each
+  boundary face tagged by `tag(i, k, s)` (cell `i`, axis `k`, side `s`);
 - `annulus_mesh(r, n_θ; cross_section, pinned = nothing, fixed = false, lagrangian = Int[])`,
   a full annulus of `n_θ ≥ 3` cells around on the strictly increasing radii `r` [m]
   (§6.8.3);
@@ -5433,16 +5489,38 @@ Four constructors build meshes of quadrilaterals, and the first two meshes of he
 They return a `Mesh{2}` or `Mesh{3}` whose metrics `geometry!` computes exactly for the
 multilinear cells. `cross_section` is the measure of §6.4.1: by default the depth 1 m of a
 planar mesh of quadrilaterals and the full turn `2π` of a meridian section (§6.8.2).
-`pinned` lists the tags whose faces' nodes are pinned; the default, `nothing`, pins the
-faces tagged `:bottom` where the mesh has that tag and no node otherwise, so a polar mesh,
-which has no `:bottom`, pins none. `fixed = true` pins every node.
+`pinned` lists the tags whose faces' nodes are pinned. The default, `nothing`, pins in
+`box_mesh` the side the box's columns start from: `:bottom` for columns along the last axis
+and for a box without columns, `:left` for columns along the first, and no node where that
+side is the axis of revolution (§6.8.2). In `cell_mesh` it pins the faces tagged `:bottom`
+where the mesh has that tag and no node otherwise, whatever `columns` says, and a polar
+mesh, which has no `:bottom`, pins none. `fixed = true` pins every node.
+
+`columns` declares the lines of nodes the solid moves along on a moving mesh. The column
+closure, which a mesh of quadrilaterals that declares its columns takes by default, keeps
+every node to its line (§8.7), and the thickness stop reads the lines' lengths. A box
+declares its lines of nodes along its last axis by default, and those along its axis `k`
+with `columns = k`. Under a `transform` a node's direction is that of the chord between its
+neighbours on its line; a `transform` that bends the lines leaves the box without columns,
+and a `columns = k` that asks for them is then refused. `cell_mesh` declares none unless
+`columns` gives them, as the coordinate axis `k` they all run along or as one direction per
+node (a nonzero vector, normalized by the constructor). They must be straight columns: in
+every cell the sides that lie between two columns run along them, and only the two sides
+the columns cross do not. A mesh that declares anything else is refused, naming the first
+such cell (`the mesh's lines of nodes are not straight columns: at cell 1 a motion along the
+columns declared would sweep a side that lies between two of them`; §15.2.4).
+`node_lines(topology, positions)` of `Pyrolysis.Meshes` returns the lines of nodes as
+`lines`, the boundary tags at the two ends of each as `tags`, and the columns of cells
+between them as `cells`.
 
 ```julia
 using Pyrolysis
-using Pyrolysis.Meshes: boundary_tags
+using Pyrolysis.Meshes: boundary_tags, node_lines
 
 slab = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4))
 boundary_tags(slab.topology)        # [:bottom, :left, :right, :top]
+slab.topology.columns               # 2: the columns run along the last axis
+node_lines(slab.topology, slab.positions).lines[1]   # [1, 6, 11, 16], from :bottom to :top
 ```
 
 ### 6.8.2 Axisymmetric meshes
@@ -5460,7 +5538,12 @@ not return `:axis` for another face of such a mesh; on every other mesh `:axis` 
 ordinary tag name. The axis faces have zero area: the axis carries no flux and takes no
 condition (§5.1.1). `box_mesh(r, z; coordinates = Cylindrical())` is a solid cylinder
 where `r[1] = 0`, its faces on the axis tagged `:axis` in place of `:left`, and a hollow
-one where `r[1] > 0`. A node at negative radius is refused by name (`node 3 lies at the
+one where `r[1] > 0`. Its columns (§6.8.1) run along `z` by default, for a body that shrinks
+along its axis, its `:bottom` pinned; `columns = 1` declares them along `r`, for one that
+shrinks along its radius. Radial columns start from `:left`, which a hollow cylinder pins,
+or from the axis of a solid one, where the constructor pins no node: the closure holds
+the nodes on the axis at `r = 0` (§5.1.1).
+A node at negative radius is refused by name (`node 3 lies at the
 negative radius -0.001: a meridian section lies in r ≥ 0`). The meridian section holds
 what is symmetric about the axis: a material, a load or a motion that varies around the
 axis has no representation on it, and a material that conducts along its axes keeps the
@@ -5512,13 +5595,28 @@ index fastest, so every cell's reference axes are radial and counter-clockwise.
 `annulus_mesh(r, n_θ)` spaces `n_θ` angles evenly and closes the last ring of cells on the
 first, so it has no boundary along `θ`: its tags are `:inner` and `:outer`.
 `sector_mesh(r, θ)` spans less than a full turn and adds `:start` on the ray at `θ[1]` and
-`:stop` on the ray at `θ[end]`; a cell spanning π or more is refused as not valid. The
+`:stop` on the ray at `θ[end]`; a cell spanning more than π is refused as not valid. The
 chords make the mesh's area `(n_θ/2) sin(2π/n_θ) (r_o² − r_i²)`, short of the annulus's
 by a relative `O(n_θ⁻²)`; a cell's centre is the planar centroid of its trapezoid, and a
 face's centre, where an `AtFace` parameter is evaluated, the midpoint of its chord, inside
 the circle.
 
-Both refuse an inner radius that is not positive (`a polar mesh needs a positive inner
+`sector_mesh` declares its rays as its columns (§6.8.1), unless a cell of it spans a half
+turn, and pins no node unless `pinned` names a tag. A sector that moves under the column
+closure therefore names the circle that stays at rest,
+`sector_mesh(r, θ; pinned = (:inner,))`; without it `setup` refuses the problem (`the line
+of nodes from node 1 (:inner) to node 5 (:outer) has no node at rest: under the column
+closure one end of every line is held, by a pinned tag, a symmetry plane or the axis`).
+`annulus_mesh` declares no columns: a closed ring has as many rays as cells around it, and
+where that number is even the cells' volume balances do not determine a motion along the
+rays. A full ring that moves takes the potential closure, under which gas transport and an
+orientation are refused on a moving mesh (§6.8.4). To move a ring under the column
+closure, model a sector of it between two symmetry planes: half of a ring that is
+symmetric about a diameter is
+`sector_mesh(r, range(0.0, π; length = 25); pinned = (:inner,))`, with
+`symmetry = (:start, :stop)` in the problem's `BoundaryConditionSet` (§5.1.1).
+
+Both polar meshes refuse an inner radius that is not positive (`a polar mesh needs a positive inner
 radius: a solid disc is not a mesh of quadrilaterals about its centre`): a solid disc is
 run as an annulus with a small insulated hole, its pith, which takes no condition. The hole
 changes the field by a closed form that V-HC-09b to e verify: for a mode `cos pθ` the
@@ -5549,37 +5647,56 @@ sol.boundary_position[:outer].mean  # NaN: the circle closes on itself
 ### 6.8.4 What runs on these meshes
 
 `solve` runs on a mesh of quadrilaterals, planar or a meridian section, and on a mesh of
-hexahedra: conduction, isotropic or, on a fixed mesh, along the axes of a material whose
-conductivity is given per axis under the problem's orientation (§6.8.5), the material's
-reactions, per-tag thermal conditions (a tag the `BoundaryConditionSet` does not name is
-adiabatic) and symmetry tags (§5.1.1), and on a fixed mesh gas transport, with a mass
-condition on any tag (§5.3). The mesh is fixed, or it moves with `use_ale = true` in one
-of three configurations:
+hexahedra: conduction, isotropic or along the axes of a material whose conductivity is
+given per axis under the problem's orientation (§6.8.5), the material's reactions, per-tag
+thermal conditions (a tag the `BoundaryConditionSet` does not name is adiabatic), symmetry
+tags (§5.1.1), and gas transport, with a mass condition on any tag (§5.3). The mesh is
+fixed, or it moves with `use_ale = true` in one of three ways:
 
-- **a slab between slip walls with one free surface**, under the potential closure
-  (`closure = :potential`, the default): one multiplier per cell, the node velocities of
-  minimum lumped-volume norm that satisfy every cell's volume balance, the pinned faces at
-  rest and the walls named by `slip`, `tag => k` pairs that hold velocity component `k` at
-  zero on a tag's nodes; on a meridian section the walls are normal to `r` or `z`;
-- **a single column of cells**, under the line's balance rows (`closure = :balance`); on a
-  meridian section the column runs along `z` from the axis to the side, an axially
-  shrinking cylinder with no lateral motion;
-- **a prescribed mesh velocity**, `correction = PrescribedCorrection(w)` with `w(x, t)`
-  returning each node's velocity vector, for verification (the material must not react).
+- **along its columns**, under the column closure (`closure = :column`, the default on a
+  mesh of quadrilaterals that declares its columns, as `box_mesh` and `sector_mesh` do;
+  §6.8.1): every node keeps to the direction of its column, so all of a cell's volume
+  change goes along the columns, and every line of nodes along them is held at one end;
+- **in every direction no wall holds**, under the potential closure
+  (`closure = :potential`, the default on every other mesh of two or three dimensions,
+  hexahedra included), which is meant for a slab between slip walls with one free surface;
+- **by a prescribed mesh velocity**, `correction = PrescribedCorrection(w)` with `w(x, t)`
+  returning each node's velocity vector, for verification (the material must neither react
+  nor change phase).
 
-On a meridian section the radial velocity component of every node on the axis is held at
-zero in each of the three, a prescribed velocity included, whatever `w` returns there; a
-symmetry tag holds its nodes' component along its normal likewise (§5.1.1).
+Under either closure each cell has one multiplier, and the node velocities are those of
+least lumped-volume norm that satisfy every cell's volume balance (§8.7). On a meridian
+section the radial velocity component of every node on the axis is held at zero in each of
+the three, a prescribed velocity included, whatever `w` returns there; a symmetry tag holds
+its nodes' component along its normal likewise (§5.1.1).
 
 ```julia
-sol = solve(problem; use_ale = true, slip = (:left => 1, :right => 1))   # a slab between slip walls
+sol = solve(problem; use_ale = true)                      # along the columns the mesh declares
+sol = solve(problem; use_ale = true, closure = :potential,
+            slip = (:left => 1, :right => 1))             # a slab between slip walls
 ```
+
+While such a mesh moves, gas transport (Technical Reference §13.6.1), an orientation
+(§6.8.5) and a lateral shrinkage law (§7.6.2) run on quadrilaterals under the column closure
+alone: under the potential closure, under a prescribed mesh velocity and on hexahedra
+`setup` refuses each of the three by name (§15.2.3).
 
 The potential closure without slip walls runs as well, but it is not a model of a body
 shrinking freely on several sides: it moves the free nodes by the velocity of least norm,
-which no mechanics of the body decides.
+which no mechanics of the body decides. The column closure is the model of a body whose
+nodes move along its columns; a body with no wall and no held end on several sides has no
+model under either closure.
 
-**Gas transport.** On a fixed mesh (`use_ale = false`, the default) a gas-bearing
+Where neighbouring columns shrink by different amounts, the least norm gives the rows of
+the mesh a part that alternates from one column to the next. Its height falls as the mesh
+is refined; its slope from one column to the next, which ends a solve that carries gas
+(below), need not (§8.7, §15.1.1, Technical Reference §11.3.5). On a meridian section whose columns run along
+the axis of revolution the cells count in the norm by the inverse square of their mean
+radius at the start, so that the motion near the axis does not grow with the mesh; where
+the columns are given node by node every cell counts alike.
+
+**Gas transport.** On a fixed mesh (`use_ale = false`, the default) and on a mesh of two
+dimensions that the column closure moves, a gas-bearing
 material moves its gas as on a line, under its `LumpedTransfer` or `DustyGas` law (§7.5):
 one conservative flux of each gas through each interior face between live cells, from the
 line's interface law with each cell's coefficients along the face's normal and its
@@ -5608,22 +5725,101 @@ most `tan 1° = 1.7 %` of the flux a pressure gradient of the same size would dr
 the normal, and V-GT-10d, whose faces lie up to 0.75° off, holds each side's outflow
 within 2 % of the exact one at every resolution, without an order.
 
-Where the direction of `K n` changes with the state, under a frame that puts axes of
-different transport laws at an angle to a face, `solve` reads the angle at every accepted
+On a fixed mesh, where the direction of `K n` changes with the state, under a frame that puts
+axes of different transport laws at an angle to a face, `solve` reads the angle at every accepted
 step: the first accepted state where it exceeds 1° ends the solve with return code
 `:Terminated`, outcome `:misaligned` and a warning naming the time, the face and the angle
 (§8.14). `sol.gas.orthogonality` holds the largest angle at each saved time [rad], and
 `sol.gas.pressure_min` and `sol.gas.pressure_max` the extremes of the pore pressure (§9).
 
-A moving mesh moves no gas: `setup` refuses gas transport there (`gas transport on a
-moving mesh is a line's: the mesh has 2 dimensions`), so a gas-bearing material runs on a
-moving mesh only where its gas cannot move (every mass condition impermeable or a
-prescribed flux of zero, no transfer coefficient or permeability), and the gas a reaction
-produces stays in its cell, at the cell's temperature. On a mesh that moves with the solid
-no mass then crosses a boundary: `sol.boundary_outflow` is zero on every tag, and
-`sol.mass_loss_rate` is zero where the mesh has a surface tag and `NaN` where it has none.
+**Gas on a moving mesh.** Under the column closure, the default on a mesh of quadrilaterals
+that declares its columns, the same flux moves the gas over the faces where they stand at
+each state, under an orientation with the material's frame convected with the solid
+(§6.8.5). The cells are the solid's, so only gas crosses a face: it leaves through the tags
+whose mass condition passes it, as on a fixed mesh, and no solid crosses a boundary. `setup`
+refuses gas transport on every other moving mesh of more than one dimension:
+
+- under the potential closure, named or the default of a mesh that declares no columns, a
+  full ring from `annulus_mesh` among them (`gas transport on a moving mesh is supported
+  under the column closure alone (closure = :column, on a mesh that declares its columns)`);
+- under a prescribed mesh velocity (`gas transport under a prescribed mesh velocity is a
+  line's: the mesh has 2 dimensions`);
+- on hexahedra that move (`gas transport on a moving mesh needs a line or a mesh of two
+  dimensions: the mesh has 3 dimensions`).
+
+On those meshes a gas-bearing material runs only where its gas cannot move (every mass condition
+impermeable or a prescribed flux of zero, no transfer coefficient or permeability), and the
+gas a reaction produces stays in its cell, at the cell's temperature. On a mesh that moves
+with the solid no mass then crosses a boundary: `sol.boundary_outflow` is zero on every tag,
+and `sol.mass_loss_rate` is zero where the mesh has a surface tag and `NaN` where it has none.
 Under a prescribed mesh velocity the mesh moves over the solid, every component crosses a
 moving boundary face with it, and the outflow is not zero.
+
+A mesh that carries gas starts from level rows: its rows, the faces across its columns,
+normal to its columns, and the grain along either. `setup` makes the test of 1° once, on the
+mesh as built, and on a moving mesh its refusal ends `; a moving mesh carries gas from a start
+that meets this, its rows normal to its columns and the grain along either`. A mesh whose rows
+start tilted by more than 1° is refused even with the grain exactly along them, a tapered
+sample or a mesh built from the end of an earlier run among them, though a solve may tilt its
+rows further.
+
+The two-point flux leaves out the part of the gas flux that runs along a tilted face, and the
+error grows with the tilt. Two stops end the solve, each at the first accepted state past its
+limit, with return code `:Terminated`, outcome `:misaligned` and a warning of its own that
+names the time, the face and what the stop read (§15.1.1):
+
+- **the dropped conductance**, the share of a face's gas conductance along the grain that the
+  two-point flux leaves out, above 0.3. On rows tilted by `θ` with the grain along the rows or
+  the columns it is `c₂ tan θ/c₁`, `c₁` and `c₂` the conductances along and across the grain:
+  0.3 is a tilt of 17° for a material that passes gas alike in every direction, of 72° at a
+  ratio `c₁/c₂` of 10 and of 1.7° at a ratio of 0.1;
+- **the alternation of the rows**, the slope by which they zigzag from one column to the next,
+  above 0.2. There the error follows the slope of the zigzag, which the dropped conductance
+  does not show. A single bend and a smooth hump do not count as alternation.
+
+The two stops end a solve whose flux may be far off; they do not bound the error of one that
+runs on. On steady flows on 200 × 40 cells, against finite elements on two to four times the
+mesh, the errors were these, the peak pressure read as the peak of `P² − P₀²` with `P₀` the
+ambient pressure (Technical Reference §13.6.1):
+
+- On rows that tilt smoothly, at a ratio of 10 between the conductances along and across the
+  grain, the peak pressure was off by 2.5 % at a tilt of 24°, 5 % at 41°, 8 % at 53° and 10 %
+  at 60°, tilts the limit of 0.3 admits, and by less at ratios of 30 and 100; on 100 × 20
+  cells it was off by 5.2 % at 32° already. At ratios from
+  100 to 10⁴ and tilts of up to 17° it was off by at most 0.22 %, and with sealed ends the
+  share of the outflow through a quarter of the top by at most 0.35 percentage points
+  (V-GT-14). With open ends the split of the outflow errs by more: at a ratio of 10⁴ the share
+  through one half of the top was off by up to 0.38 points, against 0.11 with sealed ends.
+- On rows that zigzag from one column to the next, at ratios of 10, 100 and 10⁴, the peak
+  pressure was off by 1.6, 2.7 and 3.7 % at a slope of 0.2. A strongly or unevenly shrinking
+  slab can reach that slope, and its run then ends early, where its flux may be off by a few
+  percent only: a slab of wood 2 cm wide and 1 cm
+  thick on 40 × 20 cells, its grain along its rows at a ratio of 100, heated from 450 K by
+  80 kW/m² over half of its top, ends at 9.7 s of 60.
+- Rows that rise over two columns and fall over the next two do not count as alternation, and
+  the flux errs on them too: at a ratio of 100 the peak pressure was off by 9 % at a slope of
+  0.6 and by 17 % at a slope of 1. Read the largest tilt beside the alternation.
+
+Neither stop says anything of what a coarse mesh gets wrong with its rows level, nor of the
+error of the frame, which is convected along the mesh's own edge (§6.8.5).
+
+A solution reports the three measures, `extras.row_tilt` [rad], `gas.dropped_conductance` and
+`extras.row_alternation` (§9.3): read them before a gas flux on tilted rows is relied on. The
+stops read every accepted step and the series the output times, which can miss a transient.
+
+Its grain keeps the Douglas fir section of §5.11.6 from the first stop. Moving with its solid
+on 20 × 10 cells, over 600 s,
+
+```julia
+section = douglas_fir_section(20, 10; grain = true, fixed = false, t_end = 600.0)
+sol = solve(section; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
+```
+
+runs to the end: its rows tilt by up to 20.3°, the flux leaves out at most 0.037 of the
+conductance along the grain, and the rows alternate by at most 0.040. On 40 × 20 cells the
+three are 31.2°, 0.060 and 0.040. With `grain = false`, the isotropic wood, the solve on
+20 × 10 cells ends `:misaligned` at 446.8 s, at a face tilted by 16.8°, where the flux leaves
+out 0.30 of the conductance.
 
 **Faces aligned with the transport.** On a fixed mesh whose every face that carries heat
 or gas is K-orthogonal whatever the state, the conduction takes its two-point form. The
@@ -5639,32 +5835,45 @@ whose faces are aligned takes this form, whether gas moves or not; elsewhere, an
 moving mesh, the conduction fits each cell a least-squares gradient and adds the cross
 part it reads (§5.1.1, Technical Reference §13.6.4).
 
-`setup` refuses on these meshes what is a line's alone: in-depth radiation, the variable
-cross section, the equidistribution correction, threshold deactivation and gas transport
-on a moving mesh (`… is a line's: the mesh has 2 dimensions`), and an interface with a
+`setup` refuses on these meshes what is a line's alone: in-depth radiation, the
+equidistribution correction and threshold deactivation (`… is a line's: the mesh has 2
+dimensions`), the line's balance rows (`closure = :balance`), and an interface with a
 finite contact conductance or a seal (`an interface with a finite contact conductance or a
-seal is supported on a line only`; §15.2.3). Where gas moves it refuses a face more than
-1° off the line of its two-point flux at the start, an orientation that turns by
+seal is supported on a line only`; §15.2.3). It refuses `closure` and `slip` where no
+closure moves the nodes, on a fixed mesh and under a prescribed mesh velocity, and a
+`lateral_shrinkage_law` and `deformation = true` on a fixed mesh.
+
+On a mesh that moves it refuses gas transport and an orientation under the potential
+closure, under a prescribed mesh velocity and on hexahedra; a lateral shrinkage law in the
+same three cases, and under the column closure where the columns do not run along a
+coordinate axis, on a meridian section the axis of revolution, or where a slip wall or a
+symmetry plane holds the section against the law's stretch (§7.6.2); a `PoolingFilm`
+(§5.3.3); under a prescribed mesh velocity a material that reacts or changes phase, and a
+symmetry tag that is not normal to a coordinate axis; under either closure a symmetry tag
+or a slip wall `tag => :normal` whose faces share no normal (§5.1.1); and under the column
+closure a mesh that declares no columns, a wall that a column crosses obliquely, and a line
+of nodes along the columns that is not held at exactly one of its ends (§8.7).
+
+Where gas moves it refuses a face more than 1° off the line of its two-point flux at the
+start, on a moving mesh as on a fixed one, an orientation that turns by
 more than 50° between the two cells of an interior face (`the orientation turns by more
 than 50° between the two cells of the face …: a frame is shared by the two cells of a
 face, so two layers whose axes differ cannot meet at one`; §6.8.5), and, whatever the
 gas, a `PoolingFilm` on a tag whose faces do not all look along the mesh's last
 coordinate direction (§5.3.3). It refuses a property per material axis (`PerAxis`) where
-the problem gives no orientation, an orientation on a moving mesh, a frame that is not a
-3 × 3 matrix of finite real numbers with orthonormal columns at some face, or is
-undefined there (a ring orientation on its pith's line; §6.8.5), and a symmetry tag of a
-moving mesh that is not normal to a coordinate axis (§5.1.1); under an orientation it
-refuses, whichever form the conduction takes, a face of a symmetry tag or of the axis
-whose normal is not a principal direction of the material's frame there (of the
-conductivity laws and, where gas moves, of the transport laws) or across which the
-conductivities at the start turn the flux off the normal (§5.1.1). On a meridian
-section it refuses as well a material whose frame does not keep the azimuth a principal
-direction of the axes that share a conductivity law or, where gas moves, a transport law
-(§6.8.5), a condition or a symmetry declaration on the axis, and `deformation`, whose rows
-take a planar velocity gradient.
+the problem gives no orientation, and a frame that is not a 3 × 3 matrix of finite real
+numbers with orthonormal columns at some face, or is undefined there (a ring orientation on
+its pith's line; §6.8.5); under an orientation it refuses, whichever form the conduction
+takes, a face of a symmetry tag or of the axis whose normal is not a principal direction
+of the material's frame there (of the conductivity laws and, where gas moves, of the
+transport laws) or across which the conductivities at the start turn the flux off the
+normal (§5.1.1). On a meridian section it refuses as well a material whose frame does not
+keep the azimuth a principal direction of the axes that share a conductivity law or, where
+gas moves, a transport law (§6.8.5), and a condition or a symmetry declaration on the axis.
 The areas, volumes, masses, energies and flows of a mesh of two dimensions are those of
-its cross-section measure (§6.4.1): per metre of depth on a planar mesh of the default
-depth, of the whole body of revolution on a meridian section of the full turn.
+its cross-section measure (§6.4.2): per metre of depth on a planar mesh of the default
+depth (under a lateral shrinkage law, of the depth in force, §6.4.3), of the whole body of
+revolution on a meridian section of the full turn.
 
 A moving mesh is checked cell by cell. A proposed state with a live cell whose map has a
 non-positive Jacobian determinant at one of its corners is rejected, and a solve that fails
@@ -5672,9 +5881,26 @@ on such rejections ends with outcome `:invalid_cell`, the cell and corner named 
 quadrilateral the four corners decide the sign over the whole cell, so the test is exact.
 On a moving meridian section a proposal with a node whose radius lies below minus its
 position tolerance is rejected as well, and the outcome `:invalid_cell` then names the node
-and its radius. `box_mesh` and `cell_mesh` refuse a cell that fails the corner test. The
-thickness stop reads the smallest extent of a live cell (§8.7), a length of the section on
-a meridian section. Meshes of hexahedra run on the same code, gas transport on a fixed
+and its radius. `box_mesh` and `cell_mesh` refuse a cell that fails the corner test.
+
+A solve also ends before a cell folds. The corner fraction of a cell, the smallest of the
+Jacobian determinants at its corners over their mean, is one on a parallelogram and zero
+where the map is singular at a corner; where that of a live cell falls to 0.05
+(`Pyrolysis.Integration.CORNER_FRACTION_LIMIT`) the solve ends there, at a time located
+inside the step, with return code `:Terminated`, outcome `:invalid_cell` and a warning
+naming the cell (`solve(): the solve ends at t = …, where cell … is about to fold: the
+Jacobian of its map at a corner is … of its mean over the corners (:invalid_cell)`). A
+start with a live cell at or below that limit is refused, whichever moves the mesh, either
+closure or a prescribed mesh velocity (`cell … starts about to fold: the Jacobian of its map
+at a corner is … of its mean over the corners, not more than 0.05`). The stop is no early
+warning: in three solves of shrinking wood that fold, on 20 × 10 cells, the fraction fell
+from 0.5 to 0.05 within 7 to 34 accepted steps, 0.13 to 1.8 s (Technical Reference §11.8).
+Nor does it see a tilt: a sheared parallelogram has a corner fraction of one, so rows that
+tilt steeply pass it, and `extras.row_tilt` reports them (§9.3). The thickness stop reads
+the shortest line of nodes along the columns the mesh declares, or the smallest extent of
+a live cell where it declares none (§8.7), a length of the section on a meridian section.
+
+Meshes of hexahedra run on the same code, gas transport on a fixed
 one included, one verification case covering them, the steady conduction of a per-axis
 material under a turned frame on distorted hexahedra (V-HC-13), and the test suite their
 gas transport's Jacobian; their corner test is necessary but not sufficient, since a
@@ -5710,7 +5936,16 @@ ten and a thousand times the radial one, against its Bessel series (V-GT-11a to 
 species front carried obliquely across a square by a uniform Darcy flow, the mixing the
 upwind composition adds converging at order one half (V-GT-12); and boxes and meridian
 sections that pyrolyse and move gas under each transport law against their line
-(V-GT-13a to e).
+(V-GT-13a to e). On meshes that move: manufactured fields on a distorted meridian section,
+under a prescribed motion and under the column closure with the columns along `z` and along
+`r`, the order in time, and a reacting state that stays uniform (V-MMS-07a to h); a charring
+planar box and meridian sections against their moving line, without and under a lateral
+shrinkage law (V-CPL-07a to e); the Douglas fir of §5.11.6 as a slab of four columns that
+dries, chars, moves gas and shrinks by 40 %, against its line, the wood passing gas alike in
+every direction and with its grain along the slab (V-CPL-08, a case of the full tier alone);
+and the steady Darcy flow through a slab shrunk with its grain along the rows of its mesh,
+against finite elements at twice the mesh, for what the two-point flux leaves out on rows
+that tilt and on rows that zigzag (V-GT-14a to f).
 
 The solution of such a solve keeps its fields as snapshots and its series per boundary tag
 (§8.12, §9.2), the pore pressure, the porosity and the partial pressures among the fields
@@ -5718,8 +5953,14 @@ of a gas-bearing material (`:P`, `:φ`, `:p`, `:pj`) and each tag's gas exchange
 `sol.gas.boundary`; `probe`, `line_profile`, `boundary_distribution` and `contour` read the
 fields at points, along segments, on boundary faces and at level sets (§9.4), on a meridian
 section in its `(r, z)` plane, and `write_vtk` writes the snapshots for ParaView, a
-meridian section as a flat mesh to revolve there (§11.6). Technical Reference §1.2.2,
-§11.3.5 and §13 give the model.
+meridian section as a flat mesh to revolve there (§11.6). Of a moving mesh it reports the
+smallest corner fraction of its cells (`extras.corner_fraction`) and, where the mesh
+declares its columns, the thickness of each (`sol.columns`), the tilt of the rows
+(`extras.row_tilt`) and how far they alternate from one column to the next
+(`extras.row_alternation`); of a gas transport, on a fixed mesh too, the dropped conductance
+(`gas.dropped_conductance`). These are read at the output times alone, and the largest
+value of a run can lie between two of them (§9.7). Technical Reference §1.2.2, §11.3.5 and
+§13 give the model.
 
 ### 6.8.5 The orientation of a material
 
@@ -5856,12 +6097,35 @@ face …: a frame is shared by the two cells of a face, so two layers whose axes
 cannot meet at one`): rings about a pith turn 45° between neighbours on a ring of eight
 cells around it, and two layers whose axes differ turn 90°.
 
-**A fixed mesh.** An orientation needs `use_ale = false`, the default, whatever the
-material (`an orientation needs a fixed mesh (use_ale = false): on a moving mesh the
-material's frame turns with the solid`): a moving mesh of two or three dimensions
-conducts isotropically, and a `PerAxis` property, which needs an orientation there, runs
-on a fixed one only. Gas moves on a fixed mesh alone as well (§6.8.4), with a per-axis
-permeability or transfer coefficient or without.
+**A moving mesh.** An orientation runs on a mesh of two dimensions that the column
+closure moves (`use_ale = true`, `closure = :column`, the default of a mesh of
+quadrilaterals that declares its columns; §6.8.4), and the material's axes then turn with
+the solid. `setup` evaluates and checks the frames on the mesh you built, as for a fixed
+mesh, and every evaluation of the residual convects the frame of each face with the mesh:
+by the gradient of the mesh map at the face, formed from the face's edge and the line
+between its two cells' centres, with the stretch of the direction the section does not
+resolve beside it (the radius on a meridian section, the depth under a lateral shrinkage
+law). The first axis follows the material line it starts on, so a grain along the rows
+keeps to the edges of the rows' faces however they tilt; the second is kept normal to it,
+and the third completes the frame. The conduction and the gas transport read the same
+frames (Technical Reference §7.1.3).
+
+The edge of a face is the chord of a material line that has curved, so on a face along a
+curved grain the first axis is off by an angle that falls with the square of the cells'
+width, and the flux through the face by that angle times the ratio of the conductivities
+along and across the grain: under a linear temperature field on a square of 64 × 64 cells,
+the grain along rows shrunk by up to 0.3 of their height, by at most 0.87 %, 8.9 % and
+95 % of the largest flux through such faces at ratios of 10², 10³ and 10⁴.
+
+`setup` refuses an orientation on any other moving mesh, whatever the material: under the
+potential closure, named or the default of a mesh that declares no columns (`an orientation
+on a moving mesh is supported under the column closure alone (closure = :column, on a mesh
+that declares its columns)`), under a prescribed mesh velocity (`an orientation needs a
+mesh that moves with the solid: a prescribed mesh velocity moves the mesh through a solid
+at rest, whose frame the mesh's motion does not turn`) and on hexahedra (`an orientation on
+a moving mesh needs two dimensions: the frame at a face is convected along the face's
+edge`). A `PerAxis` property, which needs an orientation on these meshes, therefore runs on
+a fixed mesh or under the column closure.
 
 A cross-section of a log, its growth rings centred on its pith at the origin, heated
 over half of its outer circle: the annulus of §6.8.3, its insulated hole standing for the
@@ -5952,29 +6216,43 @@ probe(sol, :T, (0.019, 0.001); snapshot = k)   # beside the side, at the mid-pla
   are mesh properties. On a line `A₀` is the face area, the axial length or the solid
   angle (default `1.0`, `1.0`, `4π`); on a mesh of quadrilaterals it is the depth of a
   planar mesh (default `1.0` m) or the wedge angle of a meridian section (default `2π`).
-  In planar geometry `A₀` is a gauge that cancels from intensive results; a material's
-  lateral shrinkage law makes it vary as `A₀·law(χ̄)` on a moving planar line.
+  In planar geometry `A₀` is a gauge that cancels from intensive results; on a moving mesh
+  a material's lateral shrinkage law makes the area of a planar line vary as `A₀·law(χ̄)`
+  and the depth of a planar mesh of quadrilaterals as `A₀·√law(χ̄)`, while a meridian
+  section keeps its wedge angle and its radii follow the law (§7.6.2).
 - Inspect a mesh through `mesh.topology` with the functions of `Pyrolysis.Meshes`
   (`n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`), its positions through
   `mesh.positions`, and its metrics with `MeshGeometry` and `geometry!`.
-- The state interleaves node and cell blocks; a moving mesh adds each node's position and
-  velocity. Read it through the layout's index functions (Chapter 11).
+- The state interleaves node and cell blocks. A moving line, and a mesh of two or three
+  dimensions under a prescribed velocity, add each node's position and velocity; a mesh of
+  two or three dimensions that a closure moves adds each node's position and one multiplier
+  per cell. Read it through the layout's index functions (Chapter 11).
 - `use_ale = false` (default) keeps every node pinned; `use_ale = true` moves the nodes with
   `w = v_s + c`, the correction installed by `setup` for burnout (§7.3.3, Chapter 10).
 - Meshes of quadrilaterals and hexahedra (`box_mesh`, `cell_mesh`), the meridian sections
   of axisymmetric bodies (`coordinates = Cylindrical()`, the faces on `r = 0` tagged
   `:axis`) and polar cross-sections (`annulus_mesh`, `sector_mesh`) run through `solve`:
-  conduction and reactions, fixed or moving between slip walls, as a single column or
-  under a prescribed velocity, and gas transport on a fixed mesh whose faces carry the gas
-  within 1° of the line between the cell centres, with a mass condition on any tag; their
+  conduction and reactions, and gas transport, with a mass condition on any tag, where the
+  faces at the start carry the gas within 1° of the line between the cell centres. Their
   extensive outputs are for the mesh's cross-section measure (§6.8, §6.8.4).
+- With `use_ale = true` such a mesh moves in one of three ways: under the column closure
+  (`closure = :column`, the default on a mesh of quadrilaterals that declares its columns),
+  every node keeping to the direction of its column; under the potential closure
+  (`closure = :potential`, the default on every other), meant for a slab between slip walls
+  with one free surface; or with a prescribed velocity, for verification. Gas transport, an
+  orientation and a lateral shrinkage law run on a moving mesh of two dimensions under the
+  column closure alone (§6.8.4).
+- On a moving mesh with gas transport read the rows' tilt, the dropped conductance and the
+  rows' alternation beside a pressure or a gas flux: a solve ends where either of the last
+  two passes its limit, and neither limit bounds the flux's error (§6.8.4).
 - On a fixed mesh whose faces are aligned with the transport the conduction takes its
   two-point form, no cell fitting a gradient (§6.8.4).
-- On a fixed mesh of two or three dimensions a material whose conductivity, permeability
+- On a fixed mesh of two or three dimensions, and on one of two dimensions that moves under
+  the column closure, a material whose conductivity, permeability
   or transfer coefficient is given per axis conducts and passes gas along its axes in the
   frame of the problem's `orientation`, a 3 × 3 matrix, a function of the position,
-  `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated at every face
-  (§6.8.5).
+  `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated at every face at the
+  start and turning with the solid (§6.8.5).
 
 For the finite-volume discretization built on the mesh, see Technical Reference §13; for the
 moving mesh and the geometric conservation law, Technical Reference §11; for how the mesh
@@ -6139,8 +6417,9 @@ transport material's pore gas is initialized through `ξ_initial` as well (§7.5
 - `tspan = (t_start, t_end)` in seconds. The validator requires `t_start < t_end` and
   `t_start ≥ 0`.
 - `dt_initial` [s] is the first step the integrator tries (the default of `solve`'s `dt`
-  keyword) and, on a moving mesh, the time scale of the node-velocity tolerances (default
-  `1e-4` s). It must be positive and no larger than the time span.
+  keyword) and, on a moving mesh, the time scale of the tolerances of the node velocities
+  or of the closure's multipliers (default `1e-4` s). It must be positive and no larger
+  than the time span.
 - `output_times` is the vector of times at which the solution is saved. Left empty (the
   default), the constructor generates between 11 and 101 evenly spaced times over `tspan`. To
   control the output explicitly:
@@ -6298,14 +6577,14 @@ nothing is dispatched on during the integration. The choices:
 |---|---|---|---|
 | Mesh motion | `use_ale` keyword | fixed (`false`), moving (`true`) | fixed |
 | Radiation | `radiation_model` keyword | `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER` | `SURFACE_ABSORPTION` |
-| Gas transport | material model and complete mass conditions | `LumpedTransfer` or `DustyGas`; EOS for every gas-bearing material, including sealed gas; on a mesh of two or three dimensions gas moves on a fixed mesh alone (§6.8.4) | from the problem |
+| Gas transport | material model and complete mass conditions | `LumpedTransfer` or `DustyGas`; EOS for every gas-bearing material, including sealed gas; on a mesh of two or three dimensions gas moves on a fixed mesh, and on a moving mesh of two dimensions under the column closure (§6.8.4) | from the problem |
 | Cross section | the material's `lateral_shrinkage_law` | fixed, variable | fixed |
 | Energy state | `energy_state` keyword | `:temperature`, `:enthalpy` | `:temperature` |
 | Deactivation | `deactivation` keyword | off, on | off |
 | Mesh correction | `correction` keyword, or installed | none, equidistribution | from the problem |
 | Material axis | the line's `material_axis` | the material along that axis, where a property is given per axis (`PerAxis`, §3.3.4) | none declared |
-| Mesh closure (two or three dimensions) | `closure` and `slip` keywords | `:potential`, one multiplier per cell, with slip walls; `:balance`, a single column of cells | `:potential` |
-| Orientation (two or three dimensions, fixed mesh) | the problem's `orientation` | the frame of the material's axes at every face; conduction along the axes where the material's conductivity laws differ between them, gas transport along them where its permeability or transfer coefficient laws do, isotropic otherwise (§6.8.5) | none: isotropic conduction and gas transport |
+| Mesh closure (a moving mesh of two or three dimensions) | `closure` and `slip` keywords | `:column`, every node keeping to the direction of its column; `:potential`, every node free in the directions no wall holds; both with one multiplier per cell, and with slip walls (§8.7) | `:column` on a mesh of quadrilaterals that declares its columns, `:potential` on every other |
+| Orientation (two or three dimensions; on a moving mesh two, under the column closure) | the problem's `orientation` | the frame of the material's axes at every face, on a moving mesh convected with the solid; conduction along the axes where the material's conductivity laws differ between them, gas transport along them where its permeability or transfer coefficient laws do, isotropic otherwise (§6.8.5) | none: isotropic conduction and gas transport |
 | Conduction form (two or three dimensions, fixed mesh) | the mesh, the orientation and the material | two-point where every face that carries heat or gas is aligned with the transport; a gradient fit per cell otherwise (§6.8.4) | from the problem |
 
 Three choices are made at solve time (mesh motion, radiation, energy state), with the closure
@@ -6328,19 +6607,22 @@ state and the residual, and how to inspect what `setup` built.
   its energy state. A reaction whose condensed products hold a different volume from its
   reactant then changes the porosity, not the thickness, and `setup` says so once a
   session.
-- **Moving** (`use_ale = true`): the node positions and velocities are part of the state. The
-  back node is pinned; every other node moves with `w = v_s + c`, the solid velocity that the
+- **Moving** (`use_ale = true`): the node positions are part of the state, and on a line the
+  node velocities with them. The back node is pinned; every other node moves with
+  `w = v_s + c`, the solid velocity that the
   cells' reaction strain rates `θ` give through one volume-balance row per cell, plus the
-  correction `c` (zero unless one is installed, §7.3.3); on a mesh of two or three
-  dimensions the pinned faces stay at rest and the closure of §8.7 gives the velocities.
-  This lets the domain shrink as the
+  correction `c` (zero unless one is installed, §7.3.3). On a mesh of two or three
+  dimensions the pinned faces stay at rest (under a lateral shrinkage law they follow it
+  across the columns, §7.6.2) and the closure of §8.7 gives the velocities from
+  one multiplier per cell, which the state holds in their place; a prescribed mesh velocity
+  keeps the velocities in the state. This lets the domain shrink as the
   solid is consumed (charring, ablation) or expand (swelling, intumescence) without a
-  moving-boundary equation. Every component, pore gas included, rides the mesh; on a line
-  the gas moves relative to it through its transport flux, while a moving mesh of two or
-  three dimensions moves no gas (§6.8.4). Each solid's and liquid's bulk density
-  must be a constant, and the initial concentrations should fill every cell,
-  `Σ ξ_j/ρ_j = 1` over the solids and liquids (§3.2.2): the mesh integrates the volume
-  change from the initial volumes.
+  moving-boundary equation. Every component, pore gas included, rides the mesh; on a line,
+  and on a mesh of two dimensions under the column closure, the gas moves relative to it
+  through its transport flux, and no other moving mesh carries gas transport (§6.8.4). Each
+  solid's and liquid's bulk density must be a constant, and the initial concentrations
+  should fill every cell, `Σ ξ_j/ρ_j = 1` over the solids and liquids (§3.2.2): the mesh
+  integrates the volume change from the initial volumes.
 
 ```julia
 # Fixed mesh (default)
@@ -6541,10 +6823,11 @@ pressure tolerance; it cannot be inferred from the numerical floor.
 
 The single conservative face flux matches total species flow through the two
 half paths. Wall-only and Darcy-only layers may therefore conduct in series.
-On a fixed mesh of two or three dimensions every face takes the same law along its
+On a mesh of two or three dimensions every face takes the same law along its
 normal, each half with its cell's coefficients along the normal and its distance to the
-face along it, the coefficients of a per-axis material in the frame of the face; gas
-transport on a moving mesh of two or three dimensions is refused (§6.8.4).
+face along it, the coefficients of a per-axis material in the frame of the face. A moving
+mesh of two dimensions carries gas under the column closure alone, and a moving mesh of
+hexahedra carries none (§6.8.4).
 
 ---
 
@@ -6555,9 +6838,11 @@ transport on a moving mesh of two or three dimensions is refused (§6.8.4).
 **Figure 11. Axial versus lateral volume change (schematic).** A planar cell has $V=A\Delta z$ and total strain rate $\theta=\theta_L+\theta_A$. The axial balance uses $\theta-\theta_A$, so lateral volume change is counted once. The drawn height stands for cross-sectional area, not a resolved lateral mesh. For the same total outward mass rate, `mass_loss_rate` divides by the current exposed area and `extras.MLR_gauge` by its initial area. Shrinking area makes the former larger than the latter.
 
 The cross section also follows from the material. If the material's
-`lateral_shrinkage_law` is `nothing` (the default), the column's cross section is fixed at
-the mesh's `A₀`. If you supply a law, a function of the column conversion `χ̄`, the area
-varies as `A(t) = A₀ · law(χ̄)` (§6.4.3).
+`lateral_shrinkage_law` is `nothing` (the default), the cross-section measure is fixed at
+the mesh's `A₀`. If you supply a law, a function of the body's conversion `χ̄`, the area
+varies as `A(t) = A₀ · law(χ̄)` (§6.4.3): the cross-section measure of a planar line, and
+on a section of quadrilaterals the state's unknown `A`, from which the section's lateral
+stretch `√(A/A₀)` follows (§7.6.2).
 
 ### 7.6.1 Defining a shrinkage or swelling law
 
@@ -6576,7 +6861,7 @@ pmma_shrinking = Material(
                           lateral_shrinkage_law = shrink_law)
 ```
 
-The column conversion is `χ̄ = Σ_i G_i / Σ_i M_i`, with `G_i` the cumulative dry pyrolysis
+The conversion is `χ̄ = Σ_i G_i / Σ_i M_i` over the body, `G_i` the cumulative dry pyrolysis
 gas cell `i` has produced and `M_i` its initial solid mass; only "dry" gases contribute: the
 gases the solids give off through the reaction graph. Starting from the solids, every reaction
 with a reactant already reached adds its products, and the gases reached are dry. Water that
@@ -6591,11 +6876,12 @@ that fails them. Without a law, no cross-section unknowns enter the state.
 
 ### 7.6.2 Interaction with the moving mesh
 
-A variable cross section requires `use_ale = true` and planar coordinates: `setup` refuses a
-lateral shrinkage law on a fixed mesh with an `ArgumentError` naming the fix. With the law,
-`setup` adds to the state each cell's conversion-history pair `(G_i, M_i)`, carried with the
-solid, and two algebraic rows for the column: the area `A = A₀·law(χ̄)` and its lateral strain
-rate `θ_A = d ln law(χ̄)/dt`. Each cell's volume balance uses the axial strain `θ_i − θ_A`, so
+A variable cross section requires `use_ale = true`: `setup` refuses a lateral shrinkage law
+on a fixed mesh with an `ArgumentError` naming the fix. The mesh is a planar line, or a mesh
+of quadrilaterals under the column closure. With the law, `setup` adds to the state each
+cell's conversion-history pair `(G_i, M_i)`, carried with the solid, and two algebraic rows
+for the body: the area `A = A₀·law(χ̄)` and its lateral strain rate `θ_A = d ln law(χ̄)/dt`.
+On a line each cell's volume balance uses the axial strain `θ_i − θ_A`, so
 the lateral and the axial channels share the volume change without counting it twice.
 
 ```julia
@@ -6604,9 +6890,63 @@ problem = PyrolysisProblem(mesh = mesh, material = pmma_shrinking, bc_set = bc_s
 
 sol = solve(problem; use_ale = true)
 
-sol.extras.cross_section_area_history     # A(t) at the saved times [m²]
+sol.extras.cross_section_area_history     # on a line, A(t) at the saved times [m²]
 sol.extras.MLR_gauge                      # mass-loss rate per unit initial area
 ```
+
+On a mesh of quadrilaterals the call is the same: a mesh that declares its columns moves
+under the column closure by default (§8.7). The two rows are the line's, their sums over
+every cell of the mesh, and `A/A₀ = λ²` is the ratio of the area across the columns, `λ`
+the uniform stretch of each of its two directions. Along the axis the columns do not run
+along, every node moves at `(x − x₀) θ_A/2`, so its distance from `x₀` is `λ` times that of
+the start. A pinned node is held along its column alone: the pinned base of a sample narrows
+with the rest of it. The cells' balances leave the rest of each cell's volume change to the
+motion along the columns, so its volume changes at its own strain rate, as on a line.
+
+- On a planar section the other direction is the depth, a state of the solve: it is
+  `A₀ λ`, and every area, volume and flow is that of the depth in force. The section shrinks
+  towards the symmetry plane or the slip wall on one of its sides (`symmetry = (:left,)` in
+  the `BoundaryConditionSet`, or `slip = (:left => 1,)`; one wall is enough), and towards the
+  middle of its width at the start where it has neither.
+- On a meridian section the columns run along the axis of revolution, the radii carry both
+  directions and the wedge angle stays. The section shrinks towards the axis whether or not
+  the mesh reaches it, so the inner and the outer radius of a tube are both `λ` times those of
+  the start: a tube of radii 4 and 14 mm whose `λ` has fallen to 0.8845 has the radii 3.538
+  and 12.383 mm.
+
+```julia
+# a planar section: the depth, and the law's ratio A/A₀ from it
+depth = sol.extras.cross_section_area_history       # A₀ λ at the saved times [m]
+ratio = (depth ./ mesh.topology.cross_section) .^ 2
+
+# a meridian section: λ from the radius of its outer side, 14 mm at the start
+radius = sol.boundary_position[:right].mean         # [m]
+ratio = (radius ./ 0.014) .^ 2
+```
+
+On a meridian section `cross_section_area_history` is the wedge angle, constant, and no
+series reports the law's ratio: the radius of a side gives it, as here, or the node positions
+of a snapshot, `snapshot(sol, k).x`.
+
+No other mesh or motion takes the law. `setup` refuses it by name on hexahedra, under
+`closure = :potential` and under a prescribed mesh velocity; on columns given node by node,
+as those of a `sector_mesh` or of a box whose `transform` turns them off the axes, and on a
+mesh that declares none, such as an `annulus_mesh`; and on a meridian section whose columns
+run along the radius. Every slip wall and symmetry plane must be normal to a coordinate axis,
+and one across the lateral axis must lie in one plane of it. Two such planes at different
+places, between which the section cannot shrink, are refused, and on a meridian section so is
+one across the radius anywhere but on the axis (§15.2.3).
+
+A slip wall says how the mesh moves and nothing about heat. Where it stands on a plane of
+symmetry of the problem, declare the plane as well, `symmetry = (:left,)` beside
+`slip = (:left => 1,)`, so that the conduction gradients beside it take the mirror datum.
+Without the declaration the cells on the wall fit their gradients from one side, and once the
+rows tilt the half body differs from the whole one by a discretization error that falls with
+the width of the columns. For one half of a slab 20 mm wide and 10 mm thick, of 20 rows, under
+a law and a flux that varies by 30 % to either side of 50 kW/m² across the half, the
+temperatures over 60 s depart from the whole slab's by up to 0.98 K with 2 columns in the
+half and 0.044 K with 4, and by up to 1.5e-5 K with 2 columns and the plane declared, at
+`reltol = 1e-6`.
 
 See Technical Reference §10 for volume change, swelling and the lateral shrinkage law, and
 §11 for how `θ_A` enters the mesh motion.
@@ -6711,22 +7051,25 @@ runs. The rows of the state:
 | component masses `m_{i,1} … m_{i,NC}`, per cell | always | differential |
 | energy state (`T_i` or `H_i`), per cell | always | differential |
 | node position `x_k`, per node | moving mesh | differential |
-| node velocity `w_k`, per node | moving mesh | algebraic (the volume-balance rows) |
-| multiplier `φ_i`, per cell, in place of the node velocities | moving mesh of two or three dimensions under the potential closure | algebraic (the cells' volume balances) |
+| node velocity `w_k`, per node | moving line, or a prescribed mesh velocity | algebraic (the volume-balance rows, or the prescribed values) |
+| multiplier `φ_i`, per cell, in place of the node velocities | mesh of two or three dimensions moved by the column closure or the potential closure (§8.7) | algebraic (the cells' volume balances) |
 | radiative fluxes `I⁻_f`, `I⁺_f`, per face, and one beam per heater direction | `RADIATIVE_TRANSFER` | algebraic (the transfer rows) |
-| conversion history `G_i`, `M_i`, per cell | lateral shrinkage law | differential |
+| conversion history `G_i`, `M_i`, per cell | lateral shrinkage law, or `setup`'s `history = true` on a mesh of two or three dimensions | differential |
+| deformation gradient `F_i`, `D × D` entries per cell | `setup`'s `deformation = true` on a moving mesh of two or three dimensions | differential |
 | cross section `A` and lateral rate `θ_A`, one each | lateral shrinkage law | algebraic |
 
 With `n` cells and `NC` components the state has `n(NC + 1)` rows, plus `2(n + 1)` on a
-moving line (on a moving mesh of `D` dimensions `D` positions per node, and `D` velocities
-per node or one multiplier per cell), `(n + 1)(2 + B)` under `RADIATIVE_TRANSFER` with `B` beam directions (zero for a
-diffuse heater) and `2n + 2` under a lateral shrinkage law. Regions that hold different
+moving line (on a moving mesh of `D` dimensions `D` coordinates per node, and one multiplier
+per cell under either closure or `D` velocities per node under a prescribed mesh velocity),
+`(n + 1)(2 + B)` under `RADIATIVE_TRANSFER` with `B` beam directions (zero for a
+diffuse heater), `2n + 2` under a lateral shrinkage law (`2n` under `history = true` without
+one) and `D² n` with the deformation gradient. Regions that hold different
 components (§7.1.4) change no count: the mass row of a component a cell does not hold stays
 in the state as an identity row whose mass is zero. The
 system is a mass-matrix differential-algebraic system `M du/dt = f(u, t)`, the algebraic rows
 having no time derivative, and `setup` makes the algebraic unknowns consistent with their rows
 before the solve starts (Chapter 8, Technical Reference §15). Because the masses are the
-states, mass is conserved exactly.
+states, the discretization conserves mass exactly.
 
 The residual runs its kernels in a fixed order, each present only when the problem needs it:
 the reactions (when the material has reactions), the gas transport (lumped or dusty-gas transport),
@@ -6922,13 +7265,20 @@ than the deactivation threshold, so a burnout solve of it would get no correctio
     chosen at solve time;
   - *gas transport* (none, lumped or dusty-gas transport) and the *cross section* (fixed or
     variable) follow from the material: its gas components and transfer coefficients, the
-    mass conditions, the component permeabilities `κ`, and its `lateral_shrinkage_law`; on
-    a mesh of two or three dimensions gas moves on a fixed mesh alone, and there the
-    conduction's form follows from the alignment of the faces with the transport;
+    mass conditions, the component permeabilities `κ`, and its `lateral_shrinkage_law`. On
+    a mesh of two or three dimensions gas moves on a fixed mesh, or on one of two dimensions
+    that moves under the column closure, the one closure that takes a lateral law there; on
+    a fixed one the conduction's form follows from the alignment of the faces with the
+    transport;
+  - on a moving mesh of two or three dimensions the *closure* (`closure`) is by default the
+    column closure where a mesh of quadrilaterals declares its columns and the potential
+    closure elsewhere;
   - *deactivation* is a keyword, and on a moving mesh `setup` installs the equidistribution
     correction when a layer can burn out.
-- The choices fix the rows of the state (masses and energy per cell; positions and
-  velocities on a moving mesh; the radiative face fluxes under `RADIATIVE_TRANSFER`; the conversion history
+- The choices fix the rows of the state (masses and energy per cell; on a moving mesh the
+  node positions, with the node velocities on a line and under a prescribed mesh velocity
+  and one multiplier per cell where a closure moves a mesh of two or three dimensions; the
+  radiative face fluxes under `RADIATIVE_TRANSFER`; the conversion history
   and the cross section under a lateral law) and the kernels of the residual.
 - There is one energy equation, assembled in flux form with the gas enthalpy carried across
   the faces and DSC-style reaction heats. Outflow carries surface enthalpy; inflow
@@ -6988,26 +7338,26 @@ The full keyword set, with defaults, is:
 
 | Keyword | Default | What it controls |
 |---|---|---|
-| `integrator_policy` | `default_policy()` (`Rodas5P` with the mesh's linear solver: `StructuredKLU()` on a line, `StructuredUMFPACK()` on two or three dimensions) | Integrator with its restart and flag rules and its linear solver; §8.2, §8.4 |
+| `integrator_policy` | `default_policy()` (`Rodas5P` with the mesh's linear solver: `StructuredKLU()` on a line; on two or three dimensions `SplitUMFPACK()` where a closure moves the mesh, `StructuredUMFPACK()` on a fixed mesh and under a prescribed mesh velocity) | Integrator with its restart and flag rules and its linear solver; §8.2, §8.4 |
 | `abstol` | `1e-8` | Temperature tolerance [K]; the other rows derive theirs (§8.3) |
-| `reltol` | `1e-6` | Relative tolerance of every row; §8.3 |
+| `reltol` | `1e-6` | Relative tolerance of every row but the node positions; §8.3 |
 | `pressure_tolerance` | `1.0` | Absolute local pressure-error budget [Pa] of the gas rows; §7.5.2 |
-| `threshold` | `1e-2`; with `deactivation` at an order other than one `conversion_threshold/10` | `ε_m`, the deactivation threshold as a fraction of a cell's reference; also scales the mass, position and velocity tolerances; §8.3, §8.9 |
+| `threshold` | `1e-2`; with `deactivation` at an order other than one `conversion_threshold/10` | `ε_m`, the deactivation threshold as a fraction of a cell's reference; also scales the tolerances of the condensed masses, the conversion history, the enthalpy and the lateral rate, and, on a line and under a prescribed mesh velocity, of the node positions and velocities (not of the positions and multipliers of a mesh of two or three dimensions that a closure moves); §8.3, §8.9 |
 | `maxiters` | `1_000_000` | Maximum number of integrator steps; §8.3 |
-| `dt` | `problem.dt_initial` | First step [s] (the fixed step with `adaptive = false`); also the time scale of the node-velocity tolerances; §8.3 |
+| `dt` | `problem.dt_initial` | First step [s] (the fixed step with `adaptive = false`); also the time scale of the node-velocity and multiplier tolerances; §8.3 |
 | `adaptive` | `true` | Adaptive step-size control; §8.3 |
 | `dtmin` | `1e-12` | Minimum step [s]; §8.3 |
 | `dtmax` | `Inf` | Maximum step [s]; §8.3 |
 | `energy_state` | `:temperature` | Energy variable per cell, `:temperature` or `:enthalpy`; §8.6 |
-| `use_ale` | `false` | Moving mesh (on a mesh of two or three dimensions, refused where gas moves, §6.8.4); §8.7 |
-| `min_thickness` | `1e-6` | End a moving-mesh solve when the live thickness falls below it [m] (on a mesh of two or three dimensions the smallest extent of a live cell); §8.7, §8.9 |
+| `use_ale` | `false` | Moving mesh (where gas moves, a line, or a mesh of two dimensions under the column closure, §6.8.4); §8.7 |
+| `min_thickness` | `1e-6` | End a moving-mesh solve when the live thickness falls below it [m] (on a mesh of two or three dimensions the length along its column of the shortest line of nodes, or, where the mesh declares no columns, the smallest extent of a live cell); §8.7, §8.9 |
 | `correction` | `nothing` → by rule | Mesh correction (`NoCorrection()`, `EquidistributionCorrection(...)`, `PrescribedCorrection(w)`); §8.7, Chapter 10 |
 | `lagrangian` | `nothing` → the layer interfaces (and the interface and mask nodes of §7.1.4 under a correction) | Node ids that always move with the solid; §8.7 |
-| `closure` | `nothing` → `:balance` on a line, `:potential` on more dimensions | The closure of a moving mesh of two or three dimensions; §8.7 |
-| `slip` | `()` | `tag => k` pairs holding velocity component `k` at zero on a tag's nodes (two or three dimensions; the axis of a meridian section and the symmetry tags hold theirs without an entry); §8.7 |
+| `closure` | `nothing` → `:balance` on a line, `:column` on a mesh of quadrilaterals that declares its columns, `:potential` on every other mesh of more dimensions | The closure of a moving mesh of two or three dimensions, `:column` or `:potential`; refused on a fixed mesh and under a prescribed mesh velocity; §8.7 |
+| `slip` | `()` | The walls a moving mesh of two or three dimensions slides along: `tag => k` holds velocity component `k` at zero on a tag's nodes, `tag => :normal` the component along the normal the tag's faces share, a plane wall at any angle (the axis of a meridian section and the symmetry tags hold theirs without an entry); refused on a line, on a fixed mesh and under a prescribed mesh velocity; §8.7 |
 | `radiation_model` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER`; §8.8 |
 | `deactivation` | `false` | Deactivate burned-out cells during the solve; §8.9 |
-| `band` | `nothing` → 0.1 under a moving correction, else `threshold` | `ε_band`, the near-threshold band; §8.9 |
+| `band` | `nothing` → `max(threshold, 0.1)` under a moving correction and on a fixed mesh, else `threshold` | `ε_band`, the near-threshold band; §8.9 |
 | `callback` | `nothing` | Your callbacks and `ConservationRecorder`s; §8.10 |
 | `progress` | `false` | Draw a progress bar; §8.10 |
 | `saveat` | `problem.output_times` | Saved times (a vector, or a spacing); on a mesh of two or three dimensions the times of the series; §8.12 |
@@ -7039,7 +7389,8 @@ accessors.
 Pyrolysis problems are **stiff**: Arrhenius rates change by orders of magnitude
 across a narrow temperature band, and conduction over fine cells imposes a
 small explicit stability limit. With a moving mesh or radiative transfer they
-are also differential-algebraic: the node velocities and the radiative face fluxes
+are also differential-algebraic: the node velocities (or, on a mesh of two or three
+dimensions, the closure's multipliers) and the radiative face fluxes
 are algebraic rows of the state, so the integrator receives a mass-matrix
 system. `solve` hands the integrator that system together with the colored
 Jacobian (§8.5), the per-row absolute tolerances (§8.3), a state whose
@@ -7061,10 +7412,12 @@ OrdinaryDiffEq algorithm together with two rules that belong to its contract.
   discrete callback of yours) leaves the steps unchanged (§8.10).
 
 Four policy constructors are exported. Each takes the linear solver as its
-optional argument `ls`. Without it the policy takes the mesh's linear solver
-when the integrator is built, `default_linear_solver(topology)`:
-`StructuredKLU()` on a line, `StructuredUMFPACK()` on a mesh of two or three
-dimensions (§8.4). A policy built with `ls` keeps that solver on every mesh.
+optional argument `ls`. Without it the policy takes the linear solver of the mesh
+and of its state when the integrator is built,
+`default_linear_solver(topology, layout)`: `StructuredKLU()` on a line; on a mesh
+of two or three dimensions `SplitUMFPACK()` where it moves with the solid, and
+`StructuredUMFPACK()` where it is fixed or moves with a prescribed mesh velocity
+(§8.4). A policy built with `ls` keeps that solver on every mesh.
 
 | Constructor | Method | Restart | Observer flag |
 |---|---|---|---|
@@ -7150,18 +7503,21 @@ The integrator adapts its step to keep the local error estimate of every row
 within `abstol_row + reltol · |u_row|`. `reltol` applies to every row but the
 node positions of a moving mesh, which are held to their absolute tolerance
 alone; the absolute tolerances are set **per row** by `setup` from `abstol`, `reltol`,
-`threshold` and each cell's initial condensed mass `m_s,i(0)`:
+`threshold`, `pressure_tolerance` and each cell's initial condensed mass `m_s,i(0)`:
 
 | Row | Absolute tolerance |
 |---|---|
 | Temperature (temperature form) | `abstol` [K] |
 | Enthalpy inventory (enthalpy form) | `threshold · m_s,i(0) · c_p,ref · abstol` [J], so a cell at the threshold resolves its temperature to `abstol` |
-| Component mass of cell `i` | `reltol · threshold · m_s,i(0)` [kg] (every component of the cell, a product included) |
-| Node position (moving mesh) | `reltol · threshold · h_n,k` for coordinate `k`, `h_n,k` the smallest initial extent along axis `k` of the cells around node `n` (on a line the node distance); no relative share |
-| Node velocity (moving mesh) | the position tolerance over the time scale `dt` |
-| Multiplier of cell `i` (potential closure, two or three dimensions) | `reltol · threshold · h_i² / dt`, `h_i` the cell's smallest initial extent |
+| Condensed component mass of cell `i` | `reltol · threshold · m_s,i(0)` [kg] (every solid and liquid of the cell, a product included) |
+| Gas component mass of cell `i` | an equal share of the pressure budget for each of the `N_g` gases, `pressure_tolerance · M_j · φ_i · V_i/(N_g R T_i)` [kg] at the start; a proposed state is held to the same budget (§16.7.1) |
+| Node position (moving mesh) | for coordinate `k`, `reltol · threshold · h_n,k` on a line and under a prescribed mesh velocity, `reltol · h_n,k` under the column and the potential closure; `h_n,k` the smallest initial extent along axis `k` of the cells around node `n` (on a line the node distance); no relative share |
+| Node velocity (a moving line, a prescribed mesh velocity) | the position tolerance over the time scale `dt` |
+| Multiplier of cell `i` (column and potential closure, two or three dimensions) | `reltol · h_i² / dt`, `h_i` the cell's smallest initial extent |
+| Conversion-history pair of cell `i` (lateral shrinkage, or `history = true` of `setup`) | the tolerance of the cell's condensed masses |
+| Deformation gradient of a cell (`deformation = true` of `setup`) | `reltol`, each entry |
 | Radiation row (`RADIATIVE_TRANSFER`) | `reltol` times `q_scale`: the largest radiation arriving from outside over the time span (heaters and the surroundings' `F·σ·T_∞⁴`) or `σT⁴` of the hottest initial cell, whichever is larger, and at least 1 W/m²; the whole time span is read, so a run extended to a later end can take a larger scale and differs from the shorter run within that tolerance |
-| Cross-section area and its lateral rate (lateral shrinkage) | `reltol · A₀`; the velocity tolerance over the initial thickness |
+| Cross-section area and its lateral rate (lateral shrinkage) | `reltol · A₀`; the smallest `reltol · threshold · h_n,k / dt` of the mesh, a velocity, over the initial length the rate stretches: a line's thickness, a planar section's extent across its columns, a meridian section's largest radius |
 
 A cell that starts with no condensed mass takes its total initial mass for
 `m_s,i(0)`, or 1 kg/m³ times its volume when it starts empty. The extent of a
@@ -7173,11 +7529,11 @@ node distance on a line, so a thin direction of a cell gets a tight tolerance. T
 masses of a meridian section's cells carry the radius, so a cell on the axis, which
 sweeps a disc of radius `Δr`, holds about `Δr/(2r)` of the inventory of a cell of the
 same section at radius `r` and takes the tightest mass tolerances of the mesh.
-Four consequences follow:
+Five consequences follow:
 
 - **`abstol` is a temperature tolerance in kelvin.** It is never compared with
   a concentration or a mass; those rows take their tolerances from `reltol`
-  and `threshold`.
+  and `threshold`, the gases' from `pressure_tolerance`.
 - **The mass tolerances follow `reltol` and `threshold`.** A cell keeps its
   masses resolved to the relative accuracy `reltol` of what it holds at the
   deactivation threshold, so tightening `reltol` tightens the mass rows too.
@@ -7188,6 +7544,14 @@ Four consequences follow:
   coordinate, whose size depends on where the origin lies, so a relative share
   `reltol · |x|` would let a thin cell far from the origin change by a large
   fraction of its own thickness within one step's error.
+- **`threshold` does not enter the position and multiplier tolerances of a mesh that the
+  column or the potential closure moves.** With it these unknowns, two or three
+  coordinates a node and one multiplier a cell, would be held `1/threshold` times tighter
+  than the masses present in quantity whose concentrations they carry, and would set the
+  step. Without it a moving mesh takes about as many steps as a fixed one: the section of
+  `examples/douglas_fir_deck.jl` with its grain, at `reltol = 1e-7` and
+  `pressure_tolerance = 10` over 600 s, attempts 1,308 steps moving and 1,294 fixed at
+  20 × 10 cells, 1,448 and 1,427 at 40 × 20.
 
 The defaults are:
 
@@ -7290,6 +7654,19 @@ rounding a factorization can leave there.
 The integrator's own `dt <= dtmin` warning, printed with it, does not know the
 domain test and points at the model or its stability.
 
+A moving mesh of two or three dimensions also ends a solve before a live cell
+folds. Where a cell's corner fraction falls to 0.05 (§6.8.4) the solve ends at
+that crossing, located inside the step, with the state there saved, and `solve`
+warns:
+
+```
+solve(): the solve ends at t = …, where cell 7 is about to fold: the Jacobian of its map at a corner is … of its mean over the corners (:invalid_cell)
+```
+
+The outcome is `:invalid_cell` here too, and the return code tells the two apart:
+`:Terminated` at this crossing, the integrator's own, as a rule
+`:DtLessThanMin`, where the domain test was rejecting the proposals.
+
 The end of the transport model's supported domain is not a rejection. Where a
 live cell's matrix occupancy reaches `blend[2]` of a model without an
 `endpoint`, or a cell holds more skeleton than its endpoint supports
@@ -7319,8 +7696,9 @@ to see how often Newton fails.
 Each implicit step solves sparse linear systems in the matrix `W = J − M/(γΔt)`
 built from the Jacobian `J` and the mass matrix `M`. The Jacobian's prototype
 holds every entry the residual's connectivity allows, most of which are zero at
-any one step. The package's two structured linear solvers keep the union of the
-entries of `W` that have been nonzero so far, copy each fresh `W` into a matrix
+any one step. The package's three structured linear solvers keep the union of the
+entries of `W` that have counted so far (a nonzero above the round-off of its row,
+§11.4.1), copy each fresh `W` into a matrix
 of that structure and factor it there, analysing the structure afresh only when
 the union grows. The union only grows, so the analyses stop once every entry
 the solve reaches has appeared. Behind the union they differ:
@@ -7328,28 +7706,36 @@ the solve reaches has appeared. Behind the union they differ:
 - **`StructuredKLU()`**, the default on a line: KLU, on one fill-reducing
   ordering of the prototype taken once, with KLU's block triangular form of
   each union; a fresh `W` within the union is refactored numerically.
-- **`StructuredUMFPACK()`**, the default on a mesh of two or three dimensions:
+- **`StructuredUMFPACK()`**, the default on a mesh of two or three dimensions
+  that is fixed or moves with a prescribed mesh velocity:
   UMFPACK, which orders each grown union by AMD under its symmetric strategy and
   factors every fresh `W` in full, its pivots chosen afresh, freeing the factors
   it supersedes at once. It has no block triangular form and no option.
+- **`SplitUMFPACK()`**, the default on a mesh of two or three dimensions that
+  moves with the solid: UMFPACK on two blocks of the union apart, the physics'
+  unknowns and the mesh's, whose factors precondition a short iteration (GMRES)
+  on the whole union. A solution is kept only where its own residual is within
+  `1e-8` of the right-hand side; the whole union is factored otherwise
+  (§11.4.3).
 
-A policy built without a linear solver takes the mesh's when the integrator is
-built (`default_linear_solver(topology)`); a policy built with one keeps it on
-every mesh, so `fbdf_policy(StructuredKLU())` runs KLU on a mesh of two
-dimensions too. On the Douglas fir section with its grain (§8.2) KLU factors
-the early unions faster, since its block triangular form splits them into many
-blocks, and UMFPACK the later ones, in which one block holds most of the
+A policy built without a linear solver takes the default of the mesh and of its
+state when the integrator is built (`default_linear_solver(topology, layout)`); a
+policy built with one keeps it on every mesh, so `fbdf_policy(StructuredKLU())`
+runs KLU on a mesh of two dimensions too. On the Douglas fir section with its
+grain (§8.2) and its mesh fixed, KLU factors the early unions faster, since its
+block triangular form splits them into many blocks, and UMFPACK the later ones,
+in which one block holds most of the
 unknowns (§11.4.2): at 5,000 cells KLU refactors the union at 1 s of the
 exposure in 0.35 s against UMFPACK's 2.05 s and the union at 10 s in 0.57 s
 against 0.73 s, and from 30 s on UMFPACK is 2.4 to 3.8 times faster (4.0 to 5.9
-times at 2×10⁴ cells). Name `StructuredKLU()` on a mesh of two
+times at 2×10⁴ cells). Name `StructuredKLU()` on a fixed mesh of two
 dimensions for a run that ends within the first seconds of heating; over a
 longer run the default is the faster.
 
 Two sparse direct factorizations from LinearSolve.jl are also accepted and
 tested: `UMFPACKFactorization()` and `KLUFactorization()`. Passed as a policy's
-argument, either factors `W` on the whole prototype, with no union: on the
-Douglas fir section at 5,000 cells, at the 600 s state, `UMFPACKFactorization()`
+argument, either factors `W` on the whole prototype, with no union: on the same
+section at 5,000 cells, at the 600 s state, `UMFPACKFactorization()`
 takes about twice the time of the union's factorization and
 `KLUFactorization()` about six times.
 
@@ -7360,15 +7746,16 @@ solve(problem; integrator_policy = default_policy(UMFPACKFactorization()))   # t
 solve(problem; integrator_policy = fbdf_policy(UMFPACKFactorization()))      # another policy
 ```
 
-`StructuredKLU` and `StructuredUMFPACK` are exported by `using Pyrolysis`; the
-LinearSolve factorizations are imported from LinearSolve. Under each of the
-four, repeating a solve gives bit-identical results. UMFPACK's dense kernels run
-on the BLAS, and its last bits follow the BLAS thread count: `StructuredUMFPACK`
-holds the process's BLAS at one thread while it factors and restores the count
-it found, so its results do not depend on the machine's thread count or on the
-process's pinning, while `UMFPACKFactorization()` runs at the process's count
-and its last bits change with it. KLU calls no BLAS. The potential closure of a
-moving mesh of two or three dimensions (§8.7) factors and solves its
+`StructuredKLU`, `StructuredUMFPACK` and `SplitUMFPACK` are exported by `using
+Pyrolysis`; the LinearSolve factorizations are imported from LinearSolve. Under
+each of the five, repeating a solve gives bit-identical results. UMFPACK's dense
+kernels run on the BLAS, and its last bits follow the BLAS thread count:
+`StructuredUMFPACK` and `SplitUMFPACK` hold the process's BLAS at one thread
+while they factor and restore the count they found, so their results do not
+depend on the machine's thread count or on the process's pinning, while
+`UMFPACKFactorization()` runs at the process's count and its last bits change
+with it. KLU calls no BLAS. The closure of a mesh of two or three dimensions
+that moves with the solid (§8.7) factors and solves its
 multipliers' system on one BLAS thread the same way. While such a factorization
 runs, the process's other BLAS calls run on one thread too.
 
@@ -7380,8 +7767,8 @@ The Jacobian of the residual is assembled by **colored sparse forward-mode
 automatic differentiation** on a sparsity pattern built from the mesh
 connectivity (`ColoredJacobian`): every row reads its cell, its faces and the
 cells within one face of it, or within two where a kernel reads a neighbour's
-neighbour (on a mesh of two or three dimensions whose faces are not all aligned
-with the transport, the conduction, whose cross part reads the neighbours'
+neighbour (on a mesh of two or three dimensions that moves, or whose faces are not
+all aligned with the transport, the conduction, whose cross part reads the neighbours'
 fitted gradients, §6.8.4; under a correction, the relative fluxes, which
 reconstruct a face's state from two cells upwind). On a line without a
 correction, and on a fixed mesh of two or three dimensions whose faces are
@@ -7392,12 +7779,19 @@ the residual per batch of up to 24 colors fills the matrix (the two dense rows
 of a variable cross section are assembled from column sums afterwards). On a
 fixed mesh of two or three dimensions whose cells form a lattice the colors are
 a periodic tiling of the cells, where a cell's rows reach its face neighbours
-five colors for each row of a cell on quadrilaterals and seven on hexahedra
-(§11.2.2); elsewhere a greedy coloring finds them. It covers every configuration
-exactly, to round-off: the reactions, conduction, gas transport, the boundary
-balances, the node velocities and the correction on a moving mesh, the radiative
+five colors for each row of a cell on quadrilaterals and seven on hexahedra; on a
+lattice of quadrilaterals that moves with the solid they are a tiling of the cells
+and one of the nodes (§11.2.2). Elsewhere a greedy coloring finds them, as on
+hexahedra that move and where the state carries the deformation gradient. The
+Jacobian covers every configuration exactly, to round-off: the reactions,
+conduction, gas transport, the boundary balances, the node velocities or the
+closure's multipliers and the correction on a moving mesh, the radiative
 face fluxes under `RADIATIVE_TRANSFER`, the cross-section rows under a lateral
-shrinkage law, and the identity rows of deactivated cells. There is no Jacobian
+shrinkage law, and the identity rows of deactivated cells. The one exception is a
+node's coordinate that the closure of a mesh of two or three dimensions never moves:
+it keeps its value through the solve, so its column multiplies nothing and is stored
+as zero. `dense_jacobian` differentiates it like the others, so leave its column out
+of a comparison. There is no Jacobian
 keyword and no strategy to choose; every policy receives this Jacobian, and
 `Rodas5P` evaluates it at every step.
 
@@ -7466,27 +7860,34 @@ solve(problem; use_ale = true)
 
 With `use_ale = true`:
 
-- The node positions join the state, and the node velocities with them as
+- The node positions join the state, and on a line the node velocities with them as
   algebraic rows (the balance rows): the back node (`z = 0`) stays at rest,
   and every other node moves with the solid velocity plus a correction,
-  `w = v_s + c`. The solution reports the node positions in `solution.z`, the
+  `w = v_s + c`. The solution of a line reports the node positions in `solution.z`, the
   corrections `c` in `solution.correction_velocity` and the live thickness in
-  `solution.extras.thickness_history`.
+  `solution.extras.thickness_history`; that of a mesh of two or three dimensions
+  keeps the positions in its snapshots, `snapshot(solution, k).x` (§9.4).
 - The solve ends with return code `:Terminated` and outcome `:min_thickness`
   when the live thickness (from the back node to the outermost live node)
   falls below `min_thickness` (default `1e-6` m). Set it to your physical
   stopping criterion, for example `min_thickness = 0.5e-3`. It must be
   positive, and it is read on a moving mesh only. On a mesh of two or three
-  dimensions the stop reads the smallest extent of a live cell (§8.3), at the
-  ends of the steps: the solve ends where the thinnest cell reaches
-  `min_thickness`, with a warning naming the cell, and `integrate` refuses a
-  start with a cell not thicker than it (`cell 3 is … m across at the start,
-  not more than min_thickness = … m`).
+  dimensions that declares its columns (§6.8.1) the thickness is the length of
+  its shortest line of nodes, from one end of the line to the other along its
+  column, a thickness of the sample whatever the size of its cells; on one that
+  declares none it is the smallest extent of a live cell (§8.3). The stop reads it
+  at the ends of the steps and ends the solve where it reaches `min_thickness`,
+  with a warning naming the line or the cell (`solve(): the solve ends at t = …,
+  where the line of nodes from node 3 (:bottom) to node 15 (:top) is … m long, at
+  min_thickness = … m (:min_thickness)`, or `… where cell 3 is … m across, at …`).
+  `integrate` refuses a start that is not thicker (`the line of nodes from node 3
+  (:bottom) to node 15 (:top) is … m long at the start, not more than
+  min_thickness = … m`, or `cell 3 is … m across at the start, …`).
 - If the material carries a lateral-shrinkage law, the conversion-history pair
   and the cross-section area with its lateral rate join the state, and the
   area `A(t)` varies (§8.12, Technical Reference §10). A lateral-shrinkage law
-  requires `use_ale = true` and planar coordinates; `solve` refuses it
-  otherwise.
+  requires `use_ale = true`, on a planar line or on a mesh of quadrilaterals
+  under the column closure (§7.6.2); `solve` refuses it otherwise.
 
 A typical opaque charring cone run:
 
@@ -7498,25 +7899,54 @@ solve(problem;
 ```
 
 On a mesh of two or three dimensions (§6.8) the nodes move by one of two
-closures, chosen by `closure`. The potential closure (`:potential`, the
-default) carries one multiplier per cell in place of the node velocities: the
-velocities are those of least lumped-volume norm that satisfy every live cell's
-volume balance, with the pinned nodes at rest and, on each `tag => k` of `slip`,
-the component `k` zero. It models a slab between slip walls with one free
-surface; without walls it runs, but it is not a model of a body shrinking freely
-on several sides. `closure = :balance` takes the line's balance rows on a single
-column of cells along the last axis, and refuses a mesh of more columns. A
-`PrescribedCorrection` prescribes every node's velocity whatever `closure`
-names. On a meridian section the radial component of every node on the axis is
-held at zero under each of them, without a `slip` entry, so the axis nodes stay
-at `r = 0`, and the column of `:balance` runs along `z` from the axis to the
-side; a symmetry tag of the set holds its nodes' component along its normal in
-the same way (§5.1.1).
+closures, chosen by `closure`. Both carry one multiplier per cell in place of the
+node velocities: the velocities are those of least lumped-volume norm that
+satisfy every live cell's volume balance, with the pinned nodes at rest. They
+differ in the directions a node may take:
+
+- **`:column`**, the default on a mesh of quadrilaterals that declares its columns
+  (§6.8.1): every node keeps to the direction of its column, so all of a cell's
+  volume change goes along the columns, but for what a lateral shrinkage law takes
+  across them (§7.6.2). Every line of nodes along the columns is held at exactly one
+  end, by a pinned tag, by a symmetry plane or a slip wall normal to the columns, or
+  by the axis of a meridian section; `setup` refuses a mesh with a line held at
+  neither end or at both, and a wall that crosses the columns obliquely (§15.2.3).
+- **`:potential`**, the default on every other mesh of two or three dimensions,
+  hexahedra included: a node moves in every direction no wall holds. It models a
+  slab between slip walls with one free surface; without walls it runs, but it is
+  not a model of a body shrinking freely on several sides.
+
+`slip` names the walls the mesh slides along. A pair `tag => k` holds the velocity
+component `k` of the tag's nodes at zero, and `tag => :normal` the component along
+the normal every face of the tag shares, a plane wall at any angle (`the slip wall
+:… is not a plane: …` where they share none). A symmetry tag of the set holds its
+nodes' component along its normal without a `slip` entry, and the axis of a
+meridian section the radial component of its nodes, which stay at `r = 0`
+(§5.1.1). A slip wall says how the mesh moves and nothing about heat: where it is
+a plane of symmetry of the problem, declare it a symmetry plane too
+(`symmetry = (:right,)` in the `BoundaryConditionSet` beside
+`slip = (:right => 1,)`), so that the cells beside it take the mirror datum in
+their gradient fits.
 
 ```julia
-solve(problem; use_ale = true, slip = (:left => 1, :right => 1))   # a slab between slip walls
-solve(column;  use_ale = true, closure = :balance)                # a single column of cells
+solve(problem; use_ale = true)                          # along the columns the mesh declares
+solve(problem; use_ale = true, closure = :potential,
+      slip = (:left => 1, :right => 1))                 # a slab between slip walls
 ```
+
+`closure` and `slip` are refused where no closure moves the nodes (§15.2.3): on a
+fixed mesh and under a `PrescribedCorrection`, which gives every node's velocity.
+`closure = :balance`, the balance rows, is a line's alone, and what a moving line
+takes where no closure is named.
+
+Where neighbouring columns shrink by different amounts, the least norm gives the
+rows of the mesh a part that alternates from one column to the next: a slab 1 cm
+thick of 20 × 10 cells, started at 450 K and
+heated by 80 kW/m² over the left half of its top, has after 60 s neighbouring lines
+of nodes 9.53 and 9.27 mm long under the heated half (Technical Reference §11.3.5).
+The part's height falls as the mesh is refined; its slope from one column to the
+next, the alternation of the rows that ends a solve carrying gas above 0.2 (§6.8.4),
+need not (§15.1.1).
 
 Two keywords shape the motion:
 
@@ -7534,7 +7964,7 @@ Two keywords shape the motion:
   `SVector`s), prescribes every node's velocity, moving the mesh over a solid
   at rest; the components the axis of a meridian section and the symmetry tags
   hold are zero whatever `w` returns there, at every time. It is a verification
-  hook: the material must not react, cells are not
+  hook: the material must neither react nor change phase, cells are not
   deactivated under it, and it is refused with regions that hold different
   components or an interface of finite contact conductance or a seal (§7.1.4),
   over which it would move the mesh.
@@ -7626,8 +8056,9 @@ and §12.
 
 When a layer burns out, its cells empty (and on a moving mesh, thin) toward a
 state whose equations the integrator cannot resolve. **Deactivation** removes
-such a cell from the live mesh: when its condensed mass falls below the
-fraction `threshold` (`ε_m`) of its initial condensed mass, it goes, its
+such a cell from the live mesh: when its reactive inventory, the mass of each
+reaction's condensed reactant, falls below the fraction `threshold` (`ε_m`) of
+its reference (§10.4), it goes, its
 inventories pass to the live cell beneath it, its rows become identity rows,
 and the boundary conditions move to the face of the outermost live cell. The
 state length and the Jacobian's pattern never change.
@@ -7636,7 +8067,7 @@ state length and the Jacobian's pattern never change.
 solve(problem;
       use_ale       = true,
       deactivation  = true,      # deactivate burned-out surface cells
-      threshold     = 1e-2,      # ε_m: 1 % of the cell's initial condensed mass (default)
+      threshold     = 1e-2,      # ε_m: 1 % of the cell's reference inventory (default)
       min_thickness = 0.01e-3)   # end when the live thickness < 0.01 mm
 ```
 
@@ -7646,7 +8077,7 @@ The keywords:
 |---|---|---|
 | `deactivation` | `false` | Deactivate cells during the solve |
 | `threshold` | `1e-2`; `conversion_threshold/10` at an order other than one | `ε_m`; a cell that starts with no condensed mass or with none of a reaction's reactant, or that keeps 1 % or more of its volume, never deactivates |
-| `band` | `max(threshold, 0.1)` when the equidistribution correction moves a layer, else `threshold` | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it |
+| `band` | `max(threshold, 0.1)` when the equidistribution correction moves a layer and on a fixed mesh, else `threshold` | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it; on a fixed mesh, the spent cells above it, each below this fraction, when they reach the exposed face |
 | `correction` | by rule (§8.7) | On a moving mesh with `deactivation`, the equidistribution correction makes a layer's cells thin together and leave in one or two events |
 
 Cells leave a line at its last face, the face at its last node, so with
@@ -7666,7 +8097,8 @@ How the two meshes differ:
 - **Moving mesh.** The run of cells goes in one merge into the live cell
   beneath it, which also absorbs their volume; mass and sensible enthalpy are
   transferred, and nothing is lost.
-- **Fixed mesh.** The outermost live cell goes while it is below the threshold.
+- **Fixed mesh.** The outermost live cell goes while it is below the threshold,
+  and a cell that crosses it beneath spent cells goes with them (§10.8).
   The receiver keeps its volume and takes the condensed inventories; the dead
   cell's gas is vented, and its masses and sensible enthalpy are recorded on
   the event as lost (`solution.events`, Chapter 9), so the conservation audit
@@ -7716,14 +8148,18 @@ transfer and the event.
 domain test's residuals, ends the solve when the domain test gave up, applies
 the Newton-failure step cap and the policy's flag rule), the deactivation
 events (`deactivation`), the layer-time event of the equidistribution
-correction (moving mesh), the thickness stop (moving mesh), the end of the
-transport domain (§7.5.2), the K-orthogonality check of a gas transport whose
-flux direction changes with the state (fixed mesh of two or three dimensions,
-§6.8.4), the readers of any
+correction (moving mesh), the thickness stop (moving mesh), the stop where a
+live cell is about to fold (moving mesh of two or three dimensions, §6.8.4),
+the end of the transport domain (§7.5.2), the check of the gas transport's
+two-point flux (§6.8.4: on a fixed mesh of two or three dimensions the
+K-orthogonality defect, where the flux direction changes with the state; on a
+moving mesh of two dimensions the dropped conductance and the rows'
+alternation), the readers of any
 conservation recorders, the progress bar (`progress = true`), your callback,
 and last a recorder of the accepted state, which on a mesh of two or three
-dimensions also records the solution's outputs (§8.12). You supply only the last
-two kinds of input, through `callback` and `progress`.
+dimensions also records the solution's outputs (§8.12). You supply only your
+callback, with any conservation recorders, and the choice of a progress bar,
+through `callback` and `progress`.
 
 ### Your callback
 
@@ -7812,7 +8248,7 @@ sol2 = integrate(cp; saveat = collect(0.0:1.0:300.0))   # bit-identical to sol1
 `setup` takes the keywords that define the problem the integrator runs
 (`energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`,
 `correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `sources`,
-and `time_scale`, the time scale of the velocity tolerances that `solve` sets
+and `time_scale`, the time scale of the velocity and multiplier tolerances that `solve` sets
 from `dt`); `integrate` takes those of the integration (`maxiters`, `dt`,
 `adaptive`, `dtmin`, `dtmax`, `saveat`, `callback`, `min_thickness`,
 `integrator_policy`, `progress`, `surface`, `back`, `outflow`, `snapshots`,
@@ -7884,8 +8320,11 @@ series, `extras` and `probes`), read as on a line: a spacing `Δ` gives the star
 every `t₀ + kΔ` in the span and the end; a vector gives its times inside the
 span, and the start only if it lists it; `Float64[]` gives the start and every
 accepted step. The series include `solution.gas`'s exchange per tag and, at each
-time, the extremes of the pore pressure and the K-orthogonality defect of the gas
-transport (§6.8.4). The state the solve ends on is always recorded, and no time
+time, the extremes of the pore pressure, the K-orthogonality defect and the
+dropped conductance of the gas transport (§6.8.4), and of a moving mesh the
+thickness of its columns, the tilt and the alternation of its rows and the
+smallest corner fraction (§9.7). The state the solve ends on is always
+recorded, and no time
 twice. At each time the observer takes the state a line's solve would save
 there (the step's interpolant inside it, the step's end state at its end),
 evaluates the residual once, in a definition and a workspace of its own, and
@@ -7933,11 +8372,16 @@ The mass-loss rate is reported two ways:
   convention, since a cone gauge measures mass loss per fixed sample
   footprint.
 
-Without a lateral-shrinkage law the two coincide, because `A(t) = A₀`. Use
-`MLR_gauge` when comparing to cone-calorimeter data on a shrinking or swelling
-sample. The total mass in `solution.extras.total_mass` is likewise per unit
-initial area, and `solution.extras.cross_section_area_history` reports `A(t)`.
-See Technical Reference §10 for the gauge convention.
+On a fixed mesh, and on a planar line without a lateral-shrinkage law, the two
+coincide, because `A(t) = A₀`. Use `MLR_gauge` when comparing to
+cone-calorimeter data on a shrinking or swelling sample. The total mass in
+`solution.extras.total_mass` is likewise per unit initial area. On every mesh
+`solution.boundary_area[:top]` is the present area of the surface faces.
+`solution.extras.cross_section_area_history` reports the cross-section measure:
+`A(t)` itself on a planar line, on a planar section the depth [m], which a
+lateral-shrinkage law moves, and on a meridian section the wedge angle [rad],
+which it does not (§7.6.2). See Technical Reference §10 for the gauge
+convention.
 
 ---
 
@@ -7955,7 +8399,8 @@ A short checklist for fast, reliable solves:
    exposed top by default) instead of a uniformly fine mesh; see Chapter 6 and
    the `convergence_douglas_fir` example. A mesh of two dimensions that moves
    gas takes more steps as it is refined and as `pressure_tolerance` is
-   tightened; §15.13.3 gives the figures to size such a run.
+   tightened; §15.13.3 gives the figures to size such a run, and §15.13.4 those of a
+   run whose mesh moves with the solid.
 3. **Loosen `reltol` for sweeps** and exploratory runs, and confirm the trend at
    the default tolerance before you rely on it.
 4. **Save only what you need.** Fewer saved times mean fewer reconstructions
@@ -7973,9 +8418,9 @@ Chapter 15 covers slow and failing solves in more depth.
 ## 8.14 Return codes and outcomes
 
 `solve` always returns a `PyrolysisSolution`. Two fields say how it ended:
-`solution.retcode`, the integrator's return code, and `solution.outcome`, what
-the deactivation or the thickness stop made of it. `succeeded` and `completed`
-combine them:
+`solution.retcode`, the integrator's return code, and `solution.outcome`, which
+of the solve's own events ended it or what its domain test was rejecting when it
+stopped, `:none` otherwise (§15.1.1). `succeeded` and `completed` combine them:
 
 ```julia
 solution = solve(problem; use_ale = true, deactivation = true)
@@ -7990,7 +8435,7 @@ Common return codes:
 | `retcode` | Meaning | Typical response |
 |---|---|---|
 | `:Success` | Integrated to `tspan[2]` | — |
-| `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's flux direction more than 1° off the line of a face's two-point flux on a mesh of two or three dimensions (`:misaligned`, §6.8.4) or a callback of yours (`:none`) | Read `solution.outcome`; widen `min_thickness` if the stop is premature; for `:misaligned`, align the mesh with the material's axes |
+| `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), a live cell about to fold on a moving mesh of two or three dimensions (`:invalid_cell`, §6.8.4), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's two-point flux past a limit on a mesh of two or three dimensions (`:misaligned`, §6.8.4: on a fixed mesh a flux direction more than 1° off the line of a face's flux, on a moving one a dropped conductance above 0.3 or rows that alternate by a slope above 0.2) or a callback of yours (`:none`) | Read `solution.outcome`; lower `min_thickness` if the stop is premature; for `:invalid_cell` see §15.8.1 and for `:misaligned` §15.1.1 |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
 | `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3); a boundary's surface solve that fails in every proposal ends a solve so too (§5.5) | Read the warning that names the cell, the node or the transport failure; check the problem before lowering `dtmin` |
@@ -8005,8 +8450,11 @@ accepted, which is saved.
 steps, `rhs_evaluations`, `jacobians`, `linear_solves`, `nonlinear_failures`,
 `domain_rejections`, `transport_rejections` (the evaluations of the residual and
 of its Jacobian in which a face's transport solve failed, each of which rejected
-its step, §5.5), `largest_constraint_residual` and
-`invocations` (the deactivation callback's invocations that deactivated cells).
+its step, §5.5), `largest_constraint_residual`,
+`invocations` (the deactivation callback's invocations that deactivated cells),
+and two counts of the split linear solve (`SplitUMFPACK`, §11.4), zero under any
+other: `linear_products`, its products with the integrator's matrix `W`, and
+`whole_factorizations`, the matrices it factored whole.
 `solution.solve_time` is the wall time in seconds. For `:Failure`,
 `:MaxIters` or `:DtLessThanMin`, see the troubleshooting guidance in
 Chapter 15.
@@ -8152,7 +8600,8 @@ The solution of a solve on a mesh of two or three dimensions is the same
 series of §9.2, `extras`) are at the output times; its line-shaped fields `T`, `ξ`, `m`,
 `z`, `correction_velocity` and `cell_centers` are empty, and the states are kept in
 `solution.snapshots`, read through `snapshot(solution, k)` at
-`snapshot_times(solution)` (§8.12, §9.4). `probes = (name = point, …)` names points of
+`snapshot_times(solution)` (§8.12, §9.4). The columns of a moving mesh are
+`solution.columns` (§9.7). `probes = (name = point, …)` names points of
 the reference mesh, each `D` coordinates [m] (`(r, z)` of the section on a meridian
 section): each is located once in the cell that
 holds it (a point in no cell is refused), and `solution.probes[name]` records that
@@ -8195,7 +8644,7 @@ sol.boundary_area[:top]            # the top's area for the mesh's depth, 1 m by
 sol.boundary_heat_flux[:top].net   # its area-weighted applied flux [W/m²]
 
 k = length(snapshot_times(sol))    # the last snapshot, at 60 s
-s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active, P, φ, p)
+s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active, P, φ, p, cross_section)
 probe(sol, :T, (0.0105, 0.0095); snapshot = k)                      # the cell's temperature
 probe(sol, :T, (0.0105, 0.0095); snapshot = k, interpolate = true)  # with its gradient
 lp = line_profile(sol, :T, (0.0, 0.0095), (0.02, 0.0095); n = 41, snapshot = k)
@@ -8209,14 +8658,14 @@ With `WriteVTK` loaded, `write_vtk(sol, "out/slab")` writes the same snapshots f
 ParaView (§11.6).
 
 The slab holds no gas, so its snapshots' pore pressure `P`, porosity `φ` and partial
-pressures `p` are `NaN` in every cell. A solve that moves gas on a fixed mesh of two or
+pressures `p` are `NaN` in every cell. A solve that moves gas on a mesh of two or
 three dimensions keeps the same outputs, its pore state among them: each snapshot's `P`
 [Pa], `φ` and `p` [Pa] (§9.4), which `probe` and `line_profile` read as `:P`, `:φ`, `:p`
 or `:pj`, `contour` as `:P`, `:φ` or `:pj`, and `write_vtk` as `:P`, `:φ` and `:p`;
 every tag's outflow and exchange series, the sides' as the top's (§9.2,
 `get_boundary_exchange`); the species ledger of `gas_species_audit` (§9.8); and in
-`solution.gas` the smallest and the largest pore pressure and the K-orthogonality defect
-at each saved time (§9.3). Its
+`solution.gas` the smallest and the largest pore pressure, the K-orthogonality defect and
+the dropped conductance at each saved time (§9.3). Its
 `solution.gas` arrays per cell and per face are empty, as are `T`, `ξ` and `m`.
 
 ---
@@ -8239,6 +8688,7 @@ cells and nodes are empty and the fields are those of `solution.snapshots` (§9.
 | `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node positions [m]; on a line, `NaN` beyond the outermost live node |
 | `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | `(n_cells, n_t)`; empty on more dimensions | Cell-centre positions [m]; `NaN` in a deactivated cell |
+| `columns` | NamedTuple | `(; base, thickness)`, `(n_lines, D)` and `(n_lines, n_t)`; empty on a line, on a fixed mesh and on a mesh that declares no columns | Per line of nodes along the columns of a moving mesh of two or three dimensions, the reference coordinates of the node it starts from and its length along its column at every saved time [m] (§9.7) |
 | `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted surface temperature of each boundary tag's faces [K]; after cells beyond a tag's faces are deactivated, of the face bounding the live cells on that side; on the axis of a meridian section, whose faces have no area, the plain mean of the temperatures of the cells on the axis |
 | `surface_T` | `Vector{Float64}` | `(n_t,)` | Surface temperature of the surface faces, `T_s` [K]; `NaN` without a surface |
 | `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through the boundary tags `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹], the cross-section measure cancelling; `NaN` without a surface |
@@ -8250,11 +8700,11 @@ cells and nodes are empty and the fields are those of `solution.snapshots` (§9.
 | `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)`, each `(n_t,)` | Area-weighted mean, least and greatest signed coordinate `x_f·n̄` of the tag's live face centres along `n̄`, its area-weighted mean outward normal at the reference positions [m]: on a meridian section the radius of a side, the height of an end and `-0.0` on `:axis`; `NaN` for a tag whose faces close on themselves, such as the circles of a full annulus |
 | `surface`, `back` | `Symbol` or `nothing` | — | The boundary tags whose faces the surface and the back series read; `nothing` for none |
 | `extras` | `SolutionExtras` | — | Secondary series (§9.3) |
-| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers), the assembled boundary exchange per tag (`get_boundary_exchange`), and the extremes of the pore pressure and the K-orthogonality defect at each saved time (§9.3); on more dimensions the cell and face arrays are empty, the per-tag exchange and the three series remain, and the pore state is the snapshots' (§9.4) |
+| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers), the assembled boundary exchange per tag (`get_boundary_exchange`), and the extremes of the pore pressure, the K-orthogonality defect and the dropped conductance at each saved time (§9.3); on more dimensions the cell and face arrays are empty, the per-tag exchange and the four series remain, and the pore state is the snapshots' (§9.4) |
 | `snapshots` | `SnapshotStore` or `nothing` | — | On a mesh of two or three dimensions the kept states (§8.12, §9.4); `nothing` on a line |
 | `probes` | `Dict{Symbol,NamedTuple}` | per name, `(; point, cell, coordinates, T, ξ)`; `T` `(n_t,)`, `ξ` `(NC, n_t)` | The probes of `solve` (§9.1); empty on a line |
 | `events` | `Vector{DeactivationEvent}` | — | The deactivation events, in order (§9.3) |
-| `outcome` | `Symbol` | — | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`, and on a mesh of two or three dimensions `:misaligned`, the gas transport's K-orthogonality defect above 1°, §15.1.1) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
+| `outcome` | `Symbol` | — | `:none` unless an event ended the solve, with `retcode` `:Terminated` (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`; on a moving mesh of two or three dimensions `:invalid_cell`, a live cell about to fold; on a mesh of two or three dimensions with gas transport `:misaligned`, its two-point flux past a limit; §15.1.1), or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
 | `retcode` | `Symbol` | — | The integrator's return code |
 | `solve_time` | `Float64` | — | Wall time of the solve [s] |
 | `statistics` | `SolverStatistics` | — | The solver's counters (§9.3) |
@@ -8334,10 +8784,11 @@ A few points worth internalizing:
   section an area is that of the tag's surface of revolution within the wedge and a flow
   the wedge's. The axis of a meridian section reports an area of zero, a `boundary_T` that
   is the plain mean of the temperatures of the cells on the axis (each at its centre, half
-  a cell from the axis), and a position of `-0.0`. On a fixed mesh of more than one
+  a cell from the axis), and a position of `-0.0`. On a mesh of more than one
   dimension gas leaves through the faces of every tag whose mass condition passes it,
-  the sides as the top (§5.3), and under a prescribed mesh velocity the inventories cross
-  the faces the mesh moves over.
+  the sides as the top (§5.3), whether the mesh is fixed or moves with the solid under the
+  column closure, where nothing but gas crosses a boundary (§6.8.4). Under a prescribed mesh
+  velocity the inventories cross the faces the mesh moves over.
 
 - **The face temperature of an adiabatic face is the one through which its cell conducts
   nothing.** `boundary_T` and `boundary_distribution` report, at an adiabatic face and
@@ -8349,7 +8800,9 @@ A few points worth internalizing:
 - **On a line the outermost live node is that of its last face.** `z`,
   `correction_velocity` and `extras.thickness_history` read the nodes in order, from the
   first node to the live node of the line's last face, the face at its last node, whatever
-  its tag; on a mesh of more dimensions `thickness_history` is `NaN`.
+  its tag. On a moving mesh of more dimensions that declares its columns
+  `thickness_history` is the mean of their thicknesses, and on every other mesh of more
+  dimensions `NaN` (§9.7).
 
 ### Direct field access and accessors
 
@@ -8389,7 +8842,7 @@ name, the wedge angle cancelling.
 | `evaporation_rate`, `condensation_rate` | kg·m⁻²·s⁻¹ | Gross exchange of the phase changes of the live cells (§4.14): the liquid that becomes vapour and the vapour that condenses, each non-negative, per unit initial area of the surface faces; their difference is the vapour's net production. Zero for a material without phase changes |
 | `back_temperature` | K | Temperature of the back faces (`== boundary_T[solution.back]`) |
 | `total_mass` | kg·m⁻² | The summed component masses, per unit initial area of the surface faces |
-| `thickness_history` | m | On a line, the distance from the first node to the outermost live node; `NaN` on a mesh of more dimensions |
+| `thickness_history` | m | On a line, the distance from the first node to the outermost live node; on a moving mesh of more dimensions that declares its columns, the mean of their thicknesses, each weighted by the part of the base it stands on (§9.7); `NaN` on every other mesh |
 | `min_cell_thickness` | m | Smallest extent of a live cell (its mean chord along an axis, §8.3; on a meridian section a length of the section); on a line the thickness of the thinnest live cell |
 | `surface_mass_flux` | kg·m⁻²·s⁻¹ | Outward mass flux of the surface faces only (cf. `mass_loss_rate`) |
 | `surface_heat_flux_net` | W·m⁻² | Heat flux the surface condition applies at the face, positive into the domain (under a prescribed temperature, the conducted flux); under `RADIATIVE_TRANSFER` radiation crosses the face through the radiation rows and is not part of it |
@@ -8405,7 +8858,7 @@ name, the wedge angle cancelling.
 | `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to each surface face with which it conducts into its cell, area-weighted over the faces (on a mesh of more dimensions `n·K·n`, `K` the cell's conductivity tensor at the face, formed in the frame of the face under an orientation, §6.8.5) |
 | `back_heat_flux` | W·m⁻² | Heat flux the back condition applies, positive into the domain |
 | `MLR_gauge` | kg·m⁻²·s⁻¹ | Mass-loss rate per unit initial area of the surface faces (cone gauge convention) |
-| `cross_section_area_history` | m², m, sr or rad | The mesh's cross-section measure `A(t)` (§6.4.1): a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad]. It varies only under a lateral-shrinkage law |
+| `cross_section_area_history` | m², m, sr or rad | The mesh's cross-section measure in force (§6.4.1): a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad]. A lateral-shrinkage law alone varies it: a line's area follows the law and a planar section's depth its square root; a meridian section's wedge angle stays constant, the radii carrying the law (§7.6.2) |
 | `live_cells` | – | Number of live cells |
 | `deactivation_times` | s | Time of every deactivation, one entry per deactivated cell, in order; not indexed by saved time |
 | `live_mass` | kg | Mass of the live cells |
@@ -8414,6 +8867,9 @@ name, the wedge angle cancelling.
 | `energy_rate` | W | Enthalpy rate of the live region (§9.8) |
 | `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line and on the two-point path of §11.2.1, which fits no gradient); the mirror datum of a symmetry or axis face (§5.1.1) counts in a fit, so a cell of a column one cell wide that such a face closes is not regularized |
 | `gradient_support` | – | Smallest normalized determinant of the live cells' gradient fits, 1 for neighbours spread evenly over every direction (meshes of more dimensions; NaN on a line and on the two-point path) |
+| `row_tilt` | rad | Largest angle between a face across the columns (one between two cells of a column, or ending one) and its direction at the start, on a moving mesh of more dimensions that declares its columns; `NaN` on every other mesh |
+| `row_alternation` | – | How far the rows alternate from one column to the next, as a slope: the slope of rows that zigzag from each column to the next, and zero to round-off on rows that tilt evenly, hump, bend once, or rise over two columns and fall over the next two; on a moving mesh of two dimensions that declares its columns, with gas transport or without; `NaN` on every other mesh |
+| `corner_fraction` | – | Smallest corner fraction of a live cell, the least Jacobian determinant of its map at a corner over their mean (§6.8.4), on a moving mesh of more dimensions; `NaN` on a line and on a fixed mesh |
 
 For a top condition of incident radiation, re-radiation and convection, the surface
 decomposition closes as `net = absorbed − reradiation − convection`, and the surface
@@ -8446,21 +8902,26 @@ production of the live cells, **not** the mass-loss rate through the surface. Th
 leaving the sample is `solution.mass_loss_rate` (per
 current area) and `extras.MLR_gauge` (per initial area); §9.5 says which to use.
 
-`solution.gas` holds three series of the same kind, one value per saved time, on every
+`solution.gas` holds four series of the same kind, one value per saved time, on every
 mesh:
 
 | `gas` key | Units | Meaning |
 |---|---|---|
 | `pressure_min`, `pressure_max` | Pa | Smallest and largest pore pressure of the live cells; `NaN` for a material without gas |
 | `orthogonality` | rad | The K-orthogonality defect of the gas transport: over the faces that carry gas (the interior faces between live cells, a sealed one excepted, and the boundary faces under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC`), the largest angle between the direction in which a cell's transport coefficients carry gas through a face (`C n`, with `C` each tensor the transport law reads, of the Darcy mobility and of the wall transfer, formed in the frame of the face, §6.8.5) and the line its two-point flux is taken along, between the two cell centres or between the cell centre and the face centre; 0 on a line with gas transport, `NaN` where no gas moves |
+| `dropped_conductance` | – | Over the same faces, the largest share of a face's gas conductance along the grain that its two-point flux leaves out, the part a pressure gradient along the face would drive (Technical Reference §13.6.1); without an orientation, the tangent of the angle between the face's normal and that line. It is reported on a fixed mesh as on a moving one; 0 on a line with gas transport, `NaN` where no gas moves |
 
 Without an orientation, or where the material's transport laws are the same along every
 axis, `C n` lies along the normal and the defect is the angle between each face's normal
 and that line, a property of the mesh. `setup` refuses a problem whose defect at the start
-lies above 1° (§15.2.3). Where the direction of `C n` at some face depends on the ratio of
-the coefficients along axes of different transport laws (a frame that turns such axes off
-the face normals), the defect changes with the state, and the solve ends at the first
-accepted step past 1° with outcome `:misaligned` (§15.1.1).
+lies above 1° (§15.2.3). On a fixed mesh, where the direction of `C n` at some face depends on
+the ratio of the coefficients along axes of different transport laws (a frame that turns such
+axes off the face normals), the defect changes with the state, and the solve ends at the first
+accepted step past 1° with outcome `:misaligned` (§15.1.1). On a moving mesh of two dimensions
+the defect grows with the tilt of the rows and no stop reads it: the solve ends with that outcome
+where the dropped conductance passes 0.3 or the rows alternate from one column to the next by
+a slope above 0.2, and neither limit bounds the flux's error (§6.8.4). On a fixed mesh the
+dropped conductance is reported with no stop reading it.
 
 ### The deactivation events
 
@@ -8499,10 +8960,17 @@ unique(e.invocation for e in solution.events)
 `solution.statistics` is a `SolverStatistics` with the fields `accepted`, `rejected`
 (steps), `rhs_evaluations` (the residuals that ran for the integrator, its time
 derivative and the domain test), `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections` (proposals the domain test rejected), `largest_constraint_residual`
+`domain_rejections` (proposals the domain test rejected), `transport_rejections`
+(evaluations of the residual and of its Jacobian in which a face's transport solve
+failed, §5.5), `pressure_error_evaluations` (the error tests that weighed the pore
+pressure, §7.5.2; zero without gas), `largest_constraint_residual`
 (the largest scaled algebraic-row residual of the accepted states, one or below passing;
-zero for a fixed-step solve) and `invocations` (deactivation invocations that deactivated
-cells). §8.3 explains the domain test behind two of them.
+zero for a fixed-step solve), `invocations` (deactivation invocations that deactivated
+cells), and two counts of the split linear solve (`SplitUMFPACK`, §11.4), zero under any
+other: `linear_products`, the products with the integrator's matrix `W` its solves took,
+each iteration's and the one by which a solve checks its solution, and
+`whole_factorizations`, the matrices `W` it factored whole, its iteration not having
+served. §8.3 explains the domain test behind two of them.
 
 ---
 
@@ -8596,7 +9064,8 @@ T_back_history = solution.boundary_T[:bottom]    # bottom face [K]
 
 `succeeded(solution)` is `true` when the solve finished: return code `:Success`, or
 `:Terminated` by a complete burnout (outcome `:burned_out`) or the `min_thickness` stop
-(outcome `:min_thickness`). An interior void (`:interior`), a `:Failure`, and a
+(outcome `:min_thickness`). An interior void (`:interior`), every other outcome of
+`:Terminated` (§15.1.1), a `:Failure`, and a
 termination by a callback of your own are not. `completed(solution)` is the strict test:
 return code `:Success`, the end of the time span reached. The solve of §9.1 is
 `succeeded` but not `completed`.
@@ -8607,18 +9076,21 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
 §9.1 has an example of each function.
 
 - **`snapshot(sol, k)`** maps the kept state `k` through the state mapping to the
-  NamedTuple `(; t, T, ξ, m, x, cell_centers, active, P, φ, p)`: the time, the cell
-  temperatures [K], the concentrations [kg/m³] and the component masses [kg, for the
+  NamedTuple `(; t, T, ξ, m, x, cell_centers, active, P, φ, p, cross_section)`: the time,
+  the cell temperatures [K], the concentrations [kg/m³] and the component masses [kg, for the
   mesh's cross-section measure in two dimensions: those of the cells' rings within the
   wedge on a meridian section] (`NC × n_cells`), the node positions and the cell centres as
   `SVector`s [m], which cells are live, and the pore state the residual reads at that
   state: the pore pressure `P` [Pa], the porosity `φ` and the partial pressures `p` [Pa]
-  (`NC × n_cells`, zero for a condensed component). `T`, `ξ`, `P`, `φ` and `p` are `NaN`
+  (`NC × n_cells`, zero for a condensed component). `cross_section` is the mesh's
+  cross-section measure at that state (`extras.cross_section_area_history`), on a planar
+  section under a lateral shrinkage law the depth the law gives.
+  `T`, `ξ`, `P`, `φ` and `p` are `NaN`
   in a cell that is not live, and `P`, `φ` and `p` in every cell of a material without
   gas; since `NaN == NaN` is false, compare two snapshots field by field with `isequal`.
   `snapshot_times(sol)` gives the times. On a line `snapshot(sol, k)` collects saved time
   `k`'s columns in the same tuple, the pore state from `sol.gas` (`pressure`, `porosity`,
-  `partial_pressure`), and `snapshot_times(sol)` is `sol.t`.
+  `partial_pressure`) and the measure from `extras`, and `snapshot_times(sol)` is `sol.t`.
 - **`probe(sol, field, point; snapshot, interpolate = false)`** reads `field` (`:T`, `:ξ`
   or `:ξj`, `:m` or `:mj`, `:P`, `:φ`, `:p` or `:pj`) at `point`, `D` coordinates of the
   reference mesh, in snapshot `snapshot`; `:ξ`, `:m` and `:p` give a vector over the
@@ -8807,9 +9279,8 @@ To plot a species field instead, swap `solution.T[:, i]` for `solution.ξ[k, :, 
 ## 9.7 Moving meshes: post-processing ALE solutions
 
 When you solve with `use_ale = true`, the node positions are part of the state and the
-mesh recedes or expands in time (Technical Reference §11). This changes how you read
-profiles on a line (on a mesh of two or three dimensions the positions are the snapshots',
-`snapshot(solution, k).x`, and `boundary_position` follows each tag, §9.2):
+mesh recedes or expands in time (Technical Reference §11). On a line this changes how you
+read profiles:
 
 - **`solution.z`** is `(n_nodes, n_t)`: the node positions in metres at each saved time,
   with `n_nodes = n_cells + 1`, `NaN` beyond the outermost live node.
@@ -8867,6 +9338,57 @@ If the sample thins below `min_thickness`, or its last cell deactivates, the run
 early with `solution.retcode == :Terminated` and `solution.outcome` set to
 `:min_thickness` or `:burned_out`; `solution.t[end]` is then the burn-through time, not
 `tspan[2]`, because the state a solve ends on is always saved.
+
+### The columns and the rows of a moving mesh
+
+On a moving mesh of two or three dimensions the node positions and the cell centres are
+the snapshots' (`snapshot(solution, k).x` and `.cell_centers`, §9.4), `boundary_position`
+follows each tag (§9.2), and the solution reports the shape of the mesh at every output
+time. Where the mesh declares its columns (§6.8.1):
+
+- **`solution.columns`** has one row per line of nodes along them: `columns.base`,
+  `(n_lines, D)`, the reference coordinates of the node the line starts from [m], the one
+  at rest where the closure holds one, and `columns.thickness`, `(n_lines, n_t)`, the
+  chord from that node to the line's far one along the column's direction at the start
+  [m], the length the thickness stop reads.
+- **`solution.extras.thickness_history`** is the mean of those thicknesses, each weighted
+  by the part of the base its line stands on (by equal shares of each face where the base
+  has no area, the axis of a meridian section). Under the column closure it is the body's
+  volume over its base on a slab and on a meridian section whose columns run along the
+  axis; under the potential closure and under a prescribed mesh velocity, where a line may
+  leave its column, it is the mean of the columns' lengths and not that volume.
+- **`solution.extras.row_tilt`** [rad] is how far the rows have turned from their
+  directions at the start, and on a mesh of two dimensions
+  **`solution.extras.row_alternation`**, a slope, how far they zigzag from one column to
+  the next (§9.3). Read them with `solution.gas.dropped_conductance` before relying on a
+  gas flux through rows that tilt (§6.8.4).
+
+On every moving mesh of two or three dimensions **`solution.extras.corner_fraction`** is
+the smallest corner fraction of a live cell, 1 where every cell is a parallelogram; the
+solve ends where it falls to 0.05 (§6.8.4). `solution.extras.cross_section_area_history`
+is the measure in force: the depth of a planar section [m], which a lateral shrinkage law
+moves, and the wedge angle of a meridian section [rad], which stays constant while the
+radii follow the law (§7.6.2).
+
+```julia
+x = solution.columns.base[:, 1]              # where the columns of a slab stand [m]
+plot(x .* 1e3, solution.columns.thickness[:, end] .* 1e3;
+     xguide = "x [mm]", yguide = "thickness [mm]", legend = false)
+
+tilt, i = findmax(solution.extras.row_tilt)
+rad2deg(tilt), solution.t[i]                 # the largest tilt at an output time [°], and when
+```
+
+The solve's stops read every accepted step, these series the output times alone, and the
+tilt of the rows is a transient that two output times can miss. On the Douglas fir section
+of §5.11.6, its sides open and its grain along its width, moving with its solid on 20 × 10
+cells over 600 s at a pressure tolerance of 10 Pa, the tilt read at 60, 120, 300 and 600 s
+is 1.3°, 3.4°, 8.6° and 3.3°, while its largest over the accepted steps is 20.3°, at 413 s;
+on 40 × 20 cells that largest is 31.2°, at 423 s. The largest dropped conductance over the
+accepted steps is 0.037 and 0.060 on the two meshes, and the largest alternation of the
+rows 0.040 on both. Ask for output times close together, or for `saveat = Float64[]`, which
+records the series at every accepted step, with `snapshots` naming the few times whose
+states are to be kept (§8.12).
 
 ---
 
@@ -8927,7 +9449,8 @@ step, up to the time where an event ends a step early, and the inventories are r
 at the start and after every step. In the inventory form (`energy_state = :enthalpy`)
 under KenCarp4 and Rodas5P the recorder integrates by the integrator's own quadrature
 over the step's stages, the one by which the step changes the inventories: the defect is
-then the residual of the stage solves, round-off under Rodas5P. In the temperature form,
+then the residual of the stage solves, round-off under Rodas5P (under the split linear
+solve, §11.4.3, the residual that solve accepts). In the temperature form,
 or under FBDF, it integrates by three-point Gauss–Legendre quadrature on the step's
 interpolant: the defect is then the integrator's error and falls with the tolerance. On
 the deck of §9.1 at the default tolerances, in the temperature form, it closes mass to
@@ -9031,6 +9554,8 @@ solution.ξ[k, :, i]             # component k concentration profile [kg/m³] (a
 solution.m[k, :, i]             # component k masses per cell [kg] (a line's)
 solution.z[:, i]                # node positions [m] (moving line; 0×0 on a fixed one)
 solution.cell_centers[:, i]     # cell centres [m] (a line's)
+solution.columns.thickness[l, i]            # length of the line of nodes l along its column [m] (moving mesh with columns)
+solution.columns.base[l, :]                 # reference coordinates of the node it starts from [m]
 solution.surface_T[i]           # exposed-face surface temperature [K]
 solution.boundary_T[:bottom][i] # back-face temperature [K]
 solution.mass_loss_rate[i]      # MLR per current area (the outflow tags, every one by default) [kg/(m²·s)]
@@ -9041,23 +9566,27 @@ solution.boundary_position[:top].mean[i]    # the tag's position along its outwa
 solution.surface, solution.back # the tags the surface and back series read (:top, :bottom)
 solution.events                 # deactivation events
 solution.retcode                # :Success / :Terminated / :Failure / ...
-solution.outcome                # :none / :burned_out / :interior / :min_thickness / :misaligned / ...
-solution.statistics             # accepted, rejected, jacobians, ..., invocations
+solution.outcome                # :none / :burned_out / :interior / :min_thickness / :invalid_cell / :misaligned / ...
+solution.statistics             # accepted, rejected, jacobians, ..., invocations, linear_products, whole_factorizations
 solution.solve_time             # wall-clock [s]
 
 # extras (always-present keys):
 solution.extras.MLR_gauge                 # MLR per initial area (cone gauge)
 solution.extras.back_temperature          # back-face T [K]
 solution.extras.total_mass                # mass per A₀ [kg/m²]
-solution.extras.thickness_history         # live thickness [m]
+solution.extras.thickness_history         # live thickness [m] (the columns' mean on a moving mesh that declares them)
 solution.extras.live_cells                # live cell count
 solution.extras.deactivation_times        # one time per deactivated cell [s]
 solution.extras.gas_generation_rate       # volumetric gas production [kg/(m²·s)]
 solution.extras.surface_heat_flux_net     # net surface flux [W/m²]
+solution.extras.row_tilt                  # largest tilt of the rows of a moving mesh with columns [rad]
+solution.extras.row_alternation           # their alternation from one column to the next, a slope (two dimensions)
+solution.extras.corner_fraction           # smallest corner fraction of a moving mesh's live cells
 
 # gas series (every mesh):
 solution.gas.pressure_min, solution.gas.pressure_max  # pore-pressure extremes of the live cells [Pa]
 solution.gas.orthogonality                # K-orthogonality defect of the gas transport [rad]
+solution.gas.dropped_conductance          # largest share of a face's conductance along the grain its flux leaves out
 
 # Accessors (exported by `using Pyrolysis`):
 get_profile(solution, :T, i)              # field at one time index (:T, :ξ, :ξj, :m, :mj, :z), a line's
@@ -9066,7 +9595,7 @@ succeeded(solution), completed(solution)  # finished / reached tspan[2]
 conservation_audit(solution, recorder)    # mass and energy closures
 
 # Two or three dimensions (§9.4):
-snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k (P, φ, p among them); their times
+snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k (P, φ, p, cross_section among them); their times
 solution.probes[:name].T                              # a probe's cell temperature at each output time
 probe(solution, :T, point; snapshot = k)              # a field at a reference point (:P, :φ, :pj the pore state)
 line_profile(solution, :T, a, b; n = 50, snapshot = k)  # along a segment
@@ -9090,7 +9619,7 @@ the conservation audit (§16).
 # 10. Burnout and the Correction
 
 When a layer of solid gasifies completely, its cells empty. `solve` carries a
-layer through burnout by **cell deactivation**: a cell whose condensed mass
+layer through burnout by **cell deactivation**: a cell whose reactants' mass
 falls below a small fraction of what it started with leaves the system, its
 inventories go to the live cell beneath it, its rows become identity rows,
 and the boundary conditions move to the face of the outermost live cell. On
@@ -9234,7 +9763,7 @@ Kaowool cell. The solve runs on to 600 s heating the bare substrate.
 | `band` | `nothing` | `ε_band`, in `[threshold, 1)`: on a moving mesh, the contiguous cells around a crossing cell below this fraction of their reference go with it; on a fixed mesh, the spent cells above a crossing, each below it, go with it when they reach the exposed face (§10.4, §10.8). `nothing` gives `max(threshold, 0.1)` when the equidistribution correction moves some layer and on a fixed mesh, `threshold` otherwise. |
 | `correction` | `nothing` | The mesh velocity relative to the solid on a moving mesh (§10.5). `nothing` installs the equidistribution correction by the rule of §10.5.1. |
 | `lagrangian` | `nothing` | Node ids that always move with the solid, the layer interfaces. `nothing` gives, under an equidistribution correction, every interior node between cells that start with different condensed components. |
-| `use_ale` | `false` | Move the mesh with the solid (node positions and velocities enter the state). |
+| `use_ale` | `false` | Move the mesh with the solid (the node positions enter the state, and with them the node velocities on a line, one multiplier per cell on a mesh of two or three dimensions; §7.8). |
 | `min_thickness` | `1e-6` | [m] On a moving mesh, end the solve when the live thickness falls below this (§10.3). Must be positive. |
 
 Choose the mesh mode by the material, not by cost. A fixed mesh keeps every
@@ -9319,9 +9848,9 @@ plus the summed pore volumes, the difference written to the event as
 created volume. The conversion-history pair of a variable-cross-section
 material goes to the receiver with the masses.
 
-A receiver keeps its own initial condensed mass as its reference, so a
+A receiver keeps its own reference (§10.4), so a
 merged cell deactivates only once its whole merged inventory is below `ε_m`
-of what it started with. The Kaowool cell of §10.2.1, holding the PMMA
+of it. The Kaowool cell of §10.2.1, holding the PMMA
 residue, never does.
 
 ### 10.2.4 Inspecting what happened
@@ -9335,7 +9864,7 @@ event's own time is the one after the event. The events and the series:
 |---|---|
 | `sol.events` | One `DeactivationEvent` per dead cell, in order: `t`, `invocation` (shared by the cells one event deactivates, numbered from one), `cell` and `receiver` as cells of the initial mesh (the receiver zero when none was left), `fraction` (its condensed mass over its reference when it went), `rows`, `created_volume` [m³], `lost_mass` [kg, per component], `lost_enthalpy` [J], `regularization` [J], `origin` (the initial cell in each slot after it), `reference_updates`. A merge of several cells records the outermost first, with the merge's created volume and losses on that first event. |
 | `sol.statistics.invocations` | The events that deactivated cells. |
-| `sol.outcome` | How deactivation or the thickness stop ended the solve (§10.7). |
+| `sol.outcome` | How deactivation, the thickness stop or the end of the transport domain ended the solve (§10.7). |
 | `sol.extras.deactivation_times` | The time of every deactivation, one entry per dead cell [s]. |
 | `sol.extras.live_cells` | The live cells at every saved time. |
 | `sol.extras.thickness_history` | The distance from the first node to the outermost live node [m]. |
@@ -9403,8 +9932,9 @@ On a moving mesh `solve` ends the solve cleanly once the live thickness, on a
 line the distance from the first node to the outermost live node, falls below
 `min_thickness` (default `1e-6` m), with return code `:Terminated` and
 outcome `:min_thickness`; on a mesh of two or three dimensions the live
-thickness is the smallest extent of a live cell, and the warning names the
-cell (§8.7):
+thickness is the length of the shortest line of nodes along the columns the
+mesh declares, or the smallest extent of a live cell where it declares none,
+and a warning names the line or the cell (§8.7):
 
 ```julia
 sol = solve(problem; use_ale = true, deactivation = true,
@@ -9424,25 +9954,27 @@ solve ends on the bare substrate instead.
 ## 10.4 The threshold and the near-threshold band
 
 **The threshold** `ε_m` (`threshold`, default `1e-2`) is a fraction of each
-cell's own initial condensed mass: a live cell is below it when its solid and
-liquid masses sum to less than `ε_m` times what they summed to at the start.
+cell's own reference inventory: a live cell is below it when the masses of its
+reactions' condensed reactants sum to less than `ε_m` times that reference.
 A cell that started with no condensed mass never deactivates. The threshold
 also sets the mass rows' absolute tolerances (`reltol · ε_m` times the cell's
-initial condensed mass) and, on a moving mesh, the position and velocity
-tolerances, so a smaller threshold also tightens the integration (Chapter 8).
+initial condensed mass) and, on a moving line and under a prescribed mesh
+velocity, the position and velocity tolerances, so a smaller threshold also
+tightens the integration (Chapter 8).
 
-**The band** `ε_band` (`band`) is read on a moving mesh only. When a live
-cell crosses the threshold, the contiguous run of live cells from the
-outermost one inward whose condensed mass is below `ε_band` of their
-reference goes with it, in one merge into the live cell beneath the run:
+**The band** `ε_band` (`band`) takes neighbours along with a crossing cell. On a
+moving mesh, when a live cell crosses the threshold, the contiguous live cells
+around it that hold less than `ε_band` of their reference go with it, in one
+merge into the live cell beneath the run:
 
-- the run must hold a cell below `ε_m`; a run that does not, or an outermost
-  cell above the band, leaves the cells where they are;
-- a run that reaches the innermost cell leaves that cell, holding the run's
-  inventories, as the survivor;
+- the run forms around the outermost cell below `ε_m`; one that leaves live cells
+  above it goes while the gap it closes is thin, and is a cavity otherwise (§10.7);
+- a run of the whole column leaves the innermost cell, holding the run's
+  inventories, as the survivor, and a run from the innermost cell beneath live
+  cells goes into the live cell above it;
 - after a merge the receiver, holding the run's inventories against its own
-  reference, is tested in turn, and a run below the band with a cell below
-  `ε_m` that starts there merges on in the same invocation;
+  reference, is tested in turn, and a cell still below `ε_m` goes with its own run
+  in the same invocation;
 - the last live cell, once below `ε_m`, goes with no receiver, its
   inventories written to the event as lost, and the solve ends with outcome
   `:burned_out` (§10.7).
@@ -9487,10 +10019,10 @@ any neighbouring run is a whole step (Technical Reference §6.11).
 | Keyword | Default | Constraint |
 |---|---|---|
 | `threshold` | `1e-2`; `conversion_threshold/10` at an order other than one | the fraction `ε_m` |
-| `band` | `max(threshold, 0.1)` with a moving correction, `threshold` otherwise | `threshold ≤ band < 1`, refused otherwise |
+| `band` | `max(threshold, 0.1)` with a moving correction and on a fixed mesh, `threshold` otherwise | `threshold ≤ band < 1`, refused otherwise |
 
-On a fixed mesh the band is not read: the outermost live cell goes while it
-is below `ε_m` (§10.8).
+On a fixed mesh cells leave from the exposed face alone, and the band is read
+for the spent cells above a crossing (§10.8).
 
 When comparing burnout with another solver, record both the stopping
 criterion and the residual inventory. Gpyro V2's active cutoff uses a
@@ -9676,16 +10208,16 @@ through burnout in one or two events.
 
 `correction = PrescribedCorrection(w)`, with `w(x, t)` a function of the node
 position and time, prescribes every node's velocity, moving the mesh over a
-solid at rest; it is a verification device (the material must not react) and
-cannot be combined with deactivation.
+solid at rest; it is a verification device (the material must neither react nor
+change phase) and cannot be combined with deactivation.
 
 ---
 
 ## 10.6 Located events
 
 A deactivation event is located inside the step: a continuous callback watches
-the smallest margin of a live cell's condensed mass over its threshold,
-`(m − ε_m m_ref)/(ε_m m_ref)`, and
+the smallest margin of a live cell's inventory, in the measure of §10.4, over its
+threshold, `(m − ε_m m_ref)/(ε_m m_ref)`, and
 the event is applied at the interpolated state at its first downward root.
 There the crossing cell holds exactly its threshold, so the tests of §10.4
 are widened by the relative tolerance (`1 + reltol` times `ε_m` and
@@ -9812,7 +10344,7 @@ cases are listed in Technical Reference §18.
 | Parameter | Keyword | Default | Verified |
 |---|---|---|---|
 | threshold `ε_m` | `threshold` | `1e-2` | `3e-3`, `1e-2` |
-| band `ε_band` | `band` | `0.1` under the correction | `0.1`; `0.009` and `0.03` measured as well, and the threshold alone (below) |
+| band `ε_band` | `band` | `0.1` under the correction and on a fixed mesh | `0.1`; `0.009` and `0.03` measured as well, and the threshold alone (below) |
 | activation `(r_hi, r_lo)` | `EquidistributionCorrection(activation = …)` | `(0.3, 0.1)` | `(0.3, 0.1)`, `(0.7, 0.3)` |
 | layer time `τ` | `EquidistributionCorrection(τ = …)` | `ActivationTime()`, `λ = 1.8` | the default |
 | tolerance | `reltol` (`abstol` the case's) | `1e-6` | `1e-6`, `1e-7` |
@@ -9875,7 +10407,7 @@ fraction against the band.
 |---|---|---|---|
 | `deactivation` | `solve`, `setup` | `false` | 10.2 |
 | `threshold` | `solve`, `setup` | `1e-2`; `conversion_threshold/10` at an order other than one | 10.4 |
-| `band` | `solve`, `setup` | `max(threshold, 0.1)` with a moving correction, else `threshold` | 10.4 |
+| `band` | `solve`, `setup` | `max(threshold, 0.1)` with a moving correction and on a fixed mesh, else `threshold` | 10.4 |
 | `use_ale` | `solve`, `setup` | `false` | 10.2.1 |
 | `correction` | `solve`, `setup` | installed by rule | 10.5.1 |
 | `lagrangian` | `solve`, `setup` | the layer interfaces | 10.5.1 |
@@ -9909,10 +10441,10 @@ Three pieces of the solve are separate:
 2. **The integrator policy** (`integrator_policy = ...`): the time-stepping
    method together with its rule for the step after an event and its rule
    for the derivative-discontinuity flag after a read-only observer.
-3. **The linear solver**, the policy's argument: how the integrator's
-   Newton matrix `W = J − M/(γΔt)` is factored, by default the mesh's:
-   `StructuredKLU()` on a line, `StructuredUMFPACK()` on a mesh of two or three
-   dimensions.
+3. **The linear solver**, the policy's argument: how the systems in the
+   integrator's Newton matrix `W = J − M/(γΔt)` are solved, by default the mesh's:
+   `StructuredKLU()` on a line, `StructuredUMFPACK()` on a fixed mesh of two or
+   three dimensions, `SplitUMFPACK()` on one that moves with the solid.
 
 The defaults work for every configuration the package supports. The
 mathematics behind the system the integrator solves, its Jacobian and the
@@ -9929,8 +10461,10 @@ M du/dt = f(u, t)
 ```
 
 with `M` diagonal: one on the differential rows (the component masses, the
-energy state, the node positions, the conversion-history pair), zero on the
-algebraic rows (the node velocities of a moving mesh, the radiative face fluxes
+energy state, the node positions, the conversion-history pair, the deformation
+gradient), zero on the
+algebraic rows (the node velocities of a moving mesh, or the closure's multipliers
+on a mesh of two or three dimensions, the radiative face fluxes
 under `RADIATIVE_TRANSFER`, the cross-section area and its lateral rate). On a
 fixed mesh without radiative transfer every row is differential and `M = I`.
 With it go (see `src/Integration/solve.jl`):
@@ -9958,7 +10492,8 @@ sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))  # the
 
 > Defaults at a glance: `integrator_policy = default_policy()`, which is
 > `rodas5p_policy()` with the mesh's linear solver (`StructuredKLU()` on a line,
-> `StructuredUMFPACK()` on two or three dimensions), `abstol = 1e-8`, `reltol = 1e-6`,
+> `StructuredUMFPACK()` on a fixed mesh of two or three dimensions, `SplitUMFPACK()`
+> on one that moves with the solid), `abstol = 1e-8`, `reltol = 1e-6`,
 > `dtmin = 1e-12`, `dtmax = Inf`, `maxiters = 1_000_000`. The Jacobian is always
 > the colored one.
 
@@ -9966,9 +10501,10 @@ The integrator never sees the problem's own types: the residual and the
 Jacobian reach it behind problem-independent function wrappers (`ErasedRHS`,
 `ErasedJacobian`), and so do the callbacks. The integrator therefore compiles
 once per solver configuration (fixed or moving mesh, a mass matrix or not,
-deactivation or not, and the policy's linear solver, which by default is the
-mesh's, so a line and a mesh of two or three dimensions compile separate
-integrators), and a second problem of the same configuration reuses it; the
+deactivation or not, and the policy's linear solver, which by default is that of
+the mesh and its state, so a line, a fixed mesh of two or three dimensions and one
+that moves with the solid compile separate integrators), and a second problem of the
+same configuration reuses it; the
 package's precompile workloads cover the common configurations of a line
 (Chapter 15).
 
@@ -10002,10 +10538,16 @@ isotropic material, or of one under a frame whose axes lie along the faces'
 normals, as `grain_along` gives on a box and `rings_about` the annulus's centre
 on the annulus), the conduction takes its two-point form: no cell fits
 a gradient, and the cell rows reach their face neighbours alone, one face, gas
-or none. Elsewhere on such meshes they reach two. A node's velocity row reaches
+or none. Elsewhere on such meshes, and on every moving mesh of two or three
+dimensions, they reach two. A node's velocity row reaches
 its cell's other node, the cell's masses and energy (through the strain
 rate) and, under the correction, what the corrections of the cell's nodes
-read; a radiation row reaches its own family at its face and at the next face
+read; where a closure moves a mesh of two or three dimensions, a cell's multiplier
+row reaches the multipliers of the cells that share a node with it, the positions of
+their nodes and its own masses and energy, a node's position row the multipliers
+of the cells around it and the positions of their nodes, and under a lateral
+shrinkage law both the area and its lateral rate; a radiation row reaches its own
+family at its face and at the next face
 upstream along its direction, a hemispherical row also the other hemispherical
 flux at its face, the upward row at the back face every beam arriving there, and
 every radiation row the cells on either side of its face. Every row holds its
@@ -10025,16 +10567,43 @@ block width plus its place in the block. With `b` rows to a cell (`NC + 1` for
 `NC` components and the energy), the tiling takes `5 b` colors on
 quadrilaterals and `7 b` on hexahedra where a cell's rows reach its face
 neighbours, and `13 b` on quadrilaterals where they reach two faces out
-(§11.2.1). It is kept where every column takes a color, no two columns of a
+(§11.2.1).
+
+A lattice of quadrilaterals that moves with the solid is tiled too. A cell's rows
+reach two faces out there, and read the positions of the nodes of the cells they
+reach. The cells take their `13 b` colors, `b` counting a cell's rows but its
+multiplier's, and the nodes 24 more for each coordinate that some node moves in: one
+coordinate under the column closure with the columns along an axis, two under the
+potential closure, on columns that are rays and under a lateral shrinkage law. A
+multiplier costs no color: it takes one of a cell nearby with which it shares no
+row. Under the column closure with the columns along an axis the count is then
+`13 b + 24`, which is `13 (NC + 1) + 24` where a cell carries its masses and its
+energy alone.
+
+Where every direction the closure holds is a coordinate axis, a node's coordinate
+that it never moves is left out of the Jacobian's columns: the coordinates of a
+pinned node, the one across the columns, the one a slip wall or a symmetry plane
+holds (a lateral shrinkage law moves every node across the columns, so there that
+coordinate stays in). No color and no evaluation is spent on it, and of its row and
+its column the pattern keeps the diagonal alone, stored as zero. It keeps its value
+through the solve, so its column multiplies nothing in a step. The dense reference
+(§11.7) differentiates it like the others: leave its column out of a comparison.
+
+A tiling is kept where every other column takes a color, no two columns of a
 color share a row, and the count equals the largest row of the pattern, the
 least any coloring can take. Elsewhere the columns are colored greedily,
-keeping the best of four vertex orders: on a line, on a moving mesh (whose node
-rows lie in no cell's block), on hexahedra two faces out, on an unstructured
-mesh, and where the tiling fails its check (an annulus whose ring of cells is
-no multiple of the tiling's period, a lattice too thin for the stencil). The
-two colorings give the same Jacobian to round-off. On the Douglas fir section with its grain
-(14 components) the tiling takes 75 colors at every mesh size, evaluated in 4
-passes of 19, where the greedy coloring takes 90 in 4 passes of 23.
+keeping the best of four vertex orders: on a line, on hexahedra two faces out (those
+of a moving mesh among them), under a prescribed mesh velocity, on a moving mesh that
+carries the deformation gradient (whose rows read the multipliers beside all that a
+cell's other rows read), on an unstructured mesh, and where the tiling fails its check
+(an annulus whose ring of cells is no multiple of the tiling's period, a lattice too
+thin for the stencil). The two colorings give the same Jacobian to round-off.
+
+On the Douglas fir section with its grain (14 components) and its mesh fixed the
+tiling takes 75 colors at every mesh size, evaluated in 4 passes of 19, where the
+greedy coloring takes 90 in 4 passes of 23. On the section moving under the column
+closure it takes 219, at 20 × 10, 100 × 50 and 200 × 100 cells alike, in 10 passes of
+22; on a slab of 20 × 10 cells with as many components the greedy coloring takes 256.
 
 The colors are evaluated in batches of at most 24 per dual-number residual
 (`MAX_CHUNK`), so a Jacobian costs a few residual evaluations whatever the mesh
@@ -10055,7 +10624,11 @@ must be written generically, without restricting its argument to `Float64`
 Under a variable cross section the area and lateral-rate rows depend on every
 cell; they are colored by their diagonal alone, and their entries are
 assembled after the colored pass from column sums of the history rows, which
-the colored pass gets exactly.
+the colored pass gets exactly. The columns of the area and of its lateral rate are
+colored with the others, since other rows read them. In the tiling of a lattice that
+moves under a lateral shrinkage law the area takes one color more, and the lateral
+rate shares the color of a history unknown, which no row that reads the rate reads:
+`13 (NC + 3) + 2 × 24 + 1` colors, 127 for three components.
 
 ### 11.2.3 How the integrator uses it
 
@@ -10080,7 +10653,8 @@ are part of its contract with the package's callbacks:
 | `kencarp4_policy(ls)` | `KenCarp4`, singly diagonally implicit Runge–Kutta, raw error estimate | `:solver_chosen` | `:keep` |
 
 `ls` is the linear solver (§11.4); when it is omitted the policy takes the
-mesh's, `default_linear_solver(topology)`, chosen when the integrator is built. All three
+default of the mesh and of its state, `default_linear_solver(topology, layout)`, chosen
+when the integrator is built. All three
 run with the colored Jacobian and `AutoFiniteDiff()` for the time derivative; the test
 suite runs each on a
 moving mesh in both energy forms and through deactivation events.
@@ -10125,8 +10699,9 @@ derivatives on the differential rows, started from that re-evaluated
 derivative. In a fast mode, such as the surface cell's pore gas exchanging with
 the reservoir, the re-evaluation carries the stage solve's residual amplified
 by the step over the mode's time scale, and the interpolant spreads it between
-the step's ends. The algebraic rows (the node velocities, the radiative face fluxes,
-the cross section under lateral shrinkage) are interpolated linearly between
+the step's ends. The algebraic rows (the node velocities or the closure's
+multipliers, the radiative face fluxes, the cross section under lateral shrinkage) are
+interpolated linearly between
 the ends, which leaves them off the values their constraints give at the
 interpolated differential rows; the cross section sets every cell's pore
 volume, and with it the pore pressure. The saved states, and the conservation
@@ -10194,11 +10769,18 @@ the package's tests hold this deck's ledgers.
 ## 11.4 The linear solver
 
 The integrator solves its Newton (Rosenbrock stage) systems with
-`W = J − M/(γΔt)`; the policy's linear solver names the factorization. A policy
-built without one takes the mesh's when the integrator is built,
-`default_linear_solver(topology)`: `StructuredKLU()` on a line and
-`StructuredUMFPACK()` on a mesh of two or three dimensions. A policy built with
-one keeps it on every mesh.
+`W = J − M/(γΔt)`; the policy's linear solver names the method. A policy
+built without one takes the default of the mesh and of its state when the
+integrator is built, `default_linear_solver(topology, layout)`:
+
+| Mesh | Default |
+|---|---|
+| a line, fixed or moving | `StructuredKLU()` |
+| two or three dimensions, fixed or under a prescribed mesh velocity | `StructuredUMFPACK()` |
+| two or three dimensions, moving with the solid under either closure | `SplitUMFPACK()` |
+
+`default_linear_solver(topology)` knows the mesh alone and gives the first two. A
+policy built with a solver keeps it on every mesh.
 
 ### 11.4.1 `StructuredKLU`, the default on a line
 
@@ -10220,7 +10802,7 @@ outside the union stays out while `|w_ij| τ_j ≤ ε |w_ii| τ_i`, `ε` the mac
 epsilon: to first order it moves unknown `i` by at most `ε |x_j|/τ_j` of its
 tolerance.
 
-### 11.4.2 `StructuredUMFPACK`, the default on two and three dimensions
+### 11.4.2 `StructuredUMFPACK`, the default on a fixed mesh of two or three dimensions
 
 `StructuredUMFPACK()` puts the same union and the same tolerance rule in front
 of UMFPACK, SuiteSparse's multifrontal LU as SparseArrays bundles it with
@@ -10236,15 +10818,15 @@ and factorization runs the process's BLAS on one thread and restores the count
 it found, so its results do not depend on the machine's thread count (§8.4).
 
 Where a factorization finds `W` singular, or the right-hand side is not finite,
-either structured solver returns a solution that is not finite, the one failure
-signal the integrator reads: it rejects the step.
+each of the structured solvers, `SplitUMFPACK` too, returns a solution that is not
+finite, the one failure signal the integrator reads: it rejects the step.
 
-Which of the two is faster follows the union. Under KLU's block triangular
+Whether KLU or UMFPACK is faster follows the union. Under KLU's block triangular
 form the early unions split into many blocks, which KLU factors apart and
 UMFPACK, having no such form, factors as one; as the union grows one block takes
 in most of the unknowns, and UMFPACK factors it faster. On the Douglas fir
-section with its grain (§8.2), the refactorization of the run's own union at
-each time, alone on one core with one BLAS thread:
+section with its grain (§8.2) and its mesh fixed, the refactorization of the run's
+own union at each time, alone on one core with one BLAS thread:
 
 | The union at | 5,000 cells, `StructuredKLU` | 5,000 cells, `StructuredUMFPACK` | 2×10⁴ cells, `StructuredKLU` | 2×10⁴ cells, `StructuredUMFPACK` |
 |---|---|---|---|---|
@@ -10255,18 +10837,98 @@ each time, alone on one core with one BLAS thread:
 | 600 s | 1.60 s | 0.42 s | | |
 
 Over a run of minutes the default is the faster; name `StructuredKLU()` on a
-mesh of two dimensions for a run that ends within the first seconds of heating:
+fixed mesh of two dimensions for a run that ends within the first seconds of heating:
 
 ```julia
 sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))   # KLU on any mesh
 ```
 
-### 11.4.3 Other factorizations
+### 11.4.3 `SplitUMFPACK`, the default where a closure moves a mesh of two or three dimensions
+
+On a mesh of two or three dimensions that moves with the solid the state holds the
+mesh's unknowns beside the physics': the node positions, the closure's multipliers
+and, where it carries them, the cells' deformation gradients. The physics' rows depend
+on them only weakly, but factored with the rest those entries bring in about half of
+the whole union's factors.
+`SplitUMFPACK()` passes `W` through the union and the tolerance rule of
+`StructuredUMFPACK` and factors two blocks of the union apart, by UMFPACK: the physics'
+rows on the physics' unknowns, and the mesh's rows on the mesh's. It keeps the mesh's
+rows on the physics' unknowns as a matrix and leaves the physics' rows on the mesh's
+out of both factorizations.
+
+A solve is then an iteration, GMRES on the whole union, from zero and without
+restart, preconditioned by the two blocks: the physics' first, then the mesh's with the
+physics' solution in its rows. Every row of the residual counts in units of its
+diagonal times its absolute tolerance. The iteration stops where its estimate of the
+residual has fallen to `1e-9` of the right-hand side (`SPLIT_TOLERANCE`), in at most 10
+products with `W` (`SPLIT_PRODUCTS`). That estimate is the residual in exact arithmetic
+alone, so the solve forms the solution's own residual with one product more, and keeps
+the solution where that is within `1e-8` of the right-hand side (`SPLIT_ACCEPT`).
+Where the iteration does not converge in its products, the check refuses its solution
+or a block does not factor, the solve factors the whole union and takes its solution
+from those factors, as do the other solves of the same `W`; where the union itself is
+singular the solution returned is not finite (§11.4.2). The three limits are constants
+of `Pyrolysis.Integration`; no keyword sets them. `sol.statistics` keeps two
+counts: `linear_products`, the products, the checks' among them, and
+`whole_factorizations`, the matrices factored whole. Under any other linear solver both
+are zero.
+
+At each growth of the union the physics' block is analysed under two orderings, AMD
+and METIS, and the analysis that counts fewer entries in the factors is kept; which one
+that is changes with the union. The mesh's block is ordered by AMD. A fresh `W` within
+the union is factored on the analyses at hand, and every analysis and factorization
+runs on one BLAS thread, as in §11.4.2.
+
+On the Douglas fir section with its grain, moving over 600 s under `DOUGLAS_FIR_SOLVE`'s
+tolerances at `pressure_tolerance = 10` Pa, a solve that the iteration serves takes 4.99
+products on average at 20 × 10 cells and 5.02 at 40 × 20, the check's among them, and 6
+at most. One of the 1,308 matrices is factored whole at 20 × 10, and none of the 1,448
+at 40 × 20. The largest residual of a solution, in the solver's units, is 6.3e-9 of the
+right-hand side at 20 × 10 and 1.0e-9 at 40 × 20. On nine small decks that move over
+20 s (slabs of 4 × 8 to 40 × 20 cells, meridian sections, a sector, a box of hexahedra)
+a solve takes 3.00 to 3.17 products on average and 4 at most, and no matrix is factored
+whole. With `StructuredUMFPACK()` named, the section at 20 × 10 takes 1,240 accepted and
+66 rejected steps over the 600 s against the split's 1,237 and 71, and every field of its
+end state is within 5.8e-7 of the split's, over the field's largest value. The entries
+of the factors on the same section:
+
+| The factors at | 20 × 10, `StructuredUMFPACK` | 20 × 10, `SplitUMFPACK`: physics and mesh | 100 × 50, `SplitUMFPACK`: physics and mesh |
+|---|---|---|---|
+| 1 s | 386,000 | 155,000 and 24,500 | 11.4 million and 2.0 million |
+| 60 s | 559,000 | 284,000 and 24,600 | 20.9 million and 2.1 million |
+
+The gain is in the factorizations and in the memory of their factors. A solve on a `W`
+already factored costs more than a back-solve on the whole union's factors, since every
+product of the iteration comes with a back-solve on each block.
+
+The union filter of the default solve of such a mesh reads the structure of the
+integrator's own `W` and keeps no copy of it: beside the union and the factors it holds
+a bit for each stored entry of `W` and at most three numbers for each unknown, 0.13 MB
+beside a `W` of 9.5 MB on the section at 20 × 10. On a line, on a fixed mesh, under a
+prescribed mesh velocity and where a policy names `SplitUMFPACK()`, the filter keeps a
+copy of the structure as well, 16 bytes a stored entry; the steps and the values of a
+solve are the same with it and without.
+
+A policy built with `SplitUMFPACK()` uses it on every mesh. Under a prescribed mesh
+velocity the node velocities stand in the mesh's block where the multipliers stand
+otherwise. On a mesh at rest every unknown is the physics', so the first block is the
+whole union and a solve takes two products, the iteration's and the check's, which
+`StructuredUMFPACK()` does without.
+
+```julia
+sol = solve(problem; use_ale = true)     # a mesh of two or three dimensions: SplitUMFPACK
+sol.statistics.linear_products / sol.statistics.linear_solves    # products a solve
+sol.statistics.whole_factorizations      # matrices factored whole
+sol = solve(problem; use_ale = true,     # the whole union, factored at every step
+            integrator_policy = default_policy(StructuredUMFPACK()))
+```
+
+### 11.4.4 Other factorizations
 
 Any LinearSolve factorization of a `SparseMatrixCSC` is passed as the policy's
 argument; no extension is involved. It factors `W` as the integrator forms it,
 on the prototype's structure, with no union: at the 600 s state of the Douglas
-fir section at 5,000 cells `UMFPACKFactorization()` takes about twice the time
+fir section on a fixed mesh of 5,000 cells `UMFPACKFactorization()` takes about twice the time
 of `StructuredUMFPACK`'s factorization and `KLUFactorization()` about six times
 `StructuredKLU`'s. `UMFPACKFactorization()` and plain `KLUFactorization()` are
 the ones the test suite runs (repeated solves under each are bit-identical, and
@@ -10280,7 +10942,7 @@ using LinearSolve: UMFPACKFactorization, KLUFactorization
 sol = solve(problem; integrator_policy = default_policy(UMFPACKFactorization()))
 ```
 
-### 11.4.4 Linear solve and deactivation
+### 11.4.5 Linear solve and deactivation
 
 Deactivation keeps the state size and the pattern, and a dead row is an
 identity row (Chapter 10), so nothing about the linear solve changes through
@@ -10296,8 +10958,8 @@ solver:
 
 | Keyword | Default | Meaning |
 |---|---|---|
-| `abstol` | `1e-8` | The temperature rows' absolute tolerance [K]; the other rows take theirs from it, `reltol` and `threshold`. |
-| `reltol` | `1e-6` | Relative tolerance, every row. |
+| `abstol` | `1e-8` | The temperature rows' absolute tolerance [K]; the other rows take theirs from it, `reltol`, `threshold` and `pressure_tolerance`. |
+| `reltol` | `1e-6` | Relative tolerance, every row but the node positions, which are held to their absolute tolerance alone. |
 | `threshold` | `1e-2`; with `deactivation` at an order other than one `conversion_threshold/10` | The deactivation threshold, which also scales the mass tolerances. |
 | `maxiters` | `1_000_000` | Maximum integration steps. |
 | `dt` | `problem.dt_initial` | The first step [s]; the fixed step with `adaptive = false`. Also scales the velocity and multiplier tolerances. |
@@ -10305,18 +10967,20 @@ solver:
 | `dtmin` | `1e-12` | Minimum step [s]. |
 | `dtmax` | `Inf` | Maximum step [s]. |
 
-The absolute tolerances are per row: a mass row `reltol · threshold` times
-the cell's initial condensed mass; a temperature row `abstol`; an enthalpy
+The absolute tolerances are per row: a condensed mass row `reltol · threshold`
+times the cell's initial condensed mass; a gas mass row an equal share of
+`pressure_tolerance` among the gases (§8.3); a temperature row `abstol`; an enthalpy
 row (`energy_state = :enthalpy`) `threshold` times the cell's initial
 condensed mass, a reference heat capacity and `abstol`, so a cell at the
 threshold resolves its temperature as the temperature form does; a
 radiation row `reltol` times the largest radiation arriving from outside or
 `σT⁴` of the hottest initial cell, whichever is larger; a node
 position coordinate `reltol · threshold` times the smallest initial extent
-along its axis of the cells around it, and its velocity that over `dt`; the
-multiplier of a cell under the potential closure `reltol · threshold` times the
-square of the cell's smallest initial extent, over `dt`. `setup` builds the
-vector (`cp.abstol`); Chapter 8 discusses the choice (§8.3).
+along its axis of the cells around it on a line and under a prescribed mesh
+velocity, and its velocity that over `dt`; where the column or the potential
+closure moves the mesh, a node position coordinate `reltol` times that extent
+and the multiplier of a cell `reltol` times the square of the cell's smallest
+initial extent, over `dt`. `setup` builds the vector (`cp.abstol`; §8.3).
 
 **The domain test.** `DomainCheck` is the integrator's `isoutofdomain`
 test. It reads only the proposals the error test accepts, and rejects one,
@@ -10339,7 +11003,9 @@ Loosening tolerances (`reltol = 1e-4`) speeds up exploratory runs; tighten
 them for convergence and validation studies (Technical Reference §18). The
 mass is conserved exactly whatever the tolerance, since the masses are the
 states; the energy closes to the integrator's tolerance in the temperature
-form and to round-off in the enthalpy form (Technical Reference §16).
+form and to round-off in the enthalpy form (Technical Reference §16). Under the
+split linear solve (§11.4) what closes to round-off elsewhere closes to the
+residual that solve accepts.
 
 ---
 
@@ -10379,8 +11045,9 @@ dead one); `fields` chooses among `:T`, `:ξ` and `:m`, written by default, and 
 without gas has `P` and `phi` `NaN` in every cell and no `p_*`. Each file's field data
 name the mesh:
 `coordinates`, the coordinate system's name (`Planar`, or `Cylindrical` for a
-meridian section), and `cross_section`, its measure (the depth [m] of a planar mesh
-of quadrilaterals, the wedge angle [rad] of a meridian section, 1 for hexahedra).
+meridian section), and `cross_section`, its measure at the snapshot (the depth [m]
+of a planar mesh of quadrilaterals, which a lateral shrinkage law changes, the wedge
+angle [rad] of a meridian section, 1 for hexahedra).
 
 ```julia
 using Pyrolysis, WriteVTK
@@ -10427,7 +11094,9 @@ structurally nonzero entry (`missing_entries`), and that the values agree
 (`compare_entries`, per entry with a row-magnitude floor, so a missing
 coupling in a small-magnitude row cannot hide behind the matrix maximum).
 The test suite runs both on every configuration; you need them only for a
-residual you have extended or a state you suspect.
+residual you have extended or a state you suspect. On a moving mesh of two or
+three dimensions both hold outside the columns of the coordinates the closure
+never moves, which the pattern leaves out (§11.2.2).
 
 ```julia
 using Pyrolysis, Pyrolysis.Internal
@@ -10520,9 +11189,16 @@ own has none of what `integrate` adds: no domain test, no deactivation
 events, no thickness stop, no observers and no `PyrolysisSolution`; it suits
 a fixed mesh without events, or experiments on the residual. It takes the
 linear solver it is given, with no mesh default: on a mesh of two or three
-dimensions pass `StructuredUMFPACK()`, as `integrate` would, and without
-`integrate` the solve's tolerances are not bound to it, so every nonzero of `W`
-counts in its union. A policy built without a linear solver holds a marker that
+dimensions pass `StructuredUMFPACK()`, `integrate`'s own choice on a fixed one.
+On a mesh that moves with the solid `integrate` takes `SplitUMFPACK()` and tells it
+which unknowns are the mesh's. Where nothing tells it, it counts every unknown as the
+physics', factors the whole union as `StructuredUMFPACK()` does and spends two products
+a solve on top (§11.4.3). Without `integrate` the solve's tolerances are not bound
+either, so every nonzero of `W` counts in its union. A loop that holds its integrator
+(`init`) can bind both as `integrate` does, with
+`bind_mesh_unknowns!(integrator, layout)` and
+`bind_tolerances!(integrator, cp.abstol)` of `Pyrolysis.Integration`.
+A policy built without a linear solver holds a marker that
 `integrate` resolves for the mesh, so its `alg` is not a method OrdinaryDiffEq
 can run alone; build the policy with its solver to reuse its method here
 (`rodas5p_policy(StructuredUMFPACK()).alg`). The energy row
@@ -10557,22 +11233,25 @@ using Pyrolysis.Internal   # everything the submodules export, in one place
 |---|---|
 | The residual (Assembly) | `residual!`, `ResidualDefinition`, `ResidualWorkspace`, `buffers`, `NoSources`, `VolumetricSources` |
 | The Jacobian (ColoredJacobian) | `ColoredJacobianCache`, `jac_prototype`, `jacobian!`, `jacobian_pattern`, `color_count`, `dense_jacobian`, `missing_entries`, `compare_entries` |
-| The layout (States) | `StateLayout`, `state_length`, `mass_index`, `energy_index`, `history_index`, `position_index`, `velocity_index`, `radiation_index`, `radiation_rows`, `has_radiation`, `area_index`, `lateral_rate_index`, `cell_rows`, `node_rows`, `is_differential`, `mass_matrix`, `DerivedState`, `derive!` |
+| The layout (States) | `StateLayout`, `state_length`, `mass_index`, `energy_index`, `history_index`, `deformation_index`, `position_index`, `velocity_index`, `multiplier_index`, `radiation_index`, `radiation_rows`, `has_radiation`, `area_index`, `lateral_rate_index`, `cell_rows`, `node_rows`, `is_differential`, `mass_matrix`, `DerivedState`, `derive!` |
 | The integration (Integration) | `consistent_state!`, `inadmissible`, `DomainCheck`, `IntegratorPolicy`, `DT_AFTER_EVENT`, `FAILURE_MEMORY_GROWTH`, `FAILURE_MEMORY_STEPS`, `default_linear_solver`, `CORRECTION_BAND` |
 | Deactivation | `CellDeactivation`, `DeactivationEvent`, `deactivate!`, `threshold_margin`, `top_live_cell`, `replay_events!` |
-| The mesh motion (Closures) | `BalanceRowClosure`, `LayerCorrection`, `residues`, `vanishes`, `EQUIDISTRIBUTION_TIME`, `ACTIVATION_TIME_FACTOR` |
+| The mesh motion (Closures) | `BalanceRowClosure`, `PotentialClosure`, `LayerCorrection`, `residues`, `vanishes`, `EQUIDISTRIBUTION_TIME`, `ACTIVATION_TIME_FACTOR` |
 | Meshes | `live_face`, `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `geometry!` |
 
 Symbols reached through `Internal` are not part of the stable public API and
 may move or change between minor releases; prefer the top-level exports in
 production code. The meshes of two and three dimensions (`box_mesh`,
 `cell_mesh`, and the polar `annulus_mesh` and `sector_mesh`) and their closure
-(`PotentialClosure`) run through `solve` (§6.8): conduction, reactions and phase
-changes on a fixed or a moving mesh, and gas transport on a fixed one;
-`Pyrolysis.Meshes.axis_faces(topology)` lists the axis faces of a meridian
-section; gas transport on a moving mesh, radiative transfer, the variable cross
-section, the equidistribution correction and deactivation are refused there,
-and element death (`Pyrolysis.Deactivation.element_death!`) is a building block
+(`PotentialClosure`, which with the columns a mesh declares is the column
+closure) run through `solve` (§6.8): conduction, reactions and phase
+changes on a fixed or a moving mesh, gas transport on a fixed one, and gas
+transport and a lateral shrinkage law on one of two dimensions that moves under
+the column closure. `Pyrolysis.Meshes.axis_faces(topology)` lists the axis faces of a
+meridian section, and `Pyrolysis.Meshes.node_lines(topology, positions)` the
+lines of nodes along a mesh's columns. Radiative transfer, the equidistribution
+correction and deactivation are refused there, and element death
+(`Pyrolysis.Deactivation.element_death!`) is a building block
 `solve` does not call. The K-orthogonality report of the gas transport on such a
 mesh is `Pyrolysis.Kernels.gas_orthogonality`, over the interior faces and the
 boundary faces `Pyrolysis.Kernels.exchanging_faces` lists (§9.3), and the
@@ -10629,7 +11308,8 @@ using Pyrolysis
 using LinearSolve: UMFPACKFactorization
 
 # (a) The default: Rodas5P, the colored Jacobian, the mesh's linear solver
-#     (StructuredKLU on a line, StructuredUMFPACK on two or three dimensions).
+#     (StructuredKLU on a line, StructuredUMFPACK on a fixed mesh of two or three
+#     dimensions, SplitUMFPACK on one that moves with the solid).
 sol = solve(problem)
 
 # (b) Another integrator policy.
@@ -10659,8 +11339,8 @@ sol2 = integrate(cp; integrator_policy = fbdf_policy())
 ## 11.11 Cross-references
 
 - The mass-matrix system, the policies and their rules, the domain test,
-  `StructuredKLU`, `StructuredUMFPACK`, the colored Jacobian and its pattern, and the dense
-  reference: **Technical Reference §15**.
+  `StructuredKLU`, `StructuredUMFPACK`, `SplitUMFPACK`, the colored Jacobian and its
+  pattern, and the dense reference: **Technical Reference §15**.
 - Deactivation, the correction and their defaults: **Chapter 10** and
   **Technical Reference §14** and **§11**.
 - Building a problem and the configurations `setup` derives from it:
@@ -10998,7 +11678,7 @@ The default is `identity` (the full solution). For real sweeps, return a small
 | `sol.surface_T` | Surface temperature of the surface faces (`:top` by default) at each saved time [K] |
 | `sol.mass_loss_rate` | Mass leaving through every boundary face, per unit *current* area of the surface faces [kg/(m²·s)] |
 | `sol.retcode` | Integrator return code (`:Success`, `:Terminated`, `:Failure`, …) |
-| `sol.outcome` | `:none` unless deactivation or the thickness stop ended the solve (`:burned_out`, `:interior`, `:min_thickness`) |
+| `sol.outcome` | Which event of the solve ended it (`:burned_out`, `:min_thickness`, `:interior`, `:matrix_exhausted`, `:misaligned`, `:invalid_cell`, …) or what its domain test was rejecting when it stopped (`:pore_closure`, …), `:none` otherwise (§15.1.1) |
 | `sol.statistics` | Solver counters (`accepted`, `rejected`, `domain_rejections`, `invocations`, …) |
 | `sol.solve_time` | Wall-clock solve time [s] |
 | `sol.extras.total_mass` | Summed component masses per unit initial surface area [kg/m²] |
@@ -11035,8 +11715,9 @@ detect grid points that did not finish: `succeeded(sol)` is true for `:Success`
 and for a `:Terminated` solve whose outcome is a complete burnout
 (`:burned_out`) or the `min_thickness` stop; `completed(sol)` is true for
 `:Success` only. `:Failure` (among its causes an event that leaves the state
-inadmissible or the node velocities inconsistent) and the outcome `:interior` (a cell
-below the threshold beneath live cells it cannot leave through) flag a solve that did
+inadmissible or the node velocities inconsistent) and every other outcome, such as
+`:interior` (a cell
+below the threshold beneath live cells it cannot leave through), flag a solve that did
 not finish.
 
 A per-point conservation check costs nothing extra: `conservation_audit(sol)`
@@ -11399,8 +12080,8 @@ results_ale = parameter_sweep(problem, fluxes;
     dtmin = 1e-14)
 ```
 
-With `deactivation = true` the cells whose condensed mass falls below the
-threshold (1 % of their initial condensed mass by default) are deactivated into
+With `deactivation = true` the cells whose reactive inventory falls below the
+threshold (1 % of their reference by default, §10.4) are deactivated into
 the live cell beneath (Chapter 10). This PMMA leaves a 0.2 % char residue, so at
 the higher fluxes the layer deactivates down to one cell, which holds the residue
 of the whole layer, and the solve runs to the end of its time span
@@ -12251,8 +12932,9 @@ equal cells at 50 kW/m², the top heated, convective and re-radiating and open t
 ambient air through an explicit film, the back adiabatic and impermeable, the wood at
 6 % moisture on a dry basis with its pore vapour in equilibrium with the bound water
 and the rest of 101325 Pa air;
-`douglas_fir_section(nx, ny; sides = :open, grain = false, t_end = 60.0, output_times)`,
-the same deck on a fixed planar section 5 cm wide and 12 mm deep; and
+`douglas_fir_section(nx, ny; sides = :open, grain = false, fixed = true, t_end = 60.0,
+output_times)`, the same deck on a planar section 5 cm wide and 12 mm deep, its mesh fixed
+or, with `fixed = false`, built to move with the solid; and
 `DOUGLAS_FIR_SOLVE`, the solve keywords beside `use_ale` (`abstol = 1e-9`,
 `reltol = 1e-7`, `dtmin = 1e-14`, `radiation_model = SURFACE_ABSORPTION`,
 `min_thickness = 0.5e-3`). The script includes the file on every worker and wraps the
@@ -12326,8 +13008,8 @@ builds the whole problem at each resolution through
 moving mesh.
 
 The same deck file builds the wood on a planar section: `douglas_fir_section(nx, ny)`
-is the line's deck on a fixed `box_mesh` of `nx × ny` equal cells, 5 cm wide and 12 mm
-deep, its top and bottom as the line's and its sides open to the ambient air (both
+is the line's deck on a `box_mesh` of `nx × ny` equal cells, fixed at every node, 5 cm wide
+and 12 mm deep, its top and bottom as the line's and its sides open to the ambient air (both
 convective and re-radiating at 300 K and exchanging gas with the line's reservoir
 through the film the heat–mass analogy gives), or with `sides = :sealed` adiabatic and
 impermeable; `grain = true` gives the six solids their gas transfer coefficient ten
@@ -12345,6 +13027,32 @@ The first solve of a process compiles the section's residual and Jacobian: with 
 grain, alone on one core, the first `setup` takes about 10 s, the first `residual!`
 about 11 s and the first `jacobian!` about 24 s, at 5,000 cells as at 2×10⁴
 (§15.13.2, §15.13.3).
+
+`fixed = false` builds the same section to move with the solid: the nodes of its bottom are
+pinned, and its columns are the lines of nodes through its depth. It is solved with
+`use_ale = true`:
+
+```julia
+problem = douglas_fir_section(20, 10; grain = true, fixed = false)
+solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
+```
+
+No closure is named: a mesh of quadrilaterals that declares its columns takes the column
+closure, which keeps every node to its column (§8.7) and under which the gas moves and the
+grain turns with the rows (§6.8.4, §6.8.5). The deck's `min_thickness` of 0.5 mm is then the
+least length of a column, 12 mm at the start, and not of a cell, so cells thinner than it
+run. `pressure_tolerance` is the call's and not the deck's: 10 Pa is what the section's long
+runs take (§15.13.3). `solution.columns.thickness` holds the length of every line of nodes
+through the depth at each output time and `solution.extras.thickness_history` their mean over
+the width (§9.7). Over 600 s
+(`t_end = 600.0`) the solve reaches its end on 20 × 10 and on 40 × 20 cells, its columns
+0.61 of their 12 mm on average. On the way its columns shrink unevenly and its rows tilt, by
+at most 20.3° on 20 × 10 cells and 31.2° on 40 × 20, between 410 and 425 s: there the
+two-point flux leaves out 0.037 and 0.060 of a face's conductance along the grain, against
+the limit of 0.3 at which a solve ends, a limit that bounds no error of the flux (§6.8.4).
+At 600 s the rows are back to 3.3° and 5.2°.
+These largest tilts are read over every accepted step: output times far apart miss them.
+§15.13.4 sizes such a run.
 
 ---
 
@@ -12686,8 +13394,8 @@ accepted. Read how it ended before changing anything.
 
 Two fields say how a solve ended: `retcode`, the integrator's return code as a
 `Symbol`, and `outcome`, which an event sets when it ends the solve (the
-deactivation, the thickness stop, the end of the transport domain, the gas
-transport's K-orthogonality defect past 1°), and the
+deactivation, the thickness stop, a cell of a moving mesh about to fold, the end
+of the transport domain, the gas transport's two-point flux past a limit), and the
 domain test when the integrator stopped while it was rejecting a gas-bearing
 cell or, on a moving mesh of two or three dimensions, a cell that is not valid
 (on a meridian section also a node at negative radius).
@@ -12696,7 +13404,7 @@ cell or, on a moving mesh of two or three dimensions, a cell that is not valid
 sol = solve(problem; use_ale = true, deactivation = true)
 
 sol.retcode        # :Success, :Terminated, :Failure, :DtLessThanMin, :MaxIters, …
-sol.outcome        # :none, :burned_out, :min_thickness, :interior, :matrix_exhausted, :misaligned, …
+sol.outcome        # :none, :burned_out, :min_thickness, :interior, :invalid_cell, :matrix_exhausted, :misaligned, …
 succeeded(sol)     # :Success, or :Terminated by a complete burnout or the thickness stop
 completed(sol)     # :Success only: the solve reached tspan[2]
 ```
@@ -12704,7 +13412,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `retcode` | Meaning | Typical cause | See |
 |---|---|---|---|
 | `:Success` | reached `tspan[2]` | — | — |
-| `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a fixed mesh, a cell below the deactivation threshold inward of a live one (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); on a mesh of two or three dimensions, the gas transport's K-orthogonality defect past 1° at an accepted state (`:misaligned`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7, below |
+| `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a moving mesh of two or three dimensions, a live cell about to fold (`:invalid_cell`); a cell below the deactivation threshold beneath live cells it cannot leave through (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); on a mesh of two or three dimensions, the gas transport's two-point flux past a limit at an accepted state (`:misaligned`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7, §15.8.1, below |
 | `:Failure` | the solve's own checks ended it | more than 50 consecutive proposals rejected on a constraint residual; an inadmissible state, or no consistent node velocities, after a deactivation event; an inadmissible state accepted by a fixed-step solve | §15.3, §15.4.4 |
 | `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`), a boundary's surface solve that fails in every proposal (`statistics.transport_rejections`) | §15.3.2, §15.8.1, §15.10 |
 | `:MaxIters` | the step count reached `maxiters` (default `1_000_000`) | a step size that collapsed long before the end | §15.3 |
@@ -12712,14 +13420,15 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 
 | `outcome` | Set when | `succeeded(sol)` |
 |---|---|---|
-| `:none` | neither the deactivation nor the thickness stop ended the solve (it reached the end, failed, or a callback of yours ended it) | `true` only with `:Success` |
+| `:none` | neither an event of the solve's own nor a rejection named in this table ended it (it reached the end, failed, or a callback of yours ended it) | `true` only with `:Success` |
 | `:burned_out` | the last live cell deactivated | `true` |
-| `:min_thickness` | on a moving mesh, the thickness fell below `min_thickness`: on a line the distance from the back node to the outermost live node, on a mesh of two or three dimensions the smallest extent of a live cell (the warning names the cell) | `true` |
+| `:min_thickness` | on a moving mesh, the thickness fell below `min_thickness`: on a line the distance from the back node to the outermost live node; on a mesh of two or three dimensions that declares its columns the length of the shortest line of nodes along them (the warning names the line by its end nodes and their tags), and on one that declares none the smallest extent of a live cell (the warning names the cell) | `true` |
 | `:interior` | a cell below its threshold lies beneath live cells it cannot leave through, a cavity | `false` |
 | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | a cell reached the end of its transport domain (§7.5.2, §10.7) | `false` |
-| `:misaligned` | on a mesh of two or three dimensions, an accepted state at which the gas transport's K-orthogonality defect (§9.3) lies above 1°: the solve ends at the first such step, with a warning naming the face and the angle | `false` |
+| `:misaligned` | with gas transport on a mesh of two or three dimensions, an accepted state past a limit of the two-point flux (§9.3), the solve ending at the first such step with a warning naming the face: on a fixed mesh a K-orthogonality defect above 1°; on a moving mesh of two dimensions a dropped conductance above 0.3, or rows that alternate from one column to the next by a slope above 0.2 | `false` |
 | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the integrator stopped while the domain test was rejecting a gas-bearing cell (§8.3) | `false` |
-| `:invalid_cell` | on a moving mesh of two or three dimensions, the integrator stopped while the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance (§8.3, §15.8.1) | `false` |
+| `:invalid_cell`, `retcode` `:Terminated` | on a moving mesh of two or three dimensions, a live cell is about to fold: the Jacobian determinant of its map at a corner has fallen to 0.05 of its mean over the corners (§6.8.4, §15.8.1); the state there is valid, and the warning names the cell | `false` |
+| `:invalid_cell`, the integrator's own `retcode` (as a rule `:DtLessThanMin`) | on a moving mesh of two or three dimensions, the integrator stopped while the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance (§8.3, §15.8.1) | `false` |
 
 `succeeded(sol)` is the test to use for a burnout run, which normally ends with
 `:Terminated`; `completed(sol)` is the strict test that the solve reached the
@@ -12743,6 +13452,34 @@ along the face normals (a grain along a coordinate direction of a `box_mesh`,
 `grain_along`, or rings about an annulus's centre, `rings_about`), or a mesh whose faces
 follow the frame.
 
+On a moving mesh of two dimensions the rows tilt as the body shrinks, and either of two stops
+ends the solve, the state there saved (§6.8.4). The first reads the share of a face's gas
+conductance along the grain that the two-point flux leaves out, the second how far the rows
+zigzag from one column to the next:
+
+```text
+solve(): the solve ends at t = …, where the two-point flux leaves out … of the gas conductance along the grain at the face … (its row tilted by …°): :misaligned
+solve(): the solve ends at t = …, where the mesh's rows alternate from one column to the next by a slope of … at the face … (at most 0.2 is accepted): :misaligned
+```
+
+The first is given where a state passes both limits, 0.3 and 0.2. `gas.dropped_conductance`,
+`extras.row_tilt` and `extras.row_alternation` show how the rows came to it.
+
+- *The dropped conductance* passes 0.3 at a tilt of 17° where the material passes gas alike in
+  every direction. Along a grain that passes gas more easily than the directions across it the
+  flux leaves out less, by the ratio of the two: where the material has one, give its
+  permeability and its gas transfer coefficient per axis (`PerAxis`) with the problem's
+  `orientation`, the grain along the rows or the columns.
+- *The alternation* passes 0.2 where neighbouring columns shrink by unequal amounts. A finer
+  mesh does not reliably lower it. On slabs of wood 2 cm wide and 1 cm thick that lose 40 % of
+  their volume, solved without gas transport, its largest value over the saved states was
+  1.0, 0.75 and 0.37 on 20 × 10, 40 × 20 and 80 × 40 cells under even heating between
+  convective sides, but 0.94 and 1.3 on 21 × 10 and 41 × 20; with half of the top heated it
+  was 2.0, 1.8 and 2.1 on the first three meshes.
+
+On a fixed mesh (`use_ale = false`) the rows do not tilt and neither stop applies, and the body
+keeps its shape.
+
 ### 15.1.2 The solver statistics
 
 `sol.statistics` is a `SolverStatistics`; `sol.solve_time` is the wall time of
@@ -12754,8 +13491,11 @@ the solve [s].
 | `rhs_evaluations`, `jacobians`, `linear_solves` | residual evaluations, colored Jacobian evaluations, linear solves | the cost of the solve |
 | `nonlinear_failures` | nonlinear-solver failures; always zero under the default Rosenbrock policy, which has no nonlinear iteration | a front the Newton of `fbdf_policy` or `kencarp4_policy` cannot converge on (§15.5) |
 | `domain_rejections` | proposals the domain test rejected | §15.3.1 |
+| `transport_rejections` | evaluations of the residual and of its Jacobian in which a face's transport solve failed | §15.10 |
 | `largest_constraint_residual` | the largest scaled residual of the algebraic rows over the accepted states; one or below passes; zero without algebraic rows or with a fixed step | §15.3.3 |
 | `invocations` | deactivation callback invocations that deactivated cells | §15.4.1 |
+| `linear_products` | products with the integrator's matrix `W` under the split linear solve (`SplitUMFPACK`), each iteration's and the one that checks its solution; zero under any other | at most 11 for each of `linear_solves`: a mean near that is an iteration that converges slowly (§11.4) |
+| `whole_factorizations` | matrices `W` the split linear solve factored whole, where its iteration did not serve; zero under any other | a split that does not serve the problem, each such matrix costing the factorization the split avoids (§11.4) |
 
 `show(sol)` in the REPL prints the return code, the outcome, the saved times
 and their range, the live cells, the invocations, the accepted steps and the
@@ -12766,12 +13506,21 @@ solve time.
 | Warning (abridged) | Meaning | See |
 |---|---|---|
 | `solve(): stopped at t = …: the last proposed state, at t = …, takes cell i to or below absolute zero` | the solve stopped while rejecting proposals that cool a cell to 0 K | §15.3.2 |
+| `solve(): stopped at t = …: the domain test rejected the proposals after the last accepted state, …: …` | the solve stopped while the domain test was rejecting a gas-bearing cell or a cell that is not valid; the warning ends with the outcome and the reason of the last rejection | §8.3, §15.1.1 |
+| `solve(): stopped at t = …: a proposal after the last accepted state, at t = …, raised …` | a face's transport solve failed in the proposals the solve stopped on | §15.10 |
 | `solve(): a constraint residual stayed above its tolerance for N consecutive steps at t = … (scaled residual r)` | the domain test gave up; the solve ends with `:Failure` | §15.3.3 |
 | `solve(): the fixed step accepted at t = … is inadmissible …` | a fixed-step solve left the physical domain; `:Failure` | §15.3.4 |
 | `solve(): cell i is below its threshold beneath live cells it cannot leave through at t = …; the solve ends with outcome :interior` | a cavity: on a fixed mesh an emptied cell roofed by one that holds its material, on a moving mesh a run of porous cells whose gap is wide | §15.4.2 |
 | `solve(): the state after deactivating cell(s) at t = … is inadmissible` | an event left the receiver outside its tolerances; `:Failure` | §15.4.4 |
 | `solve(): no consistent node velocities after deactivating cell(s) at t = …` | the mesh closure has no solution after an event; `:Failure` | §15.4.4 |
-| `solve(): the solve ends at t = …, where the gas transport's flux direction lies …° off the line of the two-point flux at the face … (:misaligned; at most 1° is accepted)` | on a mesh of two or three dimensions the K-orthogonality defect of the gas transport passed 1° at an accepted state; `:Terminated`, outcome `:misaligned` | §15.1.1 |
+| `solve(): the solve ends at t = …, where cell i leaves its transport domain (matrix_exhausted): matrix occupancy … and skeletal occupancy …, against blend[2] = …`, or `(unsupported_endpoint_occupancy)`, `… and the endpoint's max_skeletal_occupancy = …` | a cell reached the end of its transport domain; `:Terminated` | §7.5.2, §10.7 |
+| `integrate(): the outputs at t = … are unknown: the residual there raised …` | a face's transport solve failed when an output was evaluated: that entry of every series is `NaN`, a count's `-1` | §15.10 |
+| `integrate(): the conservation ledger is unknown from t = … on: the residual inside the step to t = … raised …` | the same inside a step a `ConservationRecorder` integrates | §9.8 |
+| `solve(): the solve ends at t = …, where cell i is about to fold: the Jacobian of its map at a corner is … of its mean over the corners (:invalid_cell)` | on a moving mesh of two or three dimensions a live cell's corner fraction fell to 0.05; `:Terminated`, outcome `:invalid_cell` | §6.8.4, §15.8.1 |
+| `solve(): the solve ends at t = …, where the line of nodes from node a (:tag) to node b (:tag) is … m long, at min_thickness = … m (:min_thickness)`; without columns, `… where cell i is … m across, …` | on a moving mesh of two or three dimensions the shortest line of nodes along the columns, or the thinnest live cell of a mesh that declares none, reached `min_thickness`; `:Terminated`, outcome `:min_thickness` | §8.7 |
+| `solve(): the solve ends at t = …, where the gas transport's flux direction lies …° off the line of the two-point flux at the face … (:misaligned; at most 1° is accepted)` | on a fixed mesh of two or three dimensions the K-orthogonality defect of the gas transport passed 1° at an accepted state; `:Terminated`, outcome `:misaligned` | §15.1.1 |
+| `solve(): the solve ends at t = …, where the two-point flux leaves out … of the gas conductance along the grain at the face … (its row tilted by …°): :misaligned` | on a moving mesh of two dimensions the dropped conductance passed 0.3 at an accepted state; `:Terminated`, outcome `:misaligned` | §6.8.4, §15.1.1 |
+| `solve(): the solve ends at t = …, where the mesh's rows alternate from one column to the next by a slope of … at the face … (at most 0.2 is accepted): :misaligned` | on a moving mesh of two dimensions with gas transport the rows' alternation passed 0.2 at an accepted state, the dropped conductance being within its limit; `:Terminated`, outcome `:misaligned` | §6.8.4, §15.1.1 |
 | `setup(): the gas transport is K-orthogonal to within …° (face …; mean …° over … faces)` (an `@info`) | the defect at the start lies above `1e-8` rad and within 1° | §9.3 |
 | `setup(): the reservoir of the :tag mass condition does not name :vapour, the vapour of phase change :name, so the face is a perfectly dry sink for it …` | a wet material's `AmbientGasBC` or `ConvectivePressureBC` whose reservoir leaves the vapour out | give its mole fraction, `RH * WATER_SATURATION(T∞) / P`, or zero for a dry ambient (§5.3.2) |
 | `setup(): the pore vapour :vapour starts off equilibrium with the liquid of phase change :name, farthest in cell i: … It relaxes in about 1/K = … s` | the initial vapour of some cell lies more than 1 % from equilibrium with its water | start it with `equilibrium_vapour_concentration` (§4.14.3), or accept the relaxation |
@@ -12825,7 +13574,8 @@ solve(problem; tstops = [10.0])   # MethodError: solve has no keyword `tstops`
 ```
 
 It also refuses an `energy_state` other than `:temperature` or `:enthalpy`, a
-non-positive `min_thickness`, and a `band` outside `[threshold, 1)`.
+non-positive `min_thickness`, a `pressure_tolerance` that is not finite and
+positive, and a `band` outside `[threshold, 1)`.
 
 ### 15.2.2 Problem validation
 
@@ -12849,60 +13599,94 @@ a combination it does not implement:
 | Message (abridged) | Cause | Remedy |
 |---|---|---|
 | `material … has a lateral_shrinkage_law, which needs a moving mesh: solve with use_ale = true` | a variable cross section on a fixed mesh | `use_ale = true` |
-| `a lateral shrinkage law needs planar coordinates`; `in-depth radiation needs planar coordinates` | a `Cylindrical()` or `Spherical()` mesh with a lateral law or `RADIATIVE_TRANSFER` | a planar mesh, or `SURFACE_ABSORPTION` |
+| `a lateral shrinkage law needs planar coordinates`; `in-depth radiation needs planar coordinates` | a `Cylindrical()` or `Spherical()` line with a lateral law or `RADIATIVE_TRANSFER` | a planar line; no lateral law, or `SURFACE_ABSORPTION` |
+| `a lateral shrinkage law moves a mesh of quadrilaterals, not of hexahedra`; `a lateral shrinkage law takes no prescribed mesh velocity` | a material with a lateral law and `use_ale = true` on a mesh of hexahedra, or on a mesh of quadrilaterals under a `PrescribedCorrection` | a mesh of quadrilaterals that declares its columns, moved by the column closure (§7.6.2) |
+| `a lateral shrinkage law needs the column closure (closure = :column): under :potential the lateral velocities are the norm's, not the law's` | a lateral law on a mesh of quadrilaterals under the potential closure, named or the default of a mesh that declares no columns | a mesh that declares its columns along a coordinate axis (§6.8.1), with `closure = :column` or no closure named |
+| `a lateral shrinkage law needs columns along a coordinate axis; the mesh declares none`, or `… declares them node by node` | a lateral law with `closure = :column` on a mesh that declares no columns, or on one whose columns are directions given node by node: a box a `transform` shears, the rays of a `sector_mesh`, `cell_mesh` with a vector of directions | columns along a coordinate axis: `box_mesh` without a `transform` that turns its lines off the axes, `cell_mesh(...; columns = k)` |
+| `a lateral shrinkage law on a meridian section needs its columns along the axis: along the radius the lateral direction is the axis of revolution` | a lateral law on a meridian section whose columns run along the radius (`columns = 1`) | columns along the axis of revolution, `box_mesh`'s default |
+| `a lateral shrinkage law needs every wall and symmetry plane normal to a coordinate axis; :x is not` | a lateral law with a slip wall or a symmetry tag whose shared normal is no coordinate axis | walls and symmetry planes normal to the coordinate axes |
+| `a lateral shrinkage law needs every wall and symmetry plane across axis 1 to lie in one plane of it; the nodes of :x do not` | a lateral law with a tag held along the lateral axis (numbered in the message) whose nodes do not share one coordinate of that axis: a side that runs along it, as in `slip = (:top => 1,)` on a slab, or one tag on both lateral sides | no hold along the lateral axis on a side that runs along it, whose nodes move with the law; a tag of its own for each lateral side |
+| `a lateral shrinkage law shrinks the section towards one plane across axis 1; :left and :right hold it at two` | a lateral law on a planar section between two slip walls or symmetry planes across the lateral axis at different coordinates, between which the section cannot shrink | a wall or a symmetry plane on one side alone, towards which the section shrinks, or on neither, and it shrinks towards its middle (§7.6.2) |
+| `a lateral shrinkage law shrinks a meridian section towards its axis of revolution; :right holds it at the radius …` | a lateral law on a meridian section with a slip wall or a symmetry plane across the radius anywhere but on the axis, the inner side of a hollow cylinder among them | no wall or symmetry plane across the radius: both radii follow the law |
 | `radiative transfer needs a RadiativeBC or a RadiativeFluxBC on an end of the line (:bottom or :top)` | `RADIATIVE_TRANSFER` with no radiative member on either end | add a `RadiativeBC(T_inf = …)` or the heater's `RadiativeFluxBC` to the heated end |
 | `radiative transfer takes beams through one end of the line; the conditions on :bottom and :top both carry them` | a collimated or cone `RadiativeFluxBC` on both ends | `distribution = Diffuse()` on one of them |
 | `with deactivation the radiation must enter the line at its last face, where cells leave it; it enters at :…, the face at the first node` | deactivation on a column whose entry is its first face | build the line with the heated end at its last node (`line_mesh`'s `bottom` and `top` keywords keep the tags you use), or turn deactivation off |
 | `under radiative transfer a face's emissivity is that of its cell: give the RadiativeBC on :… no ε` | a `RadiativeBC(ε = …)` under `RADIATIVE_TRANSFER` | drop `ε`: the face transmits the cell's `ε_eff` both ways |
 | `diffuse radiation enters at the emissivity of the cell: give the diffuse RadiativeFluxBC on :… no absorptivity`; `… component :… sets its own absorptivity` | a diffuse `RadiativeFluxBC` with an `absorptivity`, or on a material where a component sets one, under `RADIATIVE_TRANSFER` | drop the `absorptivity`, or send the heater in as beams (`distribution = Collimated()` or `Cone(θ₁, θ₂)`) |
-| `the lateral shrinkage law must be positive and finite on [-0.001, 1.001]`; `… must equal one at zero conversion` | a law that vanishes or is not one at `χ̄ = 0` | a law such as `χ̄ -> 1 - 0.3χ̄` |
+| `the lateral shrinkage law must be positive and finite on [-0.001, 1.001]; law(…) = …`; `the lateral shrinkage law must equal one at zero conversion; law(0) = …` | a law that vanishes or is not one at `χ̄ = 0` | a law such as `χ̄ -> 1 - 0.3χ̄` |
+| `a lateral shrinkage law needs dry solid mass: the column's conversion is the dry gas produced over the initial dry solid mass, which is zero` | a lateral law on a mesh whose cells start with no solid | no lateral law, or a start that holds the solid |
+| `use_ale = true needs a mesh whose nodes are not all pinned` | `use_ale = true` on a mesh built with `fixed = true` | build the mesh without `fixed`, or `use_ale = false` |
+| `component :x of material m has a bulk density that is a law of temperature, which a moving mesh cannot use: … Give ρ as a number, or solve on a fixed mesh` | `use_ale = true` with a solid or a liquid whose `ρ` is not a constant | a constant `ρ`, or a fixed mesh |
 | `a correction moves the mesh relative to the solid, which needs use_ale = true` | a `correction` other than `NoCorrection()` on a fixed mesh | `use_ale = true` |
 | `reaction :r has an order other than one, whose cells must keep their material, … give no correction` | a `correction` with a reaction of order other than one | give no correction (§4.16) |
+| `reaction :r has an order other than one in a solve whose sources add mass: its lineage has no initial inventory`; `` reaction :r: cell … holds :x and the ancestors it is formed from, so its reference is ambiguous: give `basis` ``; `reaction :r has basis = …: a basis below 1e-6 is refused`; `reaction :r: the lineage fraction … of cell … is below 1e-12, too small to be a normalisation` | a reaction of order other than one whose reference the initial fields do not give (§4.5): a mass source, a start that holds both the reactant and what forms it, a `basis` or a lineage too small | `basis` where a cell holds both, a `basis` of `1e-6` or more; no mass source beside such a reaction |
 | `a prescribed mesh velocity needs use_ale = true`, and its siblings | `PrescribedCorrection` on a fixed mesh, on a reacting material or one with phase changes, or with `deactivation` | `PrescribedCorrection` is a verification hook (§16.7) |
 | `the cells beside node(s) … start with different condensed components: give the layer interfaces as lagrangian nodes …` | an explicit `lagrangian` list that omits a layer interface under the equidistribution correction | leave `lagrangian` at its default, which lists the interfaces, or add them |
+| `lagrangian node ids must lie in 1:…` | a `lagrangian` list with an id that is no node of the mesh | ids from 1 to the number of nodes |
 | `the boundary conditions name :x, which the mesh does not have as boundary tags (mesh tags: …)` | a thermal or mass condition, or a symmetry tag, keyed by a tag the mesh lacks | key the conditions by the mesh's tags |
 | `the mesh tags interior faces :x, which is no interface of the problem: a problem rebuilt from the fields of another passes regions = problem.regions and interfaces = problem.interfaces` | a problem built on another's tagged mesh without its interfaces | pass `regions` and `interfaces` (§7.1.4) |
 | `the interface :x has a finite contact conductance or a seal, which deactivation does not support`; `the regions hold different components, which deactivation does not support` | an interface of finite contact conductance or a seal, or regions holding different components, with `deactivation = true` | turn deactivation off, or give the regions `:all` components and perfect, open contact |
 | `… which a prescribed mesh velocity would move over the solid` | the same interfaces or regions under a `PrescribedCorrection` | another correction |
 | `under a correction the nodes of the interfaces with a finite contact conductance or a seal, and between regions that hold different components, move with the solid: lagrangian lacks […]` | an explicit `lagrangian` list without those nodes under a correction | leave `lagrangian` at its default or add the nodes |
 | `an interface with a finite contact conductance or a seal is supported on a line only` | such an interface on a mesh of more dimensions | a line |
-| `gas transport on a moving mesh is a line's: the mesh has 2 dimensions`, and the same of `in-depth radiation`, `the variable cross section`, `deactivation` and `the equidistribution correction` | one of these on a mesh of two or three dimensions: gas transport with `use_ale = true` (a gas-bearing material whose gas can move: a mass condition that is neither impermeable nor a zero `MassFluxBC`, or a transfer coefficient or permeability that is not zero), `RADIATIVE_TRANSFER`, a lateral law, deactivation, a correction other than `PrescribedCorrection` | for gas transport a fixed mesh (`use_ale = false`), on which it runs (§6.8); otherwise a line, or `SURFACE_ABSORPTION`, no lateral law, no deactivation, no correction but `PrescribedCorrection` |
-| `the mesh is not aligned with the gas transport: at the face … of :… the flux direction K n lies …° off the line the two-point flux is taken along (at most 1° is accepted; mean …° over … faces)` | on a fixed mesh of two or three dimensions, gas transport whose coefficients, at the start, carry gas through some face more than 1° off the line its two-point flux is taken along, between the two cell centres of an interior face or the cell centre and the face centre of a boundary face under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC` (§9.3): a mesh whose faces are not normal to the lines between the centres (distorted quadrilaterals of `cell_mesh`), or under an orientation a frame that turns axes of different transport laws off the face normals | a mesh whose faces are normal to those lines (`box_mesh`, `annulus_mesh`), and a frame whose axes lie along the faces' normals (`grain_along` on a box, `rings_about` the centre of an annulus), or a mesh whose faces follow the frame; a defect above `1e-8` rad and within 1° is reported by an `@info` |
-| `the pooling film of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions it applies on a flat tag that looks along the last coordinate direction, and the face … does not` | a `PoolingFilm` (the `blowing` of a tag's `ConvectiveBC`) on a tag of a mesh of two or three dimensions with a face whose outward normal is not the last coordinate direction (a side, the bottom, a curved tag) | the pooling film on the upward tag alone; on the other tags another blowing model (`CouetteFilm`, `PropertyRatioFilm`) or none |
+| `in-depth radiation is a line's: the mesh has 2 dimensions`, and the same of `deactivation` and `the equidistribution correction` | one of these on a mesh of two or three dimensions: `RADIATIVE_TRANSFER`, `deactivation = true`, a correction other than `PrescribedCorrection` | a line, or `SURFACE_ABSORPTION`, no deactivation, no correction but `PrescribedCorrection` |
+| `gas transport under a prescribed mesh velocity is a line's: the mesh has 2 dimensions` | a `PrescribedCorrection` on a mesh of two or three dimensions with a gas-bearing material whose gas can move: a mass condition that is neither impermeable nor a zero `MassFluxBC`, or a transfer coefficient or permeability that is not zero | a fixed mesh (`use_ale = false`), or a mesh of two dimensions that the column closure moves (§6.8.4) |
+| `gas transport on a moving mesh needs a line or a mesh of two dimensions: the mesh has 3 dimensions`; `gas transport on a moving mesh is supported under the column closure alone (closure = :column, on a mesh that declares its columns)` | a gas that can move, with `use_ale = true`, on a mesh of hexahedra, or on a mesh of two dimensions under the potential closure, named or the default of a mesh that declares no columns | a fixed mesh (`use_ale = false`), on which it runs (§6.8.4); or a mesh of quadrilaterals that declares its columns (§6.8.1), with `closure = :column` or no closure named |
+| `the mesh is not aligned with the gas transport: at the face … of :… the flux direction K n lies …° off the line the two-point flux is taken along (at most 1° is accepted; mean …° over … faces)`, which on a moving mesh ends `…; a moving mesh carries gas from a start that meets this, its rows normal to its columns and the grain along either` | on a mesh of two or three dimensions, fixed or moving, gas transport whose coefficients, at the start, carry gas through some face more than 1° off the line its two-point flux is taken along, between the two cell centres of an interior face or the cell centre and the face centre of a boundary face under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC` (§9.3): a mesh whose faces are not normal to the lines between the centres (distorted quadrilaterals of `cell_mesh`; a tapered sample, or a mesh built from the end of an earlier run, whose rows start tilted by more than 1°, even with the grain along them), or under an orientation a frame that turns axes of different transport laws off the face normals | a mesh whose faces are normal to those lines (`box_mesh`, `annulus_mesh`), and a frame whose axes lie along the faces' normals (`grain_along` on a box, `rings_about` the centre of an annulus), or a mesh whose faces follow the frame; a defect above `1e-8` rad and within 1° is reported by an `@info` |
+| `the pooling film of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions it applies on a flat tag that looks along the last coordinate direction, and the face … does not` | a `PoolingFilm` (the `blowing` of a tag's `ConvectiveBC`) on a tag of a fixed mesh of two or three dimensions with a face whose outward normal is not the last coordinate direction (a side, the bottom, a curved tag) | the pooling film on the upward tag alone; on the other tags another blowing model (`CouetteFilm`, `PropertyRatioFilm`) or none |
+| `a pooling film on a moving mesh is a line's: the mesh has 2 dimensions, and the film of :x is the model of a face that keeps looking along the last coordinate direction` | a `PoolingFilm` on any tag of a mesh of two or three dimensions with `use_ale = true`, whatever moves the mesh | another blowing model or none, a fixed mesh, or a line |
 | `the orientation turns by more than 50° between the two cells of the face …: a frame is shared by the two cells of a face, so two layers whose axes differ cannot meet at one` | where gas moves, under an orientation whose conductivity or transport laws differ between axes, a frame that turns those axes by more than 50° between the two cell centres of an interior face: two layers whose axes differ, or rings about a pith whose neighbouring cell centres lie more than 50° apart about it (eight cells around a pith turn 45°) | a frame that turns gradually from cell to cell, more cells about the pith or a pith off the mesh; two layers whose axes differ do not meet where gas moves |
 | `active series κ channel can change support of zero-coefficient component(s) … in cell …; specify a continuous physical mixing closure or an explicit support event (along material axis 2)`, and the same of the `λ` channel | a series mixture (or `WEIGHTED` with `β < 1`) of `κ` or `λ` in which a component of zero coefficient can appear in or vanish from a cell (§15.5); under an orientation on a mesh of two or three dimensions, where the material's laws differ between its axes, it is checked along each material axis that has a part in the mesh's directions at some face, and the message names the axis, so a `PerAxis` coefficient zero along one axis is checked there | a parallel mixture of that channel, a coefficient that is not zero along that axis, or a barrier that persists |
 | `cell …: matrix_exhausted along material axis 2, matrix occupancy …, skeletal occupancy …; supply applicable endpoint data or stay in the declared matrix domain`, and the same with `unsupported_endpoint_occupancy` | under an orientation on a mesh of two or three dimensions, a cell that holds gas and starts outside its transport domain along a material axis in the mesh's directions whose transport-matrix membership differs from the first axis's: a liquid that takes part in the matrix along one axis and not along another (§3.3.4) | an `endpoint` that supports the cell's occupancies (§7.5.2), or a start inside the domain along every axis |
-| `` `slip` applies to meshes of two or three dimensions`` (and the same of `history` and `deformation`); `a line's mesh moves by its balance rows: give no closure` | `slip`, `setup`'s `history` or `deformation`, or a `closure` other than `:balance`, on a line | drop them: a line moves by its balance rows |
-| `closure must be :potential or :balance, got :…` | another `closure` on a mesh of two or three dimensions | `:potential` or `:balance` (§8.7) |
-| `the balance rows on more than one dimension need a single column of cells` | `closure = :balance` on a mesh of more than one column | the potential closure, with `slip` walls (§8.7) |
+| `cell … starts outside the declared transport domain`; `cell …: raw porosity … is outside the resolved pore domain (uncertainty …)` | a cell that holds gas and starts outside its transport domain, or with a porosity that its tolerances do not tell from zero, or that exceeds one by more than they allow (§7.5.2) | a start inside the domain, with a porosity above its uncertainty |
+| `pressure_tolerance must be finite and positive` | a `pressure_tolerance` that is zero, negative or not finite | a positive pressure [Pa] (§7.5.2) |
+| `` `slip` applies to meshes of two or three dimensions`` (and the same of `history` and `deformation`); `a line's mesh moves by its balance rows: give no closure` | `setup`'s `history` or `deformation` on a line; `slip`, or a `closure` other than `:balance`, on a moving line | drop them: a line moves by its balance rows |
+| `` `closure` moves no node on a fixed mesh (use_ale = false): remove it``; `` `closure` moves no node under a prescribed mesh velocity, which gives every node's velocity: remove it`` (and the same of `slip`) | `closure` or `slip` where no closure moves the nodes: on a fixed mesh, or under a `PrescribedCorrection`; on a line too, its own `closure = :balance` included | drop them, or `use_ale = true` with no `PrescribedCorrection` |
+| `closure must be :column or :potential, got :…` | another `closure` on a moving mesh of two or three dimensions, a line's `:balance` among them | `:column` or `:potential`, or no closure named (§8.7) |
+| `` the column closure needs a mesh that declares its columns (`columns` of its generator)`` | `closure = :column` on a mesh that declares no columns: an `annulus_mesh`, a `cell_mesh` built without `columns`, a box whose `transform` bends its lines of nodes | declare them (`columns`, §6.8.1); a full ring as a `sector_mesh` between two symmetry planes; or `closure = :potential` |
+| `the line of nodes from node … (:inner) to node … (:outer) has no node at rest: under the column closure one end of every line is held, by a pinned tag, a symmetry plane or the axis` | under the column closure, named or the default, a mesh neither of whose tags across the columns is held: a `sector_mesh`, which pins no node unless `pinned` names a tag, a box built with `pinned = ()` | name the tag the columns start from in `pinned` (`sector_mesh(r, θ; pinned = (:inner,))`), or declare it a symmetry plane where it is one |
+| `the line of nodes from node … (:bottom) to node … (:top) has 2 nodes at rest, held by :top: under the column closure every line has one, at one of its ends` | under the column closure, a line of nodes held at both its ends, inside it or along its length: both `:bottom` and `:top` pinned or held along the columns, a side pinned or held along its columns (`slip = (:left => 2,)` on a slab) | pin one end; hold a side by `tag => :normal` or a symmetry tag, which leaves its nodes free along their columns |
+| `the column at node … crosses the wall :x obliquely: under the column closure a wall holds the columns it contains in its plane, or the end of the columns normal to it at rest` | under the column closure, a slip wall or a symmetry tag whose plane neither contains the columns that reach it nor is normal to them | walls along the columns or normal to them, or `closure = :potential` |
+| `the closure's rows do not determine the mesh's motion` | a body held on every side, so that its volume cannot change (every side pinned); under the column closure, a closed ring of an even number of cells whose rays are declared as its columns | leave a side free; a full ring as a `sector_mesh` between two symmetry planes |
+| `` the slip wall :x holds `(1.0, 1.0)`: a slip wall holds a component `k` or `:normal`, the normal every face of the tag shares, and no vector written out``; `` the slip wall :x holds `:tangent`: a slip wall holds a component `k` or `:normal` `` | a `slip` pair whose second member is a vector, or a symbol other than `:normal` | `:x => k`, or `:x => :normal` for a plane wall at any angle (§8.7) |
+| `` the slip wall :x is not a plane: `:x => :normal` holds the normal every face of the tag shares`` | `:x => :normal` on a tag whose faces share no normal: a circle of a polar mesh, a tag on two sides at an angle to each other | one tag per plane side, or a component, `:x => k` |
+| `a slip wall fixes a component in 1:2`; `mesh has no boundary tagged :x (has [:bottom, :left, :right, :top])` | a `slip` pair `:x => k` with `k` outside the mesh's dimensions; a `slip` tag the mesh lacks | a component of the mesh's own axes; a tag of the mesh |
 | `the axis :axis takes no boundary condition: its faces have no area` | a thermal or mass condition on the `:axis` of a meridian section | drop it: the axis is adiabatic and impermeable, and its cells take the mirror datum (§5.1.1) |
 | `the axis :axis is a symmetry line of the mesh: it is not declared one` | `:axis` among the set's `symmetry` tags on a meridian section | drop it from `symmetry` |
 | `the face … of :x takes the mirror datum, but its normal is not a principal direction of the material's frame there` | under an orientation, a face of a symmetry tag, or of the axis of a meridian section, whose normal is not a principal direction of each group of the material's axes that share a conductivity law, at the face's centre (§5.1.1), whichever form the conduction takes, the two-point form of a mesh aligned with the transport included (§11.2.1) | a frame with an axis along the normal there (on the axis, the radial direction), or no symmetry tag there |
 | `the face … of :x takes the mirror datum, but its normal is not a principal direction of the material's frame there for the gas transport coefficients` | where gas moves under an orientation, a face of a symmetry tag, or of the axis of a meridian section, whose normal is not a principal direction of each group of the material's axes that share a permeability and a gas transfer coefficient law, at the face's centre (§5.1.1), whatever the conductivity | a frame with an axis along the normal there (on the axis, the radial direction), or no symmetry tag there |
 | `the face … of :x takes the mirror datum, but at the start the material's conductivities turn the flux through it off its normal: the tangential part is … of the flux, above 1.0e-8` | under an orientation, a frame within `1e-8` of principal at such a face whose cell's conductivities, at the initial temperature and composition, differ enough between the axes to turn the flux off the normal by more than `1e-8` of it | a frame with an axis exactly along the normal there, such as `grain_along` gives on a plane normal to a coordinate direction |
-| `an orientation needs a fixed mesh (use_ale = false): on a moving mesh the material's frame turns with the solid` | an `orientation` with `use_ale = true`, whatever the material | `use_ale = false`; on a moving mesh no orientation and an isotropic material (§6.8.5) |
+| `an orientation needs a mesh that moves with the solid: a prescribed mesh velocity moves the mesh through a solid at rest, whose frame the mesh's motion does not turn` | an `orientation` under a `PrescribedCorrection`, whatever the material | no orientation and an isotropic material; or `use_ale = false`, or a mesh that the column closure moves (§6.8.5) |
+| `an orientation on a moving mesh needs two dimensions: the frame at a face is convected along the face's edge`; `an orientation on a moving mesh is supported under the column closure alone (closure = :column, on a mesh that declares its columns)` | an `orientation` with `use_ale = true`, whatever the material, on a mesh of hexahedra, or on a mesh of two dimensions under the potential closure, named or the default of a mesh that declares no columns | `use_ale = false`; or a mesh of quadrilaterals that declares its columns (§6.8.1), with `closure = :column` or no closure named; otherwise no orientation and an isotropic material |
 | `face …, tagged :…: the orientation at … is not a 3 × 3 matrix of material axes`; `face …, tagged :…: the orientation at … holds a value that is not a finite real number`; `face …, tagged :…: the material axes at … are not orthonormal: an entry of QᵀQ − I reaches …, above 1.0e-8` | an orientation whose frame at that face's centre is not a 3 × 3 matrix, holds a value that is not a finite real number, or has columns that are not orthonormal to `1e-8` in every entry of `QᵀQ − I` | a 3 × 3 matrix of unit, mutually orthogonal columns, the material axes in the mesh's directions (§6.8.5); the frame is used as given, not orthonormalised |
 | `face …, tagged :…: the ring orientation is undefined on the pith's line, at …: no direction points away from it`; `face …, tagged :…: the pith (…) has 2 coordinates, the position … has 3` | `rings_about` with a face centred on the pith's line where that line meets the section in a point (`grain = 3` on a mesh of two dimensions) or runs through a mesh of hexahedra; a pith of two coordinates on hexahedra | a pith off every face centre (in the hole of an annulus, or outside the mesh); on a meridian section from its axis `rings_about((0.0, 0.0); grain = 2)`; a pith of three coordinates on hexahedra |
 | `the material is not symmetric about the axis at the face … of :…: a meridian section holds a material whose frame has the azimuth as a principal direction (a body with the grain across its axis is a planar section)` | on a meridian section, a frame whose azimuth is not a principal direction of each group of the material's axes that share a conductivity law or, where gas moves, a transport law, at some face (to an absolute `1e-8`) | the grain along `z` or along `r` (`grain_along(2; radial = 1)`, `rings_about((0.0, 0.0); grain = 2)`, `grain_along(1; radial = 2)`); a grain across the axis on a planar section (§6.8.5) |
-| `the symmetry tag :x is not normal to a coordinate axis: a symmetry face of a moving mesh must be` | a symmetry tag of a moving mesh whose faces are not all normal to one coordinate axis | a fixed mesh, or a symmetry plane normal to a coordinate axis |
-| `the balance rows hold the symmetry tag :x only on a lateral side of the column or where its nodes are pinned` | `closure = :balance` with a symmetry tag on an end of the column whose nodes move | pin the tag's faces (`pinned`), or the potential closure |
-| `the deformation gradient's rows take a planar velocity gradient: the mesh is axisymmetric` | `setup(...; deformation = true)` on a meridian section | a planar mesh, or no deformation gradient |
+| `the symmetry tag :x is not a plane: a symmetry face of a moving mesh must be` | a symmetry tag of a moving mesh of two or three dimensions whose faces share no normal: a circle of a polar mesh, a tag on two sides at an angle to each other | one symmetry tag per plane side, at any angle; or a fixed mesh |
+| `the symmetry tag :x is not normal to a coordinate axis: under a prescribed mesh velocity a symmetry face must be` | under a `PrescribedCorrection`, a symmetry tag whose plane lies at an angle to the coordinate axes | a symmetry plane normal to a coordinate axis |
+| `the deformation gradient needs a moving mesh` | `setup(...; deformation = true)` on a fixed mesh of two or three dimensions | `use_ale = true`, or no deformation gradient |
 | `the regions hold different components, and external mass sources would add mass to components a cell does not hold` | a `VolumetricSources` mass source with masks | no mass source |
 | `component :x of material m has a property per material axis, and the line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)`; `component :x of material m has a property per material axis, and on a mesh of more than one dimension the problem gives the material's orientation: PyrolysisProblem(...; orientation = ...)` | a `PerAxis` property on a line built without `material_axis`, or on a mesh of more dimensions whose problem gives no `orientation` | `line_mesh(x; material_axis = 1, 2 or 3)` (or the same keyword of `uniform_mesh`, `stretched_mesh`); on more dimensions `PyrolysisProblem(...; orientation)` (§6.8.5) |
-| `gas :x is produced from the solids (reactions …) and is the vapour of phase change :y, so whether it is dry pyrolysis gas is ambiguous` | a lateral-shrinkage law on a material whose pyrolysis water and moisture vapour are one species | split it into one species per origin (§4.14.1) |
+| `gas :x is produced from the solids (reactions …) and is the vapour of phase change :y, so whether it is dry pyrolysis gas is ambiguous`, and the same of a gas produced `from outside their lineage (reactions …)` | a lateral-shrinkage law on a material whose pyrolysis water and moisture vapour are one species, or whose solids and some other reactant give off one gas | split it into one species per origin (§4.14.1, §7.6.1) |
 
 `integrate`, which `solve` calls next, refuses an inadmissible initial state ("a
 live component mass below its tolerance, a live cell at or below absolute zero,
 or crossed nodes"): a `T_initial` at or below 0 K, or a negative `ξ_initial`. It
 also refuses an initial state `u0` of your own that "holds mass of a component in
-a cell whose region does not hold it" (§7.1.4), and `solve` and `integrate` refuse
-a `surface` or `back` keyword that is not a boundary tag of the mesh, and on a meridian
+a cell whose region does not hold it" (§7.1.4) or that "leaves the declared transport
+domain", and `solve` and `integrate` refuse
+a `surface`, `back` or `outflow` keyword that names no boundary tag of the mesh, and on a meridian
 section `surface = :axis` (`surface = :axis is the axis of the meridian section, whose
 faces have no area: the surface's per-area series divide by it`); `back = :axis` is
 accepted. On a moving mesh
-of two or three dimensions `integrate` refuses a start whose thinnest live cell is not
-thicker than `min_thickness` (`cell … is … m across at the start, not more than
-min_thickness = … m`). `solve` and `integrate` refuse `snapshots`, `snapshot_file` and
+of two or three dimensions, whether a closure or a prescribed mesh velocity moves it,
+`integrate` refuses a start whose shortest line of nodes along the mesh's columns is not
+longer than `min_thickness` (`the line of nodes from node … (:bottom) to node … (:top) is
+… m long at the start, not more than min_thickness = … m`), or, on a mesh that declares no
+columns, whose thinnest live cell is not thicker than it (`cell … is … m across at the
+start, not more than min_thickness = … m`). It refuses there too a start with a live cell
+about to fold (`cell … starts about to fold: the Jacobian of its map at a corner is … of
+its mean over the corners, not more than 0.05`).
+`solve` and `integrate` refuse `snapshots`, `snapshot_file` and
 `probes` on a line (`… is refused on a line, whose solution holds its fields at every
 saved time (saveat)`), `probes` under a prescribed mesh velocity, a probe point that lies
 in no cell of the mesh, and a `snapshot_file` path that exists.
@@ -12944,14 +13728,25 @@ The constructors reject a deck before a problem exists:
   in (0, 2π]`), a node at negative radius (`node 3 lies at the negative radius …: a
   meridian section lies in r ≥ 0`) and a `tag` that returns `:axis` for a face off the
   axis (`the tag :axis is the axis's on a meridian section: face 12, off r = 0, takes
-  another tag`). `annulus_mesh` and `sector_mesh` refuse fewer than two radii, radii
+  another tag`). Their `columns` (§6.8.1) name an axis the mesh has (`the columns run
+  along an axis in 1:2`), or in `cell_mesh` give one direction per node (`the columns
+  need one direction per node, 9 of them`), a finite vector that is not zero (`the
+  column's direction at node 4 is zero or not finite`), and the lines of nodes along
+  them must be straight columns: `cell_mesh` refuses a declaration that a side between two
+  columns departs from (`the mesh's lines of nodes are not straight columns: at cell 4 a
+  motion along the columns declared would sweep a side that lies between two of them`),
+  and `box_mesh` a `columns = k` whose lines its `transform` bends (`the mesh's lines of
+  nodes along axis 2 are not straight columns`); a box that is asked for no columns and
+  whose `transform` bends its lines declares none. The four constructors refuse a
+  `pinned` tag the mesh lacks (`cannot pin :x, which tags no face`).
+  `annulus_mesh` and `sector_mesh` refuse fewer than two radii, radii
   that do not increase strictly, an inner radius that is not positive (`a polar mesh
   needs a positive inner radius: a solid disc is not a mesh of quadrilaterals about its
   centre`); `annulus_mesh` fewer than three cells around (`an annulus needs at least
   three cells around`); `sector_mesh` fewer than two node angles, angles that do not
   increase strictly, a span of a full turn or more (`a sector spans less than a full
   turn: a full ring is an annulus_mesh`) and, through the validity test, a cell
-  spanning π or more.
+  spanning more than π.
 - **Boundary-condition set.** `BoundaryConditionSet` refuses a condition of the
   wrong kind in a slot (`thermal[top] must be an AbstractThermalBC, …`), a symmetry
   tag that is not a `Symbol`, and a symmetry tag also named under `thermal` or `mass`
@@ -13008,9 +13803,10 @@ smallest factor, when
   `1 − Σⱼ mⱼ/(ρⱼ(T) V)` lies outside `[0, 1]` by more than the skeletal volume of
   its mass tolerances;
 - an **algebraic row's** scaled residual exceeds one: the node-velocity balance
-  rows on a moving mesh, or on more dimensions the cells' multiplier rows of the
-  potential closure, the radiation rows under `RADIATIVE_TRANSFER`, the cross
-  section and its lateral rate under a lateral shrinkage law (§15.3.3).
+  rows on a moving line, on more dimensions the cells' multiplier rows of either
+  closure (§8.7) or the rows of a prescribed mesh velocity, the radiation rows under
+  `RADIATIVE_TRANSFER`, the cross section and its lateral rate under a lateral
+  shrinkage law (§15.3.3).
 
 `sol.statistics.domain_rejections` counts them. A few are normal on a fast
 transient: the trial states of an implicit step leave the physical domain, and
@@ -13043,7 +13839,7 @@ stops, not whether it stops.
 ### 15.3.3 Constraint rejections and `:Failure`
 
 The algebraic rows carry no time derivative: on a moving mesh the node
-velocities (on more dimensions under the potential closure, the cells'
+velocities (on more dimensions, under either closure, the cells'
 multipliers) satisfy the cells' volume balance, under `RADIATIVE_TRANSFER` the
 radiative face fluxes satisfy the transfer across each cell and the boundary rows, and under
 a lateral shrinkage law the cross section and its lateral rate satisfy their
@@ -13071,10 +13867,10 @@ runs use the adaptive default.
 
 ## 15.4 Burnout runs
 
-With `deactivation = true`, cells whose condensed mass falls below the fraction
-`threshold` (`ε_m`, default `1e-2`) of their initial condensed mass deactivate, at
-a reaction order other than one on their reactive inventory (`conversion_threshold/10`
-by default), and their inventories pass to the live cell beside them. Chapter 10
+With `deactivation = true`, cells whose reactive inventory, the mass of each
+reaction's condensed reactant, falls below the fraction `threshold` (`ε_m`, default
+`1e-2`, at a reaction order other than one `conversion_threshold/10`) of their
+reference deactivate, and their inventories pass to the live cell beside them. Chapter 10
 states the rule, the band, the equidistribution correction, located events and the
 supported envelope; this section covers what goes wrong.
 
@@ -13106,7 +13902,7 @@ save it with `saveat`.
 ### 15.4.2 The interior void (`:interior`)
 
 ```text
-solve(): cell i is below its threshold inward of a live cell at t = …; the solve ends with outcome :interior
+solve(): cell i is below its threshold beneath live cells it cannot leave through at t = …; the solve ends with outcome :interior
 ```
 
 On a fixed mesh a run leaves from the exposed side only, so a cell that empties
@@ -13160,8 +13956,9 @@ deck and the time the warning names.
 On a moving mesh the solve ends with `:Terminated` and outcome `:min_thickness`
 when the distance from the back node to the outermost live node falls below
 `min_thickness` (default `1e-6` m, which must be positive); on a mesh of two or
-three dimensions, when the smallest extent of a live cell reaches it, with a
-warning naming the cell (§8.7). `succeeded` counts it as a finished solve. On a fixed mesh the thickness does not change and the stop
+three dimensions, when the shortest line of nodes along the columns the mesh
+declares, or the smallest extent of a live cell where it declares none, reaches it,
+with a warning naming the line or the cell (§8.7). `succeeded` counts it as a finished solve. On a fixed mesh the thickness does not change and the stop
 never fires. Without `deactivation`, a cell that gasifies completely thins
 toward zero width and the step collapses as it approaches it; turn on
 `deactivation`, or raise `min_thickness` to end the run first.
@@ -13302,11 +14099,13 @@ to fire slightly early or late is that switch, not a defect.
 
 ## 15.8 Moving meshes
 
-With `use_ale = true` the back node stays at rest and every other node moves
+With `use_ale = true` the back node of a line stays at rest and every other node moves
 with the solid velocity plus the correction, `w = v_s + c` (Technical Reference
-§11); on a mesh of two or three dimensions the pinned faces stay at rest and the
-closure of §8.7 moves the rest, and on a meridian section the nodes on the axis keep
-`r = 0`, their radial component held at zero under every closure.
+§11). On a mesh of two or three dimensions the pinned nodes stay at rest and the
+closure of §8.7 moves the rest, along their columns under the column closure and in
+every direction no wall holds under the potential closure; under either, slip walls
+and symmetry planes hold their nodes' component across them, and on a meridian section
+the nodes on the axis keep `r = 0`, as they do under a prescribed mesh velocity.
 
 ### 15.8.1 Crossed nodes and vanishing cells
 
@@ -13333,8 +14132,20 @@ position tolerance is rejected as well, and the monitor names the node and its
 radius where no cell is invalid. The positions of snapshot `k` are
 `snapshot(sol, k).x`.
 
+A solve on such a mesh also ends before a cell folds, where the corner fraction of a
+live cell, the smallest of its corner determinants over their mean, falls to 0.05:
+return code `:Terminated`, outcome `:invalid_cell` and a warning naming the cell
+(§6.8.4, §8.3). Between two parallel columns that is a cell whose side on one column is
+2.6 % as long as its side on the other, so the two columns have shrunk very unequally
+there, as they do beside a sharp edge of the heating once most of the solid under it is
+gone. The saved states up to that end are those of a valid mesh, and
+`extras.corner_fraction` holds the smallest fraction at each output time (§9.3). A mesh
+that starts with such a cell is refused (`cell 2 starts about to fold: …`): pose it with
+cells whose sides differ less.
+
 A cell that gasifies completely thins toward zero width; burnout belongs to
-`deactivation` (§15.4). A lateral shrinkage law that drives a cell's volume
+`deactivation` (§15.4), a line's, which `setup` refuses on a mesh of two or three
+dimensions (§15.2.3). A lateral shrinkage law that drives a cell's volume
 through zero is a modelling error; `setup` already
 refuses a lateral law that is not positive on the conversion range (§15.2.3).
 
@@ -13354,8 +14165,13 @@ nodes on its interfaces, so that each cell starts with one composition;
 
 `sol.mass_loss_rate` is per unit **current** area of the surface faces, and
 `sol.extras.MLR_gauge` per unit **initial** area (the cone-gauge convention).
-They coincide on a constant cross section. An MLR that looks off by a factor
-that tracks `A(t)/A_0` is being read from the wrong one.
+They coincide where that area is constant. An MLR that looks off by a factor
+that tracks `A(t)/A_0`, the area of the surface faces over its start
+(`sol.boundary_area[:top]`), is being read from the wrong one. On a section under
+a lateral shrinkage law `A/A_0` is not the ratio of
+`sol.extras.cross_section_area_history`: that series is the depth of a planar
+section, whose ratio is the square root of the law's, and the constant wedge
+angle of a meridian one (§7.6.2).
 
 ---
 
@@ -13429,8 +14245,11 @@ residuals, on every tag; and `gas_species_audit(sol,recorder)` to separate gener
 escape, ingress and vented species. Do not rebuild boundary fluxes from initial cell
 widths. On a mesh of two or three dimensions `sol.gas.orthogonality` is the angle by
 which the two-point flux at the worst face may miss the direction the transport
-coefficients carry gas (§9.3): `setup` holds it to 1° at the start, and a solve whose
-defect passes 1° ends `:misaligned` (§15.1.1).
+coefficients carry gas (§9.3): `setup` holds it to 1° at the start, and a solve on a fixed
+mesh whose defect passes 1° ends `:misaligned` (§15.1.1). On a moving mesh of two dimensions
+read `extras.row_tilt`, `gas.dropped_conductance` and `extras.row_alternation` before a pressure
+or a flux on tilted rows is relied on: the solve ends `:misaligned` where either of the last two
+passes its limit, and neither limit bounds the error (§6.8.4).
 
 A local `TransportFailure` identifies an unresolved interface or surface root.
 Raised in a residual of a step's intermediate states or in the step's Jacobian,
@@ -13538,7 +14357,9 @@ progress bar unless `progress = true`.
 Work top to bottom; each item is cheap to try and the early ones dominate.
 
 1. **Cells.** Each cell carries its `NC` component masses and one energy
-   unknown; a moving mesh adds a position and a velocity per node,
+   unknown; a moving line adds a position and a velocity per node, a mesh of two or
+   three dimensions that moves with the solid the coordinates of each node and one
+   multiplier per cell,
    `RADIATIVE_TRANSFER` two fluxes per node and one more per beam direction, and a
    lateral shrinkage law two history unknowns
    per cell and two global rows that read every cell. Use the smallest mesh
@@ -13560,11 +14381,16 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    Chapter 11 describes their restart and flag rules, and §11.3.4 compares the
    three on a mesh of two dimensions.
 4. **The linear solver.** The default is the mesh's, `StructuredKLU()` on a
-   line and `StructuredUMFPACK()` on a mesh of two or three dimensions; each
-   factors the integrator's `W` on the entries that have been nonzero at some
-   step of the solve rather than on every entry the connectivity allows. On a
-   mesh of two dimensions `StructuredKLU()` is the faster over the first
-   seconds of heating and `StructuredUMFPACK()` from then on (§11.4.2).
+   line, `StructuredUMFPACK()` on a fixed mesh of two or three dimensions and
+   `SplitUMFPACK()` on one that moves with the solid; each
+   factors the integrator's `W` on the entries that have counted at some
+   step of the solve (§11.4.1) rather than on every entry the connectivity allows. On a
+   fixed mesh of two dimensions `StructuredKLU()` is the faster over the first
+   seconds of heating and `StructuredUMFPACK()` from then on (§11.4.2). On one that
+   moves with the solid keep the default, which factors the physics' unknowns and the
+   mesh's apart, and read `sol.statistics.whole_factorizations`: where it nears the
+   number of steps the split gains nothing, and `StructuredUMFPACK()` is the solver to
+   name (§11.4.3).
    `integrator_policy = default_policy(UMFPACKFactorization())` (`using LinearSolve`)
    factors every entry the connectivity allows.
 5. **Threads.** Nothing inside a solve runs on threads. On a mesh of two or
@@ -13572,7 +14398,7 @@ Work top to bottom; each item is cheap to try and the early ones dominate.
    the factorization holds at one thread, restoring the count it found
    afterwards: a result does not depend on the machine's cores or the
    process's pinning, and repeated solves are bit-identical. On the Douglas
-   fir section's union at 600 s OpenBLAS's threads would have made the
+   fir section's union at 600 s, its mesh fixed, OpenBLAS's threads would have made the
    factorization at most 1.16 times faster at 5,000 cells and 1.41 times at
    2×10⁴ cells, with last bits that change with the thread count. Run
    independent solves side by side instead (§15.11).
@@ -13620,7 +14446,13 @@ the same material, about 22 s). The Douglas fir section of `examples/douglas_fir
 (fourteen components, §14.3) compiles its first residual for about 11 s and its first
 Jacobian for about 24 s with its grain, at any mesh size (§15.13.3); the Douglas fir line
 of `examples/07_douglas_fir_cone.jl` takes about 75 s to its first solve over 60 s of
-exposure. Later solves of the same types in the same session reuse that code.
+exposure. A mesh of two dimensions that moves with its solid compiles code of its own, for
+its state, its closure, its linear solve and the frames that turn with it. Its Jacobian runs
+the residual in dual numbers of its own width, the colors shared evenly over the fewest
+passes of at most 24: 22 for the 219 colors of the moving Douglas fir section, 19 for the 75
+of the fixed one. A session that has solved the fixed section therefore compiles again for
+the first solve of the moving one. Later solves of the same types in the same
+session reuse that code.
 
 ### 15.13.3 Sizing a run of two dimensions
 
@@ -13653,12 +14485,13 @@ entries, on which UMFPACK's factors hold 18.5 million. At 2×10⁴ cells it take
 accepted and 23 rejected steps, and its union grows 280 times, to 12.4 million of the
 prototype's 22.4 million entries.
 
-**Memory.** Beside the factors, the parts that scale with the cells, measured at 2×10⁴
-cells: the Jacobian cache's own arrays (its passes' dual numbers and its pattern) about
-30 kB a cell; the residual workspace with its dual buffers about 47 kB a cell; `W`,
-which has the prototype's structure, 16 bytes an entry of it (0.36 GB); the linear
-solver's union filter about 40 bytes an entry of the prototype (its copy of the
-prototype and three arrays over its entries). UMFPACK's factors take about 10 bytes an
+**Memory.** Beside the factors, the parts that scale with the cells: the Jacobian cache's
+own arrays (its passes' dual numbers, which share one residual vector, and its pattern)
+22 kB a cell, counted at 5,000 cells; the residual workspace with its dual buffers about
+47 kB a cell; the Jacobian and `W`, which have the prototype's structure, 16 bytes an entry
+of it each (0.36 GB each at 2×10⁴ cells); the linear solver's union filter 16 bytes and a
+bit an entry of the prototype (its copy of the prototype, and a bit an entry for the union;
+0.09 GB at 5,000 cells). UMFPACK's factors take about 10 bytes an
 entry (1.1 GB for 108.5 million entries), and those a growth or a factorization
 supersedes are freed at once. A snapshot is one state vector, 8 bytes a row, so the
 default of one a second over 600 s takes 1.4 GB at 2×10⁴ cells; `integrate` reports a
@@ -13674,6 +14507,51 @@ At 100 × 50 the default takes 3,036 accepted steps and runs the 600 s in 3,220 
 (0.89 h), against the 1,822 s at 10 Pa. Keep the default where the pressure field is
 itself a result, and loosen it for a long run that asks for the temperatures, the mass
 loss and the inventories.
+
+### 15.13.4 Sizing a run whose mesh moves with the solid
+
+The same section built to move with the solid,
+`douglas_fir_section(nx, ny; grain = true, fixed = false)`, its bottom held and its sides
+open, is solved with `DOUGLAS_FIR_SOLVE`'s tolerances, `use_ale = true` and
+`pressure_tolerance = 10.0` (§14.3), under the column closure and the default `Rodas5P` with
+the moving mesh's own linear solver, `SplitUMFPACK()` (§8.4):
+
+| | 100 × 50 (5,000 cells) | 200 × 100 (2×10⁴ cells) |
+|---|---|---|
+| unknowns; prototype entries | 90,302; 16.3 million | 360,602; 66.0 million |
+| colors | 219, in 10 passes | 219, in 10 passes |
+
+Beside the fixed section's 15 unknowns a cell the state holds one multiplier a cell and two
+positions a node. A cell's rows read up to thirteen cells, those within two faces of it, and
+the heights of the twenty-four nodes about them, where the fixed section's read five cells:
+the prototype holds about 2.9 times the fixed section's entries. A `jacobian!` runs the
+residual ten times in dual numbers of 22 partials, where the fixed section's runs it four
+times with 19.
+
+**Steps.** The motion adds few. Over 600 s the moving section takes 1,237 accepted and
+71 rejected steps at 20 × 10 cells and 1,396 and 52 at 40 × 20, where the fixed one takes
+1,222 and 72, and 1,377 and 50: 1.01 times the attempts at both sizes.
+
+**Memory.** The Jacobian and `W` take 16 bytes an entry of the prototype each: 0.26 GB each
+at 100 × 50 and 1.06 GB each at 200 × 100. The default solve's union filter reads the
+structure of `W` itself and keeps no copy of it, so that beside the union and the factors it
+holds a bit an entry and at most three numbers an unknown: 0.13 MB at 20 × 10, where a copy would add
+9.5 MB. A `SplitUMFPACK()` named by the caller keeps the copy, 16 bytes an entry more, and
+takes the same steps to the same values. The Jacobian cache's own arrays take 64 kB a cell
+and the residual workspace with its dual buffers 57 kB a cell, counted at 20 × 10.
+
+**Saved output times.** Each output time keeps the whole state, 8 bytes an unknown, and one
+entry of every series: 2.89 MB at 200 × 100. The section's own `output_times`, one a second,
+keep 601 of them over 600 s, 1.74 GB; `output_times = collect(0.0:10.0:600.0)` keeps 61,
+0.18 GB, and takes the same steps. `snapshots` keeps the fields at fewer times than the
+series, and `snapshot_file` keeps them out of memory (§8.12).
+
+`scripts/timing/douglas_fir_section_run.jl` makes such a run from the command line
+(`NX NY T_END PRESSURE_TOLERANCE --moving`, with `--output-every S` for the spacing of its
+output times) and prints its counts, the factors' entries and the resident peak as it goes,
+the largest tilt, dropped conductance and alternation of its rows, and the largest residual
+of its linear solves; with `--unit-costs` it adds the bytes each part of the solve holds and
+the time of each part of a step.
 
 ---
 
@@ -13729,7 +14607,7 @@ The whole API assumes four conventions (Technical Reference §2 and §3):
 
 ## 16.1 What `using Pyrolysis` gives you, and what it does not
 
-The top-level `Pyrolysis` module exports a curated surface of 144 names. The
+The top-level `Pyrolysis` module exports a curated surface of 146 names. The
 package is organized in submodules, and most of their names are not
 re-exported at the top level. There are three ways to reach a name:
 
@@ -13750,7 +14628,7 @@ re-exported at the top level. There are three ways to reach a name:
    `Internal` are not part of the stable API and may move or change between
    minor releases (Chapter 11, §11.9).
 
-The 144 top-level exports, by group:
+The 146 top-level exports, by group:
 
 | Group | Exports | Section |
 |---|---|---|
@@ -13769,7 +14647,7 @@ The 144 top-level exports, by group:
 | Meshes | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical`, `MeshTopology`, `MeshGeometry` | 16.3 |
 | Problem and solve | `PyrolysisProblem`, `Region`, `Contact`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | 16.5.1, 16.7, 16.9 |
 | Correction | `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` | 16.11 |
-| Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `StructuredUMFPACK` | 16.8 |
+| Integrator and linear solver | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `StructuredUMFPACK`, `SplitUMFPACK` | 16.8 |
 | Solution and accessors | `PyrolysisSolution`, `SolverStatistics`, `succeeded`, `completed`, `get_profile`, `interior_events`, `displaced_residue`, `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange` | 16.5 |
 | Snapshots and fields of more dimensions | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` | 16.5.3, 16.1.2 |
 | Conservation | `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | 16.12 |
@@ -13781,20 +14659,22 @@ them by name, for example `using Pyrolysis.Problem: initial_fields`.
 | Names | Submodule |
 |---|---|
 | `initial_fields`, `step_profile`, `linear_profile`, `gaussian_profile`, `tanh_profile`, `held_components` | `Pyrolysis.Problem` |
-| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `is_fixed`, `geometry!` | `Pyrolysis.Meshes` |
+| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `is_fixed`, `geometry!`, `node_lines`, `corner_fraction`, `row_alternation`, `hoop_stretch` | `Pyrolysis.Meshes` |
 | `n_components`, `n_reactions`, `n_phase_changes`, `per_axis`, `conductivity_groups`, `activity`, `sorption_heat`, `R_GAS`, `STEFAN_BOLTZMANN`, `T_REF`, `P_REF`, `T_PROPERTY_MIN`, `T_PROPERTY_MAX`, `RHO_CP_FLOOR`, `Phase` (`SOLID`, `LIQUID`, `GAS`) | `Pyrolysis.Materials` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories`, `series_tags` | `Pyrolysis.Outputs` |
 | `DeactivationEvent`, `CellDeactivation`, `replay_events!`, `top_live_cell`, `threshold_margin` | `Pyrolysis.Deactivation` |
 | `residual!`, `ResidualDefinition`, `ResidualWorkspace`, `NoSources`, `VolumetricSources` | `Pyrolysis.Assembly` |
 | `jac_prototype`, `jacobian!`, `jacobian_pattern`, `color_count`, `dense_jacobian`, `missing_entries`, `compare_entries` | `Pyrolysis.ColoredJacobian` |
-| `StateLayout`, `state_length`, `mass_index`, `energy_index`, `position_index`, `velocity_index`, `radiation_index`, `is_differential`, `mass_matrix` | `Pyrolysis.States` |
+| `StateLayout`, `state_length`, `mass_index`, `energy_index`, `position_index`, `velocity_index`, `multiplier_index`, `deformation_index`, `radiation_index`, `is_differential`, `mass_matrix` | `Pyrolysis.States` |
 | `IntegratorPolicy`, `DomainCheck`, `consistent_state!`, `default_linear_solver`, `DT_AFTER_EVENT`, `CORRECTION_BAND`, `MAX_CONSTRAINT_REJECTIONS`, `FAILURE_MEMORY_GROWTH`, `FAILURE_MEMORY_STEPS` | `Pyrolysis.Integration` |
 | `residues`, `vanishes`, `EQUIDISTRIBUTION_TIME`, `ACTIVATION_TIME_FACTOR` | `Pyrolysis.Closures` |
 | `moisture_content`, `phase_change_rate`, `phase_change_heat` | `Pyrolysis.Physics` |
 | `PhaseChangeKernel`, `phase_change_exchange` | `Pyrolysis.Kernels` |
 
 `to_property` is not exported by any submodule; call it as
-`Pyrolysis.Materials.to_property`.
+`Pyrolysis.Materials.to_property`. Neither are the constants of `solve`'s stops on a
+moving mesh and of the split linear solve, read as
+`Pyrolysis.Integration.CORNER_FRACTION_LIMIT` and its siblings (§16.13.5, §16.13.6).
 
 ### 16.1.1 Submodule map
 
@@ -13808,7 +14688,7 @@ each using only those before it. Everything a submodule exports is reachable as
 | `Properties` | the mixture rules (volume fractions, density, skeletal volume) and the effective properties (conductivity, emissivity, absorptivity, absorption, gas transfer, permeability, gas diffusivity) |
 | `BoundaryConditions` | the thermal, mass and pressure condition types, `BoundaryConditionSet`, the face-local surface energy balance, the blowing-model evaluation (`BlowingFace`, `blowing_state`), the mass-condition fluxes |
 | `Physics` | reaction kinetics, the diffusive gas flux at a face, volume change, the ideal-gas pressure, `background_gas_concentration` |
-| `Meshes` | the face-based mesh (`Mesh`, `MeshTopology`, `MeshGeometry`, `geometry!`), the coordinate systems, the line constructors, the meshes of two and three dimensions (`box_mesh`, `cell_mesh`) and the polar meshes (`annulus_mesh`, `sector_mesh`), and the axis of a meridian section (`axis_faces`) |
+| `Meshes` | the face-based mesh (`Mesh`, `MeshTopology`, `MeshGeometry`, `geometry!`), the coordinate systems, the line constructors, the meshes of two and three dimensions (`box_mesh`, `cell_mesh`) and the polar meshes (`annulus_mesh`, `sector_mesh`), the columns a mesh declares (`node_lines`), and the axis of a meridian section (`axis_faces`) |
 | `States` | the state layout and its index functions, the energy states, the caloric laws, the per-cell reference data and tolerances, the state mapping (`derive!`) |
 | `Kernels` | the physics kernels: reactions, conduction, gas transport, radiative transfer, the thermal boundary, the relative fluxes of a correction |
 | `Closures` | the mesh motion: the balance rows of a line, the multiplier closure of other meshes, the corrections, the cross-section rows |
@@ -13817,7 +14697,7 @@ each using only those before it. Everything a submodule exports is reachable as
 | `ColoredJacobian` | the sparsity pattern, the coloring, the colored Jacobian, the dense reference |
 | `Problem` | `PyrolysisProblem`, the initial fields and profile helpers, `validate_problem` |
 | `Outputs` | `PyrolysisSolution`, `SolutionExtras`, `SolverStatistics`, the accessors, the snapshot store, the probes, profiles, distributions and contours, the conservation ledger, recorder and audit |
-| `Integration` | `setup`, `integrate`, `solve`, `PreparedProblem`, the integrator policies, `StructuredKLU`, `StructuredUMFPACK`, the domain test, `parameter_sweep` |
+| `Integration` | `setup`, `integrate`, `solve`, `PreparedProblem`, the integrator policies, `StructuredKLU`, `StructuredUMFPACK`, `SplitUMFPACK`, the domain test, `parameter_sweep` |
 
 ### 16.1.2 Extensions
 
@@ -13844,8 +14724,9 @@ which writes the snapshots of a solution on a mesh of two or three dimensions as
 one `<path>_<k>.vtu` per snapshot `k` (quadrilaterals or hexahedra, cell data on
 the snapshot's node positions: `T`, `xi_<component>`, `m_<component>` and
 `active`, and with `fields` naming `:P`, `:φ` or `:p` the pore state `P`, `phi` and
-`p_<gas>`; field data `coordinates` and `cross_section`, the mesh's coordinate
-system and measure; a meridian section written flat, `(r, z, 0)`) and a time index
+`p_<gas>`; field data `coordinates`, the mesh's coordinate system, and
+`cross_section`, its measure at the snapshot, which a lateral shrinkage law changes on a
+planar mesh of quadrilaterals; a meridian section written flat, `(r, z, 0)`) and a time index
 `<path>.pvd`, and returns the paths written. Without
 WriteVTK the call raises an error naming the package to load; a line is refused
 (§11.6). Linear solvers need no extension: `LinearSolve` is a dependency, and any of its
@@ -13915,7 +14796,7 @@ only.
 | `CallableProperty` | `CallableProperty(f)` | `f(T)` |
 | `SutherlandProperty` | `SutherlandProperty(μ_ref, T_ref, S)`; `SutherlandProperty()` is air (`1.716e-5` Pa·s at `273.15` K, `S = 110.4` K) | `μ_ref (T/T_ref)^1.5 (T_ref + S)/(T + S)` |
 | `StateDependentProperty` | `StateDependentProperty(f)` | `f(T, ξ)`, `ξ` the concentration tuple (calling it as `p(T)` is an error) |
-| `PerAxis` | `PerAxis(a₁, a₂, a₃)`, each entry a number, `(a, b)`, a function or a property object (not a `PerAxis`) | none of its own (calling it is an error): a line along material axis `a` reads entry `a`; on a fixed mesh of two or three dimensions the conduction reads the three entries of `k`, and the gas transport and the gas-bearing boundary those of `κ` and `λ`, each mixed along its axis and taken along each face's normal in the frame of the problem's orientation (`k`, `κ` and `λ` of a solid or liquid only; Chapter 3, §3.3.4, §6.8.5) |
+| `PerAxis` | `PerAxis(a₁, a₂, a₃)`, each entry a number, `(a, b)`, a function or a property object (not a `PerAxis`) | none of its own (calling it is an error): a line along material axis `a` reads entry `a`; on a mesh of two or three dimensions the conduction reads the three entries of `k`, and the gas transport and the gas-bearing boundary those of `κ` and `λ`, each mixed along its axis and taken along each face's normal in the frame of the problem's orientation (`k`, `κ` and `λ` of a solid or liquid only; Chapter 3, §3.3.4, §6.8.5) |
 
 Every type except `ConstantProperty` evaluates its law at `T` clamped to the
 property bracket `[200, 3000]` K (`T_PROPERTY_MIN`, `T_PROPERTY_MAX` in
@@ -14048,15 +14929,18 @@ Material(; name::Symbol,
 | `reactions` | tuple of `Reaction`s (names resolved here) | `()` |
 | `phase_changes` | tuple of `PhaseChange`s, at most one per liquid (names resolved here, §16.2.7) | `()` |
 | `mixing` | the `MaterialMixing`, with fields `k`, `λ`, `κ` | `MaterialMixing()` |
-| `lateral_shrinkage_law` | `χ̄ ↦ A/A₀`, a function of the column-average conversion; `nothing` keeps the cross section fixed | `nothing` |
+| `lateral_shrinkage_law` | `χ̄ ↦ A/A₀`, a function of the mean conversion of the whole mesh, `Σ G_i/Σ M_i` (§16.3.3); `nothing` keeps the cross section fixed | `nothing` |
 | `depletion_limiter` | the limiter applied to every reaction rate of the material | `DepletionLimiter()` |
 | `gas_transport` | declared pore-gas model and endpoint domain | `LumpedTransfer()` for gas-bearing materials |
 | `gas_viscosity` | pore-gas viscosity `μ(T)` [Pa·s] in the Darcy mobility `κ/μ` (both gas models); number or property, positive and finite at sample temperatures from 200 to 1800 K | `SutherlandProperty()` (air) |
 
 A `lateral_shrinkage_law` adds the variable cross section: the
 conversion-history pair and the area with its lateral rate join the state.
-It needs `use_ale = true` and planar coordinates, and `setup` refuses it
-otherwise (§16.6; Technical Reference §10). The law must be positive and
+It needs `use_ale = true` and a planar line, or a mesh of quadrilaterals under the
+column closure whose columns run along a coordinate axis, on a meridian section along
+the axis of revolution; `setup` refuses it otherwise (§16.6; Technical Reference §10).
+On a planar section the depth and the lateral extent each follow `√(A/A₀)`, and on a
+meridian section the radii do. The law must be positive and
 finite on `[−0.001, 1.001]` and equal one at zero conversion, for example
 `χ̄ -> 1 - 0.3χ̄` for 30 % lateral shrinkage at full conversion.
 
@@ -14212,10 +15096,11 @@ line_mesh(x::AbstractVector{<:Real}; coordinates = Planar(), cross_section = <de
           material_axis = nothing)
 
 box_mesh(node_coordinates...; transform = identity, coordinates = Planar(),
-         cross_section = <default>, pinned = nothing, fixed = false, lagrangian = Int[])
+         cross_section = <default>, pinned = nothing, fixed = false, lagrangian = Int[],
+         columns = nothing)
 
 cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section = <default>,
-          pinned = nothing, fixed = false, lagrangian = Int[])
+          pinned = nothing, fixed = false, lagrangian = Int[], columns = nothing)
 
 annulus_mesh(r, n_θ; cross_section = <default>, pinned = nothing, fixed = false,
              lagrangian = Int[])
@@ -14242,7 +15127,8 @@ The `options` of `uniform_mesh` and `stretched_mesh` are `line_mesh`'s keywords.
 | `coordinates` | on a line `Planar()`, `Cylindrical()` or `Spherical()`, positions radii in the last two; on a mesh of quadrilaterals `Planar()` or `Cylindrical()`, the meridian section of a body of revolution with positions `(r, z)`, `r ≥ 0`; on hexahedra `Planar()`; the polar meshes are planar and take no `coordinates` | `Planar()` |
 | `cross_section` | the cross-section measure `A₀` (§6.4.1): on a line the face area of a planar column [m²], the axial length of a cylinder [m], the solid angle of a sphere; the depth of a planar mesh of quadrilaterals [m]; the wedge angle of a meridian section [rad], in `(0, 2π]`; `1` for hexahedra | `1.0`, `1.0`, `4π` on a line; `1.0` planar 2D; `2π` meridian; `1.0` hexahedra |
 | `bottom`, `top` | the tags of the first and last faces, two different symbols other than `:interior` | `:bottom`, `:top` |
-| `pinned` (`box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`) | the tags whose faces' nodes are pinned; `nothing` pins the faces tagged `:bottom` where the mesh has that tag and no node otherwise (a polar mesh has no `:bottom`) | `nothing` |
+| `pinned` (`box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`) | the tags whose faces' nodes are pinned; `nothing` pins on a box the side its columns start from, `:bottom` where they run along the last axis or the box has none, and no node where that side is the axis `r = 0`; on a `cell_mesh` the faces tagged `:bottom` where the mesh has that tag, and no node otherwise; on a polar mesh no node | `nothing` |
+| `columns` (`box_mesh`, `cell_mesh`) | the lines of nodes the solid moves along (§6.8.1). `cell_mesh`: a coordinate axis `k`, one direction per node (a nonzero vector, normalised), or `nothing` for a mesh without columns; lines that are not straight columns are refused. `box_mesh`: the axis `k` of the box the columns run along, `nothing` its last; under a `transform` a node's direction is the chord between its neighbours on its line, and a `transform` that bends the lines leaves the box without columns, or is refused where `columns = k` asked for them. A `sector_mesh` declares its rays, unless a cell spans a half turn, and an `annulus_mesh` declares none | `nothing` |
 | `fixed` | pin every node | `false` |
 | `lagrangian` | the nodes that always move with the solid | `Int[]` |
 | `material_axis` | the material axis the line runs along, `1`, `2` or `3`, read by per-axis properties (§16.2.2); the meshes of more dimensions declare none | `nothing` |
@@ -14266,6 +15152,8 @@ sample  = uniform_mesh(0.01, 50; cross_section = 0.01)        # a 100 cm² face
 slab    = box_mesh(range(0.0, 0.02; length = 21), range(0.0, 0.01; length = 11))  # 1 m deep
 cyl     = box_mesh(range(0.0, 0.02; length = 11), range(0.0, 0.04; length = 21);
                    coordinates = Cylindrical())               # a solid cylinder, r–z
+radial  = box_mesh(range(0.0, 0.02; length = 11), range(0.0, 0.04; length = 21);
+                   coordinates = Cylindrical(), columns = 1)  # one that moves along its radius
 ring    = annulus_mesh(range(0.005, 0.05; length = 9), 48)    # 8 rings of 48 cells
 fan     = sector_mesh(range(0.01, 0.05; length = 9), range(0.0, π / 2; length = 13))
 ```
@@ -14275,7 +15163,7 @@ fan     = sector_mesh(range(0.01, 0.05; length = 9), range(0.0, π / 2; length =
 | Name | What it is |
 |---|---|
 | `Planar`, `Cylindrical`, `Spherical` | the coordinate systems, constructed without arguments |
-| `MeshTopology` | the immutable connectivity: fields `coordinates`, `faces`, `cells`, `n_nodes`, `boundary_tags` (tag → face ids), `pinned` (nodes at rest), `lagrangian` (nodes that always move with the solid), `cross_section`, `reference_length` (the shortest edge at the positions the mesh was built with, on a line the smallest node distance, on hexahedra the square root of the smallest face area: it sizes the floors that keep the metric of a collapsed face or cell finite) and `material_axis` |
+| `MeshTopology` | the immutable connectivity: fields `coordinates`, `faces`, `cells`, `n_nodes`, `boundary_tags` (tag → face ids), `pinned` (nodes at rest), `lagrangian` (nodes that always move with the solid), `cross_section`, `reference_length` (the shortest edge at the positions the mesh was built with, on a line the smallest node distance, on hexahedra the square root of the smallest face area: it sizes the floors that keep the metric of a collapsed face or cell finite), `material_axis` and `columns` (the direction of the columns a mesh of two or three dimensions declares: the coordinate axis `k` where every one runs along it, one unit vector per node otherwise, `nothing` where it declares none and on a line) |
 | `MeshGeometry` | the metrics at one set of node positions: `node_position`, `face_area`, `face_normal`, `face_center`, `face_sweep`, `cell_volume`, `cell_center`, `cell_node_volume`; built empty by `MeshGeometry{T}(topology)` and filled by `Pyrolysis.Meshes.geometry!(g, x, cross_section, topology)`, its only writer |
 
 The accessors take the topology (`mesh.topology`) and live in
@@ -14285,7 +15173,10 @@ The accessors take the topology (`mesh.topology`) and live in
 interfaces of a problem with regions, §16.5.1), `interior_faces(topology, tag)`
 (the interior faces carrying `tag`, in order) and `is_fixed` (every node pinned). The cell centres and volumes at the reference
 positions are `cell_centers(mesh)` and `cell_volumes(mesh)` of
-`Pyrolysis.Problem` (imported by name; they are not exported).
+`Pyrolysis.Problem` (imported by name; they are not exported). On a mesh that declares
+its columns, `node_lines(topology, positions; at_rest = nothing)` returns
+`(; lines, tags, cells)`: the node ids of every line of nodes in order along its column,
+the boundary tags at its two ends, and the cells of every column.
 
 ```julia
 using Pyrolysis.Meshes: n_cells, n_nodes, boundary_faces, MeshGeometry, geometry!
@@ -14305,17 +15196,32 @@ the depth of a planar mesh of quadrilaterals (1 m by default), the wedge angle o
 a meridian section (`coordinates = Cylindrical()`, the full turn by default, its
 faces on `r = 0` tagged `:axis` and listed by `Pyrolysis.Meshes.axis_faces`) and 1
 for hexahedra, and their extensive outputs are those of the measure (§6.4.2).
-`solve` runs on them conduction (on a fixed mesh along the axes of a material whose
-conductivity is given per axis, in the frame of the problem's `orientation`) and
-reactions, on a fixed mesh, between slip walls under the potential closure, as a single
-column (`closure = :balance`) or under a prescribed mesh velocity, and gas transport on
-a fixed mesh, hexahedra included (the permeability and gas transfer coefficient given
-per axis read in the same frame), where the mesh is aligned with the transport to 1°
-(§9.3); gas transport on a moving mesh, in-depth radiation, the variable cross section,
-the equidistribution correction and deactivation are refused there. Hexahedral meshes
-run with one verification case, the steady conduction of V-HC-13; the gas cases on
-meshes of two dimensions are V-GT-10 to V-GT-13 (Chapter 6, §6.8). The component count
-of a material is `n_components(material)` (`Pyrolysis.Materials`).
+A `box_mesh` and a `sector_mesh` declare columns, the straight lines of nodes the solid
+moves along (`columns`, §16.3.1); a full ring is run as a sector between two symmetry
+planes where it is to have them.
+
+On a fixed mesh `solve` runs conduction, reactions, phase changes and gas transport, the
+last where the mesh is aligned with the transport to 1° (§9.3), a material's properties
+per axis read in the frame of the problem's `orientation`. A mesh moves with the solid
+under the column closure (`closure = :column`, the default on a mesh of quadrilaterals
+that declares its columns), every node keeping to its column, or under the potential
+closure (`:potential`, the default on every other), between slip walls; or it moves with a
+prescribed mesh velocity. Conduction, reactions and phase changes run on a mesh that moves
+with the solid, and conduction alone under a prescribed velocity. Gas transport, an `orientation`
+and a lateral shrinkage law run on a moving mesh of quadrilaterals under the column
+closure alone, and are refused under the other two and on moving hexahedra; a material
+whose gas cannot move runs on every moving mesh. In-depth radiation, the equidistribution
+correction, deactivation and an interface with a finite contact conductance or a seal are a
+line's, refused on these meshes, and a pooling film is refused on them where they move
+(§16.6).
+
+The verification cases of a moving mesh of quadrilaterals are V-CPL-07 and V-CPL-08 (a
+section of columns against its moving line, under a lateral shrinkage law too, and with
+gas), V-MMS-07 (manufactured solutions on a moving meridian section) and V-GT-14 (Darcy
+flow through a shrunk slab); those of gas on a fixed one are V-GT-10 to V-GT-13.
+Hexahedral meshes run with one verification case, the steady conduction of V-HC-13
+(Chapter 6, §6.8). The component count of a material is `n_components(material)`
+(`Pyrolysis.Materials`).
 
 ### 16.3.3 The state vector
 
@@ -14326,13 +15232,17 @@ node `n + 1`, so the Jacobian is banded:
 
 | Block | Holds | Present when |
 |---|---|---|
-| node `k` | position `x_k` [m] and velocity `w_k` [m/s], each `D` components | moving mesh (`use_ale = true`); on more dimensions under the potential closure the position only |
+| node `k` | position `x_k` [m], `D` components | moving mesh (`use_ale = true`) |
+| node `k` | velocity `w_k` [m/s], `D` components | moving line, and a mesh of two or three dimensions under a prescribed mesh velocity |
 | node `k` | the radiative fluxes of the face at the node: `I⁻_k`, `I⁺_k`, then one beam per heater direction [W/m²] | `radiation_model = RADIATIVE_TRANSFER` |
 | cell `i` | masses `m_i1 … m_i,NC` [kg] and the energy state (`T_i` [K], or `H_i` [J] under `energy_state = :enthalpy`) | always |
-| cell `i` | the multiplier `φ_i` [m²/s] of the potential closure | moving mesh of two or three dimensions under the potential closure |
-| cell `i` | conversion-history pair `G_i`, `M_i` [kg] | variable cross section |
-| global | cross-section area `A` [m²] and lateral strain rate `θ_A` [1/s] | variable cross section |
+| cell `i` | conversion-history pair `G_i`, `M_i` [kg] | variable cross section, or `setup`'s `history = true` on two or three dimensions |
+| cell `i` | the deformation gradient `F_i`, `D × D` entries column by column | `setup`'s `deformation = true`, a moving mesh of two or three dimensions |
+| cell `i` | the closure's multiplier `φ_i` [m²/s] | moving mesh of two or three dimensions under the column or the potential closure |
+| global | the cross-section area `A`, in the units of the mesh's measure (m² on a line, m on a planar section, rad on a meridian one), and the lateral strain rate `θ_A` [1/s] | variable cross section |
 
+On a section `A/A₀` is the law's ratio, and the depth of a planar section is
+`A₀ √(A/A₀)`; a meridian section keeps its wedge angle and its radii follow the law.
 The node velocities, the multipliers, the radiative face fluxes, `A` and `θ_A`
 are algebraic rows; the others are differential. Read a raw state only through the index functions
 of `Pyrolysis.States` on the layout of a set-up problem, `cp.def.layout`
@@ -14340,6 +15250,7 @@ of `Pyrolysis.States` on the layout of a set-up problem, `cp.def.layout`
 `position_index(layout, k[, axis])`, `velocity_index(layout, k[, axis])`,
 `multiplier_index(layout, i)`,
 `radiation_index(layout, f, k)`, `history_index(layout, i, a)`,
+`deformation_index(layout, i, a, b)`,
 `area_index(layout)`, `lateral_rate_index(layout)`, `is_differential(layout)`,
 `mass_matrix(layout)`). Chapter 6 (§6.6), Chapter 11 (§11.9.2) and Technical
 Reference §15.1 describe the layout.
@@ -14447,15 +15358,28 @@ tolerance (§15.10).
 ### 16.4.4 Mesh motion
 
 There are no mesh-motion conditions. With `use_ale = true` the pinned back node
-stays at rest and every other node moves with the solid velocity plus a
+of a line stays at rest and every other node moves with the solid velocity plus a
 correction, `w = v_s + c`, the velocities being algebraic rows of the state
 (§16.7; Chapter 8, §8.7; Technical Reference §11). On a mesh of two or three
-dimensions the mesh's `pinned` tags stay at rest, `slip` holds a velocity
-component at zero on a tag, and `closure` chooses the rows (§16.6). Without a
-`slip` entry, each symmetry tag of the condition set holds its nodes' velocity
-component along its normal, and on a meridian section the nodes on the axis hold
-their radial component, under every closure and a prescribed velocity alike
-(§5.1.1).
+dimensions `closure` chooses how the nodes follow the cells' volume changes (§16.6),
+and these hold them:
+
+| Hold | What it holds at zero | Under |
+|---|---|---|
+| the mesh's `pinned` tags | their nodes' velocity | `:column`, `:potential` |
+| `slip`, `tag => k` | velocity component `k` of the tag's nodes | `:column`, `:potential` |
+| `slip`, `tag => :normal` | the component along the normal every face of the tag shares, a plane wall at any angle | `:column`, `:potential` |
+| a symmetry tag of the condition set | its nodes' component along its normal, without a `slip` entry: a plane at any angle under a closure, one normal to a coordinate axis under a prescribed mesh velocity | `:column`, `:potential`, a prescribed mesh velocity |
+| the axis of a meridian section | its nodes' radial component | `:column`, `:potential`, a prescribed mesh velocity |
+
+Under the column closure every node moves along its column alone, and every line of nodes
+along the columns has one node at rest, at one of its ends, by a pinned tag, a symmetry
+plane or a slip wall normal to the columns, or the axis; a wall or a symmetry plane holds the columns it contains in its plane,
+or the end of the columns normal to it, and one that a column crosses obliquely is
+refused. Under a lateral shrinkage law a pinned node is held along its column alone, and
+moves along the lateral axis as every other node does. A slip wall says how the mesh moves
+and nothing about heat: where it is a plane of symmetry of the problem, the condition set
+names it in `symmetry` too (§5.1.1).
 
 ### 16.4.5 `BoundaryConditionSet`
 
@@ -14539,7 +15463,7 @@ the blowing ratio `R_b = h_eff/h` (Chapter 5, §5.2.3):
 | `NoBlowing` | `NoBlowing()` (the default) | `R_b = 1` |
 | `CouetteFilm` | `CouetteFilm(λ = 0.5)` or `CouetteFilm(; λ)` | `B_λ/(e^{B_λ} − 1)`, `B_λ = 2λ Σ_j N_j c_p,j(T_s)/h`, including signed counterflow |
 | `PropertyRatioFilm` | `PropertyRatioFilm(free_stream; n_Γ = 0.6, volatiles = nothing)` | `B_Γ/(e^{B_Γ} − 1)` with `B_Γ = (ṁ″ c_p,∞/h)(Γ_∞/Γ_g)^n_Γ`, `Γ = k/c_p` |
-| `PoolingFilm` | `PoolingFilm(free_stream; n_Γ = 0.6, n_D = 0.6, g = 10.9e-3, ψ0 = 0.577, Λc = 0.383, Λw = 0.102, volatiles = nothing, diffusion_volume = (;))` | `B_Γ/(e^{B_Γ/ψ} − 1)` with a pooling factor `ψ` falling from about 1 to `ψ_0` (keyword `ψ0`) when the gas at the face is denser than the free stream; on a face with a solved mass film it also sets that film (§5.3.3). The model of an apparatus's upward sample face: on a mesh of two or three dimensions only on a tag whose every face looks along the mesh's last coordinate direction (§15.2.3) |
+| `PoolingFilm` | `PoolingFilm(free_stream; n_Γ = 0.6, n_D = 0.6, g = 10.9e-3, ψ0 = 0.577, Λc = 0.383, Λw = 0.102, volatiles = nothing, diffusion_volume = (;))` | `B_Γ/(e^{B_Γ/ψ} − 1)` with a pooling factor `ψ` falling from about 1 to `ψ_0` (keyword `ψ0`) when the gas at the face is denser than the free stream; on a face with a solved mass film it also sets that film (§5.3.3). The model of an apparatus's upward sample face: on a fixed mesh of two or three dimensions only on a tag whose every face looks along the mesh's last coordinate direction, and refused on a moving one (§15.2.3) |
 | `FunctionBlowing` | `FunctionBlowing(f)` | `R_b = f(face, h, T_inf)`; `f` returns 1 at zero species fluxes, is smooth and accepts dual numbers |
 
 `CouetteFilm` supports signed fluxes. Without a solved mass film
@@ -14600,7 +15524,7 @@ PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
 | `ξ_initial` | initial concentrations: a vector of functions `z -> ξ_j` [kg·m⁻³], one per component, or one function for every component | `nothing`: the first component, if a solid, at its density at 300 K, the others zero |
 | `regions` | a named tuple of `Region`s, which give the initial concentrations in place of `ξ_initial` | `nothing` |
 | `interfaces` | a named tuple of `Contact`s between regions, by interface name | `nothing` |
-| `orientation` | on a mesh of two or three dimensions, the frame of the material's axes at each reference position: a 3 × 3 matrix whose columns are the axes in priority order (wood: grain, radial, tangential) in the mesh's directions followed by the one it does not resolve, the same everywhere; a function of the position (an `SVector`) returning one; `grain_along(d; radial)` or `rings_about(pith; grain)`. `setup` evaluates and checks it at every face centre and needs a fixed mesh; refused on a line (§6.8.5) | `nothing` |
+| `orientation` | on a mesh of two or three dimensions, the frame of the material's axes at each reference position: a 3 × 3 matrix whose columns are the axes in priority order (wood: grain, radial, tangential) in the mesh's directions followed by the one it does not resolve, the same everywhere; a function of the position (an `SVector`) returning one; `grain_along(d; radial)` or `rings_about(pith; grain)`. `setup` evaluates and checks it at every face centre of the reference mesh; on a moving mesh of two dimensions under the column closure the frame at each face is convected with the solid, and on every other moving mesh it is refused, as on a line (§6.8.5) | `nothing` |
 | `tspan` | `(t_start, t_end)` [s] | required |
 | `dt_initial` | the first step `solve` takes by default (its `dt`), and the step behind the automatic output count | `1e-4` s |
 | `output_times` | the saved times `solve` uses by default | `Float64[]`: `min(101, max(11, round((t_end − t_start)/dt_initial/100)))` evenly spaced times over `tspan`, both ends included |
@@ -14691,6 +15615,7 @@ shaped by cells and nodes (`T`, `ξ`, `m`, `z`, `correction_velocity`,
 | `z` | `Matrix{Float64}` | node positions, `n_nodes × n_t` [m] on a moving mesh, `0 × 0` on a fixed one; on a line, `NaN` beyond the outermost live node (that of the line's last face) |
 | `correction_velocity` | `Matrix{Float64}` | node corrections `c = w − v_s` [m/s], `n_nodes × n_t` on a moving mesh (zero without a correction), `0 × 0` on a fixed one; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | cell-centre positions, `n_cells × n_t` [m]; `NaN` in a deactivated cell |
+| `columns` | `NamedTuple` of two matrices | on a moving mesh of two or three dimensions that declares its columns, its lines of nodes along them, one row per line: `base`, the reference coordinates of the line's node at rest (`n_lines × D`) [m], and `thickness`, the chord from that node to the line's far one along the column's direction at the start, the length the thickness stop reads (`n_lines × n_t`) [m]; both empty on every other mesh |
 | `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per boundary tag, the area-weighted face temperature [K]; after deactivation, of the face bounding the live cells on that side; at an adiabatic or symmetry face the temperature through which its cell conducts nothing, the cell's own on a line and on the two-point path (§16.8.3); on the axis of a meridian section, whose faces have no area, the plain mean of the axis cells' temperatures |
 | `surface_T` | `Vector{Float64}` | temperature of the surface faces [K]; `NaN` without a surface |
 | `mass_loss_rate` | `Vector{Float64}` | mass leaving through the boundary tags `solve`'s `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹]; `NaN` without a surface |
@@ -14702,11 +15627,11 @@ shaped by cells and nodes (`T`, `ξ`, `m`, `z`, `correction_velocity`,
 | `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)` over its live faces of the face centre's signed coordinate `x_f·n̄` along `n̄`, the tag's area-weighted mean outward unit normal at the reference positions [m]; on a meridian section the radius of a side, the height of an end, `-0.0` on `:axis`; `NaN` for a tag whose faces close on themselves (the circles of a full annulus) |
 | `surface`, `back` | `Union{Nothing,Symbol}` | the boundary tags whose faces the surface and back series read: `solve`'s `surface` and `back` keywords, by default `:top` and `:bottom` where the mesh has them, `nothing` where it does not; `surface = :axis` refused on a meridian section, `back = :axis` accepted |
 | `extras` | `SolutionExtras` | the secondary series (§16.5.4) |
-| `gas` | `GasDiagnostics` | the saved pore states and the assembled boundary exchange per tag (`get_gas_composition`, `get_boundary_exchange`), and on every mesh `pressure_min`, `pressure_max` (the extremes of the live cells' pore pressure [Pa]) and `orthogonality` (the K-orthogonality defect of the gas transport [rad], 0 on a line with gas transport, `NaN` where no gas moves) per saved time (§16.5.4); on more dimensions the cell and face arrays are empty |
+| `gas` | `GasDiagnostics` | the saved pore states and the assembled boundary exchange per tag (`get_gas_composition`, `get_boundary_exchange`), and on every mesh `pressure_min`, `pressure_max` (the extremes of the live cells' pore pressure [Pa]), `orthogonality` (the K-orthogonality defect of the gas transport [rad]) and `dropped_conductance` (the largest share of a face's conductance along the grain that the two-point flux leaves out), both 0 on a line with gas transport and `NaN` where no gas moves, per saved time (§16.5.4); on more dimensions the cell and face arrays are empty |
 | `snapshots` | `SnapshotStore` or `nothing` | on a mesh of two or three dimensions the states kept at the `snapshots` schedule (§16.5.3); `nothing` on a line |
 | `probes` | `Dict{Symbol,NamedTuple}` | per name of `solve`'s `probes`, `(; point, cell, coordinates, T, ξ)`: the point [m], the cell of the reference mesh holding it and the point's local coordinates there, and the cell's temperature [K] and concentrations (`NC × n_t`) [kg·m⁻³] at every saved time; empty on a line |
 | `events` | `Vector{DeactivationEvent}` | the deactivation events, in order (§16.5.4) |
-| `outcome` | `Symbol` | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`, `:misaligned`) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`) (§16.7.1) |
+| `outcome` | `Symbol` | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:invalid_cell`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`, `:misaligned`) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`) (§16.7.1) |
 | `retcode` | `Symbol` | the integrator's return code (§16.7.1) |
 | `solve_time` | `Float64` | wall time of the solve [s] |
 | `statistics` | `SolverStatistics` | the solver's counters (§16.5.4) |
@@ -14737,7 +15662,7 @@ All top-level exports:
 |---|---|
 | `get_profile(sol, field, i)` | one field at saved time `sol.t[i]`: `:T`; `:ξ` (`NC × n_cells`) or `:ξj` / `:xij` for component `j`; `:m` (`NC × n_cells`) or `:mj`; `:z`, the node positions (on a fixed mesh the mesh's). Deactivated cells, and nodes beyond the outermost live one, are `NaN`; another symbol is an `ArgumentError` |
 | `sol(t)` | the NamedTuple `(; t, T, ξ, m, z, cell_centers)` at any `t` in the span, reconstructed from the integrator's interpolant through the state mapping, with the mask of the last event at or before `t` (`z` empty on a fixed mesh) |
-| `snapshot(sol, k)` | the fields of snapshot `k`, `(; t, T, ξ, m, x, cell_centers, active, P, φ, p)`: temperatures [K], concentrations [kg·m⁻³] and masses [kg; for the mesh's cross-section measure in two dimensions] (`NC × n_cells`), node positions and cell centres as `SVector`s [m], the live cells, the pore pressure [Pa], the porosity and the partial pressures [Pa] (`NC × n_cells`, zero for a condensed component); `T`, `ξ`, `P`, `φ` and `p` `NaN` in a dead cell, and `P`, `φ` and `p` in every cell of a material without gas (compare snapshots field by field with `isequal`). On a line, saved time `k`'s columns, the pore state from `sol.gas` |
+| `snapshot(sol, k)` | the fields of snapshot `k`, `(; t, T, ξ, m, x, cell_centers, active, P, φ, p, cross_section)`: temperatures [K], concentrations [kg·m⁻³] and masses [kg; for the mesh's cross-section measure in two dimensions] (`NC × n_cells`), node positions and cell centres as `SVector`s [m], the live cells, the pore pressure [Pa], the porosity, the partial pressures [Pa] (`NC × n_cells`, zero for a condensed component) and the mesh's cross-section measure at the kept state (`extras.cross_section_area_history` at that time); `T`, `ξ`, `P`, `φ` and `p` `NaN` in a dead cell, and `P`, `φ` and `p` in every cell of a material without gas (compare snapshots field by field with `isequal`). On a line, saved time `k`'s columns, the pore state from `sol.gas` |
 | `snapshot_times(sol)` | the snapshots' times [s]; `sol.t` on a line |
 | `open_snapshots(path, prepared)`, `snapshot(store, prepared, k)` | the `SnapshotStore` a snapshot file holds, for the problem `prepared = setup(problem; …)` set up as the solve set it up (a file of another problem, format or version refused; a truncated last record dropped with a warning), and the fields of its snapshot `k` without a solution |
 | `probe(sol, field, point; snapshot, interpolate = false)` | `field` (`:T`, `:ξ` or `:ξj`, `:m` or `:mj`, `:P`, `:φ`, `:p` or `:pj`; the pore state `NaN` without gas) at `point`, `D` coordinates of the reference mesh (`(r, z)` on a meridian section), in snapshot `snapshot`: the value of the cell holding it, plus with `interpolate = true` the cell's least-squares gradient over its neighbours' centres (no mirror datum) times the offset to the point's position in the snapshot; a point in no cell is refused |
@@ -14747,7 +15672,7 @@ All top-level exports:
 | `write_vtk(sol, path; fields = (:T, :ξ, :m))` | with `WriteVTK` loaded, one `<path>_<k>.vtu` per snapshot and the time index `<path>.pvd`, the paths returned; `fields` also takes `:P`, `:φ` and `:p` (arrays `P`, `phi`, `p_<gas>`) (§16.1.2) |
 | `interior_events(sol)` | the events of `sol` whose cell left from under live cells; a cavity is never among them, since it ends the solve |
 | `displaced_residue(sol)` | per invocation, the condensed mass the events moved into their receivers and that mass as a fraction of the column's initial condensed mass (§10.7) |
-| `succeeded(sol)` | `true` for `retcode` `:Success`, and for `:Terminated` with outcome `:burned_out` or `:min_thickness`; `false` for `:interior`, `:Failure`, and a termination by a callback of yours |
+| `succeeded(sol)` | `true` for `retcode` `:Success`, and for `:Terminated` with outcome `:burned_out` or `:min_thickness`; `false` for every other outcome (`:interior`, `:invalid_cell`, `:misaligned`, the end of the transport domain), for `:Failure`, and for a termination by a callback of yours |
 | `completed(sol)` | `true` for `:Success` only, the end of the time span reached |
 | `conservation_audit(sol[, recorder])` | the mass and energy closures (§16.12) |
 | `get_gas_composition(sol; basis = :mole)` | the gas fractions in `sol.gas.species` order, by `:mole` or `:mass`, zero at vacuum |
@@ -14782,7 +15707,7 @@ mesh's cross-section measure (§6.4.2), and per-area quantities do not depend on
 | `evaporation_rate`, `condensation_rate` | kg·m⁻²·s⁻¹ | gross exchange of the phase changes of the live cells, the liquid that becomes vapour and the vapour that condenses, each non-negative, per unit initial surface area; zero without phase changes |
 | `back_temperature` | K | temperature of the back faces |
 | `total_mass` | kg·m⁻² | summed component masses, per unit initial surface area |
-| `thickness_history` | m | on a line, distance from the first node to the outermost live node; `NaN` on more dimensions |
+| `thickness_history` | m | on a line, distance from the first node to the outermost live node; on a moving mesh of more dimensions that declares its columns, the mean of the columns' thicknesses (`sol.columns`), each weighted by the part of the base its line of nodes stands on (plain shares where the base is the axis, which has no area): the body's volume over its base under the column closure on a slab and on a meridian section with axial columns, the mean of the columns' lengths under the potential closure and a prescribed mesh velocity; `NaN` on every other mesh |
 | `min_cell_thickness` | m | smallest extent of a live cell (its mean chord along an axis, in the section on a meridian section); on a line the thickness of the thinnest live cell |
 | `surface_mass_flux` | kg·m⁻²·s⁻¹ | outward mass flux of the surface faces |
 | `surface_heat_flux_net` | W·m⁻² | heat flux the surface condition applies, positive into the domain (under a prescribed temperature, the conducted flux); holds no radiation under `RADIATIVE_TRANSFER` |
@@ -14793,21 +15718,29 @@ mesh's cross-section measure (§6.4.2), and per-area quantities do not depend on
 | `radiation_absorbed`, `radiation_emitted`, `radiation_back` | W·m⁻² | radiation crossing the exposed face inward and outward, and the net radiation leaving through the back face (zero at a mirror), per unit face area; their balance is what the cells take in (zero without `RADIATIVE_TRANSFER`) |
 | `surface_emissivity`, `surface_conductivity` | –, W·m⁻¹·K⁻¹ | emissivity of the cell under each surface face and its conductivity normal to the face (on a mesh of more dimensions `n·K·n` of the cell's tensor at the face), area-weighted over the surface faces |
 | `back_heat_flux` | W·m⁻² | heat flux the back condition applies, positive into the domain |
-| `MLR_gauge` | kg·m⁻²·s⁻¹ | mass-loss rate per unit initial surface area, `mass_loss_rate · A(t)/A₀` |
-| `cross_section_area_history` | m², m, sr or rad | the cross-section measure `A(t)`: a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad] |
+| `MLR_gauge` | kg·m⁻²·s⁻¹ | mass-loss rate per unit initial surface area: `mass_loss_rate` times the surface faces' current area over their initial one |
+| `cross_section_area_history` | m², m, sr or rad | the cross-section measure in force: a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad]. Under a lateral shrinkage law a line's area follows the law and a planar mesh's depth its square root; the wedge angle stays, the radii carrying the law |
 | `live_cells` | – | number of live cells |
 | `deactivation_times` | s | time of every deactivation, one entry per deactivated cell, in order (not indexed by saved time) |
 | `live_mass`, `live_energy` | kg, J | mass and energy of the live cells |
 | `mass_outflow`, `energy_rate` | kg·s⁻¹, W | mass outflow and enthalpy rate of the live region, through every boundary tag |
 | `regularized_gradients` | – | number of live cells whose conduction gradient is a regularized fit (meshes of more dimensions, the mirror datum of a symmetry or axis face counting in a fit; 0 on a line and on the two-point path, §16.8.3) |
 | `gradient_support` | – | smallest normalized determinant of the live cells' gradient fits (meshes of more dimensions; NaN on a line and on the two-point path) |
+| `row_tilt` | rad | on a moving mesh of two or three dimensions that declares its columns, the largest angle between a face across the columns and its direction at the start, every such face read; `NaN` on every other mesh |
+| `row_alternation` | – | on a moving mesh of two dimensions that declares its columns, with gas transport or without, how far its rows alternate from one column to the next (`Pyrolysis.Meshes.row_alternation`): the slope of rows that zigzag from each column to the next, zero but for round-off on rows that tilt evenly, hump, bend once, or rise over two columns and fall over the next two; `NaN` on every other mesh. Under gas transport the solve ends where it passes 0.2 (§16.7.1) |
+| `corner_fraction` | – | on a moving mesh of two or three dimensions, the smallest over the live cells of the Jacobian determinant of a cell's map at a corner over its mean over the corners: one on a parallelogram, zero where a cell folds. The solve ends where it falls to 0.05 (§16.7.1); `NaN` on a line and on a fixed mesh |
 
-`sol.gas` (a `GasDiagnostics`) holds three series of the same kind on every mesh:
+`sol.gas` (a `GasDiagnostics`) holds four series of the same kind on every mesh:
 
 | Key | Units | Meaning |
 |---|---|---|
 | `pressure_min`, `pressure_max` | Pa | smallest and largest pore pressure of the live cells; `NaN` for a material without gas |
 | `orthogonality` | rad | the K-orthogonality defect of the gas transport (`Pyrolysis.Kernels.gas_orthogonality`): over the interior faces between live cells, a sealed one excepted, and the boundary faces under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC` (`Pyrolysis.Kernels.exchanging_faces`), the largest angle between `C n`, `C` the tensor of the Darcy mobility or of the wall transfer in the frame of the face, and the line the two-point flux is taken along; a side whose `C n` is at most `1e-10` of its largest coefficient along the axes counts none; 0 on a line with gas transport, `NaN` where no gas moves |
+| `dropped_conductance` | – | over the same faces, the largest share of a face's gas conductance along the grain that its two-point flux leaves out (`Pyrolysis.Kernels.dropped_conductance`): on rows tilted by `θ` whose grain runs along the rows or the columns `c₂ tan θ/c₁`, `c₁` and `c₂` the conductances along the grain and across it. On a moving mesh the solve ends where it passes 0.3 (§16.7.1), and on a fixed mesh no stop reads it; 0 on a line with gas transport, `NaN` where no gas moves |
+
+The series of the tilt, the alternation and the dropped conductance hold the output times
+alone, and a tilt that comes and goes between two of them is not in them; none of them
+bounds the error of the gas flux (§6.8.4).
 
 `sol.events` lists one `DeactivationEvent` (`Pyrolysis.Deactivation`) per
 deactivated cell, with the fields `t` [s], `invocation` (numbered from one,
@@ -14826,9 +15759,14 @@ that first event (Chapter 9, §9.3; Technical Reference §14).
 `sol.statistics` is a `SolverStatistics` with the fields `accepted`,
 `rejected`, `rhs_evaluations`, `jacobians`, `linear_solves`,
 `nonlinear_failures`, `domain_rejections` (proposals the domain test
-rejected), `largest_constraint_residual` (the largest scaled algebraic-row
-residual of the accepted states, one or below passing; zero for a fixed-step
-solve) and `invocations` (deactivation invocations that deactivated cells).
+rejected), `transport_rejections` (evaluations of the residual and of its Jacobian in
+which a face's transport solve failed, §15.10), `pressure_error_evaluations` (evaluations
+of the pressure norm of §16.7.1), `largest_constraint_residual` (the largest scaled
+algebraic-row residual of the accepted states, one or below passing; zero for a fixed-step
+solve), `invocations` (deactivation invocations that deactivated cells), and two counts of
+the split linear solve (§16.8.2), zero under any other: `linear_products`, the products
+with `W` its solves took, each iteration's and the one more that checks a converged
+solution, and `whole_factorizations`, the matrices `W` it factored whole.
 
 ---
 
@@ -14841,10 +15779,10 @@ match.
 
 | Choice | Selected by | Values | Default |
 |---|---|---|---|
-| Mesh motion | `use_ale` | fixed, moving (`w = v_s + c`) | fixed |
+| Mesh motion | `use_ale` | fixed, moving (`w = v_s + c` on a line; on two or three dimensions by the mesh closure) | fixed |
 | Radiation | `radiation_model` | `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER` | `SURFACE_ABSORPTION` |
-| Gas transport | material model and complete mass conditions | `LumpedTransfer` or `DustyGas`, where gas can move (a mass condition that passes gas, or a transport coefficient that is not zero): on a line, and on a fixed mesh of two or three dimensions aligned with the transport to 1° (`gas_orthogonality`, reported per saved time as `sol.gas.orthogonality`), each side's coefficients taken along the face normal; EOS for every gas-bearing material, including sealed gas | from the problem |
-| Cross section | the material's `lateral_shrinkage_law` | fixed, variable (needs `use_ale = true` and planar coordinates) | fixed |
+| Gas transport | material model and complete mass conditions | `LumpedTransfer` or `DustyGas`, where gas can move (a mass condition that passes gas, or a transport coefficient that is not zero): on a line, on a fixed mesh of two or three dimensions, and on a moving mesh of two dimensions under the column closure, where a mesh of more than one dimension starts aligned with the transport to 1° (`gas_orthogonality`, reported per saved time as `sol.gas.orthogonality`), each side's coefficients taken along the face normal; EOS for every gas-bearing material, including sealed gas | from the problem |
+| Cross section | the material's `lateral_shrinkage_law` | fixed; variable, which needs `use_ale = true` and a planar line, or a mesh of quadrilaterals under the column closure with its columns along a coordinate axis (on a meridian section along the axis of revolution): the depth of a planar section, or the radii of a meridian one, follow the law's square root, and every node moves along the lateral axis by the uniform stretch, towards the symmetry plane or slip wall across that axis or else the middle of the section at the start, on a meridian section towards the axis of revolution whether or not the mesh reaches it | fixed |
 | Energy state | `energy_state` | `:temperature`, `:enthalpy` | `:temperature` |
 | Deactivation | `deactivation` | off, on | off |
 | Correction | `correction`, or by rule | `NoCorrection()`; `EquidistributionCorrection()` where the mesh moves, deactivation is on and some cell can vanish (its components, converted completely, leave less condensed mass than `threshold` of its initial condensed mass); `PrescribedCorrection(w)` | by rule |
@@ -14852,11 +15790,11 @@ match.
 | Held components | the problem's `regions` | every cell holds every component; or, where the regions name their `components`, a mask whose rows of the components a cell does not hold are identity rows | every component |
 | Contact and seals | the problem's `interfaces` | perfect, open contact; a finite contact conductance in series with the half cells; a seal against gas | perfect, open |
 | Material axis | the line's `material_axis`; on a mesh of more dimensions the first axis of the problem's `orientation` | `along_axis(material, axis)` where a component has a `PerAxis` property; refused on a line without a declared axis and on a mesh of more dimensions without an orientation | none declared |
-| Mesh closure (two or three dimensions) | `closure`, `slip` | `:potential`, one multiplier per cell, the node velocities of least lumped-volume norm with the pinned nodes at rest and the `slip` components zero; `:balance`, the balance rows of a single column of cells; a `PrescribedCorrection` replaces either; under each the symmetry tags' normal components and, on a meridian section, the axis nodes' radial components held at zero | `:potential` |
-| Orientation (two or three dimensions, fixed mesh) | the problem's `orientation` | a 3 × 3 frame, a function of the position returning one, `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated and checked at every face centre; where the material's conductivity laws differ between its axes, each cell's conductivity along each axis and each face's tensor formed in the frame there, isotropic conduction otherwise; where gas moves and its permeability or gas transfer coefficient laws differ between axes (`transport_groups`), each cell's transport coefficients and conductivity along each axis, each side's coefficient along a face's normal `Σₐ cₐ (pₐ·n)²` in the frame of that face | `nothing`: isotropic conduction and gas transport |
-| Conduction form (two or three dimensions, fixed mesh) | the mesh, the orientation and the material's laws | two-point where, at every face that carries heat or gas, the conductivity and, where gas moves, the gas transport coefficients carry the flux along the line the two-point flux is taken along whatever the state (`TwoPoint`; the Jacobian's cell rows reach one face); otherwise with the part along the faces read with the cells' gradients (two faces) | by rule |
+| Mesh closure (a moving mesh of two or three dimensions) | `closure`, `slip` | `:column` and `:potential`, each one multiplier per cell and the node velocities of least lumped-volume norm that satisfy every live cell's volume balance, the pinned nodes at rest and the `slip` components zero: under `:column` every node keeps to the direction of its column, which the mesh declares, and every line of nodes along the columns has one node at rest, at one of its ends; under `:potential` a node moves in every direction no wall holds. A `PrescribedCorrection` gives every node's velocity in their place. Under each of the three the symmetry tags' normal components and, on a meridian section, the axis nodes' radial components are held at zero | `:column` on a mesh of quadrilaterals that declares its columns, `:potential` on every other |
+| Orientation (two or three dimensions; on a moving mesh, two under the column closure) | the problem's `orientation` | a 3 × 3 frame, a function of the position returning one, `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated and checked at every face centre at the start, and on a moving mesh convected there with the solid, the first axis exactly along the material line it starts on and the second kept normal to it; where the material's conductivity laws differ between its axes, each cell's conductivity along each axis and each face's tensor formed in the frame there, isotropic conduction otherwise; where gas moves and its permeability or gas transfer coefficient laws differ between axes (`transport_groups`), each cell's transport coefficients and conductivity along each axis, each side's coefficient along a face's normal `Σₐ cₐ (pₐ·n)²` in the frame of that face | `nothing`: isotropic conduction and gas transport |
+| Conduction form (two or three dimensions) | the mesh, the orientation and the material's laws | two-point on a fixed mesh where, at every face that carries heat or gas, the conductivity and, where gas moves, the gas transport coefficients carry the flux along the line the two-point flux is taken along whatever the state (`TwoPoint`; the Jacobian's cell rows reach one face); otherwise, and on every moving mesh, with the part along the faces read with the cells' gradients (two faces) | by rule |
 
-The coordinate system and the cross-section measure are the mesh's.
+The coordinate system and the cross-section measure at the start are the mesh's.
 
 Choosing for common scenarios:
 
@@ -14872,17 +15810,24 @@ Choosing for common scenarios:
   bulk density below its yield times the reactant's (a light char or foam) and
   solve with `use_ale = true`.
 - Lateral shrinkage or intumescence: give the material a
-  `lateral_shrinkage_law` and solve with `use_ale = true`.
+  `lateral_shrinkage_law` and solve with `use_ale = true`, on a planar line or on a mesh
+  of quadrilaterals with its columns along a coordinate axis.
+- A shrinking or swelling section: build it with `box_mesh`, whose columns run along its
+  last axis, and solve with `use_ale = true`; the column closure is the default, and gas
+  transport and an `orientation` run with it.
 
 A combination that is not implemented is refused by `setup` with an
-`ArgumentError` before anything is integrated: a lateral shrinkage law without
-`use_ale` or on a non-planar mesh; `RADIATIVE_TRANSFER` on a non-planar mesh,
+`ArgumentError` before anything is integrated: `use_ale` on a mesh whose every node is
+pinned; a lateral shrinkage law without `use_ale`, and on a line that is not planar; on a
+moving mesh a solid or a liquid whose bulk density is a law of temperature;
+`RADIATIVE_TRANSFER` on a non-planar mesh,
 without a radiative condition on either end of the line, with beams on both ends,
 with a `RadiativeBC` that gives its own `ε`,
 with a diffuse `RadiativeFluxBC` that gives its own `absorptivity` (or on a material
 where a component sets one), or with deactivation and an entry at the line's first
 face; a correction without
-`use_ale`; a `PrescribedCorrection` with a reacting material or with deactivation;
+`use_ale`, and one with a reaction of an order other than one; a `PrescribedCorrection`
+with a material that reacts or changes phase, or with deactivation;
 an explicit `lagrangian` list that omits a
 layer interface under the equidistribution correction, or under any correction a
 node of an interface with a finite contact conductance or a seal or between regions
@@ -14891,12 +15836,12 @@ that hold different components; such interfaces and regions with deactivation or
 that hold different components with external mass sources; a mesh whose interior
 faces name an interface the problem does not hold; with deactivation, a
 `band` outside `[threshold, 1)`; an `energy_state` other than `:temperature` or `:enthalpy`;
-on a mesh of two or three dimensions gas transport on a moving mesh (a gas that can
-move), in-depth radiation, the variable cross section, deactivation and the
-equidistribution correction, a `closure` other than `:potential` or `:balance`, and
-`:balance` on more than one column, a symmetry tag of a moving mesh not normal to a
-coordinate axis, and under `:balance` one on an end of the column whose nodes move, a
-`PerAxis` property without an orientation, an orientation on a moving mesh, a frame
+`closure` or `slip` where no closure moves the nodes, on a fixed mesh and under a
+`PrescribedCorrection`;
+on a mesh of two or three dimensions in-depth radiation, deactivation and the
+equidistribution correction, a `closure` other than `:column` or `:potential`,
+`setup`'s `deformation` on a fixed mesh, a
+`PerAxis` property without an orientation, a frame
 that is not a 3 × 3 matrix of finite real numbers with columns orthonormal to `1e-8` at
 some face centre (a ring orientation at a face centred on its pith's line among them),
 under an orientation a face of a symmetry tag or of the axis whose normal is not a
@@ -14911,11 +15856,37 @@ mesh's directions whose transport-matrix membership differs from the first axis'
 gas moves a K-orthogonality defect of the gas transport above 1° at the start
 (`the mesh is not aligned with the gas transport: …`) and an orientation that turns by
 more than 50° between the two cells of an interior face; on a meridian section a
-condition or a symmetry declaration on `:axis`, a frame that does not keep the azimuth a
-principal direction (of the conductivity laws and, where gas moves, of the transport
-laws), and `deformation`; on a line `slip`, `setup`'s `history` and
+condition or a symmetry declaration on `:axis`, and a frame that does not keep the azimuth
+a principal direction (of the conductivity laws and, where gas moves, of the transport
+laws); on a line `slip`, `setup`'s `history` and
 `deformation`, and a `closure` other than `:balance`, and `PyrolysisProblem` refuses an
 orientation there (Chapter 15, §15.2).
+
+On a moving mesh of two or three dimensions `setup` refuses besides:
+
+- how the nodes are held: a symmetry tag whose faces share no normal, and under a
+  `PrescribedCorrection` one not normal to a coordinate axis; a `slip` wall that holds
+  anything but a component `k` or `:normal`, a vector written out among them, and `:normal`
+  on a tag whose faces share no normal; `:column` on a mesh that declares no columns, or
+  where a line of nodes along them has no node at rest, more than one, or one that is not at
+  its end, or a column crosses a wall or a symmetry plane obliquely; and a closure whose
+  balances do not determine the motion
+  (`the closure's rows do not determine the mesh's motion`);
+- gas transport (a gas that can move) and an orientation under `:potential`, under a
+  `PrescribedCorrection` and on hexahedra, and a pooling film. Where gas moves the start is
+  held to the 1° of a fixed mesh, so that a moving mesh carries gas from a start with its rows
+  normal to its columns and the grain along either;
+- a lateral shrinkage law on hexahedra, under a `PrescribedCorrection`, under `:potential`,
+  on columns that do not run along a coordinate axis or are given node by node, and on
+  radial columns of a meridian section; with a wall or a symmetry plane that is not normal
+  to a coordinate axis; with one across the lateral axis whose nodes do not lie in one plane
+  of it; with two of them at different places on a planar section, and with one off the axis
+  of revolution on a meridian section.
+
+`integrate`, and so `solve`, refuses on such a mesh a start with a line of nodes along the
+columns at most `min_thickness` long (a live cell at most as thick, where the mesh declares no
+columns), or with a live cell whose corner fraction (§16.5.4) is at or below 0.05, whatever
+moves the mesh.
 
 ---
 
@@ -14925,28 +15896,28 @@ orientation there (Chapter 15, §15.2).
 |---|---|---|---|
 | `energy_state` | `Symbol` | `:temperature` | The energy unknown of each cell: `:temperature` (the cell temperature) or `:enthalpy` (the sensible-enthalpy inventory) |
 | `abstol` | `Real` | `1e-8` | Absolute tolerance of the temperature rows [K]; the enthalpy rows take `threshold · m_s,i(0) · c_p,ref · abstol`, the other rows derive theirs from `reltol` and `threshold` |
-| `reltol` | `Real` | `1e-6` | Relative tolerance of every row; also scales the mass, position, velocity, radiation and cross-section tolerances, the domain test's constraint allowance, and the widening of a located event's threshold |
-| `threshold` | `Real` or `nothing` | `nothing`, which is `1e-2`, or with `deactivation` at an order other than one `conversion_threshold/10` | `ε_m`, the deactivation threshold as a fraction of a cell's reference; also scales the mass and position tolerances, with or without `deactivation` |
+| `reltol` | `Real` | `1e-6` | Relative tolerance of every row but the node positions; also scales the mass, position, velocity, multiplier, deformation, radiation and cross-section tolerances, the domain test's constraint allowance, and the widening of a located event's threshold |
+| `threshold` | `Real` or `nothing` | `nothing`, which is `1e-2`, or with `deactivation` at an order other than one `conversion_threshold/10` | `ε_m`, the deactivation threshold as a fraction of a cell's reference; also scales, with or without `deactivation`, the mass tolerances and, on a line and under a prescribed mesh velocity, the position and velocity tolerances (not the positions' and the multipliers' where a closure moves a mesh of two or three dimensions, §16.7.1) |
 | `pressure_tolerance` | `Real` | `1.0` | Absolute local pressure-error budget [Pa], with proposed-state pore/thermal/geometry sensitivities |
 | `maxiters` | `Int` | `1_000_000` | Maximum number of integrator steps |
-| `dt` | `Real` | `problem.dt_initial` | First step [s]; the fixed step when `adaptive = false`; the time scale of the node-velocity tolerances |
+| `dt` | `Real` | `problem.dt_initial` | First step [s]; the fixed step when `adaptive = false`; the time scale of the node-velocity and multiplier tolerances |
 | `adaptive` | `Bool` | `true` | Adaptive step control; `false` takes fixed steps of `dt` without the domain test and ends with `:Failure` at the first inadmissible accepted state |
 | `dtmin` | `Real` | `1e-12` | Minimum step [s] |
 | `dtmax` | `Real` | `Inf` | Maximum step [s] |
 | `saveat` | number or vector | `problem.output_times` | Saved times, a vector or a spacing [s]; the final state is always saved; `Float64[]` saves every accepted step; on a mesh of two or three dimensions the times of the series, read by the same rules (`Float64[]`: the start and every accepted step), the integrator keeping its end state only |
 | `callback` | callback, recorder, tuple or `nothing` | `nothing` | An OrdinaryDiffEq callback or `CallbackSet` (each discrete callback a read-only observer), a `ConservationRecorder`, or a tuple of recorders and callbacks |
 | `progress` | `Bool` | `false` | Draw a progress bar, a read-only observer |
-| `use_ale` | `Bool` | `false` | Move the mesh: the node positions and velocities join the state, `w = v_s + c` |
-| `min_thickness` | `Real` | `1e-6` | On a moving mesh, end with `:Terminated` and outcome `:min_thickness` when the live thickness falls below it [m]: on a line the distance from the back node to the outermost live one, on a mesh of two or three dimensions the smallest extent of a live cell, which must start above it; must be positive |
+| `use_ale` | `Bool` | `false` | Move the mesh: the node positions join the state, with the node velocities, `w = v_s + c`, on a line and under a prescribed mesh velocity, and with one multiplier per cell where the column or the potential closure moves a mesh of two or three dimensions |
+| `min_thickness` | `Real` | `1e-6` | On a moving mesh, end with `:Terminated` and outcome `:min_thickness` when the live thickness falls below it [m]: on a line the distance from the back node to the outermost live one, on a mesh of two or three dimensions that declares its columns the length along them of the shortest line of nodes, on one that declares none the smallest extent of a live cell, every one of which must start above it; must be positive |
 | `radiation_model` | `RadiationModel` | `SURFACE_ABSORPTION` | `SURFACE_ABSORPTION` or `RADIATIVE_TRANSFER` (§16.2.6) |
 | `integrator_policy` | `IntegratorPolicy` | `default_policy()` | The integrator with its restart and observer-flag rules and its linear solver (§16.8) |
 | `sources` | sources object | `NoSources()` | External volumetric sources for verification: `Pyrolysis.Assembly.VolumetricSources(mass, energy)` |
-| `deactivation` | `Bool` | `false` | Deactivate cells whose condensed mass, or at an order other than one whose reactive inventory, falls below `threshold` of its reference (§16.11) |
-| `band` | `Real` or `nothing` | `nothing`, which is `max(threshold, 0.1)` when the equidistribution correction moves a layer and `threshold` otherwise | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it |
+| `deactivation` | `Bool` | `false` | Deactivate the cells whose reactive inventory, the mass of every reaction's condensed reactant, falls below `threshold` of its reference (§16.11) |
+| `band` | `Real` or `nothing` | `nothing`, which is `max(threshold, 0.1)` when the equidistribution correction moves a layer and on a fixed mesh, and `threshold` otherwise | `ε_band` in `[threshold, 1)`: on a moving mesh, the contiguous cells below this fraction around a cell that crosses `ε_m` go with it; on a fixed mesh, the spent cells above it, each below this fraction, when they reach the exposed face |
 | `correction` | `Correction` or `nothing` | `nothing`, which is the rule of §16.6 | `NoCorrection()`, `EquidistributionCorrection(...)` or `PrescribedCorrection(w)` (§16.11) |
 | `lagrangian` | vector of node ids or `nothing` | `nothing`, which is the layer interfaces (and, under a correction, the nodes of §16.6's interfaces and held components) | Nodes that always move with the solid, beside the mesh's own |
-| `closure` | `Symbol` or `nothing` | `nothing`, which is `:balance` on a line and `:potential` on a mesh of two or three dimensions | The closure of a moving mesh: on a mesh of two or three dimensions `:potential`, one multiplier per cell with the node velocities of minimum lumped-volume norm, or `:balance`, the balance rows of a single column of cells; a line moves by its balance rows and refuses any other |
-| `slip` | `tag => k` pairs | `()` | On a moving mesh of two or three dimensions, velocity component `k` held at zero on the nodes of `tag`; refused on a line |
+| `closure` | `Symbol` or `nothing` | `nothing`, which is `:balance` on a line, `:column` on a mesh of quadrilaterals that declares its columns and `:potential` on every other mesh of two or three dimensions | The closure of a moving mesh. On two or three dimensions, one multiplier per cell with the node velocities of minimum lumped-volume norm that satisfy every cell's volume balance: `:column`, every node keeping to the direction of its column, on a mesh that declares its columns, each line of nodes along them held at one end; `:potential`, a node moving in every direction no wall holds, meant for a slab between slip walls and no model of a body shrinking freely on several sides. A line moves by its balance rows (`:balance`) and refuses any other. Refused where no closure moves the nodes: on a fixed mesh and under a `PrescribedCorrection` (§16.6) |
+| `slip` | tuple of `tag => k` or `tag => :normal` pairs | `()` | On a mesh of two or three dimensions a closure moves, the walls the mesh slides along: on the nodes of `tag`, velocity component `k` held at zero, or the component along the normal every face of the tag shares, a plane wall at any angle (refused where the faces share none); refused on a line, on a fixed mesh and under a `PrescribedCorrection` |
 | `surface` | `Symbol` or `nothing` | `nothing`, which is `:top` where the mesh has it | The boundary tag whose faces the solution's surface series read; a tag the mesh lacks is refused; it changes nothing in the solve |
 | `back` | `Symbol` or `nothing` | `nothing`, which is `:bottom` where the mesh has it | The boundary tag whose faces the back series read (`back_temperature`, `back_heat_flux`) |
 | `outflow` | `Symbol`, a collection of them, or `nothing` | `nothing`, every boundary tag | The boundary tags whose outflow is the numerator of `mass_loss_rate` and `extras.MLR_gauge`, whose denominators stay the surface's current and initial areas; a tag the mesh lacks is refused; it changes nothing in the solve |
@@ -14983,12 +15954,14 @@ it starts empty):
 | enthalpy inventory (`energy_state = :enthalpy`) | `threshold · m_s,i(0) · c_p,ref · abstol` [J] |
 | condensed component mass of cell `i` | `reltol · threshold · m_s,i(0)` [kg] |
 | gas component mass | initial `pressure_tolerance · M_j · φ_i · V_i/(N_g R T_i)` [kg], supplemented by the proposed-state pressure norm |
-| node position (moving mesh) | `reltol · threshold · h_n,k` for coordinate `k`, `h_n,k` the smallest initial extent along axis `k` of the cells around node `n` (on a line the node distance); no relative share |
-| node velocity (moving mesh) | the position tolerance over `dt` |
-| multiplier of cell `i` (potential closure) | `reltol · threshold · h_i² / dt`, `h_i` the cell's smallest initial extent |
+| node position (a moving line, a prescribed mesh velocity) | `reltol · threshold · h_n,k` for coordinate `k`, `h_n,k` the smallest initial extent along axis `k` of the cells around node `n` (on a line the node distance); no relative share |
+| node velocity (a moving line, a prescribed mesh velocity) | the position tolerance over `dt` |
+| node position (two or three dimensions, the column and the potential closure) | `reltol · h_n,k`; no relative share |
+| multiplier of cell `i` (the column and the potential closure) | `reltol · h_i² / dt`, `h_i` the cell's smallest initial extent |
+| deformation gradient (`deformation = true`) | `reltol` |
 | radiation row (`RADIATIVE_TRANSFER`) | `reltol` times the largest radiation arriving from outside over the time span or `σT⁴` of the hottest initial cell, whichever is larger (at least 1 W/m²) |
-| conversion-history pair (lateral shrinkage) | the cell's mass tolerance |
-| cross-section area and lateral rate (lateral shrinkage) | `reltol · A₀`; the smallest node-velocity tolerance over the initial thickness |
+| conversion-history pair (lateral shrinkage, `history = true`) | the cell's condensed-mass tolerance |
+| cross-section area and lateral rate (lateral shrinkage) | `reltol · A₀`; the smallest `reltol · threshold · h_n,k / dt` over the initial length the rate stretches, a line's thickness, a planar section's lateral extent or a meridian section's largest radius |
 
 The pressure norm evaluates the proposed temperature, masses, pore volume
 and geometry, including caloric inversion in the enthalpy formulation, and on a
@@ -15014,16 +15987,17 @@ How a solve ends:
 |---|---|---|
 | `:Success` | `:none` | reached `tspan[2]` (cells may have been deactivated on the way) |
 | `:Terminated` | `:burned_out` | the last live cell was deactivated |
-| `:Terminated` | `:min_thickness` | a moving mesh thinned below `min_thickness`; on a mesh of two or three dimensions `solve` warns, naming the cell |
+| `:Terminated` | `:min_thickness` | a moving mesh thinned below `min_thickness`; on a mesh of two or three dimensions `solve` warns, naming the line of nodes by its two ends and their tags, or the cell where the mesh declares no columns |
+| `:Terminated` | `:invalid_cell` | on a moving mesh of two or three dimensions, a live cell is about to fold: the Jacobian determinant of its map at a corner fell to 0.05 of its mean over the corners (`extras.corner_fraction`); the solve ends at the crossing, located inside the step, and warns, naming the cell |
 | `:Terminated` | `:interior` | a cell below the threshold lies beneath live cells it cannot leave through, a cavity; `solve` warns, naming the cell and the time |
 | `:Terminated` | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | a cell reached the end of its transport domain (§7.5.2); the solve ends at the crossing and warns, naming the cell |
-| `:Terminated` | `:misaligned` | on a mesh of two or three dimensions, the gas transport's K-orthogonality defect passed 1° at an accepted state, where it depends on the state; the solve ends there and warns, naming the face and the angle (§15.1.1) |
+| `:Terminated` | `:misaligned` | on a fixed mesh of two or three dimensions, the gas transport's K-orthogonality defect passed 1° at an accepted state, where it depends on the state; on a moving mesh of two dimensions with gas transport, the share of a face's gas conductance along the grain that the two-point flux leaves out passed 0.3 (`gas.dropped_conductance`), or the alternation of the mesh's rows from one column to the next passed 0.2 (`extras.row_alternation`). The solve ends there and warns, naming the face and the angle, the share and the tilt of its row, or the alternation (§15.1.1). The two limits end a solve whose gas flux may be far off, and bound no error of one that runs on |
 | `:Terminated` | `:none` | a callback of yours called `terminate!` |
 | `:Failure` | `:none` | the domain test gave up, a fixed step left the physical domain, or a deactivation event left the state inadmissible or the node velocities inconsistent; `solve` warns with the reason |
 | `:MaxIters` | `:none` | `maxiters` steps before the end |
 | `:DtLessThanMin` | `:none` | the step fell below `dtmin`: every proposal was rejected, as where a boundary's surface solve fails in every proposal, and `solve` then warns with the failure's reason (§15.10) |
 | `:DtLessThanMin` | `:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure` | the step fell below `dtmin` while the domain test rejected a cell under gas transport; `solve` warns naming the cell (§8.3, §10.7) |
-| `:DtLessThanMin` | `:invalid_cell` | on a moving mesh of two or three dimensions the domain test was rejecting a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance; `solve` warns naming the cell and the corner node, or the node and its radius |
+| `:DtLessThanMin` | `:invalid_cell` | the step fell below `dtmin` while on a moving mesh of two or three dimensions the domain test rejected a cell whose map has a non-positive Jacobian determinant at a corner, or on a meridian section a node whose radius lies below minus its position tolerance; `solve` warns naming the cell and the corner node, or the node and its radius |
 
 A solve that stops early ends on the last state it accepted, which is saved.
 `succeeded` and `completed` combine the two fields (§16.5.3). Chapter 15
@@ -15051,13 +16025,14 @@ setup(problem; kwargs...) -> PreparedProblem
 | `setup` keyword | Default | Meaning |
 |---|---|---|
 | `energy_state`, `reltol`, `abstol`, `threshold`, `pressure_tolerance`, `use_ale`, `radiation_model`, `correction`, `lagrangian`, `deactivation`, `band`, `closure`, `slip`, `sources` | as in §16.7 | as in §16.7 |
-| `time_scale` | `problem.dt_initial` | time scale of the node-velocity tolerances [s]; `solve` passes its `dt` |
-| `history` | `false` | carry the conversion-history pair (two or three dimensions; on a line a lateral shrinkage law adds it) |
-| `deformation` | `false` | carry the deformation gradient (two or three dimensions; refused on a meridian section) |
+| `time_scale` | `problem.dt_initial` | time scale of the node-velocity and multiplier tolerances [s]; `solve` passes its `dt` |
+| `history` | `false` | carry the conversion-history pair (two or three dimensions; a lateral shrinkage law adds it on every mesh); the reactions feed it under a lateral shrinkage law alone, and without one `G_i` keeps its start value |
+| `deformation` | `false` | carry the deformation gradient, the identity at the start (a moving mesh of two or three dimensions); on a meridian section the gradient in the section, the circumferential stretch following from the positions (`Pyrolysis.Meshes.hoop_stretch`) |
 
 `history` and `deformation` apply to the meshes of two and three dimensions
-only and are `setup`'s alone, which `solve` does not take (§16.3.2); on a line
-they are refused, as is `slip`. `setup` returns a `PreparedProblem` with the fields `problem`, `def`
+only and are `setup`'s alone, which `solve` does not take; on a line
+they are refused, as is `slip`, and `deformation` is refused on a fixed mesh. `setup`
+returns a `PreparedProblem` with the fields `problem`, `def`
 (the definition the residual reads: `layout`, `setup`, `kernels`, `closure`,
 `sources`), `ws` (its buffers), `u0` (the consistent initial state), `reltol`,
 `abstol` (the per-row vector), `jacobian` (the colored Jacobian cache), `T0`
@@ -15092,7 +16067,7 @@ sol2 = integrate(cp; integrator_policy = fbdf_policy())
 ## 16.8 Integrator, linear solver and Jacobian
 
 See Chapters 8 and 11 and Technical Reference §15. The policy constructors,
-`StructuredKLU` and `StructuredUMFPACK` are top-level exports.
+`StructuredKLU`, `StructuredUMFPACK` and `SplitUMFPACK` are top-level exports.
 
 ### 16.8.1 Integrator policies
 
@@ -15104,8 +16079,8 @@ integrator's initial-step estimate at the state the event left), and the
 **observer-flag** rule, what a read-only observer does with the integrator's
 derivative-discontinuity flag (`:keep` leaves it raised, `:clear` clears it).
 Each constructor takes the linear solver `ls` as its argument. Without it the
-policy takes the mesh's when the integrator is built,
-`default_linear_solver(topology)` (§16.8.2); with it the policy keeps `ls` on
+policy takes that of the mesh and its state when the integrator is built,
+`default_linear_solver(topology, layout)` (§16.8.2); with it the policy keeps `ls` on
 every mesh:
 
 | Constructor | Method | Restart | Observer flag |
@@ -15137,21 +16112,33 @@ solve(problem; integrator_policy = fbdf_policy(StructuredKLU()))   # KLU on ever
 
 ### 16.8.2 The linear solver
 
-The default linear solver is the mesh's,
-`Pyrolysis.Integration.default_linear_solver(topology)`: on a line
-`StructuredKLU(inner = KLUFactorization(check_pattern = false))`, KLU on the
-entries of the integrator's matrix `W = J − M/(γΔt)` that have been nonzero at
-some step of the solve, the structure analysed afresh only when that union of
-entries grows; on a mesh of two or three dimensions `StructuredUMFPACK()`,
-UMFPACK behind the same union, each grown union ordered by AMD under the
-symmetric strategy and each fresh `W` factored in full, with no option. Either
-is named as a policy's argument on any mesh. Any LinearSolve factorization of a
-`SparseMatrixCSC` is accepted as well, and factors `W` with no union;
+The default linear solver follows the mesh and its state,
+`Pyrolysis.Integration.default_linear_solver(topology, layout)`:
+
+| Linear solver | Default on | The solve of the integrator's matrix `W = J − M/(γΔt)` |
+|---|---|---|
+| `StructuredKLU(inner = KLUFactorization(check_pattern = false))` | a line | KLU on the entries of `W` that have counted at some step of the solve, above the round-off of their row in the unknowns' tolerances, the structure factored afresh only when that union of entries grows |
+| `StructuredUMFPACK()` | a fixed mesh of two or three dimensions, and one under a prescribed mesh velocity | UMFPACK behind the same union, each grown union ordered by AMD under the symmetric strategy and each fresh `W` factored in full; no option |
+| `SplitUMFPACK()` | a mesh of two or three dimensions the column or the potential closure moves | behind the same union, the block of the mesh's unknowns (the node positions, the multipliers or node velocities, and the deformation gradients) and the block of the physics' unknowns factored apart by UMFPACK, and GMRES on the union preconditioned by the two; no option |
+
+`default_linear_solver(topology)`, without the state's layout (`cp.def.layout`), gives the
+first two alone. A `SplitUMFPACK` solve takes at most `SPLIT_PRODUCTS = 10` products with
+the union in its iteration, stopping where the iteration's estimate of the residual is
+`SPLIT_TOLERANCE = 1e-9` of the right-hand side in the rows' units; it then forms the
+solution's own residual with one product more and keeps the solution where that is within
+`SPLIT_ACCEPT = 1e-8`. Otherwise it factors the whole union and takes that solution.
+`statistics.linear_products` counts the products and `statistics.whole_factorizations` the
+matrices factored whole (§16.5.4; §8.4, §11.4).
+
+Each of the three is named as a policy's argument on any mesh. Any LinearSolve factorization
+of a `SparseMatrixCSC` is accepted as well, and factors `W` with no union;
 `UMFPACKFactorization()` and plain `KLUFactorization()` are the ones the test
-suite runs. Repeated solves under each of the four are bit-identical;
-`StructuredUMFPACK` holds the process's BLAS at one thread while it factors, so
-its results do not depend on the thread count, which `UMFPACKFactorization()`'s
-last bits follow (§8.4).
+suite runs. Repeated solves under each of the five are bit-identical;
+`StructuredUMFPACK` and `SplitUMFPACK` hold the process's BLAS at one thread while they
+factor, so their results do not depend on the thread count, which
+`UMFPACKFactorization()`'s last bits follow (§8.4). The three of the table return a solution
+that is not finite, with the code `Infeasible`, for a singular `W` and for a right-hand side
+that is not finite.
 
 ```julia
 using LinearSolve: UMFPACKFactorization
@@ -15166,14 +16153,19 @@ The policy's argument is the linear solver (Chapter 11, §11.4).
 
 The Jacobian is colored sparse forward-mode automatic differentiation on a
 sparsity pattern built from the mesh connectivity: a column coloring groups
-columns with no row in common (a periodic tiling of the cells on a fixed lattice
-of two or three dimensions, where it is valid and as small as the largest row;
-the greedy coloring elsewhere, §11.2.2), and one dual-number evaluation of the
+columns with no row in common (a periodic tiling of the cells on a lattice of two or
+three dimensions, and of its nodes beside them on a lattice of quadrilaterals the column
+or the potential closure moves, where the tiling is valid and as small as the largest row;
+the greedy coloring elsewhere, as on moving hexahedra, under a prescribed mesh velocity and
+with `deformation = true`, §11.2.2), and one dual-number evaluation of the
 residual per batch of up to 24 colors fills the matrix. It is exact to
 round-off in every configuration, and there is no keyword or strategy to
 choose. A dense forward-mode Jacobian is the reference the test suite holds it
-against. The building blocks are in `Pyrolysis.ColoredJacobian` (and
-`Internal`):
+against. A node coordinate the column or the potential closure never moves
+(`Pyrolysis.Closures.held_positions(cp.def.closure)`) takes no color: its row is zero, so
+its column multiplies nothing in a step, and the matrix keeps the column's diagonal alone, a
+stored zero, where the dense reference holds the residual's partials. The building blocks
+are in `Pyrolysis.ColoredJacobian` (and `Internal`):
 
 | Function | Meaning |
 |---|---|
@@ -15307,9 +16299,9 @@ top-level exports; deactivation is switched by `solve` keywords.
 
 | Keyword | Default | Effect |
 |---|---|---|
-| `deactivation` | `false` | deactivate cells whose condensed mass falls below `threshold` of their initial condensed mass |
-| `threshold` | `1e-2`; `conversion_threshold/10` at an order other than one | `ε_m`; a cell that starts without condensed mass, or at such an order without reactive lineage, never deactivates |
-| `band` | `max(threshold, 0.1)` when the equidistribution correction moves a layer, else `threshold` | `ε_band` in `[threshold, 1)`, read on a moving mesh |
+| `deactivation` | `false` | deactivate the cells of a line whose reactive inventory, the mass of every reaction's condensed reactant, falls below `threshold` of its reference |
+| `threshold` | `1e-2`; `conversion_threshold/10` at an order other than one | `ε_m`; a cell that starts without condensed mass or without reactive lineage, or that keeps a hundredth or more of its volume once converted, never deactivates |
+| `band` | `max(threshold, 0.1)` when the equidistribution correction moves a layer and on a fixed mesh, else `threshold` | `ε_band` in `[threshold, 1)` |
 | `correction` | the rule of §16.6 | `NoCorrection()`, `EquidistributionCorrection(...)` or `PrescribedCorrection(w)` |
 | `lagrangian` | the layer interfaces | node ids that always move with the solid |
 | `use_ale` | `false` | a moving mesh, which the correction requires |
@@ -15320,12 +16312,13 @@ mesh the outermost cell below `ε_m` goes, with the contiguous live cells around
 below `ε_band`, in one merge into the live cell beneath the run, or, for a run from
 the innermost cell under spent cells, into the live cell above it; the receiver
 takes their inventories and volume, nothing is lost, and the live cells above the
-run move down into its slots. On a fixed mesh only the outermost live cell can go,
-while it is below `ε_m`: the receiver keeps its volume and takes the condensed
-inventories, and the dead cell's gas is vented and recorded on the event. A dead
+run move down into its slots. On a fixed mesh cells leave from the exposed side only:
+the outermost live cell while it is below `ε_m`, or a cell below `ε_m` with the spent
+cells above it, each below `ε_band`: the receiver keeps its volume and takes the condensed
+inventories, and the dead cells' gas is vented and recorded on the events. A dead
 cell's rows become identity rows, the boundary conditions move to the face of the
 outermost live cell, and the state length and the Jacobian's pattern never change.
-Each event is located at the first time a live cell's condensed mass reaches its
+Each event is located at the first time a live cell's reactive inventory reaches its
 threshold and applied there, the threshold and the band widened by `reltol`; at
 the end of every step the cells below the threshold go in one event, the safety
 net for a crossing the location does not see. The outcomes are those of
@@ -15374,7 +16367,7 @@ sol = solve(problem; use_ale = true, deactivation = true,
 
 | Name | Value | Submodule |
 |---|---|---|
-| `CORRECTION_BAND` | `0.1`, the default band under a moving correction | `Pyrolysis.Integration` |
+| `CORRECTION_BAND` | `0.1`, the default band under a moving correction and on a fixed mesh | `Pyrolysis.Integration` |
 | `ACTIVATION_TIME_FACTOR` | `1.8`, the default `λ_τ` | `Pyrolysis.Closures` |
 | `EQUIDISTRIBUTION_TIME` | `720.0` s, a fixed time for `EquidistributionCorrection(τ = …)` | `Pyrolysis.Closures` |
 | `DT_AFTER_EVENT` | `1e-6` s, the `:forced_dt` restart step | `Pyrolysis.Integration` |
@@ -15429,7 +16422,8 @@ audit.mass.relative, audit.energy.relative
 The series behind the trapezoid are `sol.extras.live_mass`, `live_energy`,
 `mass_outflow` and `energy_rate` (§16.5.4). The masses are the states, so
 mass is conserved exactly whatever the tolerance; the energy ledger closes in
-both energy forms (Technical Reference §16).
+both energy forms (Technical Reference §16). Under the split linear solve (§16.8.2) a
+ledger that otherwise closes to round-off closes to the residual that solve accepts.
 
 The residual itself is reachable for custom loops:
 `Pyrolysis.Assembly.residual!(du, u, cp.def, t, cp.ws)` writes the row
@@ -15463,15 +16457,15 @@ Technical Reference chapter.
 | `use_ale` | `false` |
 | `min_thickness` | `1e-6` m |
 | `radiation_model` | `SURFACE_ABSORPTION` |
-| `integrator_policy` | `default_policy()`: `Rodas5P` with the heuristic restart and the mesh's linear solver (`StructuredKLU()` on a line, `StructuredUMFPACK()` on two or three dimensions) |
+| `integrator_policy` | `default_policy()`: `Rodas5P` with the heuristic restart and the mesh's linear solver (`StructuredKLU()` on a line; on two or three dimensions `SplitUMFPACK()` where the column or the potential closure moves the mesh, `StructuredUMFPACK()` on a fixed mesh and under a prescribed mesh velocity) |
 | `sources` | `NoSources()` |
 | `deactivation` | `false` |
-| `band` | `max(threshold, 0.1)` under a correction that moves a layer, else `threshold` |
+| `band` | `max(threshold, 0.1)` under a correction that moves a layer and on a fixed mesh, else `threshold` |
 | `correction` | `EquidistributionCorrection()` where the mesh moves, deactivation is on and a cell can vanish; else `NoCorrection()` |
 | `lagrangian` | the layer interfaces under the equidistribution correction, and under a correction the nodes of interfaces with a finite contact conductance or a seal and between regions holding different components; else none |
 | `surface`, `back` | `:top`, `:bottom` where the mesh has them; else `nothing` |
 | `outflow` | `nothing`: every boundary tag |
-| `closure` | `:balance` on a line, `:potential` on a mesh of two or three dimensions |
+| `closure` | `:balance` on a line; `:column` on a mesh of quadrilaterals that declares its columns; `:potential` on every other mesh of two or three dimensions |
 | `slip` | `()` |
 | `snapshots` | `nothing`: the output times |
 | `snapshot_file` | `nothing`: in memory |
@@ -15532,7 +16526,8 @@ Technical Reference chapter.
 | mesh `coordinates` | `Planar()` |
 | mesh `cross_section` | on a line `1.0` (planar, m²), `1.0` (cylindrical, m), `4π` (spherical, sr); on a mesh of quadrilaterals `1.0` (planar depth, m) and `2π` (cylindrical, the wedge angle of a meridian section, rad); `1.0` on hexahedra |
 | mesh `bottom`, `top`, `fixed`, `lagrangian`, `material_axis` | `:bottom`, `:top`, `false`, `Int[]`, `nothing` |
-| `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh` `pinned` | `nothing`: the faces tagged `:bottom` where the mesh has that tag, else none (none on a polar mesh) |
+| `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh` `pinned` | `nothing`: on a box the side its columns start from, none where that is the axis `r = 0`; on a `cell_mesh` the faces tagged `:bottom` where the mesh has that tag, else none; none on a polar mesh |
+| `box_mesh`, `cell_mesh` `columns` | `nothing`: a box's last axis, or none where its `transform` bends the lines; none on a `cell_mesh` (a `sector_mesh` declares its rays, an `annulus_mesh` none) |
 | `stretched_mesh` `stretch_from` | `:top` |
 
 ### 16.13.5 Correction, integrator and linear solver
@@ -15547,6 +16542,9 @@ Technical Reference chapter.
 | `FAILURE_MEMORY_GROWTH`, `FAILURE_MEMORY_STEPS` | `1.25`, `20` |
 | `MAX_CONSTRAINT_REJECTIONS` | `50` |
 | `StructuredKLU` `inner` | `KLUFactorization(check_pattern = false)` |
+| the most products with `W` of a `SplitUMFPACK` solve's iteration, the check of its solution taking one more | `SPLIT_PRODUCTS = 10` (`Pyrolysis.Integration`) |
+| the iteration's estimate of the residual at which it stops, over the right-hand side's, rows in units of the diagonal times the row's tolerance | `SPLIT_TOLERANCE = 1e-9` (`Pyrolysis.Integration`) |
+| the solution's own residual, in the same units, above which `W` is factored whole | `SPLIT_ACCEPT = 1e-8` (`Pyrolysis.Integration`) |
 | colors per dual-number batch of the Jacobian | up to `24` |
 
 ### 16.13.6 Kernel constants and limits
@@ -15565,12 +16563,18 @@ Technical Reference chapter.
 | floors of a collapsed face or cell on a mesh of two or three dimensions, `ℓ = 1e-8 · h` with `h` the mesh's `reference_length` | an area vector per unit measure shorter than `√2 ℓ^(D−1)` (on a meridian section the edge, shorter than `√2 ℓ`) floored smoothly at `ℓ^(D−1)`; a cell's centre guarded within `2 · 1e-8 · h^D` of a zero volume per unit measure (the section's area on a meridian section) | `LENGTH_FLOOR_FRACTION` (`Meshes`) | §13 |
 | face-area floor of the relative fluxes on a meridian section | `1e-8` of each face's reference area; a face of zero reference area (on the axis) carries none | `AREA_FLOOR_FRACTION` (`Kernels`) | §11 |
 | a material's frame at a face centre | every entry of `QᵀQ − I` at most `1e-8`; the frame used as given | `FRAME_TOLERANCE` (`Problem`) | §7 |
-| principal-direction tests under an orientation, at a face that takes the mirror datum (in either form of the conduction) and, on a meridian section, at every face | the face's normal, and on a meridian section the azimuth, a principal direction of each group of axes that share a conductivity law (both also of each that shares a gas transport law, where gas moves), in the frame at the face, within an absolute `1e-8`; at a mirror face at the start `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|`, with the conductivities of the face's cell at the initial temperature and composition; a pooling film's face, on a mesh of more dimensions, has `n_D ≥ 1 − 1e-8` along the last coordinate direction | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
-| K-orthogonality of the gas transport on a fixed mesh of more dimensions | the largest angle at the faces that carry gas between `C n` and the line of the two-point flux (§9.3): at most 1° at the start (`setup`), reported above `1e-8` rad; past 1° at an accepted state where it depends on the state, the solve ends `:misaligned` | `GAS_ORTHOGONALITY_TOLERANCE` (`Integration`) | §13 |
+| principal-direction tests under an orientation, at a face that takes the mirror datum (in either form of the conduction) and, on a meridian section, at every face | the face's normal, and on a meridian section the azimuth, a principal direction of each group of axes that share a conductivity law (both also of each that shares a gas transport law, where gas moves), in the frame at the face, within an absolute `1e-8`; at a mirror face at the start `\|K n − (n·K n) n\| ≤ 1e-8 \|K n\|`, with the conductivities of the face's cell at the initial temperature and composition; a pooling film's face, on a fixed mesh of more dimensions, has `n_D ≥ 1 − 1e-8` along the last coordinate direction | `MIRROR_PRINCIPAL_TOLERANCE` (`Integration`) | §12 |
+| K-orthogonality of the gas transport on a mesh of more dimensions | the largest angle at the faces that carry gas between `C n` and the line of the two-point flux (§9.3): at most 1° at the start (`setup`) on a fixed and on a moving mesh, reported above `1e-8` rad; past 1° at an accepted state of a fixed mesh where it depends on the state, the solve ends `:misaligned` | `GAS_ORTHOGONALITY_TOLERANCE` (`Integration`) | §13 |
+| dropped conductance of the gas transport on a moving mesh of two dimensions | past `0.3` of a face's conductance along the grain at an accepted state the solve ends `:misaligned`: rows tilted by 17° for a material that conducts alike in every direction, by 72° for a grain along the rows, or along the columns, that conducts ten times better along than across | `DROPPED_CONDUCTANCE_LIMIT` (`Integration`) | §13 |
+| alternation of the rows of a moving mesh of two dimensions that moves gas | past a slope of `0.2` (11.3°) from one column to the next at an accepted state the solve ends `:misaligned` | `ROW_ALTERNATION_LIMIT` (`Integration`) | §13 |
+| corner fraction of a live cell of a moving mesh of more dimensions | a start at or below `0.05` is refused, and a solve ends `:invalid_cell` where it falls to `0.05` | `CORNER_FRACTION_LIMIT` (`Integration`) | §11 |
+| straight columns of a mesh that declares them | at every node, the sweep vector of a side between two columns has at most `1e-10` of its length along the column | — | §13 |
 | aligned faces, the two-point form | at every face that carries heat or gas, for each group of axes that share their laws, `Σ_{a∈g} p_a (p_a·n)` of norm at most `1e-10`, or within a sine of `1e-10` of the line of the two-point flux; a side whose `\|C n\|` is at most `1e-10` of its largest coefficient along the axes counts no K-orthogonality defect | `ALIGNED_TOLERANCE` (`Kernels`) | §13 |
 | frame turn across a face where gas moves | the projector of each group of axes at the two cell centres of an interior face differs by at most `√2 sin 50°` in the Frobenius norm, the frame turning by at most 50° | `FRAME_TURN` (`Integration`), `sind(50)` | §7 |
 | pore round-off of the pressure-error norm | on a moving mesh the share `16 eps(r) A_max/W` of a cell's pressure, `r` the largest coordinate of its nodes, `A_max` its largest face area, `W` its pore volume; zero on a fixed mesh | `PORE_VOLUME_ROUNDOFF = 16` (`Integration`) | §13 |
-| a moving symmetry tag normal to coordinate axis `k` | `\|n_k\| ≥ 1 − 1e-12` on every face at the reference positions | — | §11 |
+| a convected axis of the material's frame on a moving mesh | its squared length floored smoothly at `1e-16`, so that the frame stays finite where a trial state collapses the mesh | `AXIS_FLOOR` (`States`) | §7 |
+| a plane's shared normal: a symmetry tag of a moving mesh, a `slip` wall held by `:normal` | `\|n_f·n\| ≥ 1 − 1e-12` on every face `f` of the tag at the reference positions, `n` the normal of its first face, or a coordinate axis `k` where `\|n_k\| ≥ 1 − 1e-12` on every one; a coordinate axis alone under a prescribed mesh velocity and under a lateral shrinkage law | — | §11 |
+| a wall against a column, under the column closure on columns given node by node or a wall at an angle | the squared part of the wall's normal along the column at most `1e-12` (the wall holds the column in its plane) or at least `1 − 1e-12` (it holds the column's node at rest), refused between | — | §11 |
 | radius test of a moving meridian section | a node's radius below minus its radial position tolerance is rejected | — | §15 |
 | gas-viscosity floor | `1e-12` Pa·s | `MU_FLOOR` (`Properties`) | §5 |
 | temperature floor of the Chapman–Enskog diffusivity (the blowing models) | `100` K | `T_GAS_PROPERTY_FLOOR` (`Properties`) | §12 |
@@ -15595,12 +16599,12 @@ Technical Reference chapter.
 | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical` | top level |
 | `PyrolysisProblem`, `Region`, `Contact`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` | top level |
 | `PyrolysisSolution`, `SolverStatistics`, `GasDiagnostics`, the accessors, `ConservationRecorder`, `conservation_audit`, `gas_species_audit` | top level |
-| `gas_orthogonality`, `exchanging_faces`, `steady_direction`, `TwoPoint`, `face_peclet` | `Pyrolysis.Kernels` |
+| `gas_orthogonality`, `dropped_conductance`, `exchanging_faces`, `steady_direction`, `TwoPoint`, `face_peclet` | `Pyrolysis.Kernels` |
 | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` (its method with `using WriteVTK`) | top level |
-| `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU`, `StructuredUMFPACK` | top level |
+| `NoCorrection`, `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection`, the policies, `StructuredKLU`, `StructuredUMFPACK`, `SplitUMFPACK` | top level |
 | `UMFPACKFactorization`, `KLUFactorization` | `LinearSolve` (`using LinearSolve: …`) |
 | `initial_fields`, the profile helpers, `held_components` | `Pyrolysis.Problem` |
-| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `geometry!` | `Pyrolysis.Meshes` |
+| `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `interior_tags`, `interior_faces`, `axis_faces`, `geometry!`, `node_lines`, `corner_fraction`, `row_alternation`, `hoop_stretch` | `Pyrolysis.Meshes` |
 | `n_components`, `n_phase_changes`, `per_axis`, `conductivity_groups`, `transport_groups`, `activity`, `sorption_heat`, the physical constants, `T_PROPERTY_MIN`, `T_PROPERTY_MAX` | `Pyrolysis.Materials` |
 | `moisture_content`, `phase_change_rate`, `phase_change_heat` | `Pyrolysis.Physics` |
 | `SolutionExtras`, `ledger_rates`, `live_inventories` | `Pyrolysis.Outputs` |
@@ -15608,5 +16612,5 @@ Technical Reference chapter.
 | `residual!`, `VolumetricSources`, `NoSources` | `Pyrolysis.Assembly` |
 | `jac_prototype`, `jacobian!`, `dense_jacobian`, `compare_entries`, `missing_entries` | `Pyrolysis.ColoredJacobian` |
 | the state layout and its index functions | `Pyrolysis.States` |
-| `IntegratorPolicy`, `consistent_state!`, `DomainCheck`, `CORRECTION_BAND` | `Pyrolysis.Integration` |
+| `IntegratorPolicy`, `consistent_state!`, `default_linear_solver`, `DomainCheck`, `CORRECTION_BAND` | `Pyrolysis.Integration` |
 | everything every submodule exports, at once | `using Pyrolysis.Internal` |

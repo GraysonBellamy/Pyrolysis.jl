@@ -148,6 +148,9 @@ normal_conductivity
 _tensors
 StructuredKLUCache
 default_linear_solver()
+_symmetry_axes
+_union_matrix!
+re:(?<=\.)ties
 
 [markers]
 re:Darcy(?:–|—|-|/| )Fick
@@ -180,3 +183,10 @@ re:\bTPF[0-9]*\b
 re:\bTPR[0-9]*\b
 re:\bM5\b
 re:\bQ[BPS]\b
+re:\bM8\b
+re:\bTP1[a-z]?\b
+re:\bTPM\b
+re:\bV-(CLO|GEO)-[0-9]
+V-MMS-2D
+re:\bD-[A-Z]{2,4}[a-z]\b
+Plan §

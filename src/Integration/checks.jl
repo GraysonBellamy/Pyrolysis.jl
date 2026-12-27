@@ -172,8 +172,8 @@ end
 """
 	MAX_CONSTRAINT_REJECTIONS
 
-Consecutive steps rejected on a constraint residual after which the solve
-ends with `ReturnCode.Failure`.
+Consecutive steps rejected on a constraint residual, the pore volume or a
+boundary pressure after which the solve ends with `ReturnCode.Failure`.
 """
 const MAX_CONSTRAINT_REJECTIONS = 50
 
@@ -193,18 +193,20 @@ step shrunk by the controller's minimum factor, when
   divisor floor plus its mass/thermal/geometry uncertainty, or violates its
   current negative-gas-pressure budget;
 - a reconstructed boundary pressure is negative;
+- the residual's evaluation raises a `TransportFailure`, a face's transport
+  solve having no qualified root there;
 - an algebraic row's residual exceeds `rtol · S + a`, with `S` its own
   equation's scale and `a` the absolute tolerance of its unknown in the
-  residual's units ([`constraint_residual`](@ref)).
+  residual's units ([`constraint_residual`](@ref)), or is not finite.
 
 The test reads only the proposals the integrator's error test accepts, once
 bound to the integrator ([`bind_error_test!`](@ref)): the integrator evaluates
 it after the error estimate, and a step it rejects is cut by the controller's
 smallest factor, so a proposal the error test rejects is left to that test
 and its controller's own cut. The residual is evaluated once per tested
-state. After more than `max_consecutive` consecutive constraint rejections
-the state is accepted and the monitor marked failed, and the step observer
-ends the solve.
+state. After more than `max_consecutive` consecutive rejections on the pore
+volume, the boundary pressure or a constraint the state is accepted and the
+monitor marked failed, and the step observer ends the solve.
 
 The end of the declared transport domain is not a rejection: the solve ends
 there, at the crossing located by an event on [`transport_margin`](@ref),

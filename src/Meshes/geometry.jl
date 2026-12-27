@@ -20,9 +20,10 @@ sweep vectors of a face sum to its area vector `A_f n_f`.
 node's lumped volume is the sum over the cells around it, or over the live
 ones.
 
-Volumes are the signed shell volumes between a cell's faces: an inverted
-trial mesh yields a non-positive volume, which the state mapping floors for
-evaluation and the admissibility check reads unfloored.
+Volumes are signed: an inverted trial mesh yields a non-positive volume, which
+the state mapping floors for evaluation. The admissibility check reads no
+volume: it reads the Jacobian determinants at the cells' corners
+([`invalid_corner`](@ref)).
 """
 struct MeshGeometry{D,T}
     node_position::Vector{SVector{D,T}}
@@ -231,8 +232,9 @@ a planar face. Cell volumes follow from the divergence identity over the
 sweep vectors, `Vᵢ = (1/D) Σ_f σ_f Σ_q x_q · s_{q,f}`; cell centroids and
 lumped corner volumes from Gauss quadrature of the multilinear map, exact for
 these integrands. The areas, sweep vectors, volumes and corner volumes are
-those of the section times the cross-section measure `A` (its plain value: on
-these meshes it is a constant of the mesh), the depth [m] of a mesh of
+those of the section times the cross-section measure `A` (its plain value; a
+depth that follows a lateral shrinkage law is a [`LateralMeasure`](@ref), whose
+method carries its derivatives), the depth [m] of a mesh of
 quadrilaterals and 1 for hexahedra; normals and centres do not depend on it.
 
 A trial state can collapse a face or a cell. With `ℓ` the mesh's reference
@@ -500,8 +502,8 @@ end
 The first corner of the cell with corners `p` ([`corner_jacobians`](@ref))
 at which the Jacobian determinant of its map is not positive, zero where
 every corner's is. Zero exactly where the map of a line's cell or of a
-quadrilateral is invertible; a hexahedron with no invalid corner may still
-fold inside.
+quadrilateral is invertible and keeps its orientation; a hexahedron with no
+invalid corner may still fold inside.
 """
 @inline function invalid_corner(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T}
     J = corner_jacobians(p)
@@ -528,8 +530,8 @@ The smallest Jacobian determinant of the cell with corners `p` at its corners
 and on a parallelogram, zero where the map is singular at a corner, negative
 beyond it. A cell that shrinks alike throughout keeps its fraction; one of two
 sides `h₁ ≤ h₂` apart along parallel columns has `2 h₁/(h₁ + h₂)`. A cell turned
-inside out at every corner reads at least one, the largest of its determinants
-over their mean: [`invalid_corner`](@ref) tells it from a valid cell.
+inside out at every corner reads at least one, the largest in magnitude of its
+determinants over their mean: [`invalid_corner`](@ref) tells it from a valid cell.
 """
 @inline function corner_fraction(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T}
     J = corner_jacobians(p)

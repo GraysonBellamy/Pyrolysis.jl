@@ -85,8 +85,11 @@ boundary face carries it out of the domain.
 > (`src/Meshes/topology.jl`). `MeshTopology{D,C,FT,CT}` holds the coordinate
 > system, the faces, the cells, the node count, the boundary tags (tag → face
 > ids), the pinned nodes, the Lagrangian nodes (layer interfaces that always move
-> with the solid, §11.7.4), the cross-section measure $A_0$ and, on a line, the
-> material axis it runs along (`material_axis`, 1, 2 or 3, or `nothing`; §4.4.11),
+> with the solid, §11.7.4), the cross-section measure $A_0$, the reference length
+> $L_{\text{ref}}$ (`reference_length`, §13.2.4), on a line the
+> material axis it runs along (`material_axis`, 1, 2 or 3, or `nothing`; §4.4.11) and
+> on a mesh of more dimensions the columns it declares (`columns`: a coordinate axis,
+> one unit vector per node, or `nothing`; §13.9.6), both
 > kept through a moving mesh's setup and through interface retagging. `Mesh{D}` is the
 > topology plus the reference positions of the nodes, the positions at which
 > `setup` evaluates the problem's `T_initial` and `ξ_initial` (at the cell
@@ -195,7 +198,11 @@ The measure must be finite and positive; on hexahedra any other than 1 is refuse
 Every area, volume, inventory and flow of a mesh, and so every extensive output, is
 that of its measure: per unit area, length or solid angle on a line, of the depth on a
 planar mesh of quadrilaterals, of the wedge on a meridian section. `cross_section_area_history`
-records the measure in its own unit.
+records the measure in force, in its own unit. A lateral shrinkage law moves it on a planar
+line, whose area is $A_0\lambda_A^2$, and on a planar mesh of quadrilaterals, whose depth is
+$A_0\lambda_A$ (§10.6.2). It leaves the wedge angle of a meridian section as it is: there no
+series records the law's ratio, and $\lambda_A$ is the radius of a side, the mean of its
+`sol.boundary_position`, over that of the start.
 
 In every coordinate system $\partial V_i/\partial r_{i+1}=A_{i+1}$ and
 $\partial V_i/\partial r_i=-A_i$: the volume changes by the volume its faces sweep,
@@ -341,21 +348,28 @@ and the centroids and corner volumes by Gauss quadrature of the multilinear map;
 `cell_volume_quadrature` is an independent path the tests compare against
 (`test/multid/test_meshes.jl`). The metrics are computed per unit cross-section measure,
 and the extensive ones (areas, sweep vectors, volumes, corner volumes) are multiplied by
-the measure's plain value, a constant of the mesh: the depth of a mesh of quadrilaterals,
-1 m by default, and 1 for hexahedra (§13.2.1); normals and centres do not depend on it.
+the measure's plain value, a constant of the mesh where no lateral shrinkage law moves it:
+the depth of a mesh of quadrilaterals, 1 m by default, and 1 for hexahedra (§13.2.1);
+normals and centres do not depend on it. Under a law the depth of a planar mesh of
+quadrilaterals is a state, $A_0\lambda_A$ (§10.6.2): `geometry!` takes it as a
+`LateralMeasure` of the area unknown and multiplies the metrics by it at that unknown's
+number type, so that they carry its derivatives.
 On a planar mesh of two dimensions every area, volume, mass, energy and flow, and every
 extensive output, is therefore that of the mesh's depth. `solve` runs on these meshes
-and on meridian sections (§13.2.6) the reactions, conduction, isotropic or, on a fixed
-mesh, with a tensor at each face from the frame of the material's axes there and the
-cells' conductivities along them (§7.1.3, §13.6.4, §13.7.1), the thermal boundary, on a
-fixed mesh gas transport, each cell's transport coefficients taken along the face normal
+and on meridian sections (§13.2.6) the reactions, conduction, isotropic or with a tensor
+at each face from the frame of the material's axes there and the
+cells' conductivities along them (§7.1.3, §13.6.4, §13.7.1), the thermal boundary, gas
+transport, each cell's transport coefficients taken along the face normal
 and the gas conditions on every tag (§12.4, §13.6.1, §13.7.2), and on a moving mesh the
-closures of §11.3.5 or a prescribed mesh velocity. On a fixed mesh whose faces are
+closures of §11.3.5 or a prescribed mesh velocity. On a mesh that moves, gas transport,
+the material's frames and the variable cross section are a mesh of quadrilaterals' under
+the column closure: `setup` refuses them under the potential closure, under a prescribed
+mesh velocity and on hexahedra. On a fixed mesh whose faces are
 K-orthogonal whatever the state (§13.2.2) conduction takes its two-point form (§13.7.1).
-In-depth radiation, the variable cross section, deactivation and the equidistribution
-correction are a line's: `setup` refuses them on a mesh of more dimensions, as it refuses
-gas transport and an orientation on a moving mesh, and element death (§14.5) is a
-building block `solve` does not call. Hexahedra run gas transport as quadrilaterals do.
+In-depth radiation, deactivation and the equidistribution
+correction are a line's: `setup` refuses them on a mesh of more dimensions, and element
+death (§14.5) is a building block `solve` does not call. Fixed hexahedra run gas transport
+as quadrilaterals do.
 
 ### 13.2.6 Meridian sections
 
@@ -418,7 +432,9 @@ angle not entering either floor.
 **Validity and the axis.** A cell is valid when its corner Jacobians in the section are
 positive, as on a planar mesh (§11.8); a cell with an edge on the axis is an ordinary
 quadrilateral of the section, its off-axis corners at positive radius exactly when its
-corner Jacobians at the axis are positive. A node at negative radius is refused by the
+corner Jacobians at the axis are positive. The corner fraction at which a solve on a moving
+mesh ends is read from the same determinants, without the weight $r$ (§11.8).
+A node at negative radius is refused by the
 generators, by name, and on a moving mesh it makes a state inadmissible beyond its position
 tolerance (§11.8). The axis faces take no condition and the cells on them the mirror datum
 (§12.7.6).
@@ -432,11 +448,12 @@ coefficient laws, at every face centre, within $10^{-8}$, and the radial directi
 the axis faces (§7.1.3): the grain along the axis or along $r$ passes, and a body with its
 grain across the axis, whose axes turn out of the section into the azimuth, is a planar
 section and is refused by name, unless the axes that turn out share one law. What
-§13.2.5 lists runs on it, fixed or moving (§11.3.5), gas transport on a fixed section
-only, the deformation gradient and an orientation on a moving mesh excepted; gas
-transport there is verified against exact solutions and its line (V-GT-11, V-GT-13d and
-e); phase changes and regions that hold different components run on the same code
-without a verification case.
+§13.2.5 lists runs on it, fixed or moving (§11.3.5), and a lateral shrinkage law where the
+columns run along the axis of revolution (§11.3.3). A moving section is verified against
+manufactured solutions and its lines (V-MMS-07, V-CPL-07b, c and e), and gas
+transport on a fixed one against exact solutions and its line (V-GT-11, V-GT-13d and
+e); gas transport on a moving section, phase changes and regions that hold different
+components run on the same code without a verification case.
 
 ---
 
@@ -560,7 +577,7 @@ After a deactivation (§14.3) the rows of a dead cell, and of the nodes and face
 beyond the live region, are identity rows: a zero derivative on a differential row
 and $u_r$ itself on an algebraic row (`_dead_rows!`). The state length never
 changes, the integrator's matrix stays nonsingular, and the live block is the
-compacted problem's (§15.12). The interior kernels skip every face with a dead
+compacted problem's (§15.11). The interior kernels skip every face with a dead
 cell, and the boundary kernels apply their conditions at `live_face` (§13.1.2).
 
 ---
@@ -608,7 +625,8 @@ kernels run; the assembler zeroes `M_flux`; `T_face` and `gradient` are overwrit
 1. `ReactionKernel`, when the material has reactions (§13.5.1).
 2. `PhaseChangeKernel`, when the material has phase changes (§13.5.2).
 3. `GasTransportKernel{M}`, for mobile gas, with the declared `LumpedTransfer`
-   or `DustyGas`, on a line or a fixed mesh of more dimensions; on the latter it
+   or `DustyGas`, on a line, a fixed mesh of more dimensions or one of two dimensions that
+   the column closure moves; on a mesh of more dimensions it
    holds the material's frames at the faces where the conductivity or a gas
    transport law differs between the material's axes (§13.7.2). Gas-bearing sealed
    materials still evaluate their EOS;
@@ -793,7 +811,9 @@ at the face (§7.1.3); without the material's frames each is a multiple of the i
 The two hold every direction the law has: under the lumped law every gas has the same
 transfer coefficient, and under the dusty-gas law every gas's wall coefficient is one
 geometry factor times a constant and the molecular resistance is isotropic, the
-tortuosity being a scalar.
+tortuosity being a scalar. On a moving mesh of two dimensions gas moves under the column
+closure alone (§11.3.5): the faces, the distances and the material's frames are those of
+the state, and since the cells are the solid's no relative flux joins the gas flux.
 
 **The K-orthogonality report.** `Kernels.gas_orthogonality(kernel, ds, topology;
 exchanging)` measures at a state the angle between $\mathbf C_{i,f}\hat{\mathbf n}$ and
@@ -812,14 +832,24 @@ mesh is not aligned with the gas transport: at the face … of :… the flux dir
 lies …° off the line the two-point flux is taken along (at most 1° is accepted; mean …°
 over … faces)", and above $10^{-8}$ rad it reports the defect once, "setup(): the gas
 transport is K-orthogonal to within …° (face …; mean …° over … faces)". On one face the
-two-point flux leaves out at most $\tan\varphi$ times the flux a tangential gradient as
-large as the normal one would drive, 1.7 % at 1°, and that error does not fall under
-refinement: in V-GT-10d, the grain turned to a defect of 0.75°, each side's outflow is
+two-point flux leaves out at most the tangent of the defect times the flux a tangential
+gradient as large as the normal one would drive, 1.7 % at 1°, and that error does not fall
+under refinement: in V-GT-10d, the grain turned to a defect of 0.75°, each side's outflow is
 $9.5\times10^{-4}$ of itself off the exact one on 8 to 64 cells along $z$. The solution saves the
 largest defect at every saved time (`sol.gas.orthogonality`, §12.9.1).
 
-**A defect that changes with the state.** Where, at every face, the groups of material
-axes that share their gas transport laws carry the normal along one direction (the
+**The start of a moving mesh.** `setup` makes the same test once, on the mesh as built,
+whether or not it moves, and on a moving mesh the refusal goes on "; a moving mesh carries
+gas from a start that meets this, its rows normal to its columns and the grain along
+either". The test asks whether the two-point flux is exact on the mesh as built, not
+whether the grain lies on the mesh lines: on a face along a grain that follows tilted rows
+$\mathbf C_{i,f}\hat{\mathbf n}$ lies along the normal and the defect is the tilt of the
+row, whatever the ratio of the coefficients. A mesh whose rows start tilted by more than
+1°, a tapered sample or a mesh built from the end of an earlier run among them, is refused
+even with the grain exactly along them, though a solve may tilt its rows further.
+
+**A defect that changes with the state.** On a fixed mesh, where at every face the groups of
+material axes that share their gas transport laws carry the normal along one direction (the
 in-plane blocks of their projectors applied to the normal parallel or zero:
 `steady_direction`), the direction of $\mathbf C_{i,f}\hat{\mathbf n}$ is the same at every
 state, and the defect at the start is the run's. Where two groups of different laws both
@@ -829,6 +859,159 @@ defect at the end of every accepted step and ends at the first past 1°, with re
 `:Terminated`, outcome `:misaligned` and the warning "solve(): the solve ends at t = …,
 where the gas transport's flux direction lies …° off the line of the two-point flux at
 the face … (:misaligned; at most 1° is accepted)" (§14.6, §15.5.3).
+
+**What the two-point flux leaves out.** With $\hat{\mathbf c}$ the unit direction of the
+line a face's flux is taken along and $\hat{\mathbf t}$ the unit direction along the face,
+what a tensor carries along the normal splits into
+
+$$
+\mathbf C_{i,f}\hat{\mathbf n}=c_{\text{tp}}\,\hat{\mathbf c}+c_{\text{dr}}\,\hat{\mathbf t},
+\qquad
+c_{\text{tp}}=\frac{\hat{\mathbf n}\cdot\mathbf C_{i,f}\hat{\mathbf n}}{\hat{\mathbf n}\cdot\hat{\mathbf c}},
+\qquad
+c_{\text{dr}}=\hat{\mathbf t}\cdot\mathbf C_{i,f}\hat{\mathbf n}-c_{\text{tp}}\,(\hat{\mathbf c}\cdot\hat{\mathbf t}).
+$$
+
+The two-point flux is that of $c_{\text{tp}}$; it leaves out the part of $c_{\text{dr}}$,
+which a pressure gradient along the face drives. `Kernels.dropped_conductance(kernel, ds,
+topology; exchanging)` measures that part at a state as a share of the conductance along
+the grain, the **dropped conductance**
+
+$$
+\eta_{\text{dr}}=\frac{\lvert c_{\text{dr}}\rvert}{c_g},
+$$
+
+the largest over the faces, the sides and the two tensors the K-orthogonality report reads,
+and returns it with the face it sits on, the angle between that face's normal and its line,
+and the number of faces counted. The grain is the first of the material's axes that has a
+part in the mesh's directions, whether or not it is the most permeable. On a mesh of two
+dimensions $c_g=\mathbf p_a\cdot\mathbf C_{i,f}\,\mathbf p_a/\lvert\mathbf p_a\rvert^2$ with
+$\mathbf p_a$ that axis's part, the axis's own coefficient where it lies in the mesh's
+plane; on a mesh of hexahedra $c_g$ is the coefficient along the first axis. Without the
+material's frames each tensor is a multiple of the identity and $\eta_{\text{dr}}$ is the
+tangent of the angle between the normal and the line. Where the grain carries nothing
+$\eta_{\text{dr}}$ is infinite as soon as $\lvert c_{\text{dr}}\rvert$ is above $10^{-10}$ of
+$\lvert\mathbf C_{i,f}\hat{\mathbf n}\rvert$. On rows tilted by $\vartheta_{\text{row}}$
+whose grain lies along the rows or along the columns, where frames convected with the mesh
+keep it (§7.1.3),
+
+$$
+\eta_{\text{dr}}=\frac{\tan\vartheta_{\text{row}}}{\mathcal R},
+$$
+
+with $\mathcal R$ the ratio of the conductances along and across the grain, above one or below it.
+A share of 0.3 is a tilt of 17° at $\mathcal R=1$, a material that passes gas alike in every
+direction, of 72° at $\mathcal R=10$ and of 1.7° at $\mathcal R=0.1$.
+
+**The alternation of the rows.** Where the rows of a mesh, the faces across its columns,
+zigzag from one column to the next, the two-point flux takes the gas straight from one cell
+centre to the next where the grain follows the bent row. The error then follows the slope of
+the zigzag, which $\eta_{\text{dr}}$ does not show. `Meshes.row_alternation(rows,
+face_normal)` measures that slope. With $\vartheta_k$ the signed angle from the normal of
+row face $k$ on the reference mesh to its normal at the state, and $k-1$ and $k+1$ the faces
+beside it in its row (`Meshes.row_faces`), the face alternates by
+
+$$
+\tfrac12\min\bigl(\lvert\tan\vartheta_k-\tan\vartheta_{k-1}\rvert,\;
+\lvert\tan\vartheta_{k+1}-\tan\vartheta_k\rvert\bigr)
+$$
+
+where $\tan\vartheta_k$ lies above, or below, both its neighbours', and by zero elsewhere
+and at a row's end; the mesh's alternation is the largest over its row faces. Rows that
+zigzag by slopes of $\pm0.2$ read 0.2; a uniform tilt, a smooth hump and a single bend do not
+count as alternation and read zero, whatever their slope. What it measures is the zigzag
+whose period is two columns: rows that rise over two columns and fall over the next two hold
+no face whose tilt lies beyond those of both faces beside it, and read zero as well.
+
+**The two stops of a moving mesh.** With gas transport on a moving mesh of two dimensions the
+solve reads both measures at the end of every accepted step, and ends at the first state past
+either limit with return code `:Terminated` and outcome `:misaligned` (§14.6, §15.5.3):
+
+- where $\eta_{\text{dr}}$ is above 0.3 (`DROPPED_CONDUCTANCE_LIMIT`), with the warning
+  "solve(): the solve ends at t = …, where the two-point flux leaves out … of the gas
+  conductance along the grain at the face … (its row tilted by …°): :misaligned", whose tilt
+  is the angle between the face's normal and its line;
+- where the alternation is above 0.2 (`ROW_ALTERNATION_LIMIT`), with the warning "solve():
+  the solve ends at t = …, where the mesh's rows alternate from one column to the next by a
+  slope of … at the face … (at most 0.2 is accepted): :misaligned".
+
+A state past both limits is reported by the first. The K-orthogonality defect is held to 1°
+at the start alone: a solve whose rows tilt passes it. On a fixed mesh no stop reads the two
+measures. A solution reports both, with the tilt: `sol.gas.dropped_conductance` on a fixed
+mesh as on a moving one, `extras.row_alternation` and `extras.row_tilt` on a moving mesh that
+declares its columns (§12.9.1). The stops read every accepted step and the series the saved
+times, between which a transient can pass.
+
+**What was measured on tilted rows.** The two limits end a solve whose gas flux may be far
+off, and neither bounds the error of one that runs on. The error was measured on steady Darcy
+flows through a slab 0.10 m long and 0.02 m thick with tilted rows, on 200 × 40 cells unless
+another mesh is named, against bilinear finite elements on two or four times the mesh in each
+direction, the conductance tensor turned with the rows. Each figure is the largest error over
+several flows, the slab open at its top, at its ends or at both and the gas made uniformly,
+graded along the slab or in its top fifth; the peak pressure is read as the peak of
+$P^2-P_0^2$, with $P_0$ the ambient pressure.
+
+On rows that tilt smoothly the error grows with the tilt. With the rows shaped as one hump
+(24°) or as two, three and four periods of a cosine, the peak pressure was off by, in percent:
+
+| Largest tilt | $\eta_{\text{dr}}$ at $\mathcal R=10$ | Grain along the rows, $\mathcal R=10$ | $\mathcal R=30$ | $\mathcal R=10^2$ | Grain along the columns, $\mathcal R=10$ |
+|---|---|---|---|---|---|
+| 24° | 0.04 | 2.5 | 1.8 | 1.2 | 2.6 |
+| 41° | 0.09 | 5.0 | 3.8 | 2.3 | 2.7 |
+| 53° | 0.13 | 7.9 | 5.8 | 3.0 | 5.1 |
+| 60° | 0.17 | 10.2 | 7.6 | 3.9 | 7.4 |
+
+The table's reference is four times the mesh. At $\mathcal R=10$ the peak pressure was off by
+5 % at 41°, by 8 % at 53° and by 10 % at 60°, tilts the limit of 0.3 admits. The shares of the outflow
+through an end and through each quarter of the top were within 1.3 percentage points. The
+error does not vanish with the mesh: on 100 × 20 cells, with the grain along the rows at
+$\mathcal R=10$, the peak pressure was off by 5.2 % at 32°, 8.9 % at 53° and 10.8 % at 60°. V-GT-14
+solves flows of this kind on a slab that `closure = :column` moves, its nodes placed where a
+shrinkage leaves them:
+
+- at $\mathcal R$ from $10^2$ to $10^4$, on rows tilted by up to 10.7° and 17.4°, the peak pressure
+  was off by at most 0.22 %; with sealed ends the share through a quarter of the top was off
+  by at most 0.35 points and that through one half of it by at most 0.11 (V-GT-14a to d);
+- with open ends the split of the outflow errs by more than between sealed ones: at
+  $\mathcal R=10^4$, where the top drains a layer about one cell thick, the share through one half
+  of the top was off by up to 0.38 points and that through an end by up to 0.33 (V-GT-14c, d);
+- at $\mathcal R=0.1$, on rows tilted by 1.7°, where $\eta_{\text{dr}}$ is 0.298, the peak pressure
+  was off by 1.6 % (V-GT-14e);
+- at $\mathcal R=10$, on rows tilted by 41°, inside both limits, by 5.2 % against the case's
+  reference, twice the mesh, where the table's 5.0 % is against four times (printed with
+  V-GT-14e).
+
+For a material that passes gas alike in every direction the peak pressure was off by 2.9 % on
+rows tilted by up to 10.7° and by 4.7 % at 17.4°, where $\eta_{\text{dr}}$ is just past its
+limit.
+
+On rows that zigzag from each column to the next, with the grain along them at $\mathcal R=10$,
+$10^2$ and $10^4$, the peak pressure was off by 0.40, 0.71 and 0.95 % at a slope of 0.1 and by
+1.6, 2.7 and 3.7 % at 0.2, while $\eta_{\text{dr}}$ was at most 0.020; at a slope of 0.144 and
+$\mathcal R=10^2$ it was off by 1.4 %, with $\eta_{\text{dr}}=0.0014$ (V-GT-14f). The column closure's
+own meshes can reach the limit where a body shrinks strongly or unevenly. Five slabs of wood,
+2 cm wide and 1 cm thick on 40 × 20 cells, that shrink by 15 to 40 % and are heated evenly
+between convective sides or over half of their top, solved without gas transport, passed an
+alternation of 0.2 after 18 to 210 s. For steady flows on their meshes, at the same three
+ratios, the peak pressure was off by 1.7 to 4.6 % at alternations of 0.20 to 0.36, by 20 and
+23 % at 0.62 and 0.75, where $\eta_{\text{dr}}$ was at most 0.21, and by 68 % at 1.8. The
+second stop is there for what the first does not show, and it can end a solve whose flux is
+still within 5 %. The Douglas fir section of User Guide §5.11.6, moving over 600 s with its
+grain along its width, stays below it: its rows alternate by at most 0.040 on 20 × 10 and on
+40 × 20 cells.
+
+A zigzag whose period is longer than two columns can pass both stops, and the flux errs on it
+too. On rows that rise over two columns and fall over the next two, whose alternation is
+zero, the peak pressure was off by 5.5 % at a slope of 0.6 and by 10.7 % at 1.0 at $\mathcal R=10$,
+and by 9.2 and 17 % at $\mathcal R=10^2$, with $\eta_{\text{dr}}$ at most 0.10. The largest tilt of
+the rows shows them.
+
+Neither measure says anything of what a coarse mesh gets wrong with its rows level. For a
+steady flow through a section of 5 cm × 12 mm on 20 × 10 cells, open at its top and its ends,
+with $\mathcal R=10^2$ and the gas made in the top two rows, the peak pressure was off by 8.7 % with
+the rows level and by 9.0 % on a mesh whose rows the column closure had tilted by 20°. The
+frame of a face is convected along the mesh's own edge (§7.1.3): on a curved grain it carries
+an error of the mesh's own, which falls under refinement and is multiplied by $\mathcal R$.
 
 On a fixed mesh of more dimensions whose every face that carries heat or gas is
 K-orthogonal whatever the state, conduction's flux is two-point as well, and no cell
@@ -1077,7 +1260,7 @@ the grain along either axis, a meridian section of rectangles with the grain axi
 radial, an annulus of equal angular spans under rings about its centre. A sheared,
 distorted or unequally spanned mesh, or one tilted within the gas's 1° tolerance
 (§13.6.1), keeps the cross part. On the two-point path a cell's rows reach its face
-neighbours alone (§15.11), and the temperature reported at an adiabatic or symmetry face
+neighbours alone (§15.10), and the temperature reported at an adiabatic or symmetry face
 is its cell's (§12.3.1).
 
 ### 13.7.2 Gas wall and molecular flux
@@ -1174,7 +1357,8 @@ fluxes carry every component, condensed and gas, across the moving faces (§13.8
 ## 13.8 Fluxes Relative to a Moving Mesh (Recap)
 
 On a moving mesh the node velocities are $w=v_s+c$, the solid velocity from the
-balance rows plus a correction (§11.3, §11.7). Where $c\ne0$, `RelativeFluxKernel`
+balance rows (or a closure's multipliers) plus a correction (§11.3, §11.7). Where
+$c\ne0$, `RelativeFluxKernel`
 carries every inventory across the faces at the relative velocity
 $v_{\mathrm{rel},f}=-c_f\,n_f$:
 
@@ -1302,21 +1486,60 @@ and the two distances of face 2 are the half-widths of cells 1 and 2.
 ### 13.9.6 Quadrilaterals and hexahedra
 
 `box_mesh(xs, ys[, zs]; transform = identity, coordinates = Planar(), cross_section,
-pinned = nothing, fixed = false, lagrangian = Int[])` builds a structured mesh of
+pinned = nothing, fixed = false, lagrangian = Int[], columns = nothing)` builds a structured mesh of
 quadrilaterals or hexahedra on the tensor product of the strictly increasing node
 coordinates, each node then moved by `transform`, nodes and cells numbered with the
 first axis fastest; its sides are tagged `:left` and `:right` along the first axis,
 `:front` and `:back` along the second (3D), and `:bottom` and `:top` along the last.
 `cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section, pinned =
-nothing, fixed = false, lagrangian = Int[])` builds one from node positions and
+nothing, fixed = false, lagrangian = Int[], columns = nothing)` builds one from node positions and
 per-cell node lists (each cell's $2^D$ nodes in the tensor order of the reference cell,
 the first axis fastest), matching faces by their node sets and tagging each boundary
 face `tag(i, k, s)` for side $s$ of axis $k$ of cell $i$. `pinned` lists the tags whose
-faces' nodes are pinned; `nothing` pins the faces tagged `:bottom` where the mesh has
-that tag and no node otherwise, and whether a moving mesh without a pinned node is
+faces' nodes are pinned. `nothing` pins in `box_mesh` the side the box's columns start
+from: `:bottom` for columns along the last axis and for a box without columns, `:left` for
+columns along the first, `:front` for those along the second of three, and no node where that
+side is the axis of revolution. In `cell_mesh` it pins the faces tagged `:bottom` where the
+mesh has that tag and no node otherwise, whatever the columns. Whether a moving mesh without
+a pinned node is
 determined is its closure's to decide (§11.3.5); `fixed = true` pins every node. Every
 cell must be valid, the Jacobian determinant of its multilinear map positive at each
 corner (§11.8): the constructors refuse a cell that is not, naming the corner node.
+
+`columns` declares the lines of nodes along which the solid moves under the column closure
+(§11.3.5), and the topology keeps the declaration: `nothing` on a mesh that has none; the
+coordinate axis $k$ all of them run along; or one direction per node, a nonzero vector that
+`cell_mesh` divides by its length to give the unit direction $\hat{\mathbf d}_n$ of the
+column of node $n$. The lines must be straight columns. Each cell has one axis of its
+reference cell whose two sides the columns cross, and its other sides lie between two
+columns and run along them, at each of their nodes:
+$$
+\lvert\mathbf s_{q,f}\cdot\hat{\mathbf d}_{q}\rvert\le10^{-10}\,\lvert\mathbf s_{q,f}\rvert
+$$
+for every node $q$ of such a side $f$, its sweep vector $\mathbf s_{q,f}$ taken in the
+planar metric of unit measure whatever the coordinate system. A motion of the nodes along
+their columns then sweeps no volume through those sides, so no volume passes from one column
+of cells to the next. `cell_mesh` refuses a mesh with a cell that has no such axis or more
+than one, naming the first ("the mesh's lines of nodes are not straight columns: at cell …
+a motion along the columns declared would sweep a side that lies between two of them"), and,
+each by a message of its own, an axis outside $1,\dots,D$, a list that does not hold one
+direction per node and a direction that is zero or not finite. Columns that close on
+themselves, circles for one, are not straight.
+
+`box_mesh` declares its lines of nodes along its last axis, or along its axis $k$ with
+`columns = k`. Without a `transform` the declaration is that axis. With one, a node's
+direction is the chord between its two neighbours on its line, or between the node and its
+one neighbour at an end of the line, and the declaration is the coordinate axis every chord
+runs along where there is one. A `transform` that bends the lines leaves the box without
+columns; a `columns = k` that asks for them there is refused ("the mesh's lines of nodes
+along axis … are not straight columns").
+
+`node_lines(topology, positions)` of `Pyrolysis.Meshes` lists what a declaration makes of a
+mesh: the lines of nodes (`lines`, a vector of node ids each), the boundary tags at the two
+ends of each (`tags`) and the columns of cells between them (`cells`). Every node lies on one
+line and every cell in one column. The set-up reads the lines to check that the column
+closure holds each at one end (§11.3.5), the thickness stop reads their lengths (§11.8), and
+the solution reports them (§12.9.1).
 
 `coordinates` and `cross_section` give the metric (§13.2.1). `Planar()`, the default,
 makes a planar mesh, whose measure is its depth [m] on quadrilaterals, 1 by default, and
@@ -1327,11 +1550,14 @@ and the measure is the wedge angle in $(0,2\pi]$, $2\pi$ by default. `cell_mesh`
 tags `:axis` every boundary face whose nodes all lie at $r=0$, without calling `tag`
 for it, and refuses a `tag` that returns `:axis` for any other face; `box_mesh(r, z;
 coordinates = Cylindrical())` is a solid cylinder where `r[1] = 0`, its side on the axis
-tagged `:axis` in place of `:left`, and a hollow one where `r[1] > 0`. Its default
-pinning is that of a planar box, the nodes of `:bottom`, an end of the cylinder.
+tagged `:axis` in place of `:left`, and a hollow one where `r[1] > 0`. Its columns run
+along $z$ by default, from `:bottom`, an end of the cylinder, whose nodes are pinned; with
+`columns = 1` they run along $r$, from the inner surface `:left` of a hollow cylinder, which
+is pinned, or from the axis of a solid one, where no node is: the closure holds the radial
+position of the nodes on the axis (§11.3.5).
 Spherical coordinates are a line's, and a mesh of hexahedra in cylindrical coordinates
 is refused: a meridian section is a mesh of quadrilaterals. These meshes carry what
-§13.2.5 and §13.2.6 list, gas transport on a fixed mesh among it.
+§13.2.5 and §13.2.6 list.
 
 ### 13.9.7 Polar meshes
 
@@ -1352,6 +1578,26 @@ inner radius that is not positive, and fewer than two radii; the measure is the 
 [m], 1 by default; no node is pinned unless `pinned` names a tag, the polar meshes having
 no `:bottom`. They are planar meshes, with no `coordinates` keyword: every metric is that
 of §13.2.5.
+
+**The columns.** `sector_mesh` declares its rays, one direction per node (§13.9.6), where no
+cell spans a half turn. A moving sector takes the column closure by default, which needs one
+node at rest on every ray, so a sector that moves names a circle in `pinned`; `setup`
+refuses one that does not, naming a ray ("the line of nodes from node … (:inner) to node …
+(:outer) has no node at rest: under the column closure one end of every line is held, by a
+pinned tag, a symmetry plane or the axis").
+
+`annulus_mesh` declares no columns. Around a closed ring of $n_\theta$ cells each level of
+cells has $n_\theta$ balances for the $n_\theta$ node velocities along the rays. Velocities
+of one size on a circle whose sign changes from each ray to the next change the volume of no
+cell, and they close on themselves where $n_\theta$ is even: the balances are then
+dependent and do not determine the motion. With its rays declared node by node in
+`cell_mesh` and its inner circle pinned, a ring of 24 or of 8 cells around is refused by the
+rank check of `setup` ("the closure's rows do not determine the mesh's motion"), and one of
+23 or of 7 is accepted (`test/multid/test_column_closure.jl`). A full ring therefore takes
+the potential closure by default, under which a moving mesh carries neither gas transport nor
+an orientation (§11.3.5). Under the column closure a ring is run as a sector between two of
+its planes of symmetry, `:start` and `:stop` named in the condition set's `symmetry` and a
+circle pinned.
 
 **The chords.** A cell's sides along $\theta$ are straight chords, so its centre is the
 planar centroid of its trapezoid and a face centre on a circle is its chord's midpoint,
@@ -1411,8 +1657,12 @@ by `StateLayout` (`src/States/layout.jl`; the full layout and its index formulas
 - **cell block** $i$: the component masses $m_{1,i},\dots,m_{N_C,i}$ [kg], the energy
   state ($T_i$ [K], or the sensible-enthalpy inventory $H_i$ [J] with
   `energy_state = :enthalpy`), and under a variable cross section the
-  conversion-history pair $(G_i, m_{\mathrm{dry},i})$;
-- **node block** $n$: on a moving mesh the position $z_n$ (differential) and the
+  conversion-history pair $(G_i, m_{\mathrm{dry},i})$; on a mesh of more dimensions also the
+  pair under `setup`'s `history = true`, the deformation gradient $\mathbf F_i$ under its
+  `deformation = true` and, where a closure moves the mesh, the cell's multiplier $\phi_i$
+  (algebraic, §11.3.5);
+- **node block** $n$: on a moving mesh the position $z_n$ (differential), and on a line
+  and under a prescribed mesh velocity the
   velocity $w_n$ (algebraic); under `RADIATIVE_TRANSFER` the $N_{\text{rad}}$ radiative
   fluxes of the face at node $n$ (algebraic);
 - **globals**, under a variable cross section: the area $A$ and its lateral strain
@@ -1421,8 +1671,9 @@ by `StateLayout` (`src/States/layout.jl`; the full layout and its index formulas
 On a line the order is node 1, cell 1, node 2, …, cell $n$, node $n+1$, so every row's
 unknowns and its neighbours' lie within a fixed distance and the Jacobian is banded.
 No kernel computes an index: every access goes through `mass_index`,
-`energy_index`, `position_index`, `velocity_index`, `radiation_index`,
-`history_index`, `area_index` and `lateral_rate_index`. `setup` fills the initial
+`energy_index`, `position_index`, `velocity_index`, `multiplier_index`,
+`radiation_index`, `history_index`, `deformation_index`, `area_index` and
+`lateral_rate_index`. `setup` fills the initial
 state from the problem: $m_{j,i}=\xi_j(z_i^c)\,V_i(0)$ and the energy state from
 $T(z_i^c)$ at the cell centres of the reference mesh, then makes the algebraic
 unknowns consistent (§15.4).
@@ -1434,13 +1685,23 @@ the `DerivedState` every kernel reads; it is the only reader of $\boldsymbol u$.
 order:
 
 1. the live cells, from the layout's mask;
-2. on a moving mesh, the node positions and velocities (or, under the potential
-   closure of more dimensions, the cells' multipliers), under a variable cross section
-   $A$ and $\theta_A$, and the
-   geometry from the positions (`geometry!`, §13.2); a fixed mesh keeps the
-   reference geometry computed when its buffers are built;
-3. the carried fields (the history pair; on a planar mesh of more dimensions the
-   deformation gradient, which a meridian section refuses) and the radiative face
+2. on a moving mesh, the node positions and velocities (or, on a mesh of more
+   dimensions that a closure moves, the cells' multipliers), under a variable cross
+   section $A$ and $\theta_A$, and the
+   geometry from the positions (`geometry!`, §13.2) at the mesh's cross-section
+   measure, which under a variable cross section the state gives (`lateral_measure`):
+   the area $A$ itself on a line; on a planar section its depth $A_0\lambda_A$,
+   $\lambda_A=(A/A_0)^{1/2}$, the metrics carrying its derivative in $A$
+   (`LateralMeasure`, §11.3.3); on a meridian section the wedge angle, which does not
+   change. Then, under an orientation, the material's frame at every face: the frame
+   of the reference mesh convected by the gradient of the mesh map there
+   (`ConvectedFrames`, §7.1.3), formed once per evaluation, its in-plane rows kept in
+   `ds.frame`, from which every kernel that reads a face's frame takes it. A fixed
+   mesh keeps the
+   reference geometry computed when its buffers are built, and the table of frames
+   `setup` made;
+3. the carried fields (the history pair; on a moving mesh of more dimensions the
+   deformation gradient, §11.3.5) and the radiative face
    fluxes (`ds.q`);
 4. per cell, the signed volume $V_i$ and $\tilde V_i=\mathrm{smooth\_floor}(V_i,10^{-8}V_i(0))$,
    the masses, the concentrations $\xi_{j,i}=m_{j,i}/\tilde V_i$ and the positive-part
@@ -1537,9 +1798,10 @@ from the origin it exceeds the cell's own thickness by orders of magnitude
 (at $x=13$ mm, $r=10^{-6}$, a 2.6 µm cell may change by 1 % of its volume within
 one step's error). The internal error norm therefore weights each position's
 scaled error by $(a_k+r\,|x_k|)/a_k$, measuring it against
-$a_k=r\,\varepsilon_m h_{n,k}$ alone ($h_{n,k}$ the smallest initial extent along
-axis $k$ of the cells around node $n$, §15.5.6, a length of the section on a meridian
-section), and the domain test's pore-volume margin
+$a_k$ alone: $r\,\varepsilon_m h_{n,k}$ on a line and under a prescribed mesh velocity,
+$r\,h_{n,k}$ where the column or the potential closure moves the mesh ($h_{n,k}$ the
+smallest initial extent along axis $k$ of the cells around node $n$, §15.5.6, a length
+of the section on a meridian section). The domain test's pore-volume margin
 uses the same position uncertainty (`_origin_free_rms`, `_pore_margin`).
 
 The internal error norm also reconstructs each unscaled local error at the
@@ -1559,8 +1821,9 @@ the volume is unresolved by what the cell's largest face, of area $A_{\max}$, sw
 its nodes move by that spacing, and the budget of a cell is at least
 $16\,p\,A_{\max}\,\mathrm{eps}(x_{\max})/W$ (`PORE_VOLUME_ROUNDOFF`). On a line
 $A_{\max}$ is the larger of the cell's two face areas and $x_{\max}$ the larger of its
-two node positions' magnitudes; on a moving mesh of more dimensions the floor acts on a
-material whose gas cannot move (§11.3.5). It is a floor on the budget,
+two node positions' magnitudes; on a moving mesh of more dimensions the floor acts on every
+gas-bearing material, whether its gas moves or stays in its cells (§11.3.5).
+It is a floor on the budget,
 not a filter of the noise: it relaxes every direction of the error, gas masses
 included, and it depends on the cell's distance from the coordinate origin. Below it a
 tight budget stalls on a sub-micron cell at a low porosity: the ratio the error norm
@@ -1670,7 +1933,7 @@ masses and temperature. Element sizes change with deformation and are
 adjusted by conservative splitting and mixing. This shares the inventory
 view of our discretization, while using a different mesh-update procedure
 (§11.9.1). The documented time integration uses Crank–Nicolson in the
-primary coordinate and explicit transverse updates (§15.14.1).
+primary coordinate and explicit transverse updates (§15.13.1).
 
 Our species masses, optional enthalpy inventories and moving geometry enter
 one coupled mass-matrix system. Compare the face laws and mesh transfer as
@@ -1716,7 +1979,7 @@ species/energy discretization.
 
 The thickness update and remapping are additional parts of the discrete
 problem (§11.9.3). Compare cell locations, flux areas and material inventories
-as well as temperature profiles; temporal coupling is discussed in §15.14.3.
+as well as temperature profiles; temporal coupling is discussed in §15.13.3.
 
 ### 13.11.4 Sources and numerical evidence
 
@@ -1729,7 +1992,7 @@ the wall source above. Our face laws and residual assembly are in
 The exact-solution and manufactured-solution studies in §18.2 test particular
 spatial operators and configurations. Shared harmonic interpolation does not
 establish equal truncation error for the coupled models. User Guide §12.6
-describes resolution studies; time-integration differences follow in §15.14.
+describes resolution studies; time-integration differences follow in §15.13.
 
 ---
 
@@ -1764,33 +2027,38 @@ describes resolution studies; time-integration differences follow in §15.14.
    do not generalize; beams enter through one end of the line (§8.4, §8.10).
 
 5. **More dimensions.** Meshes of quadrilaterals, planar sections and meridian
-   sections, run conduction and reactions through `solve`, and on a fixed mesh gas
-   transport (§13.2.5, §13.2.6, §13.6.4); in-depth radiation, the variable cross
-   section, deactivation and the equidistribution correction are a line's, gas
-   transport a line's or a fixed mesh's, and the relative fluxes are first-order on a
-   moving mesh of more dimensions (§11.6.5). The gas flux has no cross part: it is the
-   two-point flux along the normal, the face's flux only where $\mathbf C\hat{\mathbf n}$
-   lies along the line of the face, so `setup` refuses a mesh skewed by more than 1°
-   against the transport's tensors, a solve whose defect grows past 1° ends at
-   `:misaligned`, and within the tolerance the dropped part does not fall under
-   refinement (§13.6.1; V-GT-10d). The material's frame may turn by at most 50°
+   sections, run conduction, reactions and gas transport through `solve`, on a fixed
+   mesh or on one that moves under the column closure, the one motion that takes gas
+   transport, the material's frames and a lateral shrinkage law
+   (§13.2.5, §13.2.6, §13.6.4); in-depth radiation, deactivation and the
+   equidistribution correction are a line's, and the relative fluxes of a prescribed
+   mesh velocity are first-order on more dimensions (§11.6.5). The gas flux has no cross
+   part: it is the two-point flux along the normal, the face's flux only where
+   $\mathbf C\hat{\mathbf n}$ lies along the line of the face, so `setup` refuses a mesh
+   skewed by more than 1° against the transport's tensors at the start, a solve on a
+   fixed mesh whose defect grows past 1° ends at `:misaligned`, and within the tolerance
+   the dropped part does not fall under refinement (§13.6.1; V-GT-10d). A solve on a
+   moving mesh ends at `:misaligned` where the dropped share $\eta_{\text{dr}}$ of a
+   face or the rows' alternation passes its limit; neither limit bounds the error of the flux on rows
+   that tilt, and rows that rise over two columns and fall over the next two do not
+   count as alternating (§13.6.1). The material's frame may turn by at most 50°
    between the two cells of a face where gas moves: `setup` refuses more ("the
    orientation turns by more than 50° between the two cells of the face …: a frame is
    shared by the two cells of a face, so two layers whose axes differ cannot meet at
-   one"). Anisotropic conduction, per-axis
-   conductivities under the problem's orientation, runs on fixed meshes only, its frame
-   evaluated at the faces of the reference geometry; a frame must be continuous, so
+   one"). On a moving mesh the frame at a face is convected along the face's own edge, a
+   chord of a curved grain, whose error falls under refinement and is multiplied by the
+   ratio of the conductances (§7.1.3); a frame must be continuous, so
    layers whose axes differ are not represented, and the flux is not monotone where the
    face tensors have cross terms (§7.1.3, §7.9). A meridian section holds a body of
-   revolution only, its material's azimuth a principal direction, and refuses the
-   deformation gradient; its axis cells' values are those at their centres, off the
-   axis, and their inventories carry the radius, so their mass tolerances are small
-   (§15.5.6). A solid disc in planar coordinates
+   revolution only, its material's azimuth a principal direction; its axis cells' values
+   are those at their centres, off the axis, and their inventories carry the radius, so
+   their mass tolerances are small (§15.5.6). A solid disc in planar coordinates
    is an annulus with a small insulated hole, whose error V-HC-09 gives (§13.9.7).
-   Hexahedral meshes run on the same code, gas transport included as on quadrilaterals,
-   verified by one case of steady conduction under a turned frame on a fixed mesh
-   (V-HC-13, §1.2.2); gas on hexahedra has the module tests of `test/multid/test_gas.jl`
-   and no verification case.
+   Hexahedral meshes run on the same code, gas transport included as on a fixed mesh of
+   quadrilaterals, and move under the potential closure by default, without gas transport,
+   an orientation or a lateral law; they are verified by one case of steady conduction
+   under a turned frame on a fixed mesh (V-HC-13, §1.2.2); gas on hexahedra has the
+   module tests of `test/multid/test_gas.jl` and no verification case.
 
 6. **Interfaces and masks on a line, without deactivation.** A finite contact
    conductance and a gas seal between regions are supported on a line only, where
@@ -1800,8 +2068,3 @@ describes resolution studies; time-integration differences follow in §15.14.
    prescribed mesh velocity (§12.8.4, §14.3). Since a region that holds gas meets one
    that holds none only across a seal, on a mesh of more dimensions every region holds
    the material's gas or none does.
-
-For the temporal integration and the Jacobian that consume the rows of this chapter,
-see §15 (Temporal Integration, the DAE, and the Colored Jacobian); for deactivation
-and burnout, §14 (Cell Deactivation and Burnout); for the ledgers that exploit the
-antisymmetric scatter of §13.3.3, §16 (Conservation Ledgers and the Audit).

@@ -97,7 +97,8 @@ The solution of a solve on a mesh of two or three dimensions is the same
 series of §9.2, `extras`) are at the output times; its line-shaped fields `T`, `ξ`, `m`,
 `z`, `correction_velocity` and `cell_centers` are empty, and the states are kept in
 `solution.snapshots`, read through `snapshot(solution, k)` at
-`snapshot_times(solution)` (§8.12, §9.4). `probes = (name = point, …)` names points of
+`snapshot_times(solution)` (§8.12, §9.4). The columns of a moving mesh are
+`solution.columns` (§9.7). `probes = (name = point, …)` names points of
 the reference mesh, each `D` coordinates [m] (`(r, z)` of the section on a meridian
 section): each is located once in the cell that
 holds it (a point in no cell is refused), and `solution.probes[name]` records that
@@ -140,7 +141,7 @@ sol.boundary_area[:top]            # the top's area for the mesh's depth, 1 m by
 sol.boundary_heat_flux[:top].net   # its area-weighted applied flux [W/m²]
 
 k = length(snapshot_times(sol))    # the last snapshot, at 60 s
-s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active, P, φ, p)
+s = snapshot(sol, k)               # (; t, T, ξ, m, x, cell_centers, active, P, φ, p, cross_section)
 probe(sol, :T, (0.0105, 0.0095); snapshot = k)                      # the cell's temperature
 probe(sol, :T, (0.0105, 0.0095); snapshot = k, interpolate = true)  # with its gradient
 lp = line_profile(sol, :T, (0.0, 0.0095), (0.02, 0.0095); n = 41, snapshot = k)
@@ -154,14 +155,14 @@ With `WriteVTK` loaded, `write_vtk(sol, "out/slab")` writes the same snapshots f
 ParaView (§11.6).
 
 The slab holds no gas, so its snapshots' pore pressure `P`, porosity `φ` and partial
-pressures `p` are `NaN` in every cell. A solve that moves gas on a fixed mesh of two or
+pressures `p` are `NaN` in every cell. A solve that moves gas on a mesh of two or
 three dimensions keeps the same outputs, its pore state among them: each snapshot's `P`
 [Pa], `φ` and `p` [Pa] (§9.4), which `probe` and `line_profile` read as `:P`, `:φ`, `:p`
 or `:pj`, `contour` as `:P`, `:φ` or `:pj`, and `write_vtk` as `:P`, `:φ` and `:p`;
 every tag's outflow and exchange series, the sides' as the top's (§9.2,
 `get_boundary_exchange`); the species ledger of `gas_species_audit` (§9.8); and in
-`solution.gas` the smallest and the largest pore pressure and the K-orthogonality defect
-at each saved time (§9.3). Its
+`solution.gas` the smallest and the largest pore pressure, the K-orthogonality defect and
+the dropped conductance at each saved time (§9.3). Its
 `solution.gas` arrays per cell and per face are empty, as are `T`, `ξ` and `m`.
 
 ---
@@ -184,6 +185,7 @@ cells and nodes are empty and the fields are those of `solution.snapshots` (§9.
 | `z` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node positions [m]; on a line, `NaN` beyond the outermost live node |
 | `correction_velocity` | `Matrix{Float64}` | `(n_nodes, n_t)`; `0×0` on a fixed mesh and on more dimensions | Node corrections `c = w − v_s`, the mesh velocity relative to the solid's [m/s]; zero without a correction; on a line, `NaN` beyond the outermost live node |
 | `cell_centers` | `Matrix{Float64}` | `(n_cells, n_t)`; empty on more dimensions | Cell-centre positions [m]; `NaN` in a deactivated cell |
+| `columns` | NamedTuple | `(; base, thickness)`, `(n_lines, D)` and `(n_lines, n_t)`; empty on a line, on a fixed mesh and on a mesh that declares no columns | Per line of nodes along the columns of a moving mesh of two or three dimensions, the reference coordinates of the node it starts from and its length along its column at every saved time [m] (§9.7) |
 | `boundary_T` | `Dict{Symbol,Vector{Float64}}` | per tag, `(n_t,)` | Area-weighted surface temperature of each boundary tag's faces [K]; after cells beyond a tag's faces are deactivated, of the face bounding the live cells on that side; on the axis of a meridian section, whose faces have no area, the plain mean of the temperatures of the cells on the axis |
 | `surface_T` | `Vector{Float64}` | `(n_t,)` | Surface temperature of the surface faces, `T_s` [K]; `NaN` without a surface |
 | `mass_loss_rate` | `Vector{Float64}` | `(n_t,)` | Mass leaving through the boundary tags `outflow` names (every boundary tag by default), per unit current area of the surface faces [kg·m⁻²·s⁻¹], the cross-section measure cancelling; `NaN` without a surface |
@@ -195,11 +197,11 @@ cells and nodes are empty and the fields are those of `solution.snapshots` (§9.
 | `boundary_position` | `Dict{Symbol,NamedTuple}` | per tag, `(; mean, min, max)`, each `(n_t,)` | Area-weighted mean, least and greatest signed coordinate `x_f·n̄` of the tag's live face centres along `n̄`, its area-weighted mean outward normal at the reference positions [m]: on a meridian section the radius of a side, the height of an end and `-0.0` on `:axis`; `NaN` for a tag whose faces close on themselves, such as the circles of a full annulus |
 | `surface`, `back` | `Symbol` or `nothing` | — | The boundary tags whose faces the surface and the back series read; `nothing` for none |
 | `extras` | `SolutionExtras` | — | Secondary series (§9.3) |
-| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers), the assembled boundary exchange per tag (`get_boundary_exchange`), and the extremes of the pore pressure and the K-orthogonality defect at each saved time (§9.3); on more dimensions the cell and face arrays are empty, the per-tag exchange and the three series remain, and the pore state is the snapshots' (§9.4) |
+| `gas` | `GasDiagnostics` | — | The saved pore states (per species, cell and time: porosity, pressures, compositions, the faces' Péclet numbers), the assembled boundary exchange per tag (`get_boundary_exchange`), and the extremes of the pore pressure, the K-orthogonality defect and the dropped conductance at each saved time (§9.3); on more dimensions the cell and face arrays are empty, the per-tag exchange and the four series remain, and the pore state is the snapshots' (§9.4) |
 | `snapshots` | `SnapshotStore` or `nothing` | — | On a mesh of two or three dimensions the kept states (§8.12, §9.4); `nothing` on a line |
 | `probes` | `Dict{Symbol,NamedTuple}` | per name, `(; point, cell, coordinates, T, ξ)`; `T` `(n_t,)`, `ξ` `(NC, n_t)` | The probes of `solve` (§9.1); empty on a line |
 | `events` | `Vector{DeactivationEvent}` | — | The deactivation events, in order (§9.3) |
-| `outcome` | `Symbol` | — | `:none` unless an event ended the solve (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`, and on a mesh of two or three dimensions `:misaligned`, the gas transport's K-orthogonality defect above 1°, §15.1.1) or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
+| `outcome` | `Symbol` | — | `:none` unless an event ended the solve, with `retcode` `:Terminated` (`:burned_out`, `:interior`, `:min_thickness`, `:matrix_exhausted`, `:unsupported_endpoint_occupancy`; on a moving mesh of two or three dimensions `:invalid_cell`, a live cell about to fold; on a mesh of two or three dimensions with gas transport `:misaligned`, its two-point flux past a limit; §15.1.1), or the domain test was rejecting a cell when the integrator stopped (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, `:invalid_cell`; §8.3) |
 | `retcode` | `Symbol` | — | The integrator's return code |
 | `solve_time` | `Float64` | — | Wall time of the solve [s] |
 | `statistics` | `SolverStatistics` | — | The solver's counters (§9.3) |
@@ -279,10 +281,11 @@ A few points worth internalizing:
   section an area is that of the tag's surface of revolution within the wedge and a flow
   the wedge's. The axis of a meridian section reports an area of zero, a `boundary_T` that
   is the plain mean of the temperatures of the cells on the axis (each at its centre, half
-  a cell from the axis), and a position of `-0.0`. On a fixed mesh of more than one
+  a cell from the axis), and a position of `-0.0`. On a mesh of more than one
   dimension gas leaves through the faces of every tag whose mass condition passes it,
-  the sides as the top (§5.3), and under a prescribed mesh velocity the inventories cross
-  the faces the mesh moves over.
+  the sides as the top (§5.3), whether the mesh is fixed or moves with the solid under the
+  column closure, where nothing but gas crosses a boundary (§6.8.4). Under a prescribed mesh
+  velocity the inventories cross the faces the mesh moves over.
 
 - **The face temperature of an adiabatic face is the one through which its cell conducts
   nothing.** `boundary_T` and `boundary_distribution` report, at an adiabatic face and
@@ -294,7 +297,9 @@ A few points worth internalizing:
 - **On a line the outermost live node is that of its last face.** `z`,
   `correction_velocity` and `extras.thickness_history` read the nodes in order, from the
   first node to the live node of the line's last face, the face at its last node, whatever
-  its tag; on a mesh of more dimensions `thickness_history` is `NaN`.
+  its tag. On a moving mesh of more dimensions that declares its columns
+  `thickness_history` is the mean of their thicknesses, and on every other mesh of more
+  dimensions `NaN` (§9.7).
 
 ### Direct field access and accessors
 
@@ -334,7 +339,7 @@ name, the wedge angle cancelling.
 | `evaporation_rate`, `condensation_rate` | kg·m⁻²·s⁻¹ | Gross exchange of the phase changes of the live cells (§4.14): the liquid that becomes vapour and the vapour that condenses, each non-negative, per unit initial area of the surface faces; their difference is the vapour's net production. Zero for a material without phase changes |
 | `back_temperature` | K | Temperature of the back faces (`== boundary_T[solution.back]`) |
 | `total_mass` | kg·m⁻² | The summed component masses, per unit initial area of the surface faces |
-| `thickness_history` | m | On a line, the distance from the first node to the outermost live node; `NaN` on a mesh of more dimensions |
+| `thickness_history` | m | On a line, the distance from the first node to the outermost live node; on a moving mesh of more dimensions that declares its columns, the mean of their thicknesses, each weighted by the part of the base it stands on (§9.7); `NaN` on every other mesh |
 | `min_cell_thickness` | m | Smallest extent of a live cell (its mean chord along an axis, §8.3; on a meridian section a length of the section); on a line the thickness of the thinnest live cell |
 | `surface_mass_flux` | kg·m⁻²·s⁻¹ | Outward mass flux of the surface faces only (cf. `mass_loss_rate`) |
 | `surface_heat_flux_net` | W·m⁻² | Heat flux the surface condition applies at the face, positive into the domain (under a prescribed temperature, the conducted flux); under `RADIATIVE_TRANSFER` radiation crosses the face through the radiation rows and is not part of it |
@@ -350,7 +355,7 @@ name, the wedge angle cancelling.
 | `surface_conductivity` | W·m⁻¹·K⁻¹ | Conductivity normal to each surface face with which it conducts into its cell, area-weighted over the faces (on a mesh of more dimensions `n·K·n`, `K` the cell's conductivity tensor at the face, formed in the frame of the face under an orientation, §6.8.5) |
 | `back_heat_flux` | W·m⁻² | Heat flux the back condition applies, positive into the domain |
 | `MLR_gauge` | kg·m⁻²·s⁻¹ | Mass-loss rate per unit initial area of the surface faces (cone gauge convention) |
-| `cross_section_area_history` | m², m, sr or rad | The mesh's cross-section measure `A(t)` (§6.4.1): a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad]. It varies only under a lateral-shrinkage law |
+| `cross_section_area_history` | m², m, sr or rad | The mesh's cross-section measure in force (§6.4.1): a line's face area [m²], axial length [m] or solid angle [sr]; a planar mesh's depth [m] (1 for hexahedra); a meridian section's wedge angle [rad]. A lateral-shrinkage law alone varies it: a line's area follows the law and a planar section's depth its square root; a meridian section's wedge angle stays constant, the radii carrying the law (§7.6.2) |
 | `live_cells` | – | Number of live cells |
 | `deactivation_times` | s | Time of every deactivation, one entry per deactivated cell, in order; not indexed by saved time |
 | `live_mass` | kg | Mass of the live cells |
@@ -359,6 +364,9 @@ name, the wedge angle cancelling.
 | `energy_rate` | W | Enthalpy rate of the live region (§9.8) |
 | `regularized_gradients` | – | Number of live cells whose conduction gradient is a regularized fit, not an exact one (meshes of more dimensions; 0 on a line and on the two-point path of §11.2.1, which fits no gradient); the mirror datum of a symmetry or axis face (§5.1.1) counts in a fit, so a cell of a column one cell wide that such a face closes is not regularized |
 | `gradient_support` | – | Smallest normalized determinant of the live cells' gradient fits, 1 for neighbours spread evenly over every direction (meshes of more dimensions; NaN on a line and on the two-point path) |
+| `row_tilt` | rad | Largest angle between a face across the columns (one between two cells of a column, or ending one) and its direction at the start, on a moving mesh of more dimensions that declares its columns; `NaN` on every other mesh |
+| `row_alternation` | – | How far the rows alternate from one column to the next, as a slope: the slope of rows that zigzag from each column to the next, and zero to round-off on rows that tilt evenly, hump, bend once, or rise over two columns and fall over the next two; on a moving mesh of two dimensions that declares its columns, with gas transport or without; `NaN` on every other mesh |
+| `corner_fraction` | – | Smallest corner fraction of a live cell, the least Jacobian determinant of its map at a corner over their mean (§6.8.4), on a moving mesh of more dimensions; `NaN` on a line and on a fixed mesh |
 
 For a top condition of incident radiation, re-radiation and convection, the surface
 decomposition closes as `net = absorbed − reradiation − convection`, and the surface
@@ -391,21 +399,26 @@ production of the live cells, **not** the mass-loss rate through the surface. Th
 leaving the sample is `solution.mass_loss_rate` (per
 current area) and `extras.MLR_gauge` (per initial area); §9.5 says which to use.
 
-`solution.gas` holds three series of the same kind, one value per saved time, on every
+`solution.gas` holds four series of the same kind, one value per saved time, on every
 mesh:
 
 | `gas` key | Units | Meaning |
 |---|---|---|
 | `pressure_min`, `pressure_max` | Pa | Smallest and largest pore pressure of the live cells; `NaN` for a material without gas |
 | `orthogonality` | rad | The K-orthogonality defect of the gas transport: over the faces that carry gas (the interior faces between live cells, a sealed one excepted, and the boundary faces under an `AmbientGasBC`, a `ConvectivePressureBC` or a `NeumannPressureBC`), the largest angle between the direction in which a cell's transport coefficients carry gas through a face (`C n`, with `C` each tensor the transport law reads, of the Darcy mobility and of the wall transfer, formed in the frame of the face, §6.8.5) and the line its two-point flux is taken along, between the two cell centres or between the cell centre and the face centre; 0 on a line with gas transport, `NaN` where no gas moves |
+| `dropped_conductance` | – | Over the same faces, the largest share of a face's gas conductance along the grain that its two-point flux leaves out, the part a pressure gradient along the face would drive (Technical Reference §13.6.1); without an orientation, the tangent of the angle between the face's normal and that line. It is reported on a fixed mesh as on a moving one; 0 on a line with gas transport, `NaN` where no gas moves |
 
 Without an orientation, or where the material's transport laws are the same along every
 axis, `C n` lies along the normal and the defect is the angle between each face's normal
 and that line, a property of the mesh. `setup` refuses a problem whose defect at the start
-lies above 1° (§15.2.3). Where the direction of `C n` at some face depends on the ratio of
-the coefficients along axes of different transport laws (a frame that turns such axes off
-the face normals), the defect changes with the state, and the solve ends at the first
-accepted step past 1° with outcome `:misaligned` (§15.1.1).
+lies above 1° (§15.2.3). On a fixed mesh, where the direction of `C n` at some face depends on
+the ratio of the coefficients along axes of different transport laws (a frame that turns such
+axes off the face normals), the defect changes with the state, and the solve ends at the first
+accepted step past 1° with outcome `:misaligned` (§15.1.1). On a moving mesh of two dimensions
+the defect grows with the tilt of the rows and no stop reads it: the solve ends with that outcome
+where the dropped conductance passes 0.3 or the rows alternate from one column to the next by
+a slope above 0.2, and neither limit bounds the flux's error (§6.8.4). On a fixed mesh the
+dropped conductance is reported with no stop reading it.
 
 ### The deactivation events
 
@@ -444,10 +457,17 @@ unique(e.invocation for e in solution.events)
 `solution.statistics` is a `SolverStatistics` with the fields `accepted`, `rejected`
 (steps), `rhs_evaluations` (the residuals that ran for the integrator, its time
 derivative and the domain test), `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections` (proposals the domain test rejected), `largest_constraint_residual`
+`domain_rejections` (proposals the domain test rejected), `transport_rejections`
+(evaluations of the residual and of its Jacobian in which a face's transport solve
+failed, §5.5), `pressure_error_evaluations` (the error tests that weighed the pore
+pressure, §7.5.2; zero without gas), `largest_constraint_residual`
 (the largest scaled algebraic-row residual of the accepted states, one or below passing;
-zero for a fixed-step solve) and `invocations` (deactivation invocations that deactivated
-cells). §8.3 explains the domain test behind two of them.
+zero for a fixed-step solve), `invocations` (deactivation invocations that deactivated
+cells), and two counts of the split linear solve (`SplitUMFPACK`, §11.4), zero under any
+other: `linear_products`, the products with the integrator's matrix `W` its solves took,
+each iteration's and the one by which a solve checks its solution, and
+`whole_factorizations`, the matrices `W` it factored whole, its iteration not having
+served. §8.3 explains the domain test behind two of them.
 
 ---
 
@@ -541,7 +561,8 @@ T_back_history = solution.boundary_T[:bottom]    # bottom face [K]
 
 `succeeded(solution)` is `true` when the solve finished: return code `:Success`, or
 `:Terminated` by a complete burnout (outcome `:burned_out`) or the `min_thickness` stop
-(outcome `:min_thickness`). An interior void (`:interior`), a `:Failure`, and a
+(outcome `:min_thickness`). An interior void (`:interior`), every other outcome of
+`:Terminated` (§15.1.1), a `:Failure`, and a
 termination by a callback of your own are not. `completed(solution)` is the strict test:
 return code `:Success`, the end of the time span reached. The solve of §9.1 is
 `succeeded` but not `completed`.
@@ -552,18 +573,21 @@ On a mesh of two or three dimensions the fields are read from the snapshots (§8
 §9.1 has an example of each function.
 
 - **`snapshot(sol, k)`** maps the kept state `k` through the state mapping to the
-  NamedTuple `(; t, T, ξ, m, x, cell_centers, active, P, φ, p)`: the time, the cell
-  temperatures [K], the concentrations [kg/m³] and the component masses [kg, for the
+  NamedTuple `(; t, T, ξ, m, x, cell_centers, active, P, φ, p, cross_section)`: the time,
+  the cell temperatures [K], the concentrations [kg/m³] and the component masses [kg, for the
   mesh's cross-section measure in two dimensions: those of the cells' rings within the
   wedge on a meridian section] (`NC × n_cells`), the node positions and the cell centres as
   `SVector`s [m], which cells are live, and the pore state the residual reads at that
   state: the pore pressure `P` [Pa], the porosity `φ` and the partial pressures `p` [Pa]
-  (`NC × n_cells`, zero for a condensed component). `T`, `ξ`, `P`, `φ` and `p` are `NaN`
+  (`NC × n_cells`, zero for a condensed component). `cross_section` is the mesh's
+  cross-section measure at that state (`extras.cross_section_area_history`), on a planar
+  section under a lateral shrinkage law the depth the law gives.
+  `T`, `ξ`, `P`, `φ` and `p` are `NaN`
   in a cell that is not live, and `P`, `φ` and `p` in every cell of a material without
   gas; since `NaN == NaN` is false, compare two snapshots field by field with `isequal`.
   `snapshot_times(sol)` gives the times. On a line `snapshot(sol, k)` collects saved time
   `k`'s columns in the same tuple, the pore state from `sol.gas` (`pressure`, `porosity`,
-  `partial_pressure`), and `snapshot_times(sol)` is `sol.t`.
+  `partial_pressure`) and the measure from `extras`, and `snapshot_times(sol)` is `sol.t`.
 - **`probe(sol, field, point; snapshot, interpolate = false)`** reads `field` (`:T`, `:ξ`
   or `:ξj`, `:m` or `:mj`, `:P`, `:φ`, `:p` or `:pj`) at `point`, `D` coordinates of the
   reference mesh, in snapshot `snapshot`; `:ξ`, `:m` and `:p` give a vector over the
@@ -752,9 +776,8 @@ To plot a species field instead, swap `solution.T[:, i]` for `solution.ξ[k, :, 
 ## 9.7 Moving meshes: post-processing ALE solutions
 
 When you solve with `use_ale = true`, the node positions are part of the state and the
-mesh recedes or expands in time (Technical Reference §11). This changes how you read
-profiles on a line (on a mesh of two or three dimensions the positions are the snapshots',
-`snapshot(solution, k).x`, and `boundary_position` follows each tag, §9.2):
+mesh recedes or expands in time (Technical Reference §11). On a line this changes how you
+read profiles:
 
 - **`solution.z`** is `(n_nodes, n_t)`: the node positions in metres at each saved time,
   with `n_nodes = n_cells + 1`, `NaN` beyond the outermost live node.
@@ -812,6 +835,57 @@ If the sample thins below `min_thickness`, or its last cell deactivates, the run
 early with `solution.retcode == :Terminated` and `solution.outcome` set to
 `:min_thickness` or `:burned_out`; `solution.t[end]` is then the burn-through time, not
 `tspan[2]`, because the state a solve ends on is always saved.
+
+### The columns and the rows of a moving mesh
+
+On a moving mesh of two or three dimensions the node positions and the cell centres are
+the snapshots' (`snapshot(solution, k).x` and `.cell_centers`, §9.4), `boundary_position`
+follows each tag (§9.2), and the solution reports the shape of the mesh at every output
+time. Where the mesh declares its columns (§6.8.1):
+
+- **`solution.columns`** has one row per line of nodes along them: `columns.base`,
+  `(n_lines, D)`, the reference coordinates of the node the line starts from [m], the one
+  at rest where the closure holds one, and `columns.thickness`, `(n_lines, n_t)`, the
+  chord from that node to the line's far one along the column's direction at the start
+  [m], the length the thickness stop reads.
+- **`solution.extras.thickness_history`** is the mean of those thicknesses, each weighted
+  by the part of the base its line stands on (by equal shares of each face where the base
+  has no area, the axis of a meridian section). Under the column closure it is the body's
+  volume over its base on a slab and on a meridian section whose columns run along the
+  axis; under the potential closure and under a prescribed mesh velocity, where a line may
+  leave its column, it is the mean of the columns' lengths and not that volume.
+- **`solution.extras.row_tilt`** [rad] is how far the rows have turned from their
+  directions at the start, and on a mesh of two dimensions
+  **`solution.extras.row_alternation`**, a slope, how far they zigzag from one column to
+  the next (§9.3). Read them with `solution.gas.dropped_conductance` before relying on a
+  gas flux through rows that tilt (§6.8.4).
+
+On every moving mesh of two or three dimensions **`solution.extras.corner_fraction`** is
+the smallest corner fraction of a live cell, 1 where every cell is a parallelogram; the
+solve ends where it falls to 0.05 (§6.8.4). `solution.extras.cross_section_area_history`
+is the measure in force: the depth of a planar section [m], which a lateral shrinkage law
+moves, and the wedge angle of a meridian section [rad], which stays constant while the
+radii follow the law (§7.6.2).
+
+```julia
+x = solution.columns.base[:, 1]              # where the columns of a slab stand [m]
+plot(x .* 1e3, solution.columns.thickness[:, end] .* 1e3;
+     xguide = "x [mm]", yguide = "thickness [mm]", legend = false)
+
+tilt, i = findmax(solution.extras.row_tilt)
+rad2deg(tilt), solution.t[i]                 # the largest tilt at an output time [°], and when
+```
+
+The solve's stops read every accepted step, these series the output times alone, and the
+tilt of the rows is a transient that two output times can miss. On the Douglas fir section
+of §5.11.6, its sides open and its grain along its width, moving with its solid on 20 × 10
+cells over 600 s at a pressure tolerance of 10 Pa, the tilt read at 60, 120, 300 and 600 s
+is 1.3°, 3.4°, 8.6° and 3.3°, while its largest over the accepted steps is 20.3°, at 413 s;
+on 40 × 20 cells that largest is 31.2°, at 423 s. The largest dropped conductance over the
+accepted steps is 0.037 and 0.060 on the two meshes, and the largest alternation of the
+rows 0.040 on both. Ask for output times close together, or for `saveat = Float64[]`, which
+records the series at every accepted step, with `snapshots` naming the few times whose
+states are to be kept (§8.12).
 
 ---
 
@@ -872,7 +946,8 @@ step, up to the time where an event ends a step early, and the inventories are r
 at the start and after every step. In the inventory form (`energy_state = :enthalpy`)
 under KenCarp4 and Rodas5P the recorder integrates by the integrator's own quadrature
 over the step's stages, the one by which the step changes the inventories: the defect is
-then the residual of the stage solves, round-off under Rodas5P. In the temperature form,
+then the residual of the stage solves, round-off under Rodas5P (under the split linear
+solve, §11.4.3, the residual that solve accepts). In the temperature form,
 or under FBDF, it integrates by three-point Gauss–Legendre quadrature on the step's
 interpolant: the defect is then the integrator's error and falls with the tolerance. On
 the deck of §9.1 at the default tolerances, in the temperature form, it closes mass to
@@ -976,6 +1051,8 @@ solution.ξ[k, :, i]             # component k concentration profile [kg/m³] (a
 solution.m[k, :, i]             # component k masses per cell [kg] (a line's)
 solution.z[:, i]                # node positions [m] (moving line; 0×0 on a fixed one)
 solution.cell_centers[:, i]     # cell centres [m] (a line's)
+solution.columns.thickness[l, i]            # length of the line of nodes l along its column [m] (moving mesh with columns)
+solution.columns.base[l, :]                 # reference coordinates of the node it starts from [m]
 solution.surface_T[i]           # exposed-face surface temperature [K]
 solution.boundary_T[:bottom][i] # back-face temperature [K]
 solution.mass_loss_rate[i]      # MLR per current area (the outflow tags, every one by default) [kg/(m²·s)]
@@ -986,23 +1063,27 @@ solution.boundary_position[:top].mean[i]    # the tag's position along its outwa
 solution.surface, solution.back # the tags the surface and back series read (:top, :bottom)
 solution.events                 # deactivation events
 solution.retcode                # :Success / :Terminated / :Failure / ...
-solution.outcome                # :none / :burned_out / :interior / :min_thickness / :misaligned / ...
-solution.statistics             # accepted, rejected, jacobians, ..., invocations
+solution.outcome                # :none / :burned_out / :interior / :min_thickness / :invalid_cell / :misaligned / ...
+solution.statistics             # accepted, rejected, jacobians, ..., invocations, linear_products, whole_factorizations
 solution.solve_time             # wall-clock [s]
 
 # extras (always-present keys):
 solution.extras.MLR_gauge                 # MLR per initial area (cone gauge)
 solution.extras.back_temperature          # back-face T [K]
 solution.extras.total_mass                # mass per A₀ [kg/m²]
-solution.extras.thickness_history         # live thickness [m]
+solution.extras.thickness_history         # live thickness [m] (the columns' mean on a moving mesh that declares them)
 solution.extras.live_cells                # live cell count
 solution.extras.deactivation_times        # one time per deactivated cell [s]
 solution.extras.gas_generation_rate       # volumetric gas production [kg/(m²·s)]
 solution.extras.surface_heat_flux_net     # net surface flux [W/m²]
+solution.extras.row_tilt                  # largest tilt of the rows of a moving mesh with columns [rad]
+solution.extras.row_alternation           # their alternation from one column to the next, a slope (two dimensions)
+solution.extras.corner_fraction           # smallest corner fraction of a moving mesh's live cells
 
 # gas series (every mesh):
 solution.gas.pressure_min, solution.gas.pressure_max  # pore-pressure extremes of the live cells [Pa]
 solution.gas.orthogonality                # K-orthogonality defect of the gas transport [rad]
+solution.gas.dropped_conductance          # largest share of a face's conductance along the grain its flux leaves out
 
 # Accessors (exported by `using Pyrolysis`):
 get_profile(solution, :T, i)              # field at one time index (:T, :ξ, :ξj, :m, :mj, :z), a line's
@@ -1011,7 +1092,7 @@ succeeded(solution), completed(solution)  # finished / reached tspan[2]
 conservation_audit(solution, recorder)    # mass and energy closures
 
 # Two or three dimensions (§9.4):
-snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k (P, φ, p among them); their times
+snapshot(solution, k), snapshot_times(solution)       # the fields of snapshot k (P, φ, p, cross_section among them); their times
 solution.probes[:name].T                              # a probe's cell temperature at each output time
 probe(solution, :T, point; snapshot = k)              # a field at a reference point (:P, :φ, :pj the pore state)
 line_profile(solution, :T, a, b; n = 50, snapshot = k)  # along a segment

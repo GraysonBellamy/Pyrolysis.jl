@@ -79,8 +79,9 @@ function _write_vtk(
     components = sol.definition.setup.material.components
     names = [_ascii_name(c, j) for (j, c) in enumerate(components)]
     gases = gas_component_indices(components)
-    # The mesh's coordinate system by name and its measure, as field data of
-    # every file: a meridian section's positions (r, z) are written as (r, z, 0).
+    # The mesh's coordinate system by name and its measure at each snapshot, as
+    # field data of every file: a meridian section's positions (r, z) are written
+    # as (r, z, 0).
     coordinates = string(nameof(typeof(topo.coordinates)))
     times = snapshot_times(sol)
     width = ndigits(length(times))

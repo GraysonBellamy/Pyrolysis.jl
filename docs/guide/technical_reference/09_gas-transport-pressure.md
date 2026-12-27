@@ -11,8 +11,9 @@ swells, both the available pore volume and the resistance to transport change.
 Pyrolysis.jl describes this coupled process by storing the mass of each gas in
 every cell that holds gas (a region may hold none, §12.8.4), calculating its
 pressure from the available pore volume and
-temperature, and using pressure differences to determine transport, on a line
-and on fixed meshes of two and three dimensions (§9.6). The
+temperature, and using pressure differences to determine transport, on a line,
+on fixed meshes of two and three dimensions and on meshes of two dimensions that move
+under the column closure (§9.6). The
 material selects one of two pore-transport laws. `LumpedTransfer()`, the
 default, represents transfer through the matrix with a common effective
 coefficient. `DustyGas(...)` resolves resistance from collisions with pore
@@ -243,7 +244,7 @@ virgin wood in a wet deck stands for this flux, as a constant: $5\times10^{-7}$ 
 suits about 10–12 % moisture and is two to four times low at 15–20 %. Along the grain
 the coefficient is 50–100 times larger at 5 % and 2–4 times larger at 30 % (Siau 1984),
 so the end grain of a small block vents more than its one-dimensional path across the
-grain does, a path that a fixed section with $\lambda$ given per material axis carries
+grain does, a path that a section of two dimensions with $\lambda$ given per material axis carries
 (§9.6). The LEMTA blocks dried along the grain lose the measured water at ten times
 the across-grain coefficient, Siau's ratio near 20 % moisture, and fall short at the
 across-grain value by as much as the blocks dried across it (§18.6.3); the drying is set
@@ -601,11 +602,14 @@ condition carries the model, and $\mathrm{Le}=1$ on the `AnalogyFilm`. An
 explicit `MassTransferFilm` is rejected on such a face, since it would leave
 the gas exchange without the $\psi$ the heat exchange applies. The model is that
 of an apparatus's upward sample face, and on a mesh of more dimensions `setup`
-accepts it only on a tag whose every face looks along the mesh's last coordinate
+accepts it only on a fixed mesh and on a tag whose every face looks along the mesh's last
+coordinate
 direction, $\hat n_D\ge1-10^{-8}$ (`MIRROR_PRINCIPAL_TOLERANCE`): "the pooling film of
 :… is the model of an apparatus's upward sample face: on a mesh of … dimensions it
 applies on a flat tag that looks along the last coordinate direction, and the face …
-does not".
+does not". A face of a moving mesh turns with its nodes, and there the film is refused on
+every tag: "a pooling film on a moving mesh is a line's: the mesh has … dimensions, and the
+film of :… is the model of a face that keeps looking along the last coordinate direction".
 
 The free stream is one gas. Air tracked as one component, with a `GasSpecies`
 of its own as the free stream, is accepted; air written as nitrogen and
@@ -699,7 +703,7 @@ also an upper bound wherever the grain lies parallel to the heated face:
 softwood is $5\times10^{2}$ to $8\times10^{4}$ times more permeable along the
 grain than across it (Comstock 1970), so the virgin zone vents to the specimen
 edges unless they are gas-tight, a path the one-dimensional model does not
-have and a fixed section open at its edges, the grain along it, does (§9.6). When
+have and a section of two dimensions open at its edges, the grain along it, does (§9.6). When
 pressure is compared with measurements, a leaky back is represented by
 `ConvectivePressureBC` with a board or leak resistance rather than by
 `ImpermeableBC`.
@@ -845,12 +849,17 @@ a prescribed `MassFluxBC` is not a two-point flux and is not read). With one set
 of the identity and the defect is the angle between the normal and the line, a property
 of the mesh; under the frames it can change with the state, where two groups of axes of
 different transport laws have parts along the normal that are not parallel
-(`steady_direction`). A box of rectangles or of hexahedra and a meridian section of
-rectangles, under one set of coefficients per cell or under a frame whose axes lie along
+(`steady_direction`). A fixed box of rectangles or of hexahedra and a fixed meridian section
+of rectangles, under one set of coefficients per cell or under a frame whose axes lie along
 the mesh's directions, have no defect at any state. `setup` refuses a problem whose
-largest defect at the start is above 1°, and where the defect changes with the state the
-solve ends at the first accepted step past 1° with outcome `:misaligned` (the report
-and the refusal: §13.2.2, §13.6.1). Where gas moves under the frames, a frame that
+largest defect at the start is above 1°, and where the defect changes with the state on a
+fixed mesh the solve ends at the first accepted step past 1° with outcome `:misaligned` (the
+report and the refusal: §13.2.2, §13.6.1). On a mesh of two dimensions that the column
+closure moves with the solid, the one moving mesh of more dimensions that carries gas
+(§11.3.5), the rows tilt as the body shrinks: the solve ends with that outcome where a face's
+two-point flux leaves out more than 0.3 of its conductance along the grain, or where the rows
+alternate from one column to the next by a slope above 0.2, and neither limit bounds the
+flux's error (§13.6.1). Where gas moves under the frames, a frame that
 turns by more than 50° between the two cells of a face is refused (§7.1.3).
 
 Introduce nonnegative interface partial pressures $p_j^*$. They are chosen to
@@ -1072,7 +1081,7 @@ failure is counted with the others, and the Jacobian is left with a value that
 is not a number on its diagonal and zero on its other entries: no linear solve
 with it is finite, so the step is rejected. The other entries are zero because
 the structured linear solve keeps a place for every entry that has once
-counted (§15.10). The default integrator keeps the Jacobian of an accepted state
+counted (§15.9). The default integrator keeps the Jacobian of an accepted state
 across the rejections of the step from it, so a solve whose Jacobian fails
 there ends with the return code `DtLessThanMin`.
 
@@ -1266,9 +1275,11 @@ gas, so two snapshots are compared field by field with `isequal`. `probe` reads 
 as `:P`, `:φ`, `:p` and `:pj`, and `write_vtk` writes them as the cell arrays `P`,
 `phi` and `p_<gas>`. On every mesh `sol.gas.pressure_min` and `sol.gas.pressure_max`
 hold the smallest and the largest pore pressure over the live cells at each saved time
-[Pa], and `sol.gas.orthogonality` the K-orthogonality defect of the gas transport at
-each saved time [rad], the largest over the faces that carry gas (§9.6): zero on a line
-with gas transport and `NaN` without gas transport.
+[Pa], `sol.gas.orthogonality` the K-orthogonality defect of the gas transport at
+each saved time [rad], the largest over the faces that carry gas (§9.6), and
+`sol.gas.dropped_conductance` the largest share $\eta_{\text{dr}}$ of a face's conductance
+along the grain that the two-point flux leaves out, over the same faces (§13.6.1): both
+zero on a line with gas transport and `NaN` without gas transport.
 
 `get_boundary_exchange(sol, tag)` returns current-area averaged outward
 species fluxes, surface pressures, Darcy velocity, carried enthalpy, heat,
@@ -1307,6 +1318,7 @@ as their limiting behavior:
 | V-GT-11 | The same on the meridian section of a cylinder, its permeability along the axis 1000, 1 and 10 times the radial, against the radial parabola and the Bessel series: pressures at second order, no flux through the faces on the axis, and the axial permeability absent from a flow that has no axial part. |
 | V-GT-12 | Two gases carried obliquely by a uniform Darcy flow across a square, a linear $u$ that the two-point Darcy flux holds exactly: the sharp front between them, which the upwind composition smears over a layer of width $\sqrt{hL}$, converging at order 1/2. |
 | V-GT-13 | Boxes and meridian sections that move gas, under the lumped law with and without Darcy flow and under the dusty-gas law, against their line: within $10^{-8}$ under the lumped law, and within the integrator's tolerance under the dusty-gas law. |
+| V-GT-14 | Steady Darcy flow through a slab whose mesh has shrunk with it, the grain along the mesh lines, against finite elements on twice the mesh: what the two-point flux leaves out on rows that tilt or zigzag (§18.2.6). |
 
 Further checks compare the reduced friction evaluation with high-precision
 full matrices, evaluate vacuum and strong-coupling references from the
@@ -1464,7 +1476,7 @@ temperature difference to the mass-transport discretization.
 
 The direct condensed-species update and directional thermal solver affect
 finite-step error and stability even when the gas-flux laws are matched
-(GP §§6.5, 6.8; §§13.11 and 15.14 here). A reproducible comparison must
+(GP §§6.5, 6.8; §§13.11 and 15.13 here). A reproducible comparison must
 therefore record the source revision, transport and thermal options, boundary
 conditions and time-step controls. No V2 speedup or matched-run accuracy
 claim follows from these equation and source correspondences.
@@ -1508,9 +1520,9 @@ fluxes in `src/Physics/constitutive_transport.jl` and
 The verification cases provide a separate kind of evidence. V-GT-01–04
 (§9.11) test our transport against analytical solutions and integrated
 constitutive laws; V-GT-05 tests nonisothermal wall resistance, and V-GT-06
-tests coupled mass and energy transport with a thermal film, and V-GT-10–13 test the
-transport on planar and meridian sections against exact series, a sharp front and the
-line (§9.11). Their case
+tests coupled mass and energy transport with a thermal film, and V-GT-10–14 test the
+transport on planar and meridian sections against exact series, a sharp front, the
+line and, on a slab shrunk with its mesh, finite elements (§9.11). Their case
 definitions are in `test/verification/cases/`. The high-precision friction
 checks in `test/physics/test_transport_constitutive.jl` independently test
 the reduced constitutive evaluator. These checks verify the implemented laws;

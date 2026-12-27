@@ -22,6 +22,8 @@ Constants fixed at setup, per cell unless stated:
   (`cell_extents`, the mean chords of its quadrilateral or hexahedron; of
   its meridian section on a cylindrical mesh)
 - `cross_section`: the cross-section measure `A₀` of the mesh
+- `pressure_tolerance`: the pressure budget [Pa] shared by the gas species, from
+  which the gas mass tolerances and the guard on the gas masses are sized
 """
 struct CellReference
     volume::Vector{Float64}
@@ -154,8 +156,10 @@ automatic differentiation):
 - `cp_sum`: the smoothly floored heat-capacity sum `Σⱼ mⱼ cⱼ(T_trial)` [J/K]
 - `h`: component sensible enthalpies at the cell temperature (`NC × n`)
 - `x`, `w`, `A`: node positions, node velocities (moving mesh) and the
-  cross-section measure; positions and velocities hold the `D` components of
-  every node in turn
+  cross-section area: the mesh's cross-section measure, or under a variable
+  cross section the state's unknown, which gives the metrics their measure
+  ([`lateral_measure`](@ref Pyrolysis.Meshes.lateral_measure)); positions and
+  velocities hold the `D` components of every node in turn
 - `multiplier`: the closure's multipliers per cell (moving mesh,
   multipliers), from which the closure fills the node velocities
 - `c`: the node corrections `c = w − vₛ`, the mesh velocity relative to the
@@ -229,7 +233,8 @@ end
 	DerivedState{T}(layout, setup, T_warm) -> DerivedState
 
 Buffers with element type `T` for `layout`, the geometry of a fixed mesh
-already filled. `T_warm` is shared by every derived state of one problem.
+already filled. `T_warm` is held, not copied: the derived states of one workspace
+share theirs.
 """
 function DerivedState{T}(
     layout::StateLayout{NC},

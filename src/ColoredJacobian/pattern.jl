@@ -16,9 +16,9 @@ reconstructed from two cells upwind, `RelativeFluxKernel`; conduction with
 its cross-diffusion part, which reads the neighbours' least-squares
 gradients; the two-point form, [`TwoPoint`](@ref), has none), one otherwise.
 
-- A cell row (a mass, the energy, the history pair) reaches the masses,
-  energy and history of the cells within the reach and, on a moving mesh,
-  the positions of their nodes: conduction reads the neighbouring cell
+- A cell row (a mass, the energy, the history pair, the deformation gradient)
+  reaches those rows' unknowns in the cells within the reach and, on a moving
+  mesh, the positions of their nodes: conduction reads the neighbouring cell
   centers, the concentrations the neighbours' volumes, the relative fluxes
   everything the corrections of the cell's nodes read; under a prescribed
   mesh velocity with relative fluxes, the velocities of its nodes. On a line
@@ -312,8 +312,8 @@ end
 _nodes_of(topo::MeshTopology, cells) =
     sort!(unique(nd for i in cells for nd in topo.cells[i].nodes))
 
-# The rows of a cell's block the kernels write: the masses, the energy state
-# and the history pair; the multiplier's row is the closure's.
+# The rows of a cell's block but the multiplier's, which is the closure's: the
+# masses, the energy state, the history pair and the deformation gradient.
 function _physical_rows(layout::StateLayout, i::Int)
     rows = cell_rows(layout, i)
     multipliers = is_moving(layout) && closure_unknowns(layout) === :multipliers
@@ -410,7 +410,7 @@ end
 """
 	dense_rows(layout) -> Vector{Int}
 
-The rows that read the whole column — the area and lateral-rate rows of a
+The rows that read every cell of the mesh — the area and lateral-rate rows of a
 variable cross section — and are therefore kept out of the column coloring:
 one dense row would make every pair of columns conflict.
 """

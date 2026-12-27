@@ -1,7 +1,7 @@
 # 10. Burnout and the Correction
 
 When a layer of solid gasifies completely, its cells empty. `solve` carries a
-layer through burnout by **cell deactivation**: a cell whose condensed mass
+layer through burnout by **cell deactivation**: a cell whose reactants' mass
 falls below a small fraction of what it started with leaves the system, its
 inventories go to the live cell beneath it, its rows become identity rows,
 and the boundary conditions move to the face of the outermost live cell. On
@@ -145,7 +145,7 @@ Kaowool cell. The solve runs on to 600 s heating the bare substrate.
 | `band` | `nothing` | `ε_band`, in `[threshold, 1)`: on a moving mesh, the contiguous cells around a crossing cell below this fraction of their reference go with it; on a fixed mesh, the spent cells above a crossing, each below it, go with it when they reach the exposed face (§10.4, §10.8). `nothing` gives `max(threshold, 0.1)` when the equidistribution correction moves some layer and on a fixed mesh, `threshold` otherwise. |
 | `correction` | `nothing` | The mesh velocity relative to the solid on a moving mesh (§10.5). `nothing` installs the equidistribution correction by the rule of §10.5.1. |
 | `lagrangian` | `nothing` | Node ids that always move with the solid, the layer interfaces. `nothing` gives, under an equidistribution correction, every interior node between cells that start with different condensed components. |
-| `use_ale` | `false` | Move the mesh with the solid (node positions and velocities enter the state). |
+| `use_ale` | `false` | Move the mesh with the solid (the node positions enter the state, and with them the node velocities on a line, one multiplier per cell on a mesh of two or three dimensions; §7.8). |
 | `min_thickness` | `1e-6` | [m] On a moving mesh, end the solve when the live thickness falls below this (§10.3). Must be positive. |
 
 Choose the mesh mode by the material, not by cost. A fixed mesh keeps every
@@ -230,9 +230,9 @@ plus the summed pore volumes, the difference written to the event as
 created volume. The conversion-history pair of a variable-cross-section
 material goes to the receiver with the masses.
 
-A receiver keeps its own initial condensed mass as its reference, so a
+A receiver keeps its own reference (§10.4), so a
 merged cell deactivates only once its whole merged inventory is below `ε_m`
-of what it started with. The Kaowool cell of §10.2.1, holding the PMMA
+of it. The Kaowool cell of §10.2.1, holding the PMMA
 residue, never does.
 
 ### 10.2.4 Inspecting what happened
@@ -246,7 +246,7 @@ event's own time is the one after the event. The events and the series:
 |---|---|
 | `sol.events` | One `DeactivationEvent` per dead cell, in order: `t`, `invocation` (shared by the cells one event deactivates, numbered from one), `cell` and `receiver` as cells of the initial mesh (the receiver zero when none was left), `fraction` (its condensed mass over its reference when it went), `rows`, `created_volume` [m³], `lost_mass` [kg, per component], `lost_enthalpy` [J], `regularization` [J], `origin` (the initial cell in each slot after it), `reference_updates`. A merge of several cells records the outermost first, with the merge's created volume and losses on that first event. |
 | `sol.statistics.invocations` | The events that deactivated cells. |
-| `sol.outcome` | How deactivation or the thickness stop ended the solve (§10.7). |
+| `sol.outcome` | How deactivation, the thickness stop or the end of the transport domain ended the solve (§10.7). |
 | `sol.extras.deactivation_times` | The time of every deactivation, one entry per dead cell [s]. |
 | `sol.extras.live_cells` | The live cells at every saved time. |
 | `sol.extras.thickness_history` | The distance from the first node to the outermost live node [m]. |
@@ -314,8 +314,9 @@ On a moving mesh `solve` ends the solve cleanly once the live thickness, on a
 line the distance from the first node to the outermost live node, falls below
 `min_thickness` (default `1e-6` m), with return code `:Terminated` and
 outcome `:min_thickness`; on a mesh of two or three dimensions the live
-thickness is the smallest extent of a live cell, and the warning names the
-cell (§8.7):
+thickness is the length of the shortest line of nodes along the columns the
+mesh declares, or the smallest extent of a live cell where it declares none,
+and a warning names the line or the cell (§8.7):
 
 ```julia
 sol = solve(problem; use_ale = true, deactivation = true,
@@ -335,25 +336,27 @@ solve ends on the bare substrate instead.
 ## 10.4 The threshold and the near-threshold band
 
 **The threshold** `ε_m` (`threshold`, default `1e-2`) is a fraction of each
-cell's own initial condensed mass: a live cell is below it when its solid and
-liquid masses sum to less than `ε_m` times what they summed to at the start.
+cell's own reference inventory: a live cell is below it when the masses of its
+reactions' condensed reactants sum to less than `ε_m` times that reference.
 A cell that started with no condensed mass never deactivates. The threshold
 also sets the mass rows' absolute tolerances (`reltol · ε_m` times the cell's
-initial condensed mass) and, on a moving mesh, the position and velocity
-tolerances, so a smaller threshold also tightens the integration (Chapter 8).
+initial condensed mass) and, on a moving line and under a prescribed mesh
+velocity, the position and velocity tolerances, so a smaller threshold also
+tightens the integration (Chapter 8).
 
-**The band** `ε_band` (`band`) is read on a moving mesh only. When a live
-cell crosses the threshold, the contiguous run of live cells from the
-outermost one inward whose condensed mass is below `ε_band` of their
-reference goes with it, in one merge into the live cell beneath the run:
+**The band** `ε_band` (`band`) takes neighbours along with a crossing cell. On a
+moving mesh, when a live cell crosses the threshold, the contiguous live cells
+around it that hold less than `ε_band` of their reference go with it, in one
+merge into the live cell beneath the run:
 
-- the run must hold a cell below `ε_m`; a run that does not, or an outermost
-  cell above the band, leaves the cells where they are;
-- a run that reaches the innermost cell leaves that cell, holding the run's
-  inventories, as the survivor;
+- the run forms around the outermost cell below `ε_m`; one that leaves live cells
+  above it goes while the gap it closes is thin, and is a cavity otherwise (§10.7);
+- a run of the whole column leaves the innermost cell, holding the run's
+  inventories, as the survivor, and a run from the innermost cell beneath live
+  cells goes into the live cell above it;
 - after a merge the receiver, holding the run's inventories against its own
-  reference, is tested in turn, and a run below the band with a cell below
-  `ε_m` that starts there merges on in the same invocation;
+  reference, is tested in turn, and a cell still below `ε_m` goes with its own run
+  in the same invocation;
 - the last live cell, once below `ε_m`, goes with no receiver, its
   inventories written to the event as lost, and the solve ends with outcome
   `:burned_out` (§10.7).
@@ -398,10 +401,10 @@ any neighbouring run is a whole step (Technical Reference §6.11).
 | Keyword | Default | Constraint |
 |---|---|---|
 | `threshold` | `1e-2`; `conversion_threshold/10` at an order other than one | the fraction `ε_m` |
-| `band` | `max(threshold, 0.1)` with a moving correction, `threshold` otherwise | `threshold ≤ band < 1`, refused otherwise |
+| `band` | `max(threshold, 0.1)` with a moving correction and on a fixed mesh, `threshold` otherwise | `threshold ≤ band < 1`, refused otherwise |
 
-On a fixed mesh the band is not read: the outermost live cell goes while it
-is below `ε_m` (§10.8).
+On a fixed mesh cells leave from the exposed face alone, and the band is read
+for the spent cells above a crossing (§10.8).
 
 When comparing burnout with another solver, record both the stopping
 criterion and the residual inventory. Gpyro V2's active cutoff uses a
@@ -587,16 +590,16 @@ through burnout in one or two events.
 
 `correction = PrescribedCorrection(w)`, with `w(x, t)` a function of the node
 position and time, prescribes every node's velocity, moving the mesh over a
-solid at rest; it is a verification device (the material must not react) and
-cannot be combined with deactivation.
+solid at rest; it is a verification device (the material must neither react nor
+change phase) and cannot be combined with deactivation.
 
 ---
 
 ## 10.6 Located events
 
 A deactivation event is located inside the step: a continuous callback watches
-the smallest margin of a live cell's condensed mass over its threshold,
-`(m − ε_m m_ref)/(ε_m m_ref)`, and
+the smallest margin of a live cell's inventory, in the measure of §10.4, over its
+threshold, `(m − ε_m m_ref)/(ε_m m_ref)`, and
 the event is applied at the interpolated state at its first downward root.
 There the crossing cell holds exactly its threshold, so the tests of §10.4
 are widened by the relative tolerance (`1 + reltol` times `ε_m` and
@@ -723,7 +726,7 @@ cases are listed in Technical Reference §18.
 | Parameter | Keyword | Default | Verified |
 |---|---|---|---|
 | threshold `ε_m` | `threshold` | `1e-2` | `3e-3`, `1e-2` |
-| band `ε_band` | `band` | `0.1` under the correction | `0.1`; `0.009` and `0.03` measured as well, and the threshold alone (below) |
+| band `ε_band` | `band` | `0.1` under the correction and on a fixed mesh | `0.1`; `0.009` and `0.03` measured as well, and the threshold alone (below) |
 | activation `(r_hi, r_lo)` | `EquidistributionCorrection(activation = …)` | `(0.3, 0.1)` | `(0.3, 0.1)`, `(0.7, 0.3)` |
 | layer time `τ` | `EquidistributionCorrection(τ = …)` | `ActivationTime()`, `λ = 1.8` | the default |
 | tolerance | `reltol` (`abstol` the case's) | `1e-6` | `1e-6`, `1e-7` |
@@ -786,7 +789,7 @@ fraction against the band.
 |---|---|---|---|
 | `deactivation` | `solve`, `setup` | `false` | 10.2 |
 | `threshold` | `solve`, `setup` | `1e-2`; `conversion_threshold/10` at an order other than one | 10.4 |
-| `band` | `solve`, `setup` | `max(threshold, 0.1)` with a moving correction, else `threshold` | 10.4 |
+| `band` | `solve`, `setup` | `max(threshold, 0.1)` with a moving correction and on a fixed mesh, else `threshold` | 10.4 |
 | `use_ale` | `solve`, `setup` | `false` | 10.2.1 |
 | `correction` | `solve`, `setup` | installed by rule | 10.5.1 |
 | `lagrangian` | `solve`, `setup` | the layer interfaces | 10.5.1 |

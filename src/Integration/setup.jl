@@ -1412,7 +1412,7 @@ function _consistent_algebraic!(u, def::ResidualDefinition, ws::ResidualWorkspac
     return _consistent_unknowns!(u, du, cl, def, ws, t)
 end
 
-# The node velocities by the closure's sweep.
+# The node velocities by the balance rows' sweep, or as prescribed.
 function _consistent_unknowns!(u, du, cl::BalanceRowClosure, def, ws, t)
     layout = def.layout
     ds, c = ws.derived, ws.contributions
@@ -1426,7 +1426,8 @@ function _consistent_unknowns!(u, du, cl::BalanceRowClosure, def, ws, t)
 end
 
 # The first velocity row left above round-off at the consistent velocities, and
-# its scale: on a line the terms of its balance, on a column the largest.
+# its scale: on a line the terms of its balance; on a mesh of more dimensions,
+# whose node velocities are prescribed, the largest terms over the mesh.
 function _left_velocity(
     du,
     layout::StateLayout{NC,E,Mov,Rad,Chi,1},
@@ -1632,9 +1633,9 @@ holding the liquid lies farther than 1 % of the equilibrium concentration
 from it
 ([`equilibrium_vapour_concentration`](@ref Pyrolysis.Physics.equilibrium_vapour_concentration)
 gives the start in equilibrium). On a line the closure is the
-balance rows of [`BalanceRowClosure`](@ref), and a material with a lateral
-shrinkage law also carries the conversion-history pair and its cross
-section's area and lateral rate. `correction` moves a line's mesh relative
+balance rows of [`BalanceRowClosure`](@ref). On a line and on a section a
+material with a lateral shrinkage law also carries the conversion-history pair
+and its cross section's area and lateral rate. `correction` moves a line's mesh relative
 to the solid ([`EquidistributionCorrection`](@ref); [`NoCorrection`](@ref)
 keeps it with the solid), the balance rows then holding the solid velocity
 `w − c`, and the inventories cross the faces at the relative velocity `−c`
@@ -1649,8 +1650,10 @@ mesh's own; under an equidistribution correction every interior node between
 cells that start with different condensed components must be among them, and
 by default they are those nodes. A [`PrescribedCorrection`](@ref) prescribes the
 velocity of every node instead, moving the mesh over a solid at rest
-(verification; the material must not react), the inventories crossing the faces
-at `−w`. `time_scale` [s] scales the velocity tolerances (the first step).
+(verification; the material must neither react nor change phase), the
+inventories crossing the faces at `−w`. `time_scale` [s], the first step, scales
+the tolerances of the node velocities, or of the closure's multipliers, and of
+the lateral rate.
 
 A reaction of order other than one is evaluated on the conversion of its
 reactant against its lineage inventory, a constant of each cell
@@ -1677,8 +1680,9 @@ below it go), the live cells above moving down into their slots; on a fixed mesh
 a run leaves from the line's last face only, the spent cells above a crossing,
 each below `band` (by default [`CORRECTION_BAND`](@ref) there), going with it
 ([`deactivate!`](@ref)).
-`threshold` also scales the mass tolerances; `sources` is the external-source
-hook.
+`threshold` also scales the mass and enthalpy tolerances, and those of the node
+positions and velocities where the velocities are unknowns; `sources` is the
+external-source hook.
 
 On a mesh of quadrilaterals or hexahedra both closures hold one multiplier per
 cell, with the node velocities of minimum lumped-volume norm that satisfy every
@@ -1697,8 +1701,10 @@ that declares its columns and `:potential` on every other mesh of more than one
 dimension. `closure` and `slip` are refused on a fixed mesh and under a prescribed
 mesh velocity, where no closure moves the nodes. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
-mass) and `deformation` the deformation gradient (the identity at the
-start) on a moving mesh. A material with a lateral shrinkage law moves a mesh of
+mass), whose `G` a lateral shrinkage law alone gives a source: without one the
+pair is carried with the solid as it starts, on a fixed mesh too. `deformation`
+carries the deformation gradient (the identity at the start) and needs a moving
+mesh. A material with a lateral shrinkage law moves a mesh of
 quadrilaterals under `:column` alone, its columns along a coordinate axis (on a
 meridian section along the axis of revolution): its depth, or on a meridian
 section its radii, follow the law, every node moving along the other axis by the
@@ -1709,8 +1715,9 @@ such planes at different places are refused, and so is a tag held across that
 axis whose nodes do not lie in one plane of it. A pinned node is held along its
 column alone.
 In-depth radiation, the equidistribution correction and deactivation are a
-line's, and `closure`, `slip`, `history` and `deformation` are the other meshes':
-a problem that names one where it does not apply is refused. Gas transport and
+line's, and `slip`, `history` and `deformation` are the other meshes', as is every
+`closure` but a line's own balance rows: a problem that names one on the other
+kind of mesh is refused. Gas transport and
 an orientation on a moving mesh are a mesh's of two dimensions under
 `closure = :column` (gas transport a moving line's too): there the cells are the
 solid's, and the
@@ -1720,11 +1727,12 @@ its two cells' centres, with the stretch of the direction the section does not
 resolve beside it (the radius on a meridian section, the depth under a lateral
 shrinkage law). The first material axis follows the material line it starts
 on, and the second is kept normal to it ([`Kernels.ConvectedFrames`](@ref)).
-Under `closure = :potential`, under a prescribed mesh velocity and on a moving
-mesh of three dimensions gas transport and an orientation are each refused, and
-a solve with gas transport on a moving mesh of two dimensions ends where the
-two-point flux leaves out too much of a face's gas conductance or the mesh's
-rows alternate too far from one column to the next ([`solve`](@ref)).
+On a moving mesh of two or three dimensions gas transport and an orientation are
+each refused under `closure = :potential`, under a prescribed mesh velocity and in
+three dimensions, and a solve with gas transport on a moving mesh of two
+dimensions ends where the two-point flux leaves out too much of a face's gas
+conductance or the mesh's rows alternate too far from one column to the next
+([`solve`](@ref)).
 On a mesh of two or three dimensions gas
 transport is refused where the flux direction at a face that carries gas
 lies more than 1° off the line its two-point flux is taken along at the start

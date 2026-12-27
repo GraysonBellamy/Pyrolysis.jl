@@ -5,7 +5,9 @@ Pyrolysis.jl solves *before* it is discretized, and the discrete unknowns that c
 it. We introduce the continuum state (temperature $T$ and component mass
 concentrations $\xi_j$), the integrated unknowns of every cell (the component masses
 $m_{j,i}$ and one energy state), and the further unknowns carried only when their
-physics is on (node positions and velocities on a moving mesh, the face fluxes of
+physics is on (node positions and velocities on a moving mesh, with one multiplier per
+cell in the velocities' place where a closure moves a mesh of more dimensions, the face
+fluxes of
 the radiation field under radiative transfer, the conversion-history pair and the
 cross-section rows under a lateral-shrinkage law), then derive each conservation law: condensed-phase mass,
 per-species transport, the energy balance and the temperature equation it implies, the
@@ -58,8 +60,10 @@ lateral effects (lateral shrinkage, swelling of the cross-section) are folded in
 scalar area $A(t)$ via the law of §3.6 and §10. A mesh of two dimensions resolves a
 second coordinate (§1.2.2), a planar section or the meridian section $(r,z)$ of a body
 of revolution (§13.2.5, §13.2.6); it exchanges heat through each of its boundary tags
-under that tag's conditions, and gas as well where it is fixed (§9.4, §12.7), and its
-cross-section measure, the depth or the wedge angle, is a constant of the mesh.
+under that tag's conditions, and gas as well where it is fixed or the column closure moves
+it (§9.4, §12.7), and its
+cross-section measure, the depth or the wedge angle, is a constant of the mesh, but for a
+planar section's depth under a lateral shrinkage law (§10.6).
 
 The condensed phase is a **multi-component, multi-reaction mixture**. Each component
 $j \in \{1,\dots,N_C\}$ is one of three phases — solid, liquid, or gas — encoded at
@@ -114,7 +118,10 @@ layout from the problem and the solve keywords; §15.1):
 - **Node positions** $z_n$ [m] and **node velocities** $w_n$ [m·s⁻¹],
   $n=1,\dots,n+1$, on a moving mesh (`use_ale = true`). The positions are differential
   unknowns, $dz_n/dt = w_n$; the velocities are algebraic, each held by the volume
-  balance of one cell (§3.6.3, §11.3).
+  balance of one cell (§3.6.3, §11.3). Where a closure moves a mesh of more dimensions
+  one algebraic **multiplier** $\phi_i$ per cell stands in the velocities' place, and on
+  request every cell carries its **deformation gradient** $\mathbf F_i$, differential
+  (§11.3.5).
 - **Face fluxes of the radiation field** [W·m⁻²] under `RADIATIVE_TRANSFER`: the two
   hemispherical fluxes $I^-_f$, $I^+_f$ of every face and one beam $I_{h,f}$ per
   direction of a collimated or cone heater, algebraic unknowns that satisfy the exact
@@ -830,10 +837,11 @@ clamped into $[-10^{-3}, 1+10^{-3}]$ (the identity on every physical conversion)
 $\sum_i m_{\mathrm{dry},i}$ is smoothly floored at $10^{-8}$ of its initial value. The
 law must be positive and finite on that interval and equal one at zero conversion,
 which `LateralShrinkage` checks when the problem is set up; a lateral-shrinkage law
-needs a moving mesh (`use_ale = true`) and planar coordinates. The two rows read every
+needs a moving mesh (`use_ale = true`): a line in planar coordinates, or a mesh of
+quadrilaterals under the column closure (§10.6). The two rows read every
 cell's history pair (the second also their rates): they are the system's only dense
 rows, and their Jacobian rows are assembled from six column sums after the colored pass
-(§15.9). The lateral-shrinkage law, its identity/linear-shrink/swell variants, and the
+(§15.8). The lateral-shrinkage law, its identity/linear-shrink/swell variants, and the
 first-principles-vs-empirical discussion are in §10.
 
 > **Implementation notes.** The cross section is `LateralShrinkage`, its rows
@@ -847,8 +855,9 @@ first-principles-vs-empirical discussion are in §10.
 ## 3.7 Closure inventory: which constitutive law closes each equation
 
 The PDE system of §3.1.3 is incomplete until every flux and source is expressed in terms
-of the state — the masses and the energy state, and the node positions and velocities,
-radiative face fluxes, history pair and cross-section unknowns where they are carried. The
+of the state — the masses and the energy state, and the node positions and velocities (or
+the closure's multipliers), radiative face fluxes, history pair and cross-section
+unknowns where they are carried. The
 table below inventories the closures and points to the chapter where each is derived.
 This is the contract that makes the residual a *pure function* of the state.
 
@@ -872,7 +881,7 @@ This is the contract that makes the residual a *pure function* of the state.
 | Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$ along the face normal, interface pressure from total species-flux continuity | §9 |
 | Effective $k_{\mathrm{eff}},\lambda_{\mathrm{eff}},\kappa_{\mathrm{eff}},\varepsilon_{\mathrm{eff}},a_{\mathrm{eff}},\alpha_{\mathrm{eff}}$ | mixing rules | parallel/series/weighted/Bruggeman/Carman–Kozeny | §5 |
 | Volume-change rate $\theta$ | condensed-volume continuity | $\sum_{S\cup L}\omega_j/\rho_j$, constant $\rho_j$, reaction and phase-change sources only | §10 |
-| Node velocity $w$ | balance rows | $0=A_{i+1}(w-c)_{i+1}-A_i(w-c)_i-(\theta_i-\theta_A)V_i$, $0 = w_1$ | §11.3.2, (11.9)–(11.10) |
+| Node velocity $w$ | balance rows on a line; one multiplier per cell on a mesh of more dimensions | $0=A_{i+1}(w-c)_{i+1}-A_i(w-c)_i-(\theta_i-\theta_A)V_i$, $0 = w_1$; on more dimensions the velocities of least lumped-volume norm that satisfy every live cell's volume balance, along the columns (column closure) or in every direction left free (potential closure) | §11.3.2, (11.9)–(11.10); §11.3.5 |
 | Node correction $c$ | equidistribution | installed by `setup`'s rule, or given | §11.7 |
 | Cross-section $A$, $\theta_A$ | algebraic rows | $A=A_0\,\mathrm{law}(\bar\chi_c)$, $\theta_A = \frac{d}{dt}\log\mathrm{law}(\bar\chi_c)$ | §10, §11.3.3 |
 | Boundary fluxes $q_{\mathrm{BC}}, J_{j,s}, v_{g,s}$ | thermal/mass/pressure BCs | surface Newton balance, film resistance, outward Darcy velocity | §12 |
@@ -1011,21 +1020,21 @@ regimes. The most important, with the section that quantifies or discusses each:
   ThermaKin, is not implemented: a `Reaction` holds one reactant, one order and an
   implicit unit mass stoichiometry (§6). There is also no temperature-dependent $A$ or pressure
   dependence, and no distributed-activation-energy tooling.
-- **Scalar lateral shrinkage.** Radial deformation is captured only through the single
-  scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4), a law of the line. A meridian
+- **Scalar lateral shrinkage.** Lateral deformation is captured only through the single
+  scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4): the area of a line, and on a mesh of
+  two dimensions under the column closure the uniform stretch $\lambda_A=(A/A_0)^{1/2}$
+  across the columns, taken by a planar section's depth too (§10.6, §11.3.3). A meridian
   section resolves the radial coordinate of conduction, the cylindrical operator
   $(1/r)\,\partial_r(r\,k_r\,\partial_rT)+\partial_z(k_z\,\partial_zT)$ included
   ($k_r=k_z=k$ for an isotropic material; distinct for a material conducting per axis
-  under an orientation whose axes lie along $r$ and $z$, §7.1.3), on a fixed mesh or,
-  isotropic, one that moves in the configurations of §11.3.5 (§13.2.6), and on a fixed
-  mesh that of gas transport; a shrinking
-  axisymmetric sample with gas transport, deactivation or a variable cross section is
-  not represented, gas transport being a fixed mesh's and the other two a line's
-  (§1.2.2). The functional form of
+  under an orientation whose axes lie along $r$ and $z$, §7.1.3), and that of gas
+  transport, on a fixed mesh or on one that moves under the column closure; under the
+  potential closure or a prescribed mesh velocity it moves with isotropic conduction and
+  no gas transport (§11.3.5, §13.2.6). A shrinking axisymmetric sample with deactivation
+  is not represented, deactivation being a line's (§1.2.2). The functional form of
   $\mathrm{law}(\chi)$ is user-supplied and largely empirical; a first-principles
   closure (e.g. percolation-based) is an open question (§10). Cross-section collapse is
   excluded only by requiring the law to be positive on $[-10^{-3}, 1+10^{-3}]$.
-
-These limitations are inherited by every downstream chapter; where a later chapter
-relaxes or quantifies one of them (e.g. §16 for the mass and energy ledgers, §18 for
-regime-validity checks), the cross-reference is given there.
+- **Two-point gas flux on more dimensions.** The gas crosses a face by the two-point flux
+  between the cell centres; the part that runs along the face is left out, and grows
+  with the tilt of the rows of a mesh that moves (§13.6.1).

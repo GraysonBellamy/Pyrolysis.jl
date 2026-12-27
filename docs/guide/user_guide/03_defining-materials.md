@@ -460,8 +460,9 @@ is formed in the frame at that face: the conduction from each cell's tensor
 `Σₐ cₐ (eₐ·n)²` of its values `cₐ` along the axes `eₐ` of that frame (§6.8.5).
 `setup` works on the material along its first axis for everything else
 (`along_axis(material, 1)`). The material above, whose wood has a positive permeability
-along every axis, is therefore accepted on a fixed mesh of two dimensions under an
-orientation as on a line; §5.11.6 runs a planar section of a wood with its grain along it.
+along every axis, is therefore accepted on a mesh of two dimensions under an orientation
+as on a line, the mesh fixed or moving under the column closure (§6.8.5); §5.11.6 runs a
+planar section of a wood with its grain along it.
 
 What is refused, with an `ArgumentError`:
 
@@ -845,9 +846,10 @@ Material(; name::Symbol,
   against the `components` tuple's name→index map. An unknown name raises a clear
   error naming the offending reaction and component.
 - **`lateral_shrinkage_law`** is the variable-cross-section (intumescence/shrink)
-  hook; it must be a `Function` of the column-average pyrolysis progress `χ̄`, or
-  `nothing`. Most simulations leave it `nothing`. A material that carries a law
-  must be solved on a moving mesh (`use_ale = true`) in planar coordinates; `setup`
+  hook; it must be a `Function` of the pyrolysis progress `χ̄` averaged over the
+  body, or `nothing`. Most simulations leave it `nothing`. A material that carries a
+  law must be solved on a moving mesh (`use_ale = true`): a planar line, or a planar
+  or meridian section of quadrilaterals under the column closure (§7.6.2). `setup`
   refuses it otherwise. See Technical Reference §10.5 and Chapters 6 and 7.
 - **`gas_viscosity`** matters only in lumped gas transport mode, where it enters as the
   mobility `κ/μ` — so getting μ wrong by a factor is exactly the same as getting

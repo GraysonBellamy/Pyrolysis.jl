@@ -12,14 +12,16 @@ linear solves, nonlinear-solver failures, the steps the domain test rejected, th
 evaluations of the residual and of its Jacobian that raised a `TransportFailure`
 (each rejected its step, or ended the solve where it tested a fixed step or the
 state a deactivation left), the largest scaled constraint residual of the accepted
-states (one or below passes; zero for a fixed-step solve), the deactivation
+states (one or below passes; zero for a fixed-step solve), the evaluations of
+the pressure error in the integrator's error norm, the deactivation
 callback's invocations that deactivated cells, and two counts of a split linear
-solve ([`SplitUMFPACK`](@ref)), zero under any other: `linear_products`, the
-products with `W` its solves took, each iteration's and the one more by which a
-solve whose iteration converged checks its solution; and `whole_factorizations`,
-the matrices `W` it factored whole, after an iteration that did not converge in
-its products, after one whose solution the check refused, and where a block did
-not factor, a `W` whose union is singular among them.
+solve ([`SplitUMFPACK`](@ref Pyrolysis.Integration.SplitUMFPACK)), zero under
+any other: `linear_products`, the products with `W` its solves took, each
+iteration's and the one more by which a solve whose iteration converged checks
+its solution; and `whole_factorizations`, the matrices `W` it factored whole,
+after an iteration that did not converge in its products, after one whose
+solution the check refused, and where a block did not factor, a `W` whose union
+is singular among them.
 """
 Base.@kwdef struct SolverStatistics
     accepted::Int
@@ -72,7 +74,7 @@ cancelling.
   (plain shares where the base has no area, the axis of a meridian section).
   Under the column closure, which keeps every line of nodes along its column,
   that mean is the body's volume over its base on a slab and on a meridian
-  section whose columns run along the axis; under the free closure and under a
+  section whose columns run along the axis; under the potential closure and under a
   prescribed mesh velocity, where a line may leave its column, it is the mean
   of the columns' lengths and not that volume; `NaN` on every other mesh
 - `min_cell_thickness`: the smallest extent of a live cell
@@ -87,7 +89,8 @@ cancelling.
   `surface_heat_flux_convection`: its incident radiation absorbed at the face
   and its re-radiative and convective losses (positive leaving) [W/m²]
 - `surface_heat_flux_conduction`: the flux conducted from the surface faces
-  into their cells, `k (T_s − T_cell) / d` [W/m²]
+  into their cells: `k (T_s − T_cell) / d`, and on a mesh of more than one
+  dimension the cross part beside it ([`conducted_flux`](@ref)) [W/m²]
 - `surface_blowing_ratio`, `surface_pooling_factor`, `surface_face_fraction`,
   `surface_face_buoyancy`: the blowing diagnostics of the surface's surface
   balance, area-weighted over the surface faces (1, 1, 0 and 1 without
@@ -209,8 +212,16 @@ const ProbeSeries = @NamedTuple{
     T::Vector{Float64},
     ξ::Matrix{Float64},
 }
-# The lines of nodes along a moving mesh's columns: the reference coordinates of each
-# line's held node, one row per line, and its thickness at every saved time.
+"""
+	ColumnSeries
+
+The lines of nodes along a moving mesh's columns, one row per line
+([`PyrolysisSolution`](@ref)'s `columns`): `base`, the reference coordinates of
+the line's first node, the one at rest where the closure holds one
+(`n_lines × D`) [m], and `thickness`, the chord from that node to the line's
+last along the column's direction at the start, at every saved time
+(`n_lines × n_times`) [m].
+"""
 const ColumnSeries = @NamedTuple{base::Matrix{Float64}, thickness::Matrix{Float64}}
 
 """
@@ -239,7 +250,8 @@ The solution at the saved times:
 - `columns`: on a moving mesh of more than one dimension that declares its
   columns, its lines of nodes along them
   ([`node_lines`](@ref Pyrolysis.Meshes.node_lines)), one row per line: `base`,
-  the reference coordinates of the line's node at rest (`n_lines × D`) [m], and
+  the reference coordinates of the line's first node, the one at rest where the
+  closure holds one (`n_lines × D`) [m], and
   `thickness`, the chord from that node to the line's far one along the column's
   direction at the start, the length the thickness stop of `solve` reads
   (`n_lines × n_times`) [m]; both
@@ -776,8 +788,8 @@ function _mean_normal(g, topo, tag)
     return s / norm_s
 end
 
-# The series of `nt` saved times: every series zero except the blowing
-# diagnostics, which start at their no-outflow values.
+# The series of `nt` saved times at their starting values: the extras' (`_extras`),
+# the gas diagnostics' and the columns' thicknesses their own, every other zero.
 function _Series(ctx::_SeriesContext, material, n, nf, nt)
     tags = ctx.tags
     return _Series(

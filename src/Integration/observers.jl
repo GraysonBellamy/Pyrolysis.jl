@@ -186,8 +186,8 @@ end
 # directions, each from a residual evaluation, and the live region's
 # inventories, from the mapped state alone, all in a workspace of its own so the
 # integrator's is untouched; the
-# conditions of the events that can end a step early (a located deactivation,
-# the thickness stop), each crossing zero downward; the integrals of the step
+# conditions of the events that can end a step early (those of `_crossings`),
+# each crossing zero downward; the integrals of the step
 # read last, whole and up to such a crossing; and whether the live
 # inventories are linear in the state (the inventory form).
 struct _BoundRecorder

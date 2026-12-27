@@ -513,7 +513,7 @@ end
 	SPLIT_PRODUCTS
 
 The most products with `W` a [`SplitUMFPACK`](@ref) solve's iteration takes
-before it factors `W` whole; the check of its solution takes one more.
+before it factors `W` whole: `10`; the check of its solution takes one more.
 """
 const SPLIT_PRODUCTS = 10
 
@@ -522,7 +522,7 @@ const SPLIT_PRODUCTS = 10
 
 The estimate of the residual that the iteration of a [`SplitUMFPACK`](@ref) solve
 carries, rows in units of the diagonal times the row's tolerance, over the
-right-hand side's in those units, at which the iteration stops. It is the
+right-hand side's in those units, at which the iteration stops: `1e-9`. It is the
 residual in exact arithmetic alone: the round-off of the products with `W` and
 of the sum that forms the solution, and a basis that has lost its orthogonality,
 part the two. The residual itself is held by [`SPLIT_ACCEPT`](@ref).
@@ -535,7 +535,7 @@ const SPLIT_TOLERANCE = 1e-9
 The residual of the solution a [`SplitUMFPACK`](@ref) solve's iteration returns,
 formed from the solution with one product, in the units of
 [`SPLIT_TOLERANCE`](@ref) and over the right-hand side's, above which the solve
-factors `W` whole.
+factors `W` whole: `1e-8`.
 """
 const SPLIT_ACCEPT = 1e-8
 
@@ -543,9 +543,10 @@ const SPLIT_ACCEPT = 1e-8
 # increasing order, with each unknown's place in its block; the blocks' matrices as
 # UMFPACK holds them, zero-based, and the mesh's rows on the physics' columns;
 # whether the blocks are analysed on the union as it stands; the whole union's
-# factors for the `W` at hand, once a solve of it has taken them, and whether they
-# serve; UMFPACK's control; the diagonal and the rows' scales; the iteration's
-# vectors and matrices; and the counts.
+# factors for the `W` at hand, once a solve of it has taken them, whether they
+# serve, and the empty factors that stand in their place while none do; UMFPACK's
+# control; the diagonal and the rows' scales; the iteration's vectors and
+# matrices; and the counts.
 mutable struct SplitState
     mesh::BitVector
     physics::Vector{Int}
@@ -1045,8 +1046,8 @@ default_linear_solver(topology::MeshTopology, layout::StateLayout) =
 _splits(layout::StateLayout) =
     is_moving(layout) && closure_unknowns(layout) === :multipliers
 
-# The linear solver of a policy that names none: the mesh's default, chosen when
-# the integrator is built.
+# The linear solver of a policy that names none: the default of the mesh and of
+# its state's unknowns, chosen when the integrator is built.
 struct MeshDefaultSolver end
 
 # The policy with the default linear solver of the mesh and its state's `layout`

@@ -83,7 +83,9 @@ end
 
 """
 	ThermalBoundaryKernel(topology, geometry, bc_set; radiation_model = SURFACE_ABSORPTION,
-	                      laws = nothing, frames = nothing, exposed = :top, closed = nothing)
+	                      laws = nothing, frames = nothing, exposed = :top,
+	                      material = nothing, pressure_tolerance = 1.0, closed = nothing,
+	                      gas_frames = nothing)
 
 One patch per boundary tag of the mesh, holding the thermal condition the
 boundary-condition set assigns to that tag (adiabatic for a tag it does not
@@ -95,7 +97,10 @@ conductivity; a table or `nothing` in a [`TwoPoint`](@ref) where the conduction
 is two-point), each face's flux then formed
 in the frame of the face from the conductivities along the material axes the
 conduction kernel stores; `exposed` the tag whose condition the faces element death exposes take there,
-`closed` the faces that exchange no gas (by face; `nothing` for none), and
+`material` the material whose gases the boundary faces exchange under their mass
+conditions (`nothing`, or one without gases, for the thermal conditions alone),
+`pressure_tolerance` [Pa] the width of the guard on the surface pressure's trial
+states, `closed` the faces that exchange no gas (by face; `nothing` for none), and
 `gas_frames` the frames each tag's gas binding reads its transport
 coefficients along the face normal with ([`FaceFrames`](@ref), or
 [`ConvectedFrames`](@ref) on a moving mesh; `nothing` where the gas transport
@@ -288,7 +293,10 @@ end
 	conducted_flux(kernel::ThermalBoundaryKernel, c, ds, topology, f) -> Real
 
 The heat flux [W/m²] conducted from boundary face `f` into its cell,
-`k (T_s − T_cell) / d`, at the face temperature of the contributions `c`.
+`k (T_s − T_cell)/d` with `k` the conductivity normal to the face, and on a mesh
+of more than one dimension the cross part `t·∇T_cell` beside it
+([`ThermalBoundaryKernel`](@ref)), at the face temperature of the contributions
+`c`.
 """
 function conducted_flux(kernel::ThermalBoundaryKernel, c::Contributions, ds, topo, f)
     i, d = _boundary_cell(kernel, ds, topo, f)

@@ -322,7 +322,7 @@ The default is `identity` (the full solution). For real sweeps, return a small
 | `sol.surface_T` | Surface temperature of the surface faces (`:top` by default) at each saved time [K] |
 | `sol.mass_loss_rate` | Mass leaving through every boundary face, per unit *current* area of the surface faces [kg/(m²·s)] |
 | `sol.retcode` | Integrator return code (`:Success`, `:Terminated`, `:Failure`, …) |
-| `sol.outcome` | `:none` unless deactivation or the thickness stop ended the solve (`:burned_out`, `:interior`, `:min_thickness`) |
+| `sol.outcome` | Which event of the solve ended it (`:burned_out`, `:min_thickness`, `:interior`, `:matrix_exhausted`, `:misaligned`, `:invalid_cell`, …) or what its domain test was rejecting when it stopped (`:pore_closure`, …), `:none` otherwise (§15.1.1) |
 | `sol.statistics` | Solver counters (`accepted`, `rejected`, `domain_rejections`, `invocations`, …) |
 | `sol.solve_time` | Wall-clock solve time [s] |
 | `sol.extras.total_mass` | Summed component masses per unit initial surface area [kg/m²] |
@@ -359,8 +359,9 @@ detect grid points that did not finish: `succeeded(sol)` is true for `:Success`
 and for a `:Terminated` solve whose outcome is a complete burnout
 (`:burned_out`) or the `min_thickness` stop; `completed(sol)` is true for
 `:Success` only. `:Failure` (among its causes an event that leaves the state
-inadmissible or the node velocities inconsistent) and the outcome `:interior` (a cell
-below the threshold beneath live cells it cannot leave through) flag a solve that did
+inadmissible or the node velocities inconsistent) and every other outcome, such as
+`:interior` (a cell
+below the threshold beneath live cells it cannot leave through), flag a solve that did
 not finish.
 
 A per-point conservation check costs nothing extra: `conservation_audit(sol)`
@@ -723,8 +724,8 @@ results_ale = parameter_sweep(problem, fluxes;
     dtmin = 1e-14)
 ```
 
-With `deactivation = true` the cells whose condensed mass falls below the
-threshold (1 % of their initial condensed mass by default) are deactivated into
+With `deactivation = true` the cells whose reactive inventory falls below the
+threshold (1 % of their reference by default, §10.4) are deactivated into
 the live cell beneath (Chapter 10). This PMMA leaves a 0.2 % char residue, so at
 the higher fluxes the layer deactivates down to one cell, which holds the residue
 of the whole layer, and the solve runs to the end of its time span

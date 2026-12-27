@@ -90,18 +90,29 @@ The Douglas fir deck of `convergence_douglas_fir.jl` lives in
 `douglas_fir_deck.jl`, which loads with Pyrolysis alone and defines no run of
 its own: `douglas_fir_material(; grain)`, the fourteen-component wood with the
 phase change of its moisture; `douglas_fir_line(n_cells)`, the 12 mm line at
-50 kW/m²; `douglas_fir_section(nx, ny; sides, grain)`, the same deck on a
-fixed planar section 5 cm wide and 12 mm deep, its sides open to the ambient
+50 kW/m²; `douglas_fir_section(nx, ny; sides, grain, fixed)`, the same deck on a
+planar section 5 cm wide and 12 mm deep, its sides open to the ambient
 air (convective and re-radiating, exchanging gas through the analogy film) or
 sealed, the wood isotropic or with its grain along the section
 (`grain_along(1; radial = 2)`; along the grain the six solids' gas transfer
 coefficient is ten times and their permeability a thousand times what they
-carry across it); and `DOUGLAS_FIR_SOLVE`, the solve keywords beside `use_ale`.
+carry across it), its mesh fixed or, with `fixed = false`, built to move with
+the solid, its bottom pinned and its columns the lines of nodes through its
+depth; and `DOUGLAS_FIR_SOLVE`, the solve keywords beside `use_ale`.
 The test suite builds its Douglas fir section from it.
 
 ```julia
 include("examples/douglas_fir_deck.jl")
 solution = solve(douglas_fir_section(20, 10; grain = true); DOUGLAS_FIR_SOLVE..., use_ale = false)
+```
+
+The moving section names no closure and so takes the column closure; the call
+gives it the pressure tolerance of 10 Pa that the runs of `scripts/timing`
+give the section:
+
+```julia
+problem = douglas_fir_section(20, 10; grain = true, fixed = false)
+solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
 ```
 
 ## Optimizer script

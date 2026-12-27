@@ -21,7 +21,7 @@ through the physics and the code of the main studies in detail.
 | Script | What it models |
 |:---|:---|
 | [`08_gas_transport.jl`](https://github.com/GraysonBellamy/Pyrolysis.jl/blob/main/examples/08_gas_transport.jl) | Lumped and dusty-gas transport through a charring slab, with atmospheric reservoir exchange and species diagnostics. |
-| [`convergence_douglas_fir.jl`](https://github.com/GraysonBellamy/Pyrolysis.jl/blob/main/examples/convergence_douglas_fir.jl) | Grid-convergence study of the Douglas fir line at 50 kW/m² over mesh resolutions (uses `Distributed`). The line comes from the deck it includes, [`douglas_fir_deck.jl`](https://github.com/GraysonBellamy/Pyrolysis.jl/blob/main/examples/douglas_fir_deck.jl), which defines the Douglas fir material and the problems built on it, the line and a fixed planar section 5 cm wide whose sides are open or sealed and whose grain may run along it, and runs nothing itself. |
+| [`convergence_douglas_fir.jl`](https://github.com/GraysonBellamy/Pyrolysis.jl/blob/main/examples/convergence_douglas_fir.jl) | Grid-convergence study of the Douglas fir line at 50 kW/m² over mesh resolutions (uses `Distributed`). The line comes from the deck it includes, [`douglas_fir_deck.jl`](https://github.com/GraysonBellamy/Pyrolysis.jl/blob/main/examples/douglas_fir_deck.jl), which defines the Douglas fir material and the problems built on it, the line and a planar section 5 cm wide whose sides are open or sealed, whose grain may run along it and whose mesh is fixed or, with `fixed = false`, built to move with the solid, and runs nothing itself. |
 
 ## Comparison and validation studies
 

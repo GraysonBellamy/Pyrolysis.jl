@@ -13,9 +13,11 @@ the geometry.
 The 1D generators build planar, cylindrical and spherical meshes from node
 positions over one topology, uniform, stretched or from a node list; the
 coordinate system decides how face areas and cell volumes follow from the
-positions. Planar meshes of quadrilaterals and
-hexahedra are built from their cells' node lists, the faces found by matching
-node sets.
+positions. Meshes of quadrilaterals (planar sections and
+the meridian sections of bodies of revolution) and of hexahedra are built from
+their cells' node lists, the faces found by matching node sets; such a mesh may
+declare its columns, the lines of nodes the solid moves along
+([`node_lines`](@ref)).
 """
 module Meshes
 

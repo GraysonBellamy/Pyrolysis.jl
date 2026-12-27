@@ -229,7 +229,7 @@ The factor is applied in the reaction kernel after the rates are evaluated and b
 the species and heat sources are formed, so the heat of reaction scales with the
 limited rate. It reads the cell's own trial temperature, gas concentration and pore
 fraction; $\phi$ depends on every condensed mass of the cell through the skeletal
-volumes (§4.2.3), and the rows of a cell reach every unknown of the cell (§15.11), so
+volumes (§4.2.3), and the rows of a cell reach every unknown of the cell (§15.10), so
 the colored Jacobian contains the limit's dependences. `Material` resolves the gas, by
 name or index, to a gaseous component with a molar mass that the reaction produces at
 a positive yield, and copies the molar mass in; an unresolved limit has no factor

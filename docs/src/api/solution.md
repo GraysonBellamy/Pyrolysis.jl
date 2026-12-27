@@ -11,6 +11,7 @@ post-processing.
 ```@docs
 PyrolysisSolution
 Outputs.SolutionExtras
+Outputs.ColumnSeries
 SolverStatistics
 GasDiagnostics
 ```

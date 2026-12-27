@@ -196,8 +196,8 @@ end
 
 A mesh of quadrilaterals (`D = 2`) or hexahedra (`D = 3`) from the
 node positions (`SVector{D}` each) and, per cell, its `2^D` node ids in the
-tensor order of the reference cell `[0, 1]^D`, the first axis fastest (in 2D
-`(0, 0), (1, 0), (0, 1), (1, 1)`). Every cell must be valid: the Jacobian
+tensor order of the reference cell `[0, 1]^D`, the first axis fastest (on a
+quadrilateral `(0, 0), (1, 0), (0, 1), (1, 1)`). Every cell must be valid: the Jacobian
 determinant of its multilinear map positive at each of its corners
 ([`corner_jacobians`](@ref)), which on a quadrilateral makes it positive
 throughout the cell.
@@ -430,8 +430,8 @@ hexahedra (three) on the tensor product of the strictly increasing node
 coordinates of each axis, every node then moved by
 `transform(x::SVector) -> SVector`. Nodes and cells are numbered with the
 first axis fastest. The sides are tagged `:left` and `:right` along x, then
-`:bottom` and `:top` along the last axis, and in 3D `:front` and `:back` along
-y. With `coordinates = Cylindrical()` the axes are `r` and `z`: the box is a
+`:bottom` and `:top` along the last axis, and on hexahedra `:front` and `:back`
+along y. With `coordinates = Cylindrical()` the axes are `r` and `z`: the box is a
 solid cylinder where `r[1] = 0`, its faces on the axis tagged `:axis` in place
 of `:left`, and a hollow one where `r[1] > 0`.
 
@@ -555,9 +555,10 @@ cells are numbered with the radial index fastest; a cell's reference axes are
 radial and counter-clockwise. The last ring of cells closes on the first ring's
 nodes, so the mesh has no boundary along `θ`: its boundary faces are the inner
 circle's, tagged `:inner`, and the outer circle's, tagged `:outer`. The mesh
-declares no columns: around a closed ring there are as many rays as cells, so the
-cells' volume balances do not determine a motion along the rays (they are
-dependent where `n_θ` is even). The chords
+declares no columns: around a closed ring there are as many rays as cells, so
+with one circle held the cells' volume balances are dependent where `n_θ` is
+even, and where it is odd they fix every ray's motion and leave the closure none
+to choose. The chords
 make the mesh's area `(n_θ/2) sin(2π/n_θ) (r_o² − r_i²)`, which falls short of
 the annulus's by a relative `O(n_θ⁻²)`.
 
@@ -612,7 +613,7 @@ tagged `:inner` and `:outer` on the circles, `:start` on the ray at `θ[1]` and
 `:stop` on the ray at `θ[end]`.
 
 The inner radius must be positive and the sector must span less than a full
-turn (a full ring is an [`annulus_mesh`](@ref)); a cell spanning π or more is
+turn (a full ring is an [`annulus_mesh`](@ref)); a cell spanning more than π is
 refused as not valid. No node is pinned unless `pinned` names a tag. The
 measure is the depth [m] (1 by default); keywords as [`cell_mesh`](@ref).
 """

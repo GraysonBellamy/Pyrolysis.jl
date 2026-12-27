@@ -1027,7 +1027,7 @@ branches, at which the derivative is that of the branch the value takes:
 Together with the smooth $\tanh$ temperature gates and the C¹ depletion limiter
 (§6), the C¹ guards of the state mapping (§5.13) and the property bracket
 (§4.4), this is what keeps the colored Jacobian the exact derivative of the
-residual — it is checked against a dense forward-mode Jacobian (§15.13) — and
+residual — it is checked against a dense forward-mode Jacobian (§15.12) — and
 the finite-difference sensitivities of §17 well-defined.
 
 ---

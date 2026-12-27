@@ -7,8 +7,10 @@
 
 How the node velocities of a moving mesh are determined: [`closure_rows!`](@ref)
 writes the residuals of their algebraic rows, [`consistent_velocities!`](@ref)
-the velocities that satisfy them, and [`rank_check`](@ref) whether the rows
-determine the velocities.
+the velocities that satisfy a [`BalanceRowClosure`](@ref)'s rows,
+[`consistent_multipliers`](@ref) the multipliers that satisfy a
+[`PotentialClosure`](@ref)'s, and [`rank_check`](@ref) whether the rows
+determine them.
 """
 abstract type Closure end
 
@@ -42,7 +44,8 @@ the variable cross section's [`LateralShrinkage`](@ref), or `nothing`.
 On a mesh of more than one dimension it holds a prescribed mesh velocity alone:
 the cells' balances are the [`PotentialClosure`](@ref)'s there.
 
-`pinned` lists the nodes at rest, `row_node[k]` the node whose velocity row
+`pinned` lists the mesh's pinned nodes, at rest but under a prescribed mesh
+velocity, which moves every node, `row_node[k]` the node whose velocity row
 carries cell `k`'s balance and `order` the cells from the pinned node
 outward. `bound` lists the (node, component) pairs a prescribed mesh
 velocity holds at zero (see [`hold_components`](@ref)), `nothing` where it
@@ -190,7 +193,8 @@ Fill the node corrections `ds.c` at the derived state `ds`, once per residual
 evaluation and before the kernels read them: nothing on a fixed mesh or
 without a correction (`ds.c` stays zero), the node velocities under a
 [`PrescribedCorrection`](@ref), and the layers' relaxed equidistribution
-under a [`LayerCorrection`](@ref).
+under a [`LayerCorrection`](@ref). Under a [`PotentialClosure`](@ref), whose
+corrections stay zero, fill the node velocities `ds.w` from the multipliers.
 """
 @inline correction!(ds, ::Nothing, setup) = nothing
 @inline correction!(ds, cl::BalanceRowClosure, setup) =
@@ -219,11 +223,12 @@ end
 
 Fill, from the kernels' mass sources in `c.S_mass`, the cell strain rates
 `c.θ` and, under a variable cross section, the history sources
-`c.S_carried`; then the residuals `c.r_velocity` of the velocity rows. Runs
-after the kernels and before any external source, so the strain rates are the
-reactions' and phase changes' alone: a liquid that evaporates shrinks the
-cell by its volume, and one that condenses swells it. A fixed mesh
-(`closure = nothing`) has none of these.
+`c.S_carried`; then the residuals of the closure's rows, `c.r_velocity` of the
+velocity rows or, under a [`PotentialClosure`](@ref), `c.r_multiplier` of the
+multipliers'. Runs after the kernels and before any external source, so the
+strain rates are the reactions' and phase changes' alone: a liquid that
+evaporates shrinks the cell by its volume, and one that condenses swells it. A
+fixed mesh (`closure = nothing`) has none of these.
 """
 @inline closure_rows!(c, ::Nothing, ds, topo, material, t) = nothing
 

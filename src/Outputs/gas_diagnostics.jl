@@ -15,7 +15,10 @@ interior face and the conductivity the face adds to its gas enthalpy flux over
 the face conductivity, from [`Kernels.face_peclet`](@ref): zero where the face
 is resolved, positive where it is upwind; NaN on boundary faces, beside dead
 cells and without gas transport. On a mesh of more than one dimension the
-cell and face arrays are empty and the per-tag exchange series remain.
+cell and face arrays are empty; the per-tag exchange series and the species'
+totals remain. Those are, species × times, the live cells' `inventories` [kg],
+their `production` by the reactions and phase changes [kg/s], and the mass the
+live boundary faces let out (`escape`) and in (`ingress`) [kg/s].
 `pressure_min` and `pressure_max` are the smallest and the largest pore
 pressure of the derived state over the live cells at each saved time [Pa], on
 every mesh, NaN where the material holds no gas. `orthogonality` is the

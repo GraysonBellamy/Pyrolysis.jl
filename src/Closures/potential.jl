@@ -57,8 +57,9 @@ const WeightedPotentialClosure{F} = PotentialClosure{F,Vector{Float64}}
 	NodeDirections{D}
 
 The subspace each node's velocity may move in, as its orthogonal projector: the
-unit matrix at a free node, `d dᵀ` at a node of a column of direction `d`, zero
-at a node at rest.
+unit matrix at a free node, `d dᵀ` at a node of a column of direction `d`,
+`I − n nᵀ` at a node held along the unit vector `n` alone, zero at a node at
+rest.
 """
 struct NodeDirections{D,L}
     projector::Vector{SMatrix{D,D,Float64,L}}
@@ -128,8 +129,11 @@ end
 """
 	nodes_at_rest(closure, topology) -> BitVector
 
-The nodes the closure holds in every direction, whatever holds them: the pinned
-nodes, and those whose column a wall, a symmetry plane or an axis stops.
+The nodes a [`PotentialClosure`](@ref) holds in every direction, whatever holds
+them: the pinned nodes, and those whose column a wall, a symmetry plane or an
+axis stops. Under a lateral shrinkage law such a node is held along its column,
+the law still moving it across. None under any other closure, whose rows are not
+read here.
 """
 nodes_at_rest(cl::PotentialClosure{BitVector}, topo::MeshTopology{D}) where {D} =
     BitVector(!any(k -> cl.free[D*(nd-1)+k], 1:D) for nd = 1:n_nodes(topo))
@@ -141,8 +145,9 @@ nodes_at_rest(::Closure, topo::MeshTopology) = falses(n_nodes(topo))
 	held_positions(closure) -> BitVector or nothing
 
 The coordinates of the nodes the closure never moves, `D` flags per node, whatever
-the state: those of the velocity components it holds at zero. `nothing` where it
-holds none by coordinate.
+the state: those of the velocity components it holds at zero. `nothing` on a
+fixed mesh, under the balance rows, and where the closure holds a direction that
+is no coordinate axis ([`NodeDirections`](@ref)).
 """
 held_positions(cl::PotentialClosure{BitVector}) = .!cl.free
 held_positions(::Union{Nothing,Closure}) = nothing

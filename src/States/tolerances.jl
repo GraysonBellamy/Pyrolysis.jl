@@ -15,13 +15,14 @@ const VOLUME_FLOOR_FRACTION = 1e-8
 end
 
 """
-	CellReference(mesh, m0, material; reltol, threshold)
+	CellReference(mesh, m0, material; reltol, threshold, pressure_tolerance = 1.0)
 
 The per-cell reference data of a mesh whose cells hold the initial component
 masses `m0` (`NC × n`): initial volumes, the initial condensed mass, the
 positive-part scale `δᵢ = reltol · threshold · mˢᵢ(0)` (the cell's mass
 absolute tolerance), the volume floor, the heat-capacity floor
-`RHO_CP_FLOOR · Vᵢ(0)` and the initial sizes.
+`RHO_CP_FLOOR · Vᵢ(0)` and the initial sizes. `pressure_tolerance` [Pa] is kept
+as given.
 """
 function CellReference(
     mesh::Mesh,
@@ -106,9 +107,10 @@ cell's smallest initial extent. Where the node velocities are unknowns (a
 prescribed mesh velocity): the position `reltol · threshold · h_{n,k}` and the
 velocity that over `time_scale`, as on a line. On either: the history pair the mass
 tolerance of its cell; the deformation gradient `reltol`; the cross-section
-measure `reltol · A₀`; and its lateral rate the smallest velocity tolerance
-spread over the initial length the rate stretches: a line's thickness, a planar
-section's lateral extent, a meridian section's largest radius.
+area `reltol · A₀`; and its lateral rate the smallest `reltol · threshold ·
+h_{n,k} / time_scale` of the mesh, whichever unknowns move it, over the initial
+length the rate stretches: a line's thickness, a planar section's lateral extent,
+a meridian section's largest radius.
 """
 function abstol_vector(
     layout::StateLayout{NC},

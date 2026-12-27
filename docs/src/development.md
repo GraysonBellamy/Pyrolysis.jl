@@ -113,7 +113,7 @@ or caption; do not repeat them as text panels inside an image.
 | 12 | Porous gas transport | §7.5 | Chapter 9 |
 | 13 | Three-step wood reaction network | §4.7 | — |
 | 14 | Mass and energy accounting | §9.8 | §16.5 |
-| 15 | State layout and actual Jacobian patterns | — | §15.1; reference in §15.9 |
+| 15 | State layout and actual Jacobian patterns | — | §15.1; reference in §15.8 |
 
 After setting up the documentation environment below, regenerate from the
 repository root:

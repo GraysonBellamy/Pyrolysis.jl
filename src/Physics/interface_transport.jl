@@ -165,9 +165,11 @@ end
 @inline _residual_norm(r, scale) = maximum(abs, r ./ scale)
 
 """
-    bounded_transport_root(f, x0; tolerance=5e-13, maxiters=60, scale=nothing)
+    bounded_transport_root(f, x0; tolerance=5e-13, maxiters=60, lower=zero(x0),
+                           admissible=x->true, scale=nothing)
 
-Newton solve of a local residual on the nonnegative orthant. The residual,
+Newton solve of a local residual at or above `lower` (by default on the
+nonnegative orthant), at the trials `admissible` accepts. The residual,
 divided by `scale` when one is given, is dimensionless.
 A merit-function line search and a relative trust bound keep trials in the
 physical root domain. A converged residual and nonsingular local Jacobian

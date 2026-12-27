@@ -72,13 +72,16 @@ validation:
 
 1. **Kernel-level and exact-solution checks** (§18.2): the kernels tested in
    isolation (`test/kernels/`, `test/physics/`), and the cases of the verification
-   suite compared against closed-form or manufactured solutions — conduction
+   suite compared against closed-form, manufactured or independently computed
+   solutions — conduction
    (on a line; on a planar mesh, on the meridian section of a body of revolution
    and on a polar mesh, isotropic and per material axis under an orientation; per
    material axis on a mesh of hexahedra), kinetics, radiative
    transfer, gas transport (on a line; on a planar mesh and on the meridian section
    of a body of revolution, isotropic and with a permeability per material axis
-   under an orientation), coupled fronts, the geometric conservation law,
+   under an orientation; on a slab shrunk with its grain along the mesh lines),
+   coupled fronts, the geometric conservation law (on a line and on a moving meridian
+   section), a planar or meridian section that shrinks as its line does,
    burnout through a deactivation event.
 2. **Jacobian verification** (§18.3): the colored Jacobian compared per entry with
    the dense forward-mode reference of the whole residual, in the test suite. There
@@ -118,10 +121,12 @@ environment should not carry.
   whose every solve must return the case's expected return code, asserting every
   observed order between consecutive resolutions above a minimum and, where the
   case sets one, below a maximum, and their mean above a second minimum; and the
-  wall time below five times the case's budget. It plots nothing and writes no files. Three environment variables steer
-  it: `PYROLYSIS_VERIFICATION_PRINT_QOIS=1` prints every observed QoI and
+  wall time below five times the case's budget. It plots nothing and writes no files. Four environment variables steer
+  it: `PYROLYSIS_VERIFICATION_ONLY` runs the cases it names alone, their identifiers
+  separated by commas; `PYROLYSIS_VERIFICATION_PRINT_QOIS=1` prints every observed QoI and
   convergence rate (how tolerances are re-pinned, at about three times the
-  observed error); `PYROLYSIS_TEST_FAST=1` skips the convergence spot checks;
+  observed error); `PYROLYSIS_TEST_FAST=1` skips the convergence spot checks and the
+  cases of the full tier alone (V-CPL-08);
   `PYROLYSIS_ENERGY_STATE=enthalpy` runs every solve of the suite in the enthalpy
   form (a run of `runtests.jl` in that form runs only the verification cases, since
   the module suites cover both energy forms themselves). `PYROLYSIS_TEST_GROUP`
@@ -130,7 +135,8 @@ environment should not carry.
 - **Continuous integration** (`.github/workflows/tests.yml`) runs a fast matrix on
   every pull request and every push to `main` (the seven module groups and the
   verification cases side by side, in the temperature form, without the spot
-  checks and the module suites' longest solves) and a full matrix weekly (the
+  checks, the case of the full tier alone and the module suites' longest solves) and a
+  full matrix weekly (the
   same eight parts side by side as
   `Pkg.test()` runs them for a user, with the spot checks, and the verification
   cases in the enthalpy form with their spot checks). On every run a job on
@@ -181,7 +187,10 @@ defines a `VerificationCase` with
   sections of V-HC-10 $n$ rings by two rows or two rings by $n$ rows, the box of
   V-HC-13 $n\times n\times n$ hexahedra, the rectangles of V-GT-10 $2n\times n$, the
   meridian sections of V-GT-11 and the square of V-GT-12 $n\times n$, the sections of
-  V-GT-13 two columns, two rows or two rings of $n$ cells along the line); optional
+  V-GT-13 two columns, two rows or two rings of $n$ cells along the line, the slabs of
+  V-GT-14 $5n\times n$, the sections of V-CPL-07 four columns, two rings or two rows of
+  $n$ cells along the line, the slab of V-CPL-08 four columns of $n$ cells, the meridian
+  sections of V-MMS-07 $n\times n$); optional
   `solve_kwargs`; a `solve_fn` when the case solves through its own path (the
   manufactured-solution cases on a line use `solve_mms`, V-MMS-06 passes its source
   to `suite_solve` and sets the problem up again for its discrete steady state,
@@ -189,17 +198,22 @@ defines a `VerificationCase` with
   discrete steady state and integrates nothing, V-GT-10, V-GT-11 and V-GT-12 set
   their problem up, with its gas source where it has one, and solve its gas rows for
   their discrete steady state, V-GT-10a and V-GT-11b at 16 cells also integrating
-  the problem through `suite_solve` with a recorder, V-HC-07, V-HC-10 and V-GT-13
-  solve the box or section and then its line, V-HC-09f and V-HC-11f the annulus and
-  then the cylindrical line, the burnout cases a solve with their step recorder); and
+  the problem through `suite_solve` with a recorder, V-GT-14 does so for every flow of a
+  member once it has placed the nodes of its mesh, V-HC-07, V-HC-10 and V-GT-13
+  solve the box or section and then its line, V-CPL-07 both at two tolerances, V-CPL-08
+  two slabs and then their line, V-HC-09f and V-HC-11f the annulus and
+  then the cylindrical line, V-MMS-07a to g pass their sources to `suite_solve` and
+  V-MMS-07h solves two sections, the burnout cases a solve with their step recorder); and
   `expected_retcode`
   (`:Success` by default, `:Terminated` when the stop is the answer);
 - `qois(sol) -> Vector{QoIResult}`: each QoI's value, exact value, error and
   tolerance, with a `comment` recording the tolerance's provenance;
-- `ci::CIConfig`: the CI resolution, the wall-time budget and an optional
+- `ci::CIConfig`: the CI resolution, the wall-time budget, an optional
   `ConvergenceSpec` (resolutions, error functional, expected order, minimum
   observed order, an optional maximum observed order, `max_order`, and minimum
-  mean order);
+  mean order; or, where the discretization reproduces the reference, `exact`, the bound
+  every error is held to, as in V-MMS-07a) and `full_tier_only`, true for a case that
+  assert mode leaves out where `PYROLYSIS_TEST_FAST=1` (V-CPL-08);
 - `report::NamedTuple`: the report-mode keys — the resolution ladder
   `n_cells_ladder` and `resolution`, what its `n` counts, which names it in the
   tables, the CSVs and the convergence figure (`n_cells` by default),
@@ -216,11 +230,15 @@ prints, so the published chapter cannot drift from what the test runs. Reference
 solutions are computed in the run at high precision (series summed to machine
 tolerance, transcendental roots by bisection), never hard-coded; they live in the
 shared library `test/verification/exact/` (series, roots, the manufactured-solution
-driver), which carries its own self-tests. `casedefs.jl` also holds the four
+driver), which carries its own self-tests. `casedefs.jl` also holds the six
 helpers of the cases on meshes of more dimensions: `field_error(sol, k, exact)`,
-the error of snapshot `k`'s cell temperatures at the reference centroids, its $L^2$
+the error of snapshot `k`'s cell temperatures at the cells' centroids, its $L^2$
 norm weighted by the cell volumes (on a meridian section the volumes of revolution)
-and its $L^\infty$ norm; `discrete_steady_temperatures(cp)`, the
+and its $L^\infty$ norm, the centroids and the volumes the mesh's own on a fixed mesh and
+those of the snapshot's node positions and cross-section measure on a moving one;
+`concentration_error(sol, k, j, exact)`, the relative error of the concentration of
+component `j` in the same two norms; `node_error(sol, k, exact)`, the largest distance of a
+node from its exact position at that time; `discrete_steady_temperatures(cp)`, the
 steady state of a set-up problem's discretization by two Newton steps on its
 energy rows, with the residual left relative to the largest source term; and
 `discrete_steady_temperatures_from_start(cp)`, the same two steps for a problem
@@ -237,8 +255,9 @@ its total mass rate, and the largest gas-row residual left.
 
 **Case catalogue.** Each case family has one file in `test/verification/cases/`;
 lettered members (V-HC-02a–d, V-HC-04a–d, V-HC-06a/b, V-HC-08a/b, V-HC-09a–f, V-HC-10a/b, V-HC-11a–e, V-RX-02a–d, V-RX-04a/b, V-RX-05a–c,
-V-RX-06a–c, V-GT-03b–d, V-GT-07a/b, V-GT-08a/b, V-GT-10a–d, V-GT-11a–c, V-GT-13a–e,
-V-PC-01a–c, V-PC-02a–c, V-PC-03a/b, V-PC-04a–c, V-PC-05a/b, V-CPL-01b, V-CPL-02b) share
+V-RX-06a–c, V-GT-03b–d, V-GT-07a/b, V-GT-08a/b, V-GT-10a–d, V-GT-11a–c, V-GT-13a–e, V-GT-14a–f,
+V-PC-01a–c, V-PC-02a–c, V-PC-03a/b, V-PC-04a–c, V-PC-05a/b, V-CPL-01b, V-CPL-02b,
+V-CPL-07a–e, V-MMS-07a–h) share
 the family's file and its report chapter; V-HC-11f has a file of its own (`V-HC-11f.jl`)
 and shares the family's chapter; the lettered burnout members (V-BO-09a/b, V-BO-10a–c,
 V-BO-12a/b) share their family's file and have no report chapter. Most families compare
@@ -250,10 +269,10 @@ against an exact or manufactured solution; the burnout cases V-BO-01, 02, 03 and
 | Heat conduction | V-HC-01 – V-HC-13 | Carslaw–Jaeger erfc and eigenfunction series, resistance network, Kirchhoff transform, the product of two slab series (V-HC-06), the line's own solve (V-HC-07, V-HC-10), the product of a slab and a cylinder series (V-HC-08), the harmonic fields of an annulus (V-HC-09a–e), the package's cylindrical line (V-HC-09f, V-HC-11f), the steady fields of ring orthotropy about a pith (V-HC-11a–e), a slab mode times modified Bessel functions in $r$ (V-HC-12), a $\mathbf K$-harmonic cubic (V-HC-13) | the convective surface Newton (V-HC-01; Biot sweep V-HC-02a–d), the constant-flux slab to its back-face plateau (V-HC-03), the harmonic-mean face conductivity at a layer jump on and off a face, including the same interface on a fitted mesh (V-HC-04a–d), $k(T)$ (V-HC-05), a rectangle cooled on two adjacent sides, isotropic and conducting four times as well along $x$ as along $z$ (V-HC-06a/b), a box of columns with adiabatic sides against its line under a nonlinear, radiating condition (V-HC-07), a finite cylinder cooled on its side and its convective or held ends on a meridian section with its axis and a symmetry mid-plane (V-HC-08a/b), steady fields on an annulus of chords, the error an insulated pith hole leaves at two radii and two modes, and the annulus against the cylindrical line under joint refinement (V-HC-09a–f), meridian sections uniform along one axis against the cylindrical and the planar line (V-HC-10a/b), steady ring orthotropy on an annulus and on quarter sectors, the pith at the centre, beside the sector or off the centre in the hole (V-HC-11a–e), a charring material of two per-axis components on a ring-oriented annulus against the cylindrical line along the radial axis (V-HC-11f), a hollow cylinder conducting four times as well along its axis as radially, on a meridian section (V-HC-12), a per-axis material under a frame off every coordinate direction on distorted hexahedra (V-HC-13) |
 | Kinetics and surface radiation | V-RX-01 – V-RX-08 | Bateman chain, Khawam–Flanagan isothermal integrals, parallel-reaction splits, implicit radiative-cooling law, insulated-reaction logarithmic temperature history, conversion-basis burnout on fixed and moving meshes (V-RX-06), a series scheme on conversions with an order other than one on the intermediate (V-RX-07), a graded conversion in the closed form cell by cell (V-RX-08) | multi-step coupling, reaction order and the depletion limiter (V-RX-02d keeps it on as a guard), two-product yields and heat superposition, `RadiativeBC` through the surface Newton, reaction heat and sensible-enthalpy formation with unequal species heat capacities |
 | Radiative transfer | V-RAD-01 – V-RAD-07 | closed forms of the two-stream rows, exact gray transfer, an independent method-of-lines solution of the same rows | equilibrium in an enclosure at the slab's temperature (V-RAD-01), a diffuse, collimated or cone heater through a slab (V-RAD-02), an isothermal slab's emission (V-RAD-03), a linear emissive power (V-RAD-04), the two-stream closure against exact transfer on burning profiles (V-RAD-05), the radiative energy ledger through burnout (V-RAD-06), in-depth heating with emission and a sub-surface temperature peak (V-RAD-07) |
-| Gas transport | V-GT-01 – V-GT-13 | Gaussian plane source, integrated wall/Darcy resistance, binary dusty-gas exchange, coupled thermal-film solution, Robin diffusion, prescribed-inflow Darcy $P^2$ profile, linear trace friction equation, the series of the steady $P^2$ under a uniform source in a rectangle and in a cylinder (V-GT-10a–c, V-GT-11), a quadratic $P^2$ under a full permeability tensor (V-GT-10d), the sharp front of a uniform oblique flow (V-GT-12), the line's own solve (V-GT-13) | wall transport and conservation, pressure closure and upwinding, interfaces and flow reversal, binary exchange, nonisothermal transport, transient mass-film uptake, imposed gas inflow and pressure outflow, multicomponent exchange with trace and absent species, steady Darcy flow on a planar mesh and on a meridian section with a permeability given per material axis and taken along each face's normal, equal on every axis or up to a thousand times larger along one (V-GT-10a–c, V-GT-11a–c), the flux a grain tilted to a K-orthogonality defect of 0.75° leaves out (V-GT-10d), the upwind composition's smearing of a front oblique to the mesh (V-GT-12), a box of two columns and meridian sections of two rows or two rings exchanging and moving gas under the lumped law, Darcy flow and the dusty-gas law against their line (V-GT-13a–e) |
-| Coupled physics | V-CPL-01 – V-CPL-05 | Neumann two-phase Stefan solution, Landau ablation wave, exact shrink/swell endpoints, Frank-Kamenetskii slab, 0D TGA curve | a latent-heat front (apparent heat capacity, V-CPL-01; gated reaction, V-CPL-01b), surface regression on a moving mesh (V-CPL-02, 02b), volume change and the lateral-shrinkage law, the reaction–conduction bifurcation, the boundary and volume coupling of the kinetics |
+| Gas transport | V-GT-01 – V-GT-14 | Gaussian plane source, integrated wall/Darcy resistance, binary dusty-gas exchange, coupled thermal-film solution, Robin diffusion, prescribed-inflow Darcy $P^2$ profile, linear trace friction equation, the series of the steady $P^2$ under a uniform source in a rectangle and in a cylinder (V-GT-10a–c, V-GT-11), a quadratic $P^2$ under a full permeability tensor (V-GT-10d), the sharp front of a uniform oblique flow (V-GT-12), the line's own solve (V-GT-13), bilinear finite elements at twice the mesh (V-GT-14) | wall transport and conservation, pressure closure and upwinding, interfaces and flow reversal, binary exchange, nonisothermal transport, transient mass-film uptake, imposed gas inflow and pressure outflow, multicomponent exchange with trace and absent species, steady Darcy flow on a planar mesh and on a meridian section with a permeability given per material axis and taken along each face's normal, equal on every axis or up to a thousand times larger along one (V-GT-10a–c, V-GT-11a–c), the flux a grain tilted to a K-orthogonality defect of 0.75° leaves out (V-GT-10d), the upwind composition's smearing of a front oblique to the mesh (V-GT-12), a box of two columns and meridian sections of two rows or two rings exchanging and moving gas under the lumped law, Darcy flow and the dusty-gas law against their line (V-GT-13a–e), what the two-point flux costs a steady Darcy flow through a slab shrunk with its grain along the rows of its mesh, the rows tilted or in a zigzag, the slab $10^2$ to $10^4$ times as permeable along the grain as across it or ten times less, its ends sealed or open (V-GT-14a–f) |
+| Coupled physics | V-CPL-01 – V-CPL-05, V-CPL-07, V-CPL-08 | Neumann two-phase Stefan solution, Landau ablation wave, exact shrink/swell endpoints, Frank-Kamenetskii slab, 0D TGA curve, the line's own solve (V-CPL-07, V-CPL-08) | a latent-heat front (apparent heat capacity, V-CPL-01; gated reaction, V-CPL-01b), surface regression on a moving mesh (V-CPL-02, 02b), volume change and the lateral-shrinkage law, the reaction–conduction bifurcation, the boundary and volume coupling of the kinetics, a charring planar box and meridian sections moved by the column closure against their moving line, without and under a lateral shrinkage law (V-CPL-07a–e), a drying and charring Douglas fir slab of four columns that moves gas and shrinks by 40 % against its line, the wood passing gas alike in every direction and with its grain along the slab (V-CPL-08) |
 | Phase change | V-PC-01 – V-PC-05 | quadrature and Runge–Kutta integration of the uniform sealed cell, the total enthalpy of a closed cycle, the Neumann drying front with Kirchhoff's latent heat, Crank's uptake by a plane sheet | relaxation to the isotherm without (V-PC-01) and with its heat (V-PC-02), the energy of a heating and cooling cycle on free and bound water (V-PC-03a, b), a drying front of free water against the exchange rate and from the boiling point (V-PC-04a–c), sorption from a humid reservoir under lumped and dusty-gas transfer (V-PC-05) |
-| Manufactured solutions | V-MMS-01 – V-MMS-06 | the manufactured-solution driver of §18.2; a steady planar field (V-MMS-06) | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05), order of a per-axis conductivity under a frame turned in the plane, on a distorted planar mesh at its steady state (V-MMS-06) |
+| Manufactured solutions | V-MMS-01 – V-MMS-07 | the manufactured-solution driver of §18.2; a steady planar field (V-MMS-06); fields on a moving meridian section (V-MMS-07) | design order of the coupled residual on a fixed mesh in space and time, free-stream preservation under prescribed motion, order under prescribed and reaction-driven motion, order with radiative transfer on a moving mesh (V-MMS-05), order of a per-axis conductivity under a frame turned in the plane, on a distorted planar mesh at its steady state (V-MMS-06), on a moving meridian section the free stream, the order under a prescribed motion and the order in time (V-MMS-07a–d, g), the order of a reacting solid the column closure moves and a uniform one that stays uniform (V-MMS-07e, f, h) |
 | Burnout | V-BO-01 – V-BO-12 | exact exponential thickness (V-BO-04); otherwise exact mass and thickness budgets, conservation ledgers and termination constraints | deactivation through complete burnout on a moving mesh under radiative transfer (V-BO-01) and on a fixed mesh under surface absorption (V-BO-02); the radiation leaving through a transparent substrate (V-BO-03); the interior-void stop (V-BO-05, `expected_retcode = :Terminated`); a graded mesh (V-BO-06), a layer of mixed composition (V-BO-07) and a thin layer on a deep substrate (V-BO-08); burnout through the event path on the exact conversion at orders 0.5 and 1.2 (V-BO-09a, b); heated burnout without a residue at orders 0, 0.5 and 1.2 with its threshold and mesh pairs (V-BO-10a–c); a cell that dies under a live one at order one against the corrected default (V-BO-11) |
 
 **Gpyro guide adaptations.** V-GT-07a/b, V-GT-08a/b and V-RX-05a–c cite
@@ -419,9 +438,9 @@ which the colored Jacobian differentiates with the rest of the residual, so the
 Jacobian stays exact with the sources active (§13.5.4). The cases are V-MMS-01
 (the coupled system on a fixed mesh), V-MMS-02 (free-stream preservation under
 prescribed motion), V-MMS-03 (order under prescribed motion) and V-MMS-04 (order
-under reaction-driven motion); V-MMS-05 adds radiative transfer (§18.2.3), and
+under reaction-driven motion); V-MMS-05 adds radiative transfer (§18.2.3),
 V-MMS-06 a material that conducts per material axis under a frame turned in the
-plane of a planar mesh.
+plane of a planar mesh, and V-MMS-07 fields on a moving meridian section (§18.2.4).
 
 Mesh motion enters in two ways. Under **prescribed motion**, `solve_mms` passes the
 mesh velocity to `solve` as `correction = PrescribedCorrection(w)`: the mesh moves over a
@@ -641,7 +660,8 @@ the line's unit axial length) and times $\pi\,(0.5\ \text{m})^2$ in member b (th
 area over the line's unit area), within $10^{-12}$ relative. The
 reradiation and the temperature-dependent properties make the rows nonlinear, so the
 identity is not one of a linear system. The test suite holds the same identities row by
-row, on fixed and moving sections (`test/multid/test_reduction.jl`).
+row, on fixed and moving sections (`test/multid/test_reduction.jl`), and V-CPL-07 holds
+them for a box and sections that char and shrink (§18.2.4).
 
 V-HC-12 runs a material that conducts per material axis on a meridian section. A solid
 of $\rho=500$ kg m⁻³ and $c=1500$ J kg⁻¹ K⁻¹, conducting 0.8, 0.2 and 0.15 W m⁻¹ K⁻¹
@@ -935,7 +955,7 @@ the radiation entering at $t=0.25$ s to be twice the constant run's, to $10^{-12
 (a flux frozen at its initial value would make the two runs identical, since
 $\sin 0=\sin2\pi=0$).
 
-### 18.2.4 Geometric Conservation Law to machine precision
+### 18.2.4 Moving meshes: the Geometric Conservation Law and sections against their line
 
 The single most decisive moving-mesh verification is the Geometric Conservation Law
 (GCL, §11.5). A moving-mesh scheme that does not reproduce the swept cell volume
@@ -944,10 +964,11 @@ over hundreds of stiff steps these can swamp the genuine reaction-driven mass lo
 Pyrolysis.jl satisfies it *geometrically*: the node positions are states
 ($dz_n/dt=w_n$) and every residual evaluation recomputes $V_i$ from them and the
 cross section, so the volume the scheme uses is always the swept one and no
-separately evolved volume can drift (§11.5.2). With the balance rows this gives
+separately evolved volume can drift (§11.5.2). With the balance rows of a line this gives
 $dV_i/dt=\theta_iV_i+\Gamma_i$ identically, with $\Gamma_i$ the sweep of the
-correction, and since the masses are the states a uniform field with no sources and
-no transport fluxes stays uniform.
+correction; on a mesh of more dimensions that a closure moves, the cells' balances give
+$dV_i/dt=\theta_iV_i$ (§11.3.5). Since the masses are the states, a uniform field with no
+sources and no transport fluxes stays uniform.
 
 V-MMS-02 asserts exactly that: a spatially uniform state with no reactions and
 zero-flux boundaries, on a mesh compressed to 70 % of its thickness through a
@@ -971,10 +992,100 @@ under reaction-driven motion, which closes the kinetics → strain rate → bala
 → geometry chain. A drift in V-MMS-02 is a moving-mesh transport defect that the
 smooth-field order studies could hide inside their truncation error.
 
+**On a moving meridian section** (V-MMS-07) the section of a solid cylinder from its axis,
+1 cm in radius and 1 cm high, on $n\times n$ smoothly distorted quadrilaterals, moves over
+5 s and is held at the end against manufactured fields of the temperature and of two
+concentrations (`test/verification/exact/meridian_mms.jl`, self-tested), read at the
+cells' centroids where they are then and weighted by their volumes of revolution then
+(§18.1.3); the flux of the manufactured temperature enters through the side and the two
+ends. Members a to d move the mesh by a prescribed velocity over two inert solids of
+different density, specific heat and conductivity, at rest, so every inventory crosses the
+faces at the mesh-relative velocity (§11.6.5). Members e and f move it with the solid under
+the column closure (§11.3.5): a solid turns to gas, its strain rate is posed first, so that
+the velocity along the columns is its integral in closed form, its concentration follows
+from the kinetics, and nothing crosses a face.
+
+- V-MMS-07a: uniform fields, the outline shrinking along $r$ and $z$ and the interior
+  swirling. The relative fluxes of a uniform state balance the change of the cells' volumes
+  on any mesh, so the errors are the time integration's: from 8 to 64 cells a side at most
+  $3.4\times10^{-10}$ of each concentration and $2.1\times10^{-13}$ K in $L^2$ in either
+  energy form, held within
+  $10^{-5}$ (a hundred times `reltol`) and $10^{-10}$ K on every rung. No order shows this:
+  a relative flux that breaks the balance at second order leaves the orders of b to d as
+  they are.
+- V-MMS-07b and c: fields of $(r,t)$ on a mesh moving along $z$ by an amount that varies in
+  $r$ (b), and fields of $(z,t)$ on a mesh moving along $r$ with the outer radius (c). The
+  fields do not vary along the motion, so the upwind value is the face's to second order.
+  From 16 to 64 cells a side the temperature's $L^2$ error falls at orders 2.015 and 2.009
+  (b) and 1.909 and 1.968 (c) and the concentrations' at 1.987 to 2.000, each held within
+  $[1.9, 2.1]$; c's temperature from 8 to 16, at 1.742, is reported.
+- V-MMS-07d: fields of $(r,z,t)$ under a's motion. The upwind value is first order along
+  the motion, and so is the solution: the order approaches one from below and is 0.959 in
+  the temperature and 0.945 and 0.944 in the concentrations from 32 to 64 cells a side,
+  held there within $[0.9, 1.1]$ and reported on the coarser pairs.
+- V-MMS-07e and f: the columns along the height (e) and along the radius (f). From 16 to 64
+  cells a side the $L^2$ errors fall at 2.015 and 2.013 (e) and 1.980 and 1.992 (f) in the
+  temperature and between 1.958 and 2.022 in the solid's and the gas's concentrations, held
+  within $[1.9, 2.1]$; the maximum norms are reported, the solid's falling at 1.192 (e) and
+  1.750 (f) from 32 to 64. The largest distance of a node from its exact trajectory, reported,
+  falls from $3.6\times10^{-5}$ m at 8 cells a side to $4.6\times10^{-6}$ m at 64 in e, at
+  order one, and from $1.3\times10^{-5}$ to $2.1\times10^{-7}$ m in f, at order two: along
+  the height the velocities that the cells' balances leave free alternate from column to
+  column, with an amplitude largest on the axis. The cells' volumes are held whatever that
+  amplitude, and with them the order of the fields.
+- V-MMS-07g: the order in time, d's fields on $8\times8$ rectangles that contract along $r$ and
+  $z$, so that no face's relative velocity reverses (at a reversal the upwind side changes
+  and the flux has a kink, which costs the order). Against fixed steps of 1/64 s the
+  temperature converges at orders 4.985 and 4.993 over steps of 1/4, 1/8 and 1/16 s (5.062
+  and 5.050 in the inventory form), held within $[4.5, 5.5]$; the integrator's order is 5.
+- V-MMS-07h: a uniform state of a reacting solid under the column closure. Wood turns to
+  15 % char and 85 % gas on $6\times6$ rectangles from 650 K, every side adiabatic, over 60 s, to
+  half its volume, the columns along the height and then along the radius. At every accepted
+  step the spread over the cells is at most $1.5\times10^{-11}$ K and $1.6\times10^{-13}$ of
+  a concentration, held within $10^{-10}$ K and $10^{-12}$.
+
+Assert mode holds the errors of b to f at 8 cells a side within three times their recorded
+values, a's, g's and h's quantities within the bounds above, a's errors at 16, 32 and
+64 cells a side within its bound, and the orders of the temperature's $L^2$ error in b to f
+on the pairs named.
+
+**Sections that shrink against their line** (V-CPL-07, V-CPL-08) close the same chain from
+the kinetics to the geometry on a mesh of two dimensions. In V-CPL-07 a wood 10 mm thick
+chars by one first-order reaction to a quarter of its mass, heated on one face by
+50 kW m⁻² for 60 s while it reradiates and convects, its gas staying in its cell, and
+shrinks as it chars. A section on which nothing varies along one axis, moved by the column
+closure, is solved beside the moving line of the other axis, made by the same code from the
+same node coordinates, 20 cells growing by 1.05 from the heated face: a planar box of four
+columns 1 m wide (a) and a meridian section of two unequal rings, its columns along the axis
+(b), against the planar line, and a meridian section of two rows, its columns along the
+radius from the axis (c), against the cylindrical line. Members d and e put a's box and b's
+section, and their line, under the lateral shrinkage law $A/A_0=1-0.3\,\bar\chi$ (§10.6),
+under which the columns close up by the law's uniform stretch. The section's state holds
+unknowns the line's does not, so each solve takes steps of its own and the two differ by the
+integrators' errors: each difference is bounded from the tolerance. At `reltol` $10^{-6}$
+and $10^{-8}$ the temperatures are held within $10^{-3}$ and $10^{-5}$ K (at most
+$1.2\times10^{-4}$ and $1.6\times10^{-6}$ K in either energy form) and within $10^{-4}$ and
+$10^{-6}$ the position of the heated face over the 10 mm, $A/A_0$ against the line's and
+every node's stretch across the columns against $(A/A_0)^{1/2}$ (at most
+$1.2\times10^{-8}$ and $1.7\times10^{-10}$); the columns agree with one another within
+$10^{-10}$ K and their heated ends within $10^{-12}$ m at both.
+
+V-CPL-08 is the 12 mm Douglas fir board of `examples/douglas_fir_deck.jl` over 600 s at
+50 kW m⁻²: fourteen components, five pyrolysis steps, the two-way phase change of the bound
+water, gas moved by lumped transfer and Darcy flow, and 7.22 mm of the 12 mm left at the end.
+The slab is four columns of 20 cells, its sides adiabatic and sealed, under the column
+closure, so every column is the line. It is solved twice against the one line, the wood
+passing gas alike in every direction and with its grain along the slab's width, the material's
+axes convected with the solid (§7.1.3). At `reltol` $10^{-8}$ and a pressure tolerance of
+0.1 Pa the largest mass-loss rate lies within $3.8\times10^{-9}$ of the line's (held within
+$10^{-6}$) and at the same output time, the back's temperature within $2.0\times10^{-6}$ K
+(held within $10^{-5}$ K) and the thickness within $4.7\times10^{-10}$ of the 12 mm (held
+within $10^{-6}$), in either energy form. The case runs in the full tier alone (§18.1.3).
+
 ### 18.2.5 Exact burnout through a deactivation event
 
-Deactivation (§14.3) is a discrete event: cells whose condensed mass falls below the
-threshold $\varepsilon_m$ of their reference mass leave the system, their inventories
+Deactivation (§14.3) is a discrete event: cells whose reactive inventory falls below the
+threshold $\varepsilon_m$ of their reference leave the system, their inventories
 transferred to the live cell beneath. V-BO-04 checks it against an exact solution that
 passes through the event. An adiabatic 10 mm slab at a uniform 600 K carries one
 first-order reaction solid → gas with no heat of reaction, on
@@ -1004,16 +1115,19 @@ together.
 
 ### 18.2.6 Gas transport on planar and meridian meshes
 
-On a fixed mesh of more than one dimension the gas kernel takes each side's
+On a mesh of more than one dimension the gas kernel takes each side's
 coefficients along the face normal from the material's axes and the frame at the face,
 and evaluates the interface law of a line at every face (§9.6, §13.7.3); where the mesh
 is aligned with the transport the two-point flux between the cell centres is the flux
-along the normal (§13.6.1). V-GT-10 to V-GT-12 compare the discretization's steady
+along the normal, and on the rows a moving mesh tilts it leaves out a part of it
+(§13.6.1). V-GT-10 to V-GT-12 compare the discretization's steady
 state, found by Newton's iteration on the gas rows (`discrete_steady_gas`, §18.1.3),
 with exact steady fields: the cell pressures at the centroids in the volume-weighted
 $L^2$ norm (the volumes of revolution on a meridian section) and in $L^\infty$, and the
 gas leaving through each open tag with its exact outflow. V-GT-13 compares boxes and
-sections that move gas through a reacting solid with their line.
+sections that move gas through a reacting solid with their line. V-GT-14 finds the steady
+state on a slab whose mesh has shrunk with it and compares it with finite elements at twice
+the mesh.
 
 **Steady Darcy flow under a uniform source.** One ideal gas ($M=0.029$ kg mol⁻¹,
 $\mu=2\times10^{-5}$ Pa s) is produced uniformly, at $S$, in the pores (porosity 0.5)
@@ -1153,7 +1267,58 @@ pores start above the outside pressure because at that pressure the start is a
 knife-edge: the last bit of the cell under the heated face decides the sign of the first
 pressure difference there, and with it the first steps. The test suite holds the same
 identities row by row and after integration, under the material's frames and on boxes of
-hexahedra as well (`test/multid/test_reduction.jl`, §18.9.2).
+hexahedra as well (`test/multid/test_reduction.jl`, §18.9.2). On a mesh that shrinks with
+its solid V-CPL-08 holds a slab that dries, chars and moves gas to its line (§18.2.4).
+
+**Through a slab shrunk with its grain along the mesh lines** (V-GT-14). The grain of a
+solid turns with the rows of the mesh that moves with it, and on a tilted row the two-point
+flux leaves out what a pressure gradient along the face drives (§13.6.1): the case measures
+what that costs. One ideal gas ($M=0.029$ kg mol⁻¹, $\mu=2\times10^{-5}$ Pa s) is produced
+in the pores of an inert solid at 300 K, a slab $W=0.10$ m long and $H=0.02$ m thick, and
+leaves by Darcy flow alone into air at $P_0=101325$ Pa in direct contact, the bottom sealed.
+The permeability is $10^{-13}$ m² across the grain and $\mathcal R$ times that along
+it, and the grain lies along $x$ before the slab shrinks. The mesh of $200\times40$ cells is
+set up on the rectangle under the column closure, and its nodes are then placed where a
+shrinkage along $z$ leaves them, $(X,Z)\mapsto(X,Z\,h(X))$:
+
+| Member | Ends | Top | Source | $\mathcal R$ | $h(X)$ |
+|---|---|---|---|---|---|
+| V-GT-14a | sealed | open | uniform | $10^2$, $10^3$, $10^4$ | $1-b\sin(\pi X/W)$, $b=0.3$ and $0.5$ |
+| V-GT-14b | sealed | open | proportional to $1+\cos(\pi X/W)$ | as a | as a |
+| V-GT-14c | open | open | uniform | as a | as a |
+| V-GT-14d | open | open | as b | as a | as a |
+| V-GT-14e | sealed | open | a's and b's | 0.1 | $1-b\sin(\pi X/W)$, $b=0.0476$ |
+| V-GT-14f | open | sealed | uniform | $10^2$ | 1 and 0.9964 on alternate lines of nodes |
+
+The rows of a to d are tilted by up to 10.7° ($b=0.3$) and 17.4° ($b=0.5$). Those of e, whose
+grain is the direction that conducts least, are tilted by up to 1.71°, where the dropped share
+$\eta_{\text{dr}}$ is 0.298, just under the 0.3 at which a solve ends. Those of f zigzag from one
+column to the next, the top row by slopes of ±0.144: their alternation is 0.144, and a solve
+ends at 0.2 (§13.6.1). The steady state of the gas is found on the placed mesh
+(`discrete_steady_gas`). With the grain along $(1,Z\,h'(X))$, $u=P^2$ obeys the linear
+equation above under the permeability tensor turned with it, and the reference is its
+bilinear finite-element solution on $400\times80$ elements, the tensor formed at each Gauss
+point from the exact $h$ and $h'$ (`test/verification/exact/darcy_fe.jl`, self-tested);
+no relative error depends on the strength of the source.
+
+The peak of $P^2-P_0^2$ is off by at most 0.141 % (a), 0.140 % (b), 0.213 % (c) and 0.190 %
+(d) over the six flows of each member, held within 0.3 %; the largest of a and b, at
+$\mathcal R=10^4$, falls to 0.04 % against $800\times160$ elements, so most of it is the reference's
+own. The share of the outflow that leaves through the left half of the top is off by at most
+0.110 percentage points in a and b, held within 0.25, and the share through a quarter of the
+top by at most 0.349, reported. With open ends the left half's share is off by up to 0.210 (c)
+and 0.375 points (d) and an end's by up to 0.329 (d), all at $\mathcal R=10^4$, where the top drains a
+layer $W/(\pi\sqrt{\mathcal R})=0.3$ mm thick, about one cell: these are reported and held to nothing.
+The peak is off by +1.31 and +1.57 % in e under its two sources and by −1.45 % in f, each held
+within 5 %. On every flow the outflow balances the source within $10^{-9}$ (at most
+$5.3\times10^{-14}$) and no cell's pressure lies below $P_0$. The figures are those of one mesh,
+the case's only rung, and are the same in both energy forms.
+
+Each bound is that of its own flows, and neither they nor the two limits at which a solve ends
+bound the error on tilted rows in general. A flow solved with e's, reported and held to nothing,
+shows it: $\mathcal R=10$, sealed ends, all of the gas from the slab's top fifth, and rows shaped by two
+periods of a cosine, $h=1-0.35\,(1-\cos(4\pi X/W))$, whose slope reaches 0.88 (41°). Its dropped
+share is 0.087 and its rows do not alternate, inside both limits, and its peak is off by +5.16 %.
 
 ---
 
@@ -1175,7 +1340,7 @@ the solve on an Arrhenius transient. Under either kind a Jacobian entry missing 
 the sparsity pattern is silently dropped.
 
 The Jacobian is colored sparse forward-mode automatic differentiation of the whole
-residual on a pattern built from the mesh connectivity (§15.6–§15.11). The reference
+residual on a pattern built from the mesh connectivity (§15.6–§15.10). The reference
 against which "true" is defined is `dense_jacobian(def, ws, u, t)`
 (`src/ColoredJacobian/oracle.jl`): every column of the same `residual!` the
 integrator evaluates, differentiated by forward mode without the pattern or the
@@ -1215,7 +1380,7 @@ criterion's behaviour on a stiff row above a small one.
 
 There is one Jacobian and one regime: the colored Jacobian must contain every nonzero
 of the reference and equal it per entry at `rtol = 1e-12`. The containment tests
-(`test/jacobian/test_containment.jl`; §15.13) require, at every state they visit, a
+(`test/jacobian/test_containment.jl`; §15.12) require, at every state they visit, a
 finite residual and reference, an empty `missing_entries`, a colored Jacobian with
 the pattern's structure, and that agreement. They cover fixed and moving columns of a
 PMMA-like and a permeable wood-like material, without radiation, with surface
@@ -1242,7 +1407,7 @@ energy forms, at the start, at reacting and hot states and at trial states that 
 (negative gas inventories beside positive solids, near vacuum, a cell beside an open face
 emptied), and requires the pattern of reach 1, with conduction and the thermal boundary in
 their two-point forms, on the decks aligned with the transport and the pattern of reach 2
-on the sheared box (§15.11). `test/assembly/test_residual_jacobian.jl` checks the
+on the sheared box (§15.10). `test/assembly/test_residual_jacobian.jl` checks the
 assembled residual and Jacobian on a stretched mesh under closed-form, convective and
 combined boundary conditions, on and off the physical states. A residual and a
 colored Jacobian allocate nothing after warm-up (`test/jacobian/test_allocations.jl`),
@@ -1496,7 +1661,14 @@ these cases hold, their report ladders observe $L^2$ rates between 1.908 and 2.0
 and the ring–line difference of V-HC-11f 1.985, 1.996 and 1.999; the maximum norm,
 whose largest error sits beside held faces that carry a cross part (V-HC-11c, d and
 e, V-HC-13) or in the outer ring of a strongly curved field (V-HC-11b), reaches the
-band on each of these cases' finest pair only (§18.2.1). V-GT-02 expects second order (observed 2.002 and 2.003): one gas carries no
+band on each of these cases' finest pair only (§18.2.1). On a moving meridian section
+V-MMS-07 asserts the temperature's $L^2$ order within $[1.9, 2.1]$ on its pairs from 16 to
+64 cells a side where nothing varies along a prescribed motion (b, c) and where the column
+closure moves the mesh with the solid (e, f), observing 1.909 to 2.015, and within
+$[0.9, 1.1]$ from 32 to 64 where the fields vary along a prescribed motion (d, observing
+0.959), the relative flux being first-order upwind (§11.6.5, §18.2.4). V-CPL-07 and V-CPL-08
+are identities with the line, and V-GT-14 runs on one mesh.
+V-GT-02 expects second order (observed 2.002 and 2.003): one gas carries no
 composition gradient, and the Darcy flux of each half cell at its mean pressure is second
 order (§13.7.3, §18.7.3). On a planar mesh and on a meridian section the steady Darcy
 cases V-GT-10a–c and V-GT-11 hold the pressure's order two in both norms on their pairs
@@ -1797,10 +1969,10 @@ can arise from either, from input transcription, or from output definitions.
 
 - **ThermaKin2Ds:** match reaction extent, heat sign, component properties,
   gas-transport and radiation algorithms (§§6.10, 8.9, 9.2). Its bimolecular
-  kinetics are not represented by our single-reactant solves, nor are its 2D
-  configurations of a sample shrinking freely or of gas moving through a mesh that
-  moves: planar and axisymmetric 2D conduction with reactions is, and so is gas
-  transport through a fixed planar or axisymmetric mesh (§1.2.2, §9.6). Replacing a bimolecular reaction by a sequence
+  kinetics are not represented by our single-reactant solves, nor is its 2D
+  configuration of a sample shrinking freely on several sides: planar and axisymmetric
+  2D conduction with reactions is, and so is gas transport through a planar or
+  axisymmetric mesh, fixed or moving under the column closure (§1.2.2, §9.6). Replacing a bimolecular reaction by a sequence
   is a new model, not an exact conversion. The ThermaKin2Ds 7 overlays
   cover matched conduction, reaction, volume-change, thermal-feedback and
   gas-diffusion cases (§18.1.3). Its boundary conditions act at element
@@ -2055,20 +2227,27 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a
   moving mesh under the equidistribution correction; a planar mesh of quadrilaterals,
-  fixed and moving between slip walls, and fixed beside a symmetry plane; a meridian
-  section from the axis, fixed and moving between slip walls at its ends; a fixed
+  fixed, moving between slip walls under the potential closure, without and with the
+  cells' deformation gradients, moving by the column closure under a lateral shrinkage
+  law, and fixed beside a symmetry plane; a meridian section from the axis, fixed and
+  moving between slip walls at its ends under the potential closure, without and with the
+  deformation gradients; a fixed
   annulus; a fixed planar mesh whose pore gas moves under the lumped law with Darcy flow
   and leaves through a film; a material that conducts per material axis under an
   orientation on four fixed meshes: a box of hexahedra under a frame with no axis along a
   coordinate direction, a waved planar mesh beside a symmetry plane under a frame whose
   grain leaves the plane, an annulus whose rings lie about a pith off its centre and a
-  waved meridian section from the axis with the grain along the axis; a gas-bearing
+  waved meridian section from the axis with the grain along the axis; the same material on
+  two meshes the column closure moves, its frames convected with the solid: a planar slab
+  with the grain along it and a meridian section from the axis with the grain along the
+  axis; a gas-bearing
   material under a frame on a fixed planar mesh, its conductivity, permeability and
   transfer coefficient per material axis holding laws of different types along its axes,
   its gas moving under the lumped law with Darcy flow and under the dusty-gas law; and the
   Douglas fir section of `examples/douglas_fir_deck.jl`, fourteen components with a phase
   change, its permeability and gas transfer coefficient per material axis under the grain
-  along the section, open at both sides; both energy forms). On the fixed meshes aligned
+  along the section, open at both sides, on a fixed mesh and on one that moves with the
+  solid; both energy forms). On the fixed meshes aligned
   with the transport (the slab, the half slab, the meridian section, the annulus, the gas
   boxes and the Douglas fir section) `setup` builds the two-point forms of conduction and
   of the thermal boundary (§13.6.1), on the others the forms with the cross parts, so the
@@ -2077,7 +2256,8 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   dual-number evaluation the colored Jacobian relies on.
 - **The VTK extension** — `julia --project=test/vtk test/vtk/runtests.jl` tests
   `PyrolysisVTKExt` in an environment of its own with WriteVTK: the files it writes for
-  fixed and moving meshes of two dimensions, a meridian section among them (its field
+  fixed and moving meshes of two dimensions, a meridian section and a slab whose depth
+  follows a lateral shrinkage law among them (the field
   data naming the coordinate system and the measure), and a fixed mesh of three, read
   back; the
   fallback's message without WriteVTK; and JET's `@test_call` on the extension's
@@ -2098,7 +2278,7 @@ The test suite mirrors the source module tree (`test/meshes/`, `states/`, `kerne
 `problem/`, `multid/`, and the shared-layer `boundary_conditions/`, `materials/`,
 `physics/`), and `test/runtests.jl` walks the directories, so a new `test_*.jl` file is
 picked up without registration; each file runs in its own module. The full suite runs
-through `Pkg.test()`. The verification machinery of this chapter has direct coverage:
+through `Pkg.test()`. By subject:
 
 - Jacobian verification: `test/jacobian/test_containment.jl` (the colored Jacobian
   against the dense reference over the configurations, states and regimes of §18.3.3,
@@ -2118,7 +2298,8 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   axes are turned by 30° in the section, moving under
   either closure, and under a prescribed mesh velocity, at physical and trial states),
   and `test_conservation.jl` runs the recorder on planar decks and across the thickness
-  stop. On meridian sections `test_energy_ledger.jl` holds each cell's rows against its
+  stop and the stop on a cell about to fold. On meridian sections
+  `test_energy_ledger.jl` holds each cell's rows against its
   faces and the ledger as on planar meshes (on distorted cells whose axes turn about the
   azimuth away from the axis among them), and `test_conservation.jl` runs the recorder
   on a reacting fixed section heated through its top and its side, and on inert sections
@@ -2128,28 +2309,60 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   of a reacting wood against its sources less its boundary fluxes, every component's
   mass and, in the inventory form, the energy, to $10^{-12}$ of their scale under the
   three transport laws in both energy forms, isotropic and with the coefficients given
-  per material axis, and `test_conservation.jl` runs the recorder on an open-sided box
+  per material axis, on a fixed mesh and on one the column closure moves, and
+  `test_conservation.jl` runs the recorder on an open-sided box
   under each law (§18.4.1).
 - The planar path against the line: `test/multid/test_reduction.jl` lifts a line to a
   box of one, two and four columns with adiabatic sides and compares every row kind at
-  physical and trial states (fixed, between slip walls under the potential closure, and
-  as a single column), then the integrated solutions: from a first step of 0.1 s the
+  physical and trial states (fixed, moving between slip walls under the potential closure,
+  and moving under the column closure), then the integrated solutions: on a fixed mesh from
+  a first step of 0.1 s the
   same step counts and cell temperatures within $10^{-8}$ K, from the default first step
   counts within a few steps and temperatures within a stated multiple of the tolerance,
-  and on a moving mesh a difference that falls with the tolerance. It holds meridian
+  and on a moving mesh, whose state holds unknowns the line's does not, differences bounded
+  from the tolerance at `reltol` $10^{-6}$ and $10^{-8}$. It holds meridian
   sections uniform along $z$ and of unequal rings uniform in $r$ to the cylindrical and
   the planar line the same way, fixed and moving, and under an orientation, on fixed
   meshes, a box along, across and tangential to the grain to the line along the
   material's first, second and third axis, and meridian sections under a frame to the
-  line along the axis of their flux, row by row and after integration.
+  line along the axis of their flux, row by row and after integration. Under the column
+  closure it holds as well the rows of a slab turned by 30° and of a sector between two
+  symmetry planes to their line's, a box, a meridian section and a tube under a lateral
+  shrinkage law to the line under it, row by row and after integration, a uniform reacting
+  state to uniformity on straight and on bent rows, and a laterally uniform slab to its
+  motion between slip walls.
+- The mesh that moves with the solid: `test/multid/test_columns.jl` (the columns the
+  generators and `cell_mesh` declare, the lines of nodes along them, and the refusal of
+  lines that are not straight columns), `test_default_closure.jl` (the closure a solve takes
+  when it names none, and the refusals of `closure` and `slip` where no closure moves a
+  node), `test_slip_walls.jl` and `test_column_holds.jl` (the component or the normal a wall
+  holds, symmetry planes at any angle, and the one hold of each line of nodes),
+  `test_column_closure.jl` (the uniform strain exact on level rows and approached under
+  refinement on tilted ones, the least norm on a level of cells against its closed form, the
+  weight at the axis, and the rank check), `test_example.jl` (each cell's volume balance at
+  the accepted states of a solve), `test_lateral.jl` (a lateral shrinkage law: its
+  refusals, the plane or the axis the section shrinks towards, the depth as a state, a half
+  slab beside a wall against the whole one, and the Jacobian), `test_mesh_validity.jl` (the
+  corner fraction, the refusal of a start with a cell about to fold, and the end of a solve
+  there), `test_motion.jl` (the free stream; the deformation gradient's rows and, on a
+  meridian section, its determinant times the hoop stretch against the volume ratio),
+  `test_mesh_tolerances.jl`, `test_held_positions.jl` (a position the closure holds: out of
+  the pattern, without a color and in place through a solve), `test_moving_tiling.jl` (the
+  colors of a moving lattice), `test_split_solve.jl` (the split linear solve against the
+  factorization of the whole matrix), and `test/outputs/test_column_series.jl` (the columns,
+  the tilt, the alternation and the corner fraction a solution reports).
 - Meridian sections, polar meshes and symmetry: `test/multid/test_meshes.jl` (the metric
   against closed forms and Gauss quadrature, the axis faces, the measure, the generators
   and their refusals), `test_conduction.jl` (the mirror datum, half domains against full
   ones, the axis cells' frames, the manufactured fields of §13.6.4), `test_checks.jl`
-  (the guards of §13.2.4 at collapsed states, the radius in the domain test, a solve
+  (the guards of §13.2.4 at collapsed states, the colored Jacobian under the column closure
+  at physical and trial states, the thickness stop on a mesh with columns and on one
+  without, the radius in the domain test, a solve
   carried to `:invalid_cell`, the axis radius through a moving solve), `test_closure.jl`
-  (the held components of the axis and of symmetry tags), `test/states/test_extents.jl`
-  (the extents and tolerances of §15.5.6), and the output tests of
+  (the held components of the axis and of symmetry tags, the rank check, the consistent
+  multipliers against the balance rows of a line), `test/states/test_extents.jl`
+  (the extents and tolerances of §15.5.6, the lateral rate's on a section among them), and
+  the output tests of
   `test/outputs/` (the series of the axis and of surfaces of revolution, probes, contours
   and distributions in $(r,z)$, the snapshot file).
 - The orientation and per-axis conductivities: `test/problem/test_orientation.jl`
@@ -2159,8 +2372,10 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   material along an axis, one per-axis material on lines along two axes, a declared axis
   on a line and an orientation on a mesh of two dimensions required),
   `test/multid/test_solve.jl` (a scalar material under an orientation running the
-  kernels and rows of the problem without one; the refusals of an orientation on a
-  moving mesh, of a frame of the wrong form at a face, of a mirror face oblique to axes
+  kernels and rows of the problem without one; an orientation accepted on a mesh the column
+  closure moves and refused under the potential closure, under a prescribed mesh velocity
+  and on moving hexahedra; the refusals of a frame of the wrong form at a face, of a mirror
+  face oblique to axes
   of different laws or whose cell's starting conductivities turn the flux off its
   normal, of a grain across a meridian section's axis, and of a per-axis material
   without an orientation; with one, a permeability or a gas transfer coefficient per
@@ -2174,18 +2389,24 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   where the data do not determine a quadratic field, the held faces' cross part, half
   domains and sectors against the full domain under frames, which kernel a per-axis
   material takes, the colored Jacobian against the dense one at physical and trial
-  states, and no allocations), `test/multid/test_reduction.jl` (the oriented boxes and
+  states, and no allocations), `test/multid/test_convected_frames.jl` (the frames convected
+  with a moving mesh: the tensor turned with the body under a uniform deformation, the error
+  of taking the grain along the face's chord, the first axis on the edges along the grain,
+  posed and through a solve, the stretch of the direction the section does not resolve, the
+  colored Jacobian against the dense one and the pattern an orientation leaves as it is),
+  `test/multid/test_reduction.jl` (the oriented boxes and
   meridian sections against the line) and
   `test/outputs/test_boundary_series.jl` (an oriented box's surface conductivity along
   each surface's normal, and the conducted flux of its held side the residual's).
 - Gas transport on meshes of more dimensions: `test/multid/test_gas.jl` (the colored
-  Jacobian of six decks that move gas against the dense one, with their patterns, §18.3.3;
+  Jacobian of six decks that move gas on a fixed mesh against the dense one, with their
+  patterns, §18.3.3, and of five on a mesh the column closure moves;
   gas carried at one temperature and its enthalpies carried at the temperature of the
   face's centre, §18.4.3; the rows' conservation through open sides, isotropic and per
   material axis; a reservoir pressure and a film conductance given along a tag holding
   their values at each face, and each face of a corner cell exchanging under its own
   condition; the pooling film set up on a tag whose faces look along the last coordinate
-  and refused by name elsewhere; on sheared cells, the flux conducted through a
+  and refused by name elsewhere and on a moving mesh; on sheared cells, the flux conducted through a
   gas-exchanging face carrying the cross part of the cell's flux, isotropic and under the
   material's frames, and an adiabatic face letting gas out at the temperature through which
   its cell conducts nothing), `test/multid/test_checks.jl` (the K-orthogonality defect of
@@ -2197,13 +2418,28 @@ through `Pkg.test()`. The verification machinery of this chapter has direct cove
   face where gas moves; the transport support checked along each material axis; a
   symmetry face whose normal is no principal direction of the material refused; gas
   moving under the material's frames, and a box per material axis equal to the line along
-  each axis), `test/multid/test_darcy_order.jl` (the order of Darcy flow through a
+  each axis; the dropped conductance of a grain turned off the mesh's lines against its
+  closed form; on a moving mesh, gas transport accepted under the column closure on two
+  dimensions and refused under the potential closure, under a prescribed mesh velocity and
+  on hexahedra, and a grain off the mesh lines refused at the start),
+  `test/multid/test_moving_gas.jl` (gas on a mesh the column closure moves: the dropped
+  conductance of tilted rows against its closed forms, the alternation of rows of given
+  slopes, a solve ended at `:misaligned` at the first accepted state past either limit, no
+  relative flux, sealed and open slabs solved under the three transport laws, the ledgers of
+  a sealed one, and a slab under its grain whose rows tilt over two minutes),
+  `test/multid/test_open_gas_slab.jl` (a slab open to its gas through three kinds of
+  boundary on a fixed mesh, and a failed surface solve that ends a solve by a return code),
+  `test/multid/test_darcy_order.jl` (the order of Darcy flow through a
   rectangle at every pressure rise, §18.2.6), `test/multid/test_douglas_fir_section.jl`
   (the Douglas fir section of `examples/douglas_fir_deck.jl` open at both sides with the
-  grain along it, a minute in the inventory form through `solve`: every surface solve
-  converged, the mass, energy and gas ledgers closed within $10^{-6}$ and the
-  K-orthogonality defect round-off; skipped under `PYROLYSIS_TEST_FAST=1`) and the gas
-  members of `test/multid/test_reduction.jl` (a box of columns, meridian sections uniform
+  grain along it: on its fixed mesh a minute in the inventory form through `solve`, every
+  surface solve converged, the mass, energy and gas ledgers closed within $10^{-6}$ and the
+  K-orthogonality defect round-off; built to move with the solid, its first second in both
+  energy forms, reached on the split linear solve alone and within every limit that would end
+  it, its ledgers closed within $10^{-6}$ in the inventory form, its Jacobian in 219 colors,
+  and the moving run of `scripts/timing/douglas_fir_section_run.jl` equal to a plain solve in
+  every bit; what solves or sets a section up is skipped under `PYROLYSIS_TEST_FAST=1`) and
+  the gas members of `test/multid/test_reduction.jl` (a box of columns, meridian sections uniform
   along $z$ and in $r$ and a box of hexahedra moving gas reproduce the line's rows,
   isotropic and under the material's frame along each axis; after integration, skipped
   under `PYROLYSIS_TEST_FAST=1`, the box and the sections reproduce the line, to the same
@@ -2227,16 +2463,20 @@ Reproducible numbers require a pinned `Manifest.toml` (the integrator, linear-so
 automatic-differentiation package versions all affect the last digits) and a fixed choice
 of the integrator policy, the tolerances and the linear solver. The defaults — the
 `Rodas5P` policy (`default_policy`), the mesh's linear solver (`StructuredKLU()` on a
-line, `StructuredUMFPACK()` on a mesh of two or three dimensions), the colored
+line, `SplitUMFPACK()` on a mesh of two or three dimensions that a closure moves,
+`StructuredUMFPACK()` on every other), the colored
 Jacobian (the only one), `abstol = 1e-8`, `reltol = 1e-6`, `energy_state = :temperature`,
 `threshold = 1e-2` and located events — are the reference configuration. `integrate`
 resets the mutable pieces of a set-up problem at its start (the layout's mask, the
 correction's layer times, the enthalpy form's warm-start temperatures), so repeated
 integrations of one set-up problem are bit-identical, and the determinism tests hold
 repeated solves to that under `StructuredKLU()`, `StructuredUMFPACK()`,
-`KLUFactorization()` and `UMFPACKFactorization()`. The BLAS thread count does not
+`KLUFactorization()` and `UMFPACKFactorization()`, and hold a moving slab solved under the
+split solve in its two forms, the default's and a named `SplitUMFPACK()`, to the same times
+and states in every bit under each of the three integrators
+(`test/integration/test_policies.jl`). The BLAS thread count does not
 enter: KLU calls no BLAS, and every sparse factorization of a mesh of two or three
-dimensions runs with the process's BLAS held at one thread (§15.10). A LinearSolve
+dimensions runs with the process's BLAS held at one thread (§15.9). A LinearSolve
 `UMFPACKFactorization()` named as the linear solver runs at the process's count, and its
 last digits follow that count as well. The
 alternatives (`fbdf_policy`, `kencarp4_policy`, `UMFPACKFactorization()`, the enthalpy
@@ -2258,24 +2498,34 @@ The V&V coverage above has gaps that a user should weigh:
    coefficient and no beam (V-MMS-05). On a planar mesh one manufactured case covers
    steady conduction of a per-axis material under a frame turned in the plane, on a
    fixed, distorted mesh with held sides (V-MMS-06); the moving planar mesh and the
-   reactions on a planar mesh have no manufactured order study (the reduction identities
+   reactions on a planar mesh have no manufactured order study (V-CPL-07a and d, V-CPL-08
+   and the reduction identities
    of `test/multid/test_reduction.jl` compare a box of columns with its line on fixed and
    moving meshes), and on hexahedra the one order study is the exact steady field of
-   V-HC-13. Meridian sections
+   V-HC-13, on a fixed mesh. On a moving meridian section V-MMS-07 covers conduction, the
+   relative fluxes of a prescribed motion and, under the column closure, a reaction that
+   turns a solid to gas (§18.2.4); V-CPL-07b, c and e hold one that chars, without and under
+   a lateral shrinkage law, to its line, and phase changes and regions on a meridian section
+   are verified by no case. Fixed meridian sections
    and polar meshes have no manufactured case in the suite: their conduction is verified
    by exact series and fields (V-HC-08, V-HC-09, and per material axis V-HC-11a–e and
    V-HC-12) and identities with the line (V-HC-09f, V-HC-10, V-HC-11f),
-   steady manufactured fields being order-tested in the module tests only (§13.6.4); a
-   moving meridian section is verified by its free stream and the reduction identities,
-   and its reactions, phase changes and regions by no case. Gas transport, the variable cross section and
+   steady manufactured fields being order-tested in the module tests only (§13.6.4). In
+   every case whose mesh a closure moves through a solve the body's outline stays straight:
+   the motion of a body whose columns shrink by unequal amounts is verified by the module
+   tests alone, on posed states (`test/multid/test_column_closure.jl`).
+   Gas transport, the variable cross section and
    deactivation are verified by exact solutions and ledgers (V-GT-02, V-CPL-03, V-BO-04)
    rather than by a manufactured order study, and the boundary faces enter the
    manufactured cases on a line as imposed fluxes only. On meshes of more dimensions gas
    transport is verified on planar meshes and meridian sections only: by steady Darcy
    fields of one isothermal gas under held pressures in direct contact (V-GT-10,
    V-GT-11; V-GT-10d a quadratic field under a full permeability tensor), by the front of
-   two gases carried by a uniform Darcy flow (V-GT-12) and by the identities of boxes and
-   sections with their line under the three transport laws (V-GT-13). No case compares a
+   two gases carried by a uniform Darcy flow (V-GT-12), by the identities of boxes and
+   sections with their line under the three transport laws (V-GT-13) and, on a mesh that has
+   shrunk with its solid, by steady Darcy flows against finite elements (V-GT-14) and a slab
+   that is its line (V-CPL-08). Of the suite's cases V-GT-14 alone measures what the
+   two-point flux costs on tilted rows, and no bound of it is known (§13.6.1, §18.2.6). No case compares a
    transient gas field of more dimensions, the lumped wall transport, the dusty-gas law or
    a mass-transfer film on such a mesh with an exact solution: V-GT-13 compares them with
    the line; on polar meshes and hexahedra gas transport is verified by the module tests
@@ -2284,21 +2534,25 @@ The V&V coverage above has gaps that a user should weigh:
 
 2. **Orientation coverage.** The cases verify conduction per material axis under
    uniform frames (V-HC-06b, V-MMS-06, V-HC-12, V-HC-13) and under rings about a pith on
-   polar meshes (V-HC-11), all on fixed meshes, an orientation being refused on a moving
-   one, and Darcy flow per material axis under uniform frames along the mesh's directions
-   (V-GT-10a–c, V-GT-11) and under a grain tilted to a K-orthogonality defect of $0.75^\circ$
-   (V-GT-10d); other frame fields are verified by the module tests of §18.9.2. The largest
-   ratio of axis conductivities in a case is 4, of axis permeabilities 1000 (V-GT-10b,
-   V-GT-11a); no case gives the gas transfer coefficient per material axis. Where the
+   polar meshes (V-HC-11), all on fixed meshes, and Darcy flow per material axis under
+   uniform frames along the mesh's directions
+   (V-GT-10a–c, V-GT-11), under a grain tilted to a K-orthogonality defect of $0.75^\circ$
+   (V-GT-10d) and under frames convected with the rows of a shrunk mesh (V-GT-14); conduction
+   under convected frames, and other frame fields, are verified by the module tests of
+   §18.9.2. The largest
+   ratio of axis conductivities in a case is 4, of axis permeabilities 1000 on a fixed mesh
+   (V-GT-10b, V-GT-11a) and $10^4$ on a shrunk one (V-GT-14a–d); the one case that gives the
+   gas transfer coefficient per material axis is V-CPL-08, where nothing varies along the
+   grain. Where the
    largest error sits beside held faces
    that carry a cross part (V-HC-11c, d and e, V-HC-13) or in the outer ring of a
    strongly curved field (V-HC-11b), the maximum norm reaches order two on the finest
    pair of the report ladder only, and its coarser pairs are reported. One case varies
    the composition, and with it the anisotropy, through a solve (V-HC-11f, against the
-   line); no case runs a per-axis material with a phase change or with regions on a mesh
-   of two or three dimensions (the module test of the Douglas fir section runs one with a
-   phase change, its permeability and gas transfer coefficient per material axis, through a
-   minute of its solve; §18.9.2).
+   line); a per-axis material with a phase change runs in V-CPL-08, on a slab that is its
+   line, and with its sides open in the module test of the Douglas fir section, its
+   permeability and gas transfer coefficient per material axis, through a minute of its
+   solve (§18.9.2), and no case runs one with regions on a mesh of two or three dimensions.
 
 3. **Convergence reference is self-consistent, not exact, for the full cases.** The
    convergence studies of the validation cases use the finest mesh as the reference

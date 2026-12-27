@@ -6,9 +6,10 @@
 	residual!(du, u, def::ResidualDefinition, t, ws::ResidualWorkspace) -> nothing
 
 The right-hand side of the mass-matrix system `M du/dt = f(u, t)`: the
-state mapping, the node corrections of the mesh closure, the kernels in
-assembler order, the mesh closure (strain rates from the reaction sources,
-velocity rows), the external sources, then the row assembly. In the
+state mapping, the node corrections of the mesh closure or the node velocities
+its multipliers give, the kernels in assembler order, the mesh closure (strain
+rates from the reaction sources, then its velocity or multiplier rows), the
+external sources, then the row assembly. In the
 temperature form a pure function of `(u, t)` given `def`, `ws` holding buffers
 only; in the inventory form the caloric inversion starts from the
 temperatures of the workspace's latest plain evaluation, so the result also
@@ -94,11 +95,12 @@ face-flux part of the mass rate. An external temperature-rate source `S_T`
 adds `S_T` to the temperature row and `(Σⱼ mᵢⱼ c_p,ⱼ) S_T` to the inventory row.
 The radiation rows take the residuals of their algebraic equations.
 
-On a moving mesh the position rows are `dxₙ/dt = wₙ` and the velocity rows
-take the closure's residuals; the history rows take their sources and face
-fluxes, and under a variable cross section the area and lateral-rate rows
-the residuals of [`lateral_rows`](@ref) at the column sums of the history
-pair and its rates; the deformation-gradient rows are
+On a moving mesh the position rows are `dxₙ/dt = wₙ` and the velocity rows, or
+the rows of the cells' multipliers, take the closure's residuals; the history
+rows take their sources and face fluxes, and under a variable cross section the
+area and lateral-rate rows the residuals of [`lateral_rows`](@ref) at the sums
+over the live cells of the history pair and its rates; the deformation-gradient
+rows are
 `dFᵢ/dt = (∇vₛ)ᵢ Fᵢ`, with `(∇vₛ)ᵢ = (1/Vᵢ) Σ_f σ_f Σ_q (w − c)_q ⊗ s_{q,f}`
 the cell mean of the solid velocity's gradient over the faces' sweep
 vectors, exact for a linear velocity field, and on a meridian section the
@@ -246,7 +248,7 @@ function _deformation_rows!(
     return nothing
 end
 
-# The area and lateral-rate rows at the column sums of the live cells'
+# The area and lateral-rate rows at the sums over the live cells of the
 # history pair and its rates.
 function _lateral_rows!(du, ds, layout::StateLayout, lat::LateralShrinkage)
     T = eltype(du)

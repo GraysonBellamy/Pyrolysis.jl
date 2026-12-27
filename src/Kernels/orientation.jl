@@ -41,9 +41,9 @@ FaceFrames(frame, axes) = FaceFrames(frame, axes, nothing)
 	ConvectedFrames{D,L,Mats,H,S}
 	ConvectedFrames(reference, topology, geometry, axes, held, stretch)
 
-The orientation of a material whose conductivity differs between its axes on a
-moving mesh of two dimensions whose cells are the solid's, so that the
-material's frame turns and stretches with the mesh: `reference[f]` the 3 × 3
+The orientation of a material whose conductivity or gas transport laws differ
+between its axes on a moving mesh of two dimensions whose cells are the solid's,
+so that the material's frame turns and stretches with the mesh: `reference[f]` the 3 × 3
 frame at the centre of face `f` of the reference mesh, `inverse[f]` the
 inverse of `[t₀ c₀]` there (`t₀` the face's edge from its first node to its
 second, `c₀` the vector from its owner's centre to its neighbour's, or to the
@@ -102,8 +102,8 @@ end
 	DepthStretch(measure)
 
 The stretch of the depth of a planar section under a lateral shrinkage law:
-`√(A/A₀)`, `A` the cross-section measure of the state and `A₀ = measure` the
-mesh's.
+`√(A/A₀)`, `A` the cross-section area of the state and `A₀ = measure` the mesh's
+cross-section measure.
 """
 struct DepthStretch
     measure::Float64

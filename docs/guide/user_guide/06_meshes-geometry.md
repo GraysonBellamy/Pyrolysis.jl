@@ -6,15 +6,12 @@ energy the solver integrates. A full solve runs on a **line**: a one-dimensional
 cells stacked along `z`, together with a coordinate system and a cross-section measure
 that turn node positions into face areas and cell volumes; a mesh of two
 dimensions (a planar section, the meridian section of an axisymmetric body or a polar
-cross-section) or of hexahedra runs conduction and reactions, and on a fixed mesh gas
-transport (§6.8). The mesh holds geometry and
+cross-section) or of hexahedra runs conduction, reactions and gas transport, fixed or
+moving with the solid (gas transport on a moving mesh of two dimensions whose nodes keep
+to its columns; §6.8). The mesh holds geometry and
 nothing else. It carries no component count and no initial state: the problem's
 `T_initial` and `ξ_initial` are evaluated at the cell centres when `setup` builds the
-problem the integrator runs (Chapter 7). This chapter shows how to create meshes (uniform,
-stretched and from a list of nodes), how to choose the resolution, what the coordinate
-system and the cross section mean in a one-dimensional model, how a material's lateral
-shrinkage law makes the cross section vary, how to inspect a mesh, where the mesh appears
-in the solved state, and how the nodes move when the mesh moves with the solid. For the
+problem the integrator runs (Chapter 7). For the
 finite-volume discretization see Technical Reference §13; for the moving-mesh (ALE)
 formulation, Technical Reference §11.
 
@@ -224,9 +221,11 @@ sample.
   the peak mass-loss rate, the ignition time and the solve time against the cell size, so
   you can see where the answer stops moving.
 - **Cost grows with the state.** Each cell carries `NC + 1` unknowns (its `NC` component
-  masses and its energy state); a moving mesh adds two per node (position and velocity),
-  radiative transfer two per face plus one per beam of a collimated or cone heater, a
-  variable cross section two per cell and two for the column (§6.6, §7.8). The state is ordered so that the Jacobian is banded, its bandwidth
+  masses and its energy state); a moving line adds two per node (position and velocity), a
+  mesh of two or three dimensions that moves with the solid the coordinates of each node and
+  one multiplier per cell, radiative transfer two per face plus one per beam of a collimated
+  or cone heater, a variable cross section two per cell and two for the whole mesh (§6.6,
+  §7.8). On a line the state is ordered so that the Jacobian is banded, its bandwidth
   set by the component count rather than the cell count (a variable cross section adds two
   dense rows), so the work of each step grows roughly in proportion to the cells. Time a
   short run at two resolutions rather than guessing.
@@ -320,12 +319,14 @@ ball = uniform_mesh(0.01, 40; coordinates = Spherical())   # the whole sphere, 4
 ```
 
 Conduction, reactions, gas transport, surface absorption and the moving mesh are
-implemented in every coordinate system of a line; on a mesh of two dimensions either
-coordinate system runs conduction, reactions, surface absorption and the moving mesh, and
-gas transport on a fixed mesh (§6.8.4). Deactivation is not refused on a radial line, but
-the burnout path of Chapter 10 is verified on planar decks only. Two models need planar
-coordinates and are refused with an `ArgumentError` otherwise: radiative transfer
-(`radiation_model = RADIATIVE_TRANSFER`) and the variable cross section (§6.4.3).
+implemented in every coordinate system of a line, and in either coordinate system of a
+mesh of two dimensions, where gas moves on a fixed mesh or on one that moves under the
+column closure (§6.8.4). Deactivation is not refused on a radial line, but
+the burnout path of Chapter 10 is verified on planar decks only. Two models of a line need
+planar coordinates and are refused with an `ArgumentError` otherwise: radiative transfer
+(`radiation_model = RADIATIVE_TRANSFER`) and the variable cross section (§6.4.3). On a mesh
+of two dimensions a lateral shrinkage law runs in either coordinate system, on a meridian
+section with the columns along the axis of revolution (§7.6.2).
 
 ### 6.4.2 The cross-section measure `A₀`
 
@@ -355,7 +356,8 @@ face area varies with the radius, and `A` is the axial length or the solid angle
 it. The per-area outputs divide by the current area of the surface faces (`:top` by
 default, §9.2).
 
-On a mesh of two dimensions the measure is a constant of the mesh. A planar mesh's depth
+On a mesh of two dimensions the measure is a constant of the mesh, but for the depth of a
+planar section under a lateral shrinkage law (§6.4.3). A planar mesh's depth
 is a gauge as a planar line's area is: the extensive outputs (the masses of a snapshot,
 `boundary_area`, `boundary_outflow`, `live_mass`, `live_energy`, the audit's terms) are
 those of the depth, 1 m by default, and the intensive ones (temperatures, concentrations,
@@ -368,8 +370,8 @@ mesh's cross-section measure", it is in this sense.
 ### 6.4.3 The variable cross section (lateral shrinkage)
 
 A charring sample in a cone calorimeter shrinks (or, if intumescent, swells) laterally as well
-as through its thickness. A one-dimensional model represents this with a **variable cross
-section**: the area follows the column's pyrolysis progress,
+as through its thickness. The **variable cross section** represents this by one law for the
+whole body: the area follows the body's pyrolysis progress,
 
 ```
 A(t) = A₀ · law(χ̄),          χ̄ = Σ_i G_i / Σ_i M_i
@@ -380,11 +382,19 @@ produced (the gases the solids give off through the reactions, §7.6.1) and `M_i
 initial dry solid mass. The law is not a mesh setting: it is the material's `lateral_shrinkage_law`
 (Chapter 7, §7.6), and `setup` adds the cross-section rows whenever the material carries one.
 The law must be a smooth function (its derivative is taken by automatic differentiation),
-positive and finite on `[−0.001, 1.001]`, and equal to one at zero conversion; a variable
-cross section needs a moving, planar line (`use_ale = true`).
+positive and finite on `[−0.001, 1.001]`, and equal to one at zero conversion. A variable
+cross section needs a moving mesh (`use_ale = true`): a planar line, or a mesh of
+quadrilaterals under the column closure whose columns run along a coordinate axis (§7.6.2).
 
-The area history is reported in `sol.extras.cross_section_area_history` [m²]. With a
-variable area, `sol.mass_loss_rate` is per unit **current** area of the surface faces and
+On a planar line `A` is the area of every face. On a mesh of two dimensions the ratio
+`A/A₀ = λ²` is that of the area across the columns, and `λ` the stretch of each of its two
+directions: a planar section's width follows `λ` and its depth is `A₀ λ`, while a meridian
+section's radii follow `λ` and its wedge angle stays.
+`sol.extras.cross_section_area_history` reports the measure in force: the area [m²] on a
+planar line, the depth [m] on a planar section, the constant wedge angle [rad] on a
+meridian one.
+
+With a variable area, `sol.mass_loss_rate` is per unit **current** area of the surface faces and
 `sol.extras.MLR_gauge` per unit **initial** area, which keeps the latter comparable with a
 fixed-area run and with a load-cell measurement on the original sample face. See Technical
 Reference §10 for the model.
@@ -488,17 +498,20 @@ banded.
 
 | Block | Holds | Present when |
 |---|---|---|
-| node `k` | position `x_k` [m], velocity `w_k` [m/s] | moving mesh (`use_ale = true`) |
+| node `k` | position `x_k` [m], its `D` coordinates on a mesh of `D` dimensions | moving mesh (`use_ale = true`) |
+| node `k` | velocity `w_k` [m/s], `D` components | moving line, or a prescribed mesh velocity (§8.7) |
 | node `k` | the radiative fluxes of the face at that node: `I⁻_k` toward the back, `I⁺_k` toward the exposed face, then one beam per heater direction [W/m²] | `radiation_model = RADIATIVE_TRANSFER` |
 | cell `i` | masses `m_{i,1} … m_{i,NC}` [kg], energy state (`T_i` [K] or `H_i` [J]) | always |
-| cell `i` | conversion history `G_i`, `M_i` [kg] | variable cross section |
-| global | cross section `A` [m²], lateral strain rate `θ_A` [1/s] | variable cross section |
+| cell `i` | conversion history `G_i`, `M_i` [kg] | variable cross section, or `setup`'s `history = true` on a mesh of two or three dimensions |
+| cell `i` | the `D × D` deformation gradient `F_i`, column by column | `setup`'s `deformation = true` on a moving mesh of two or three dimensions |
+| cell `i` | multiplier `φ_i` [m²/s] of the mesh closure | mesh of two or three dimensions that moves with the solid, under either closure (§8.7) |
+| global | cross section `A` (a line's area [m²]; on a mesh of two dimensions its measure at the start, the depth [m] of a planar section or the wedge angle [rad] of a meridian one, times the lateral law's ratio), lateral strain rate `θ_A` [1/s] | variable cross section |
 
-The node velocities, the radiative face fluxes, `A` and `θ_A` are algebraic unknowns (rows of the
-system without a time derivative); the others are differential. A fixed mesh carries no node
-unknowns at all: its geometry is constant. Never compute an index by hand; the layout of a
-set-up problem gives every index through functions of `Pyrolysis.States` (reachable through
-`Pyrolysis.Internal`):
+The node velocities, the multipliers, the radiative face fluxes, `A` and `θ_A` are algebraic
+unknowns (rows of the system without a time derivative); the others are differential. A fixed
+mesh carries no node unknowns at all: its geometry is constant. Never compute an index by
+hand; the layout of a set-up problem gives every index through functions of
+`Pyrolysis.States` (reachable through `Pyrolysis.Internal`):
 
 ```julia
 using Pyrolysis.Internal: mass_index, energy_index, position_index, velocity_index,
@@ -512,6 +525,10 @@ cp.u0[mass_index(layout, 50, 1)]             # its mass of component 1 [kg]
 cp.u0[position_index(layout, 51)]            # the surface node's position [m]
 cp.u0[velocity_index(layout, 51)]            # and its velocity [m/s]
 ```
+
+On a mesh of two or three dimensions the block of a cell follows those of its nodes that no
+earlier cell has placed; `position_index(layout, k, a)` gives the row of coordinate `a` of
+node `k`, and `multiplier_index(layout, i)` that of the multiplier of cell `i`.
 
 Chapter 11 describes the layout, the residual and the other building blocks `Internal`
 exposes; Technical Reference §13 the state mapping from these unknowns to concentrations,
@@ -550,8 +567,10 @@ with outcome `:interior`. A material that regresses belongs on the moving mesh.
 
 ### 6.7.2 Moving mesh: `use_ale = true`
 
-With `use_ale = true`, the node positions and velocities become part of the solved state.
-The back node stays pinned at rest, and every other node moves with the velocity
+With `use_ale = true`, the node positions become part of the solved state, and with them the
+unknowns that move the nodes: on a line the node velocities, on a mesh of two or three
+dimensions that moves with the solid one multiplier per cell (§6.6, §8.7). On a line the
+back node stays pinned at rest, and every other node moves with the velocity
 
 ```
 w = v_s + c
@@ -586,8 +605,9 @@ sol = solve(problem; use_ale = true)         # the mesh follows the solid
 
 The solve ends with return code `:Terminated` and outcome `:min_thickness` when the
 thickness, from the back node to the outermost live node, falls below `min_thickness`
-(default `1e-6` m); on a mesh of two or three dimensions the stop reads the smallest
-extent of a live cell instead (§6.8). Use a moving mesh when surface regression or volume change is an output
+(default `1e-6` m); on a mesh of two or three dimensions the stop reads the shortest line
+of nodes along the columns the mesh declares (§6.8.1), or the smallest extent of a live
+cell where it declares none (§8.7). Use a moving mesh when surface regression or volume change is an output
 you want resolved geometrically, and whenever a material recedes; a variable cross section
 requires it (§6.4.3).
 
@@ -600,15 +620,17 @@ A moving-mesh solution on a line records the geometry at every saved time:
 | `sol.z` | Node positions, `n_nodes × n_times` [m]; `NaN` beyond the outermost live node. `0 × 0` on a fixed mesh. |
 | `get_profile(sol, :z, k)` | The node positions at saved time `k`; on a fixed mesh the mesh's positions. |
 | `sol.cell_centers` | Cell centres, `n_cells × n_times` [m]; `NaN` in a deactivated cell. |
-| `sol.cell_centers[:, k]` | The cell centres at saved time `k` (default the last); `at = 1` gives the initial centres. |
+| `sol.cell_centers[:, k]` | The cell centres at saved time `k`. |
 | `sol.correction_velocity` | The node corrections `c = w − v_s`, `n_nodes × n_times` [m/s]; zero without a correction, `0 × 0` on a fixed mesh. |
 | `sol.extras.thickness_history` | The distance from the first node to the outermost live one [m]. |
 | `sol.extras.min_cell_thickness` | The smallest extent of a live cell, on a line the thickness of the thinnest live cell [m]. |
 
-On a mesh of two or three dimensions these arrays are empty and `thickness_history` is
-`NaN`: the node positions and cell centres of snapshot `k` are `snapshot(sol, k).x` and
+On a mesh of two or three dimensions the arrays of positions and corrections are empty:
+the node positions and cell centres of snapshot `k` are `snapshot(sol, k).x` and
 `snapshot(sol, k).cell_centers`, and `sol.boundary_position[tag]` follows each boundary
-tag (§9.2, §9.4).
+tag (§9.2, §9.4). A moving mesh that declares its columns (§6.8.1) reports the thickness of
+each of them in `sol.columns` and their mean in `thickness_history`, which is `NaN` on every
+other mesh of two or three dimensions (§9.7).
 
 ```julia
 sol = solve(problem; use_ale = true)
@@ -633,14 +655,14 @@ solution object and its interpolation.
 Four constructors build meshes of quadrilaterals, and the first two meshes of hexahedra:
 
 - `box_mesh(xs, ys[, zs]; transform = identity, coordinates = Planar(), cross_section,
-  pinned = nothing, fixed = false, lagrangian = Int[])` on the tensor product of strictly
-  increasing node coordinates, each node optionally moved by
+  pinned = nothing, fixed = false, lagrangian = Int[], columns = nothing)` on the tensor
+  product of strictly increasing node coordinates, each node optionally moved by
   `transform(x::SVector) -> SVector`, with the sides tagged `:left`/`:right` along x,
   `:bottom`/`:top` along the last axis and, in 3D, `:front`/`:back` along y;
 - `cell_mesh(positions, cells; tag, coordinates = Planar(), cross_section,
-  pinned = nothing, fixed = false, lagrangian = Int[])` from node positions and each
-  cell's corner nodes, the faces found by matching node sets, each boundary face tagged by
-  `tag(i, k, s)` (cell `i`, axis `k`, side `s`);
+  pinned = nothing, fixed = false, lagrangian = Int[], columns = nothing)` from node
+  positions and each cell's corner nodes, the faces found by matching node sets, each
+  boundary face tagged by `tag(i, k, s)` (cell `i`, axis `k`, side `s`);
 - `annulus_mesh(r, n_θ; cross_section, pinned = nothing, fixed = false, lagrangian = Int[])`,
   a full annulus of `n_θ ≥ 3` cells around on the strictly increasing radii `r` [m]
   (§6.8.3);
@@ -651,16 +673,38 @@ Four constructors build meshes of quadrilaterals, and the first two meshes of he
 They return a `Mesh{2}` or `Mesh{3}` whose metrics `geometry!` computes exactly for the
 multilinear cells. `cross_section` is the measure of §6.4.1: by default the depth 1 m of a
 planar mesh of quadrilaterals and the full turn `2π` of a meridian section (§6.8.2).
-`pinned` lists the tags whose faces' nodes are pinned; the default, `nothing`, pins the
-faces tagged `:bottom` where the mesh has that tag and no node otherwise, so a polar mesh,
-which has no `:bottom`, pins none. `fixed = true` pins every node.
+`pinned` lists the tags whose faces' nodes are pinned. The default, `nothing`, pins in
+`box_mesh` the side the box's columns start from: `:bottom` for columns along the last axis
+and for a box without columns, `:left` for columns along the first, and no node where that
+side is the axis of revolution (§6.8.2). In `cell_mesh` it pins the faces tagged `:bottom`
+where the mesh has that tag and no node otherwise, whatever `columns` says, and a polar
+mesh, which has no `:bottom`, pins none. `fixed = true` pins every node.
+
+`columns` declares the lines of nodes the solid moves along on a moving mesh. The column
+closure, which a mesh of quadrilaterals that declares its columns takes by default, keeps
+every node to its line (§8.7), and the thickness stop reads the lines' lengths. A box
+declares its lines of nodes along its last axis by default, and those along its axis `k`
+with `columns = k`. Under a `transform` a node's direction is that of the chord between its
+neighbours on its line; a `transform` that bends the lines leaves the box without columns,
+and a `columns = k` that asks for them is then refused. `cell_mesh` declares none unless
+`columns` gives them, as the coordinate axis `k` they all run along or as one direction per
+node (a nonzero vector, normalized by the constructor). They must be straight columns: in
+every cell the sides that lie between two columns run along them, and only the two sides
+the columns cross do not. A mesh that declares anything else is refused, naming the first
+such cell (`the mesh's lines of nodes are not straight columns: at cell 1 a motion along the
+columns declared would sweep a side that lies between two of them`; §15.2.4).
+`node_lines(topology, positions)` of `Pyrolysis.Meshes` returns the lines of nodes as
+`lines`, the boundary tags at the two ends of each as `tags`, and the columns of cells
+between them as `cells`.
 
 ```julia
 using Pyrolysis
-using Pyrolysis.Meshes: boundary_tags
+using Pyrolysis.Meshes: boundary_tags, node_lines
 
 slab = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4))
 boundary_tags(slab.topology)        # [:bottom, :left, :right, :top]
+slab.topology.columns               # 2: the columns run along the last axis
+node_lines(slab.topology, slab.positions).lines[1]   # [1, 6, 11, 16], from :bottom to :top
 ```
 
 ### 6.8.2 Axisymmetric meshes
@@ -678,7 +722,12 @@ not return `:axis` for another face of such a mesh; on every other mesh `:axis` 
 ordinary tag name. The axis faces have zero area: the axis carries no flux and takes no
 condition (§5.1.1). `box_mesh(r, z; coordinates = Cylindrical())` is a solid cylinder
 where `r[1] = 0`, its faces on the axis tagged `:axis` in place of `:left`, and a hollow
-one where `r[1] > 0`. A node at negative radius is refused by name (`node 3 lies at the
+one where `r[1] > 0`. Its columns (§6.8.1) run along `z` by default, for a body that shrinks
+along its axis, its `:bottom` pinned; `columns = 1` declares them along `r`, for one that
+shrinks along its radius. Radial columns start from `:left`, which a hollow cylinder pins,
+or from the axis of a solid one, where the constructor pins no node: the closure holds
+the nodes on the axis at `r = 0` (§5.1.1).
+A node at negative radius is refused by name (`node 3 lies at the
 negative radius -0.001: a meridian section lies in r ≥ 0`). The meridian section holds
 what is symmetric about the axis: a material, a load or a motion that varies around the
 axis has no representation on it, and a material that conducts along its axes keeps the
@@ -730,13 +779,28 @@ index fastest, so every cell's reference axes are radial and counter-clockwise.
 `annulus_mesh(r, n_θ)` spaces `n_θ` angles evenly and closes the last ring of cells on the
 first, so it has no boundary along `θ`: its tags are `:inner` and `:outer`.
 `sector_mesh(r, θ)` spans less than a full turn and adds `:start` on the ray at `θ[1]` and
-`:stop` on the ray at `θ[end]`; a cell spanning π or more is refused as not valid. The
+`:stop` on the ray at `θ[end]`; a cell spanning more than π is refused as not valid. The
 chords make the mesh's area `(n_θ/2) sin(2π/n_θ) (r_o² − r_i²)`, short of the annulus's
 by a relative `O(n_θ⁻²)`; a cell's centre is the planar centroid of its trapezoid, and a
 face's centre, where an `AtFace` parameter is evaluated, the midpoint of its chord, inside
 the circle.
 
-Both refuse an inner radius that is not positive (`a polar mesh needs a positive inner
+`sector_mesh` declares its rays as its columns (§6.8.1), unless a cell of it spans a half
+turn, and pins no node unless `pinned` names a tag. A sector that moves under the column
+closure therefore names the circle that stays at rest,
+`sector_mesh(r, θ; pinned = (:inner,))`; without it `setup` refuses the problem (`the line
+of nodes from node 1 (:inner) to node 5 (:outer) has no node at rest: under the column
+closure one end of every line is held, by a pinned tag, a symmetry plane or the axis`).
+`annulus_mesh` declares no columns: a closed ring has as many rays as cells around it, and
+where that number is even the cells' volume balances do not determine a motion along the
+rays. A full ring that moves takes the potential closure, under which gas transport and an
+orientation are refused on a moving mesh (§6.8.4). To move a ring under the column
+closure, model a sector of it between two symmetry planes: half of a ring that is
+symmetric about a diameter is
+`sector_mesh(r, range(0.0, π; length = 25); pinned = (:inner,))`, with
+`symmetry = (:start, :stop)` in the problem's `BoundaryConditionSet` (§5.1.1).
+
+Both polar meshes refuse an inner radius that is not positive (`a polar mesh needs a positive inner
 radius: a solid disc is not a mesh of quadrilaterals about its centre`): a solid disc is
 run as an annulus with a small insulated hole, its pith, which takes no condition. The hole
 changes the field by a closed form that V-HC-09b to e verify: for a mode `cos pθ` the
@@ -767,37 +831,56 @@ sol.boundary_position[:outer].mean  # NaN: the circle closes on itself
 ### 6.8.4 What runs on these meshes
 
 `solve` runs on a mesh of quadrilaterals, planar or a meridian section, and on a mesh of
-hexahedra: conduction, isotropic or, on a fixed mesh, along the axes of a material whose
-conductivity is given per axis under the problem's orientation (§6.8.5), the material's
-reactions, per-tag thermal conditions (a tag the `BoundaryConditionSet` does not name is
-adiabatic) and symmetry tags (§5.1.1), and on a fixed mesh gas transport, with a mass
-condition on any tag (§5.3). The mesh is fixed, or it moves with `use_ale = true` in one
-of three configurations:
+hexahedra: conduction, isotropic or along the axes of a material whose conductivity is
+given per axis under the problem's orientation (§6.8.5), the material's reactions, per-tag
+thermal conditions (a tag the `BoundaryConditionSet` does not name is adiabatic), symmetry
+tags (§5.1.1), and gas transport, with a mass condition on any tag (§5.3). The mesh is
+fixed, or it moves with `use_ale = true` in one of three ways:
 
-- **a slab between slip walls with one free surface**, under the potential closure
-  (`closure = :potential`, the default): one multiplier per cell, the node velocities of
-  minimum lumped-volume norm that satisfy every cell's volume balance, the pinned faces at
-  rest and the walls named by `slip`, `tag => k` pairs that hold velocity component `k` at
-  zero on a tag's nodes; on a meridian section the walls are normal to `r` or `z`;
-- **a single column of cells**, under the line's balance rows (`closure = :balance`); on a
-  meridian section the column runs along `z` from the axis to the side, an axially
-  shrinking cylinder with no lateral motion;
-- **a prescribed mesh velocity**, `correction = PrescribedCorrection(w)` with `w(x, t)`
-  returning each node's velocity vector, for verification (the material must not react).
+- **along its columns**, under the column closure (`closure = :column`, the default on a
+  mesh of quadrilaterals that declares its columns, as `box_mesh` and `sector_mesh` do;
+  §6.8.1): every node keeps to the direction of its column, so all of a cell's volume
+  change goes along the columns, and every line of nodes along them is held at one end;
+- **in every direction no wall holds**, under the potential closure
+  (`closure = :potential`, the default on every other mesh of two or three dimensions,
+  hexahedra included), which is meant for a slab between slip walls with one free surface;
+- **by a prescribed mesh velocity**, `correction = PrescribedCorrection(w)` with `w(x, t)`
+  returning each node's velocity vector, for verification (the material must neither react
+  nor change phase).
 
-On a meridian section the radial velocity component of every node on the axis is held at
-zero in each of the three, a prescribed velocity included, whatever `w` returns there; a
-symmetry tag holds its nodes' component along its normal likewise (§5.1.1).
+Under either closure each cell has one multiplier, and the node velocities are those of
+least lumped-volume norm that satisfy every cell's volume balance (§8.7). On a meridian
+section the radial velocity component of every node on the axis is held at zero in each of
+the three, a prescribed velocity included, whatever `w` returns there; a symmetry tag holds
+its nodes' component along its normal likewise (§5.1.1).
 
 ```julia
-sol = solve(problem; use_ale = true, slip = (:left => 1, :right => 1))   # a slab between slip walls
+sol = solve(problem; use_ale = true)                      # along the columns the mesh declares
+sol = solve(problem; use_ale = true, closure = :potential,
+            slip = (:left => 1, :right => 1))             # a slab between slip walls
 ```
+
+While such a mesh moves, gas transport (Technical Reference §13.6.1), an orientation
+(§6.8.5) and a lateral shrinkage law (§7.6.2) run on quadrilaterals under the column closure
+alone: under the potential closure, under a prescribed mesh velocity and on hexahedra
+`setup` refuses each of the three by name (§15.2.3).
 
 The potential closure without slip walls runs as well, but it is not a model of a body
 shrinking freely on several sides: it moves the free nodes by the velocity of least norm,
-which no mechanics of the body decides.
+which no mechanics of the body decides. The column closure is the model of a body whose
+nodes move along its columns; a body with no wall and no held end on several sides has no
+model under either closure.
 
-**Gas transport.** On a fixed mesh (`use_ale = false`, the default) a gas-bearing
+Where neighbouring columns shrink by different amounts, the least norm gives the rows of
+the mesh a part that alternates from one column to the next. Its height falls as the mesh
+is refined; its slope from one column to the next, which ends a solve that carries gas
+(below), need not (§8.7, §15.1.1, Technical Reference §11.3.5). On a meridian section whose columns run along
+the axis of revolution the cells count in the norm by the inverse square of their mean
+radius at the start, so that the motion near the axis does not grow with the mesh; where
+the columns are given node by node every cell counts alike.
+
+**Gas transport.** On a fixed mesh (`use_ale = false`, the default) and on a mesh of two
+dimensions that the column closure moves, a gas-bearing
 material moves its gas as on a line, under its `LumpedTransfer` or `DustyGas` law (§7.5):
 one conservative flux of each gas through each interior face between live cells, from the
 line's interface law with each cell's coefficients along the face's normal and its
@@ -826,22 +909,101 @@ most `tan 1° = 1.7 %` of the flux a pressure gradient of the same size would dr
 the normal, and V-GT-10d, whose faces lie up to 0.75° off, holds each side's outflow
 within 2 % of the exact one at every resolution, without an order.
 
-Where the direction of `K n` changes with the state, under a frame that puts axes of
-different transport laws at an angle to a face, `solve` reads the angle at every accepted
+On a fixed mesh, where the direction of `K n` changes with the state, under a frame that puts
+axes of different transport laws at an angle to a face, `solve` reads the angle at every accepted
 step: the first accepted state where it exceeds 1° ends the solve with return code
 `:Terminated`, outcome `:misaligned` and a warning naming the time, the face and the angle
 (§8.14). `sol.gas.orthogonality` holds the largest angle at each saved time [rad], and
 `sol.gas.pressure_min` and `sol.gas.pressure_max` the extremes of the pore pressure (§9).
 
-A moving mesh moves no gas: `setup` refuses gas transport there (`gas transport on a
-moving mesh is a line's: the mesh has 2 dimensions`), so a gas-bearing material runs on a
-moving mesh only where its gas cannot move (every mass condition impermeable or a
-prescribed flux of zero, no transfer coefficient or permeability), and the gas a reaction
-produces stays in its cell, at the cell's temperature. On a mesh that moves with the solid
-no mass then crosses a boundary: `sol.boundary_outflow` is zero on every tag, and
-`sol.mass_loss_rate` is zero where the mesh has a surface tag and `NaN` where it has none.
+**Gas on a moving mesh.** Under the column closure, the default on a mesh of quadrilaterals
+that declares its columns, the same flux moves the gas over the faces where they stand at
+each state, under an orientation with the material's frame convected with the solid
+(§6.8.5). The cells are the solid's, so only gas crosses a face: it leaves through the tags
+whose mass condition passes it, as on a fixed mesh, and no solid crosses a boundary. `setup`
+refuses gas transport on every other moving mesh of more than one dimension:
+
+- under the potential closure, named or the default of a mesh that declares no columns, a
+  full ring from `annulus_mesh` among them (`gas transport on a moving mesh is supported
+  under the column closure alone (closure = :column, on a mesh that declares its columns)`);
+- under a prescribed mesh velocity (`gas transport under a prescribed mesh velocity is a
+  line's: the mesh has 2 dimensions`);
+- on hexahedra that move (`gas transport on a moving mesh needs a line or a mesh of two
+  dimensions: the mesh has 3 dimensions`).
+
+On those meshes a gas-bearing material runs only where its gas cannot move (every mass condition
+impermeable or a prescribed flux of zero, no transfer coefficient or permeability), and the
+gas a reaction produces stays in its cell, at the cell's temperature. On a mesh that moves
+with the solid no mass then crosses a boundary: `sol.boundary_outflow` is zero on every tag,
+and `sol.mass_loss_rate` is zero where the mesh has a surface tag and `NaN` where it has none.
 Under a prescribed mesh velocity the mesh moves over the solid, every component crosses a
 moving boundary face with it, and the outflow is not zero.
+
+A mesh that carries gas starts from level rows: its rows, the faces across its columns,
+normal to its columns, and the grain along either. `setup` makes the test of 1° once, on the
+mesh as built, and on a moving mesh its refusal ends `; a moving mesh carries gas from a start
+that meets this, its rows normal to its columns and the grain along either`. A mesh whose rows
+start tilted by more than 1° is refused even with the grain exactly along them, a tapered
+sample or a mesh built from the end of an earlier run among them, though a solve may tilt its
+rows further.
+
+The two-point flux leaves out the part of the gas flux that runs along a tilted face, and the
+error grows with the tilt. Two stops end the solve, each at the first accepted state past its
+limit, with return code `:Terminated`, outcome `:misaligned` and a warning of its own that
+names the time, the face and what the stop read (§15.1.1):
+
+- **the dropped conductance**, the share of a face's gas conductance along the grain that the
+  two-point flux leaves out, above 0.3. On rows tilted by `θ` with the grain along the rows or
+  the columns it is `c₂ tan θ/c₁`, `c₁` and `c₂` the conductances along and across the grain:
+  0.3 is a tilt of 17° for a material that passes gas alike in every direction, of 72° at a
+  ratio `c₁/c₂` of 10 and of 1.7° at a ratio of 0.1;
+- **the alternation of the rows**, the slope by which they zigzag from one column to the next,
+  above 0.2. There the error follows the slope of the zigzag, which the dropped conductance
+  does not show. A single bend and a smooth hump do not count as alternation.
+
+The two stops end a solve whose flux may be far off; they do not bound the error of one that
+runs on. On steady flows on 200 × 40 cells, against finite elements on two to four times the
+mesh, the errors were these, the peak pressure read as the peak of `P² − P₀²` with `P₀` the
+ambient pressure (Technical Reference §13.6.1):
+
+- On rows that tilt smoothly, at a ratio of 10 between the conductances along and across the
+  grain, the peak pressure was off by 2.5 % at a tilt of 24°, 5 % at 41°, 8 % at 53° and 10 %
+  at 60°, tilts the limit of 0.3 admits, and by less at ratios of 30 and 100; on 100 × 20
+  cells it was off by 5.2 % at 32° already. At ratios from
+  100 to 10⁴ and tilts of up to 17° it was off by at most 0.22 %, and with sealed ends the
+  share of the outflow through a quarter of the top by at most 0.35 percentage points
+  (V-GT-14). With open ends the split of the outflow errs by more: at a ratio of 10⁴ the share
+  through one half of the top was off by up to 0.38 points, against 0.11 with sealed ends.
+- On rows that zigzag from one column to the next, at ratios of 10, 100 and 10⁴, the peak
+  pressure was off by 1.6, 2.7 and 3.7 % at a slope of 0.2. A strongly or unevenly shrinking
+  slab can reach that slope, and its run then ends early, where its flux may be off by a few
+  percent only: a slab of wood 2 cm wide and 1 cm
+  thick on 40 × 20 cells, its grain along its rows at a ratio of 100, heated from 450 K by
+  80 kW/m² over half of its top, ends at 9.7 s of 60.
+- Rows that rise over two columns and fall over the next two do not count as alternation, and
+  the flux errs on them too: at a ratio of 100 the peak pressure was off by 9 % at a slope of
+  0.6 and by 17 % at a slope of 1. Read the largest tilt beside the alternation.
+
+Neither stop says anything of what a coarse mesh gets wrong with its rows level, nor of the
+error of the frame, which is convected along the mesh's own edge (§6.8.5).
+
+A solution reports the three measures, `extras.row_tilt` [rad], `gas.dropped_conductance` and
+`extras.row_alternation` (§9.3): read them before a gas flux on tilted rows is relied on. The
+stops read every accepted step and the series the output times, which can miss a transient.
+
+Its grain keeps the Douglas fir section of §5.11.6 from the first stop. Moving with its solid
+on 20 × 10 cells, over 600 s,
+
+```julia
+section = douglas_fir_section(20, 10; grain = true, fixed = false, t_end = 600.0)
+sol = solve(section; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
+```
+
+runs to the end: its rows tilt by up to 20.3°, the flux leaves out at most 0.037 of the
+conductance along the grain, and the rows alternate by at most 0.040. On 40 × 20 cells the
+three are 31.2°, 0.060 and 0.040. With `grain = false`, the isotropic wood, the solve on
+20 × 10 cells ends `:misaligned` at 446.8 s, at a face tilted by 16.8°, where the flux leaves
+out 0.30 of the conductance.
 
 **Faces aligned with the transport.** On a fixed mesh whose every face that carries heat
 or gas is K-orthogonal whatever the state, the conduction takes its two-point form. The
@@ -857,32 +1019,45 @@ whose faces are aligned takes this form, whether gas moves or not; elsewhere, an
 moving mesh, the conduction fits each cell a least-squares gradient and adds the cross
 part it reads (§5.1.1, Technical Reference §13.6.4).
 
-`setup` refuses on these meshes what is a line's alone: in-depth radiation, the variable
-cross section, the equidistribution correction, threshold deactivation and gas transport
-on a moving mesh (`… is a line's: the mesh has 2 dimensions`), and an interface with a
+`setup` refuses on these meshes what is a line's alone: in-depth radiation, the
+equidistribution correction and threshold deactivation (`… is a line's: the mesh has 2
+dimensions`), the line's balance rows (`closure = :balance`), and an interface with a
 finite contact conductance or a seal (`an interface with a finite contact conductance or a
-seal is supported on a line only`; §15.2.3). Where gas moves it refuses a face more than
-1° off the line of its two-point flux at the start, an orientation that turns by
+seal is supported on a line only`; §15.2.3). It refuses `closure` and `slip` where no
+closure moves the nodes, on a fixed mesh and under a prescribed mesh velocity, and a
+`lateral_shrinkage_law` and `deformation = true` on a fixed mesh.
+
+On a mesh that moves it refuses gas transport and an orientation under the potential
+closure, under a prescribed mesh velocity and on hexahedra; a lateral shrinkage law in the
+same three cases, and under the column closure where the columns do not run along a
+coordinate axis, on a meridian section the axis of revolution, or where a slip wall or a
+symmetry plane holds the section against the law's stretch (§7.6.2); a `PoolingFilm`
+(§5.3.3); under a prescribed mesh velocity a material that reacts or changes phase, and a
+symmetry tag that is not normal to a coordinate axis; under either closure a symmetry tag
+or a slip wall `tag => :normal` whose faces share no normal (§5.1.1); and under the column
+closure a mesh that declares no columns, a wall that a column crosses obliquely, and a line
+of nodes along the columns that is not held at exactly one of its ends (§8.7).
+
+Where gas moves it refuses a face more than 1° off the line of its two-point flux at the
+start, on a moving mesh as on a fixed one, an orientation that turns by
 more than 50° between the two cells of an interior face (`the orientation turns by more
 than 50° between the two cells of the face …: a frame is shared by the two cells of a
 face, so two layers whose axes differ cannot meet at one`; §6.8.5), and, whatever the
 gas, a `PoolingFilm` on a tag whose faces do not all look along the mesh's last
 coordinate direction (§5.3.3). It refuses a property per material axis (`PerAxis`) where
-the problem gives no orientation, an orientation on a moving mesh, a frame that is not a
-3 × 3 matrix of finite real numbers with orthonormal columns at some face, or is
-undefined there (a ring orientation on its pith's line; §6.8.5), and a symmetry tag of a
-moving mesh that is not normal to a coordinate axis (§5.1.1); under an orientation it
-refuses, whichever form the conduction takes, a face of a symmetry tag or of the axis
-whose normal is not a principal direction of the material's frame there (of the
-conductivity laws and, where gas moves, of the transport laws) or across which the
-conductivities at the start turn the flux off the normal (§5.1.1). On a meridian
-section it refuses as well a material whose frame does not keep the azimuth a principal
-direction of the axes that share a conductivity law or, where gas moves, a transport law
-(§6.8.5), a condition or a symmetry declaration on the axis, and `deformation`, whose rows
-take a planar velocity gradient.
+the problem gives no orientation, and a frame that is not a 3 × 3 matrix of finite real
+numbers with orthonormal columns at some face, or is undefined there (a ring orientation on
+its pith's line; §6.8.5); under an orientation it refuses, whichever form the conduction
+takes, a face of a symmetry tag or of the axis whose normal is not a principal direction
+of the material's frame there (of the conductivity laws and, where gas moves, of the
+transport laws) or across which the conductivities at the start turn the flux off the
+normal (§5.1.1). On a meridian section it refuses as well a material whose frame does not
+keep the azimuth a principal direction of the axes that share a conductivity law or, where
+gas moves, a transport law (§6.8.5), and a condition or a symmetry declaration on the axis.
 The areas, volumes, masses, energies and flows of a mesh of two dimensions are those of
-its cross-section measure (§6.4.1): per metre of depth on a planar mesh of the default
-depth, of the whole body of revolution on a meridian section of the full turn.
+its cross-section measure (§6.4.2): per metre of depth on a planar mesh of the default
+depth (under a lateral shrinkage law, of the depth in force, §6.4.3), of the whole body of
+revolution on a meridian section of the full turn.
 
 A moving mesh is checked cell by cell. A proposed state with a live cell whose map has a
 non-positive Jacobian determinant at one of its corners is rejected, and a solve that fails
@@ -890,9 +1065,26 @@ on such rejections ends with outcome `:invalid_cell`, the cell and corner named 
 quadrilateral the four corners decide the sign over the whole cell, so the test is exact.
 On a moving meridian section a proposal with a node whose radius lies below minus its
 position tolerance is rejected as well, and the outcome `:invalid_cell` then names the node
-and its radius. `box_mesh` and `cell_mesh` refuse a cell that fails the corner test. The
-thickness stop reads the smallest extent of a live cell (§8.7), a length of the section on
-a meridian section. Meshes of hexahedra run on the same code, gas transport on a fixed
+and its radius. `box_mesh` and `cell_mesh` refuse a cell that fails the corner test.
+
+A solve also ends before a cell folds. The corner fraction of a cell, the smallest of the
+Jacobian determinants at its corners over their mean, is one on a parallelogram and zero
+where the map is singular at a corner; where that of a live cell falls to 0.05
+(`Pyrolysis.Integration.CORNER_FRACTION_LIMIT`) the solve ends there, at a time located
+inside the step, with return code `:Terminated`, outcome `:invalid_cell` and a warning
+naming the cell (`solve(): the solve ends at t = …, where cell … is about to fold: the
+Jacobian of its map at a corner is … of its mean over the corners (:invalid_cell)`). A
+start with a live cell at or below that limit is refused, whichever moves the mesh, either
+closure or a prescribed mesh velocity (`cell … starts about to fold: the Jacobian of its map
+at a corner is … of its mean over the corners, not more than 0.05`). The stop is no early
+warning: in three solves of shrinking wood that fold, on 20 × 10 cells, the fraction fell
+from 0.5 to 0.05 within 7 to 34 accepted steps, 0.13 to 1.8 s (Technical Reference §11.8).
+Nor does it see a tilt: a sheared parallelogram has a corner fraction of one, so rows that
+tilt steeply pass it, and `extras.row_tilt` reports them (§9.3). The thickness stop reads
+the shortest line of nodes along the columns the mesh declares, or the smallest extent of
+a live cell where it declares none (§8.7), a length of the section on a meridian section.
+
+Meshes of hexahedra run on the same code, gas transport on a fixed
 one included, one verification case covering them, the steady conduction of a per-axis
 material under a turned frame on distorted hexahedra (V-HC-13), and the test suite their
 gas transport's Jacobian; their corner test is necessary but not sufficient, since a
@@ -928,7 +1120,16 @@ ten and a thousand times the radial one, against its Bessel series (V-GT-11a to 
 species front carried obliquely across a square by a uniform Darcy flow, the mixing the
 upwind composition adds converging at order one half (V-GT-12); and boxes and meridian
 sections that pyrolyse and move gas under each transport law against their line
-(V-GT-13a to e).
+(V-GT-13a to e). On meshes that move: manufactured fields on a distorted meridian section,
+under a prescribed motion and under the column closure with the columns along `z` and along
+`r`, the order in time, and a reacting state that stays uniform (V-MMS-07a to h); a charring
+planar box and meridian sections against their moving line, without and under a lateral
+shrinkage law (V-CPL-07a to e); the Douglas fir of §5.11.6 as a slab of four columns that
+dries, chars, moves gas and shrinks by 40 %, against its line, the wood passing gas alike in
+every direction and with its grain along the slab (V-CPL-08, a case of the full tier alone);
+and the steady Darcy flow through a slab shrunk with its grain along the rows of its mesh,
+against finite elements at twice the mesh, for what the two-point flux leaves out on rows
+that tilt and on rows that zigzag (V-GT-14a to f).
 
 The solution of such a solve keeps its fields as snapshots and its series per boundary tag
 (§8.12, §9.2), the pore pressure, the porosity and the partial pressures among the fields
@@ -936,8 +1137,14 @@ of a gas-bearing material (`:P`, `:φ`, `:p`, `:pj`) and each tag's gas exchange
 `sol.gas.boundary`; `probe`, `line_profile`, `boundary_distribution` and `contour` read the
 fields at points, along segments, on boundary faces and at level sets (§9.4), on a meridian
 section in its `(r, z)` plane, and `write_vtk` writes the snapshots for ParaView, a
-meridian section as a flat mesh to revolve there (§11.6). Technical Reference §1.2.2,
-§11.3.5 and §13 give the model.
+meridian section as a flat mesh to revolve there (§11.6). Of a moving mesh it reports the
+smallest corner fraction of its cells (`extras.corner_fraction`) and, where the mesh
+declares its columns, the thickness of each (`sol.columns`), the tilt of the rows
+(`extras.row_tilt`) and how far they alternate from one column to the next
+(`extras.row_alternation`); of a gas transport, on a fixed mesh too, the dropped conductance
+(`gas.dropped_conductance`). These are read at the output times alone, and the largest
+value of a run can lie between two of them (§9.7). Technical Reference §1.2.2, §11.3.5 and
+§13 give the model.
 
 ### 6.8.5 The orientation of a material
 
@@ -1074,12 +1281,35 @@ face …: a frame is shared by the two cells of a face, so two layers whose axes
 cannot meet at one`): rings about a pith turn 45° between neighbours on a ring of eight
 cells around it, and two layers whose axes differ turn 90°.
 
-**A fixed mesh.** An orientation needs `use_ale = false`, the default, whatever the
-material (`an orientation needs a fixed mesh (use_ale = false): on a moving mesh the
-material's frame turns with the solid`): a moving mesh of two or three dimensions
-conducts isotropically, and a `PerAxis` property, which needs an orientation there, runs
-on a fixed one only. Gas moves on a fixed mesh alone as well (§6.8.4), with a per-axis
-permeability or transfer coefficient or without.
+**A moving mesh.** An orientation runs on a mesh of two dimensions that the column
+closure moves (`use_ale = true`, `closure = :column`, the default of a mesh of
+quadrilaterals that declares its columns; §6.8.4), and the material's axes then turn with
+the solid. `setup` evaluates and checks the frames on the mesh you built, as for a fixed
+mesh, and every evaluation of the residual convects the frame of each face with the mesh:
+by the gradient of the mesh map at the face, formed from the face's edge and the line
+between its two cells' centres, with the stretch of the direction the section does not
+resolve beside it (the radius on a meridian section, the depth under a lateral shrinkage
+law). The first axis follows the material line it starts on, so a grain along the rows
+keeps to the edges of the rows' faces however they tilt; the second is kept normal to it,
+and the third completes the frame. The conduction and the gas transport read the same
+frames (Technical Reference §7.1.3).
+
+The edge of a face is the chord of a material line that has curved, so on a face along a
+curved grain the first axis is off by an angle that falls with the square of the cells'
+width, and the flux through the face by that angle times the ratio of the conductivities
+along and across the grain: under a linear temperature field on a square of 64 × 64 cells,
+the grain along rows shrunk by up to 0.3 of their height, by at most 0.87 %, 8.9 % and
+95 % of the largest flux through such faces at ratios of 10², 10³ and 10⁴.
+
+`setup` refuses an orientation on any other moving mesh, whatever the material: under the
+potential closure, named or the default of a mesh that declares no columns (`an orientation
+on a moving mesh is supported under the column closure alone (closure = :column, on a mesh
+that declares its columns)`), under a prescribed mesh velocity (`an orientation needs a
+mesh that moves with the solid: a prescribed mesh velocity moves the mesh through a solid
+at rest, whose frame the mesh's motion does not turn`) and on hexahedra (`an orientation on
+a moving mesh needs two dimensions: the frame at a face is convected along the face's
+edge`). A `PerAxis` property, which needs an orientation on these meshes, therefore runs on
+a fixed mesh or under the column closure.
 
 A cross-section of a log, its growth rings centred on its pith at the origin, heated
 over half of its outer circle: the annulus of §6.8.3, its insulated hole standing for the
@@ -1170,29 +1400,43 @@ probe(sol, :T, (0.019, 0.001); snapshot = k)   # beside the side, at the mid-pla
   are mesh properties. On a line `A₀` is the face area, the axial length or the solid
   angle (default `1.0`, `1.0`, `4π`); on a mesh of quadrilaterals it is the depth of a
   planar mesh (default `1.0` m) or the wedge angle of a meridian section (default `2π`).
-  In planar geometry `A₀` is a gauge that cancels from intensive results; a material's
-  lateral shrinkage law makes it vary as `A₀·law(χ̄)` on a moving planar line.
+  In planar geometry `A₀` is a gauge that cancels from intensive results; on a moving mesh
+  a material's lateral shrinkage law makes the area of a planar line vary as `A₀·law(χ̄)`
+  and the depth of a planar mesh of quadrilaterals as `A₀·√law(χ̄)`, while a meridian
+  section keeps its wedge angle and its radii follow the law (§7.6.2).
 - Inspect a mesh through `mesh.topology` with the functions of `Pyrolysis.Meshes`
   (`n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`), its positions through
   `mesh.positions`, and its metrics with `MeshGeometry` and `geometry!`.
-- The state interleaves node and cell blocks; a moving mesh adds each node's position and
-  velocity. Read it through the layout's index functions (Chapter 11).
+- The state interleaves node and cell blocks. A moving line, and a mesh of two or three
+  dimensions under a prescribed velocity, add each node's position and velocity; a mesh of
+  two or three dimensions that a closure moves adds each node's position and one multiplier
+  per cell. Read it through the layout's index functions (Chapter 11).
 - `use_ale = false` (default) keeps every node pinned; `use_ale = true` moves the nodes with
   `w = v_s + c`, the correction installed by `setup` for burnout (§7.3.3, Chapter 10).
 - Meshes of quadrilaterals and hexahedra (`box_mesh`, `cell_mesh`), the meridian sections
   of axisymmetric bodies (`coordinates = Cylindrical()`, the faces on `r = 0` tagged
   `:axis`) and polar cross-sections (`annulus_mesh`, `sector_mesh`) run through `solve`:
-  conduction and reactions, fixed or moving between slip walls, as a single column or
-  under a prescribed velocity, and gas transport on a fixed mesh whose faces carry the gas
-  within 1° of the line between the cell centres, with a mass condition on any tag; their
+  conduction and reactions, and gas transport, with a mass condition on any tag, where the
+  faces at the start carry the gas within 1° of the line between the cell centres. Their
   extensive outputs are for the mesh's cross-section measure (§6.8, §6.8.4).
+- With `use_ale = true` such a mesh moves in one of three ways: under the column closure
+  (`closure = :column`, the default on a mesh of quadrilaterals that declares its columns),
+  every node keeping to the direction of its column; under the potential closure
+  (`closure = :potential`, the default on every other), meant for a slab between slip walls
+  with one free surface; or with a prescribed velocity, for verification. Gas transport, an
+  orientation and a lateral shrinkage law run on a moving mesh of two dimensions under the
+  column closure alone (§6.8.4).
+- On a moving mesh with gas transport read the rows' tilt, the dropped conductance and the
+  rows' alternation beside a pressure or a gas flux: a solve ends where either of the last
+  two passes its limit, and neither limit bounds the flux's error (§6.8.4).
 - On a fixed mesh whose faces are aligned with the transport the conduction takes its
   two-point form, no cell fitting a gradient (§6.8.4).
-- On a fixed mesh of two or three dimensions a material whose conductivity, permeability
+- On a fixed mesh of two or three dimensions, and on one of two dimensions that moves under
+  the column closure, a material whose conductivity, permeability
   or transfer coefficient is given per axis conducts and passes gas along its axes in the
   frame of the problem's `orientation`, a 3 × 3 matrix, a function of the position,
-  `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated at every face
-  (§6.8.5).
+  `grain_along(d; radial)` or `rings_about(pith; grain)`, evaluated at every face at the
+  start and turning with the solid (§6.8.5).
 
 For the finite-volume discretization built on the mesh, see Technical Reference §13; for the
 moving mesh and the geometric conservation law, Technical Reference §11; for how the mesh

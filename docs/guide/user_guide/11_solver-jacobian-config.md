@@ -8,10 +8,10 @@ Three pieces of the solve are separate:
 2. **The integrator policy** (`integrator_policy = ...`): the time-stepping
    method together with its rule for the step after an event and its rule
    for the derivative-discontinuity flag after a read-only observer.
-3. **The linear solver**, the policy's argument: how the integrator's
-   Newton matrix `W = J − M/(γΔt)` is factored, by default the mesh's:
-   `StructuredKLU()` on a line, `StructuredUMFPACK()` on a mesh of two or three
-   dimensions.
+3. **The linear solver**, the policy's argument: how the systems in the
+   integrator's Newton matrix `W = J − M/(γΔt)` are solved, by default the mesh's:
+   `StructuredKLU()` on a line, `StructuredUMFPACK()` on a fixed mesh of two or
+   three dimensions, `SplitUMFPACK()` on one that moves with the solid.
 
 The defaults work for every configuration the package supports. The
 mathematics behind the system the integrator solves, its Jacobian and the
@@ -28,8 +28,10 @@ M du/dt = f(u, t)
 ```
 
 with `M` diagonal: one on the differential rows (the component masses, the
-energy state, the node positions, the conversion-history pair), zero on the
-algebraic rows (the node velocities of a moving mesh, the radiative face fluxes
+energy state, the node positions, the conversion-history pair, the deformation
+gradient), zero on the
+algebraic rows (the node velocities of a moving mesh, or the closure's multipliers
+on a mesh of two or three dimensions, the radiative face fluxes
 under `RADIATIVE_TRANSFER`, the cross-section area and its lateral rate). On a
 fixed mesh without radiative transfer every row is differential and `M = I`.
 With it go (see `src/Integration/solve.jl`):
@@ -57,7 +59,8 @@ sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))  # the
 
 > Defaults at a glance: `integrator_policy = default_policy()`, which is
 > `rodas5p_policy()` with the mesh's linear solver (`StructuredKLU()` on a line,
-> `StructuredUMFPACK()` on two or three dimensions), `abstol = 1e-8`, `reltol = 1e-6`,
+> `StructuredUMFPACK()` on a fixed mesh of two or three dimensions, `SplitUMFPACK()`
+> on one that moves with the solid), `abstol = 1e-8`, `reltol = 1e-6`,
 > `dtmin = 1e-12`, `dtmax = Inf`, `maxiters = 1_000_000`. The Jacobian is always
 > the colored one.
 
@@ -65,9 +68,10 @@ The integrator never sees the problem's own types: the residual and the
 Jacobian reach it behind problem-independent function wrappers (`ErasedRHS`,
 `ErasedJacobian`), and so do the callbacks. The integrator therefore compiles
 once per solver configuration (fixed or moving mesh, a mass matrix or not,
-deactivation or not, and the policy's linear solver, which by default is the
-mesh's, so a line and a mesh of two or three dimensions compile separate
-integrators), and a second problem of the same configuration reuses it; the
+deactivation or not, and the policy's linear solver, which by default is that of
+the mesh and its state, so a line, a fixed mesh of two or three dimensions and one
+that moves with the solid compile separate integrators), and a second problem of the
+same configuration reuses it; the
 package's precompile workloads cover the common configurations of a line
 (Chapter 15).
 
@@ -101,10 +105,16 @@ isotropic material, or of one under a frame whose axes lie along the faces'
 normals, as `grain_along` gives on a box and `rings_about` the annulus's centre
 on the annulus), the conduction takes its two-point form: no cell fits
 a gradient, and the cell rows reach their face neighbours alone, one face, gas
-or none. Elsewhere on such meshes they reach two. A node's velocity row reaches
+or none. Elsewhere on such meshes, and on every moving mesh of two or three
+dimensions, they reach two. A node's velocity row reaches
 its cell's other node, the cell's masses and energy (through the strain
 rate) and, under the correction, what the corrections of the cell's nodes
-read; a radiation row reaches its own family at its face and at the next face
+read; where a closure moves a mesh of two or three dimensions, a cell's multiplier
+row reaches the multipliers of the cells that share a node with it, the positions of
+their nodes and its own masses and energy, a node's position row the multipliers
+of the cells around it and the positions of their nodes, and under a lateral
+shrinkage law both the area and its lateral rate; a radiation row reaches its own
+family at its face and at the next face
 upstream along its direction, a hemispherical row also the other hemispherical
 flux at its face, the upward row at the back face every beam arriving there, and
 every radiation row the cells on either side of its face. Every row holds its
@@ -124,16 +134,43 @@ block width plus its place in the block. With `b` rows to a cell (`NC + 1` for
 `NC` components and the energy), the tiling takes `5 b` colors on
 quadrilaterals and `7 b` on hexahedra where a cell's rows reach its face
 neighbours, and `13 b` on quadrilaterals where they reach two faces out
-(§11.2.1). It is kept where every column takes a color, no two columns of a
+(§11.2.1).
+
+A lattice of quadrilaterals that moves with the solid is tiled too. A cell's rows
+reach two faces out there, and read the positions of the nodes of the cells they
+reach. The cells take their `13 b` colors, `b` counting a cell's rows but its
+multiplier's, and the nodes 24 more for each coordinate that some node moves in: one
+coordinate under the column closure with the columns along an axis, two under the
+potential closure, on columns that are rays and under a lateral shrinkage law. A
+multiplier costs no color: it takes one of a cell nearby with which it shares no
+row. Under the column closure with the columns along an axis the count is then
+`13 b + 24`, which is `13 (NC + 1) + 24` where a cell carries its masses and its
+energy alone.
+
+Where every direction the closure holds is a coordinate axis, a node's coordinate
+that it never moves is left out of the Jacobian's columns: the coordinates of a
+pinned node, the one across the columns, the one a slip wall or a symmetry plane
+holds (a lateral shrinkage law moves every node across the columns, so there that
+coordinate stays in). No color and no evaluation is spent on it, and of its row and
+its column the pattern keeps the diagonal alone, stored as zero. It keeps its value
+through the solve, so its column multiplies nothing in a step. The dense reference
+(§11.7) differentiates it like the others: leave its column out of a comparison.
+
+A tiling is kept where every other column takes a color, no two columns of a
 color share a row, and the count equals the largest row of the pattern, the
 least any coloring can take. Elsewhere the columns are colored greedily,
-keeping the best of four vertex orders: on a line, on a moving mesh (whose node
-rows lie in no cell's block), on hexahedra two faces out, on an unstructured
-mesh, and where the tiling fails its check (an annulus whose ring of cells is
-no multiple of the tiling's period, a lattice too thin for the stencil). The
-two colorings give the same Jacobian to round-off. On the Douglas fir section with its grain
-(14 components) the tiling takes 75 colors at every mesh size, evaluated in 4
-passes of 19, where the greedy coloring takes 90 in 4 passes of 23.
+keeping the best of four vertex orders: on a line, on hexahedra two faces out (those
+of a moving mesh among them), under a prescribed mesh velocity, on a moving mesh that
+carries the deformation gradient (whose rows read the multipliers beside all that a
+cell's other rows read), on an unstructured mesh, and where the tiling fails its check
+(an annulus whose ring of cells is no multiple of the tiling's period, a lattice too
+thin for the stencil). The two colorings give the same Jacobian to round-off.
+
+On the Douglas fir section with its grain (14 components) and its mesh fixed the
+tiling takes 75 colors at every mesh size, evaluated in 4 passes of 19, where the
+greedy coloring takes 90 in 4 passes of 23. On the section moving under the column
+closure it takes 219, at 20 × 10, 100 × 50 and 200 × 100 cells alike, in 10 passes of
+22; on a slab of 20 × 10 cells with as many components the greedy coloring takes 256.
 
 The colors are evaluated in batches of at most 24 per dual-number residual
 (`MAX_CHUNK`), so a Jacobian costs a few residual evaluations whatever the mesh
@@ -154,7 +191,11 @@ must be written generically, without restricting its argument to `Float64`
 Under a variable cross section the area and lateral-rate rows depend on every
 cell; they are colored by their diagonal alone, and their entries are
 assembled after the colored pass from column sums of the history rows, which
-the colored pass gets exactly.
+the colored pass gets exactly. The columns of the area and of its lateral rate are
+colored with the others, since other rows read them. In the tiling of a lattice that
+moves under a lateral shrinkage law the area takes one color more, and the lateral
+rate shares the color of a history unknown, which no row that reads the rate reads:
+`13 (NC + 3) + 2 × 24 + 1` colors, 127 for three components.
 
 ### 11.2.3 How the integrator uses it
 
@@ -179,7 +220,8 @@ are part of its contract with the package's callbacks:
 | `kencarp4_policy(ls)` | `KenCarp4`, singly diagonally implicit Runge–Kutta, raw error estimate | `:solver_chosen` | `:keep` |
 
 `ls` is the linear solver (§11.4); when it is omitted the policy takes the
-mesh's, `default_linear_solver(topology)`, chosen when the integrator is built. All three
+default of the mesh and of its state, `default_linear_solver(topology, layout)`, chosen
+when the integrator is built. All three
 run with the colored Jacobian and `AutoFiniteDiff()` for the time derivative; the test
 suite runs each on a
 moving mesh in both energy forms and through deactivation events.
@@ -224,8 +266,9 @@ derivatives on the differential rows, started from that re-evaluated
 derivative. In a fast mode, such as the surface cell's pore gas exchanging with
 the reservoir, the re-evaluation carries the stage solve's residual amplified
 by the step over the mode's time scale, and the interpolant spreads it between
-the step's ends. The algebraic rows (the node velocities, the radiative face fluxes,
-the cross section under lateral shrinkage) are interpolated linearly between
+the step's ends. The algebraic rows (the node velocities or the closure's
+multipliers, the radiative face fluxes, the cross section under lateral shrinkage) are
+interpolated linearly between
 the ends, which leaves them off the values their constraints give at the
 interpolated differential rows; the cross section sets every cell's pore
 volume, and with it the pore pressure. The saved states, and the conservation
@@ -293,11 +336,18 @@ the package's tests hold this deck's ledgers.
 ## 11.4 The linear solver
 
 The integrator solves its Newton (Rosenbrock stage) systems with
-`W = J − M/(γΔt)`; the policy's linear solver names the factorization. A policy
-built without one takes the mesh's when the integrator is built,
-`default_linear_solver(topology)`: `StructuredKLU()` on a line and
-`StructuredUMFPACK()` on a mesh of two or three dimensions. A policy built with
-one keeps it on every mesh.
+`W = J − M/(γΔt)`; the policy's linear solver names the method. A policy
+built without one takes the default of the mesh and of its state when the
+integrator is built, `default_linear_solver(topology, layout)`:
+
+| Mesh | Default |
+|---|---|
+| a line, fixed or moving | `StructuredKLU()` |
+| two or three dimensions, fixed or under a prescribed mesh velocity | `StructuredUMFPACK()` |
+| two or three dimensions, moving with the solid under either closure | `SplitUMFPACK()` |
+
+`default_linear_solver(topology)` knows the mesh alone and gives the first two. A
+policy built with a solver keeps it on every mesh.
 
 ### 11.4.1 `StructuredKLU`, the default on a line
 
@@ -319,7 +369,7 @@ outside the union stays out while `|w_ij| τ_j ≤ ε |w_ii| τ_i`, `ε` the mac
 epsilon: to first order it moves unknown `i` by at most `ε |x_j|/τ_j` of its
 tolerance.
 
-### 11.4.2 `StructuredUMFPACK`, the default on two and three dimensions
+### 11.4.2 `StructuredUMFPACK`, the default on a fixed mesh of two or three dimensions
 
 `StructuredUMFPACK()` puts the same union and the same tolerance rule in front
 of UMFPACK, SuiteSparse's multifrontal LU as SparseArrays bundles it with
@@ -335,15 +385,15 @@ and factorization runs the process's BLAS on one thread and restores the count
 it found, so its results do not depend on the machine's thread count (§8.4).
 
 Where a factorization finds `W` singular, or the right-hand side is not finite,
-either structured solver returns a solution that is not finite, the one failure
-signal the integrator reads: it rejects the step.
+each of the structured solvers, `SplitUMFPACK` too, returns a solution that is not
+finite, the one failure signal the integrator reads: it rejects the step.
 
-Which of the two is faster follows the union. Under KLU's block triangular
+Whether KLU or UMFPACK is faster follows the union. Under KLU's block triangular
 form the early unions split into many blocks, which KLU factors apart and
 UMFPACK, having no such form, factors as one; as the union grows one block takes
 in most of the unknowns, and UMFPACK factors it faster. On the Douglas fir
-section with its grain (§8.2), the refactorization of the run's own union at
-each time, alone on one core with one BLAS thread:
+section with its grain (§8.2) and its mesh fixed, the refactorization of the run's
+own union at each time, alone on one core with one BLAS thread:
 
 | The union at | 5,000 cells, `StructuredKLU` | 5,000 cells, `StructuredUMFPACK` | 2×10⁴ cells, `StructuredKLU` | 2×10⁴ cells, `StructuredUMFPACK` |
 |---|---|---|---|---|
@@ -354,18 +404,98 @@ each time, alone on one core with one BLAS thread:
 | 600 s | 1.60 s | 0.42 s | | |
 
 Over a run of minutes the default is the faster; name `StructuredKLU()` on a
-mesh of two dimensions for a run that ends within the first seconds of heating:
+fixed mesh of two dimensions for a run that ends within the first seconds of heating:
 
 ```julia
 sol = solve(problem; integrator_policy = default_policy(StructuredKLU()))   # KLU on any mesh
 ```
 
-### 11.4.3 Other factorizations
+### 11.4.3 `SplitUMFPACK`, the default where a closure moves a mesh of two or three dimensions
+
+On a mesh of two or three dimensions that moves with the solid the state holds the
+mesh's unknowns beside the physics': the node positions, the closure's multipliers
+and, where it carries them, the cells' deformation gradients. The physics' rows depend
+on them only weakly, but factored with the rest those entries bring in about half of
+the whole union's factors.
+`SplitUMFPACK()` passes `W` through the union and the tolerance rule of
+`StructuredUMFPACK` and factors two blocks of the union apart, by UMFPACK: the physics'
+rows on the physics' unknowns, and the mesh's rows on the mesh's. It keeps the mesh's
+rows on the physics' unknowns as a matrix and leaves the physics' rows on the mesh's
+out of both factorizations.
+
+A solve is then an iteration, GMRES on the whole union, from zero and without
+restart, preconditioned by the two blocks: the physics' first, then the mesh's with the
+physics' solution in its rows. Every row of the residual counts in units of its
+diagonal times its absolute tolerance. The iteration stops where its estimate of the
+residual has fallen to `1e-9` of the right-hand side (`SPLIT_TOLERANCE`), in at most 10
+products with `W` (`SPLIT_PRODUCTS`). That estimate is the residual in exact arithmetic
+alone, so the solve forms the solution's own residual with one product more, and keeps
+the solution where that is within `1e-8` of the right-hand side (`SPLIT_ACCEPT`).
+Where the iteration does not converge in its products, the check refuses its solution
+or a block does not factor, the solve factors the whole union and takes its solution
+from those factors, as do the other solves of the same `W`; where the union itself is
+singular the solution returned is not finite (§11.4.2). The three limits are constants
+of `Pyrolysis.Integration`; no keyword sets them. `sol.statistics` keeps two
+counts: `linear_products`, the products, the checks' among them, and
+`whole_factorizations`, the matrices factored whole. Under any other linear solver both
+are zero.
+
+At each growth of the union the physics' block is analysed under two orderings, AMD
+and METIS, and the analysis that counts fewer entries in the factors is kept; which one
+that is changes with the union. The mesh's block is ordered by AMD. A fresh `W` within
+the union is factored on the analyses at hand, and every analysis and factorization
+runs on one BLAS thread, as in §11.4.2.
+
+On the Douglas fir section with its grain, moving over 600 s under `DOUGLAS_FIR_SOLVE`'s
+tolerances at `pressure_tolerance = 10` Pa, a solve that the iteration serves takes 4.99
+products on average at 20 × 10 cells and 5.02 at 40 × 20, the check's among them, and 6
+at most. One of the 1,308 matrices is factored whole at 20 × 10, and none of the 1,448
+at 40 × 20. The largest residual of a solution, in the solver's units, is 6.3e-9 of the
+right-hand side at 20 × 10 and 1.0e-9 at 40 × 20. On nine small decks that move over
+20 s (slabs of 4 × 8 to 40 × 20 cells, meridian sections, a sector, a box of hexahedra)
+a solve takes 3.00 to 3.17 products on average and 4 at most, and no matrix is factored
+whole. With `StructuredUMFPACK()` named, the section at 20 × 10 takes 1,240 accepted and
+66 rejected steps over the 600 s against the split's 1,237 and 71, and every field of its
+end state is within 5.8e-7 of the split's, over the field's largest value. The entries
+of the factors on the same section:
+
+| The factors at | 20 × 10, `StructuredUMFPACK` | 20 × 10, `SplitUMFPACK`: physics and mesh | 100 × 50, `SplitUMFPACK`: physics and mesh |
+|---|---|---|---|
+| 1 s | 386,000 | 155,000 and 24,500 | 11.4 million and 2.0 million |
+| 60 s | 559,000 | 284,000 and 24,600 | 20.9 million and 2.1 million |
+
+The gain is in the factorizations and in the memory of their factors. A solve on a `W`
+already factored costs more than a back-solve on the whole union's factors, since every
+product of the iteration comes with a back-solve on each block.
+
+The union filter of the default solve of such a mesh reads the structure of the
+integrator's own `W` and keeps no copy of it: beside the union and the factors it holds
+a bit for each stored entry of `W` and at most three numbers for each unknown, 0.13 MB
+beside a `W` of 9.5 MB on the section at 20 × 10. On a line, on a fixed mesh, under a
+prescribed mesh velocity and where a policy names `SplitUMFPACK()`, the filter keeps a
+copy of the structure as well, 16 bytes a stored entry; the steps and the values of a
+solve are the same with it and without.
+
+A policy built with `SplitUMFPACK()` uses it on every mesh. Under a prescribed mesh
+velocity the node velocities stand in the mesh's block where the multipliers stand
+otherwise. On a mesh at rest every unknown is the physics', so the first block is the
+whole union and a solve takes two products, the iteration's and the check's, which
+`StructuredUMFPACK()` does without.
+
+```julia
+sol = solve(problem; use_ale = true)     # a mesh of two or three dimensions: SplitUMFPACK
+sol.statistics.linear_products / sol.statistics.linear_solves    # products a solve
+sol.statistics.whole_factorizations      # matrices factored whole
+sol = solve(problem; use_ale = true,     # the whole union, factored at every step
+            integrator_policy = default_policy(StructuredUMFPACK()))
+```
+
+### 11.4.4 Other factorizations
 
 Any LinearSolve factorization of a `SparseMatrixCSC` is passed as the policy's
 argument; no extension is involved. It factors `W` as the integrator forms it,
 on the prototype's structure, with no union: at the 600 s state of the Douglas
-fir section at 5,000 cells `UMFPACKFactorization()` takes about twice the time
+fir section on a fixed mesh of 5,000 cells `UMFPACKFactorization()` takes about twice the time
 of `StructuredUMFPACK`'s factorization and `KLUFactorization()` about six times
 `StructuredKLU`'s. `UMFPACKFactorization()` and plain `KLUFactorization()` are
 the ones the test suite runs (repeated solves under each are bit-identical, and
@@ -379,7 +509,7 @@ using LinearSolve: UMFPACKFactorization, KLUFactorization
 sol = solve(problem; integrator_policy = default_policy(UMFPACKFactorization()))
 ```
 
-### 11.4.4 Linear solve and deactivation
+### 11.4.5 Linear solve and deactivation
 
 Deactivation keeps the state size and the pattern, and a dead row is an
 identity row (Chapter 10), so nothing about the linear solve changes through
@@ -395,8 +525,8 @@ solver:
 
 | Keyword | Default | Meaning |
 |---|---|---|
-| `abstol` | `1e-8` | The temperature rows' absolute tolerance [K]; the other rows take theirs from it, `reltol` and `threshold`. |
-| `reltol` | `1e-6` | Relative tolerance, every row. |
+| `abstol` | `1e-8` | The temperature rows' absolute tolerance [K]; the other rows take theirs from it, `reltol`, `threshold` and `pressure_tolerance`. |
+| `reltol` | `1e-6` | Relative tolerance, every row but the node positions, which are held to their absolute tolerance alone. |
 | `threshold` | `1e-2`; with `deactivation` at an order other than one `conversion_threshold/10` | The deactivation threshold, which also scales the mass tolerances. |
 | `maxiters` | `1_000_000` | Maximum integration steps. |
 | `dt` | `problem.dt_initial` | The first step [s]; the fixed step with `adaptive = false`. Also scales the velocity and multiplier tolerances. |
@@ -404,18 +534,20 @@ solver:
 | `dtmin` | `1e-12` | Minimum step [s]. |
 | `dtmax` | `Inf` | Maximum step [s]. |
 
-The absolute tolerances are per row: a mass row `reltol · threshold` times
-the cell's initial condensed mass; a temperature row `abstol`; an enthalpy
+The absolute tolerances are per row: a condensed mass row `reltol · threshold`
+times the cell's initial condensed mass; a gas mass row an equal share of
+`pressure_tolerance` among the gases (§8.3); a temperature row `abstol`; an enthalpy
 row (`energy_state = :enthalpy`) `threshold` times the cell's initial
 condensed mass, a reference heat capacity and `abstol`, so a cell at the
 threshold resolves its temperature as the temperature form does; a
 radiation row `reltol` times the largest radiation arriving from outside or
 `σT⁴` of the hottest initial cell, whichever is larger; a node
 position coordinate `reltol · threshold` times the smallest initial extent
-along its axis of the cells around it, and its velocity that over `dt`; the
-multiplier of a cell under the potential closure `reltol · threshold` times the
-square of the cell's smallest initial extent, over `dt`. `setup` builds the
-vector (`cp.abstol`); Chapter 8 discusses the choice (§8.3).
+along its axis of the cells around it on a line and under a prescribed mesh
+velocity, and its velocity that over `dt`; where the column or the potential
+closure moves the mesh, a node position coordinate `reltol` times that extent
+and the multiplier of a cell `reltol` times the square of the cell's smallest
+initial extent, over `dt`. `setup` builds the vector (`cp.abstol`; §8.3).
 
 **The domain test.** `DomainCheck` is the integrator's `isoutofdomain`
 test. It reads only the proposals the error test accepts, and rejects one,
@@ -438,7 +570,9 @@ Loosening tolerances (`reltol = 1e-4`) speeds up exploratory runs; tighten
 them for convergence and validation studies (Technical Reference §18). The
 mass is conserved exactly whatever the tolerance, since the masses are the
 states; the energy closes to the integrator's tolerance in the temperature
-form and to round-off in the enthalpy form (Technical Reference §16).
+form and to round-off in the enthalpy form (Technical Reference §16). Under the
+split linear solve (§11.4) what closes to round-off elsewhere closes to the
+residual that solve accepts.
 
 ---
 
@@ -478,8 +612,9 @@ dead one); `fields` chooses among `:T`, `:ξ` and `:m`, written by default, and 
 without gas has `P` and `phi` `NaN` in every cell and no `p_*`. Each file's field data
 name the mesh:
 `coordinates`, the coordinate system's name (`Planar`, or `Cylindrical` for a
-meridian section), and `cross_section`, its measure (the depth [m] of a planar mesh
-of quadrilaterals, the wedge angle [rad] of a meridian section, 1 for hexahedra).
+meridian section), and `cross_section`, its measure at the snapshot (the depth [m]
+of a planar mesh of quadrilaterals, which a lateral shrinkage law changes, the wedge
+angle [rad] of a meridian section, 1 for hexahedra).
 
 ```julia
 using Pyrolysis, WriteVTK
@@ -526,7 +661,9 @@ structurally nonzero entry (`missing_entries`), and that the values agree
 (`compare_entries`, per entry with a row-magnitude floor, so a missing
 coupling in a small-magnitude row cannot hide behind the matrix maximum).
 The test suite runs both on every configuration; you need them only for a
-residual you have extended or a state you suspect.
+residual you have extended or a state you suspect. On a moving mesh of two or
+three dimensions both hold outside the columns of the coordinates the closure
+never moves, which the pattern leaves out (§11.2.2).
 
 ```julia
 using Pyrolysis, Pyrolysis.Internal
@@ -619,9 +756,16 @@ own has none of what `integrate` adds: no domain test, no deactivation
 events, no thickness stop, no observers and no `PyrolysisSolution`; it suits
 a fixed mesh without events, or experiments on the residual. It takes the
 linear solver it is given, with no mesh default: on a mesh of two or three
-dimensions pass `StructuredUMFPACK()`, as `integrate` would, and without
-`integrate` the solve's tolerances are not bound to it, so every nonzero of `W`
-counts in its union. A policy built without a linear solver holds a marker that
+dimensions pass `StructuredUMFPACK()`, `integrate`'s own choice on a fixed one.
+On a mesh that moves with the solid `integrate` takes `SplitUMFPACK()` and tells it
+which unknowns are the mesh's. Where nothing tells it, it counts every unknown as the
+physics', factors the whole union as `StructuredUMFPACK()` does and spends two products
+a solve on top (§11.4.3). Without `integrate` the solve's tolerances are not bound
+either, so every nonzero of `W` counts in its union. A loop that holds its integrator
+(`init`) can bind both as `integrate` does, with
+`bind_mesh_unknowns!(integrator, layout)` and
+`bind_tolerances!(integrator, cp.abstol)` of `Pyrolysis.Integration`.
+A policy built without a linear solver holds a marker that
 `integrate` resolves for the mesh, so its `alg` is not a method OrdinaryDiffEq
 can run alone; build the policy with its solver to reuse its method here
 (`rodas5p_policy(StructuredUMFPACK()).alg`). The energy row
@@ -656,22 +800,25 @@ using Pyrolysis.Internal   # everything the submodules export, in one place
 |---|---|
 | The residual (Assembly) | `residual!`, `ResidualDefinition`, `ResidualWorkspace`, `buffers`, `NoSources`, `VolumetricSources` |
 | The Jacobian (ColoredJacobian) | `ColoredJacobianCache`, `jac_prototype`, `jacobian!`, `jacobian_pattern`, `color_count`, `dense_jacobian`, `missing_entries`, `compare_entries` |
-| The layout (States) | `StateLayout`, `state_length`, `mass_index`, `energy_index`, `history_index`, `position_index`, `velocity_index`, `radiation_index`, `radiation_rows`, `has_radiation`, `area_index`, `lateral_rate_index`, `cell_rows`, `node_rows`, `is_differential`, `mass_matrix`, `DerivedState`, `derive!` |
+| The layout (States) | `StateLayout`, `state_length`, `mass_index`, `energy_index`, `history_index`, `deformation_index`, `position_index`, `velocity_index`, `multiplier_index`, `radiation_index`, `radiation_rows`, `has_radiation`, `area_index`, `lateral_rate_index`, `cell_rows`, `node_rows`, `is_differential`, `mass_matrix`, `DerivedState`, `derive!` |
 | The integration (Integration) | `consistent_state!`, `inadmissible`, `DomainCheck`, `IntegratorPolicy`, `DT_AFTER_EVENT`, `FAILURE_MEMORY_GROWTH`, `FAILURE_MEMORY_STEPS`, `default_linear_solver`, `CORRECTION_BAND` |
 | Deactivation | `CellDeactivation`, `DeactivationEvent`, `deactivate!`, `threshold_margin`, `top_live_cell`, `replay_events!` |
-| The mesh motion (Closures) | `BalanceRowClosure`, `LayerCorrection`, `residues`, `vanishes`, `EQUIDISTRIBUTION_TIME`, `ACTIVATION_TIME_FACTOR` |
+| The mesh motion (Closures) | `BalanceRowClosure`, `PotentialClosure`, `LayerCorrection`, `residues`, `vanishes`, `EQUIDISTRIBUTION_TIME`, `ACTIVATION_TIME_FACTOR` |
 | Meshes | `live_face`, `n_cells`, `n_nodes`, `n_faces`, `boundary_tags`, `boundary_faces`, `geometry!` |
 
 Symbols reached through `Internal` are not part of the stable public API and
 may move or change between minor releases; prefer the top-level exports in
 production code. The meshes of two and three dimensions (`box_mesh`,
 `cell_mesh`, and the polar `annulus_mesh` and `sector_mesh`) and their closure
-(`PotentialClosure`) run through `solve` (§6.8): conduction, reactions and phase
-changes on a fixed or a moving mesh, and gas transport on a fixed one;
-`Pyrolysis.Meshes.axis_faces(topology)` lists the axis faces of a meridian
-section; gas transport on a moving mesh, radiative transfer, the variable cross
-section, the equidistribution correction and deactivation are refused there,
-and element death (`Pyrolysis.Deactivation.element_death!`) is a building block
+(`PotentialClosure`, which with the columns a mesh declares is the column
+closure) run through `solve` (§6.8): conduction, reactions and phase
+changes on a fixed or a moving mesh, gas transport on a fixed one, and gas
+transport and a lateral shrinkage law on one of two dimensions that moves under
+the column closure. `Pyrolysis.Meshes.axis_faces(topology)` lists the axis faces of a
+meridian section, and `Pyrolysis.Meshes.node_lines(topology, positions)` the
+lines of nodes along a mesh's columns. Radiative transfer, the equidistribution
+correction and deactivation are refused there, and element death
+(`Pyrolysis.Deactivation.element_death!`) is a building block
 `solve` does not call. The K-orthogonality report of the gas transport on such a
 mesh is `Pyrolysis.Kernels.gas_orthogonality`, over the interior faces and the
 boundary faces `Pyrolysis.Kernels.exchanging_faces` lists (§9.3), and the
@@ -728,7 +875,8 @@ using Pyrolysis
 using LinearSolve: UMFPACKFactorization
 
 # (a) The default: Rodas5P, the colored Jacobian, the mesh's linear solver
-#     (StructuredKLU on a line, StructuredUMFPACK on two or three dimensions).
+#     (StructuredKLU on a line, StructuredUMFPACK on a fixed mesh of two or three
+#     dimensions, SplitUMFPACK on one that moves with the solid).
 sol = solve(problem)
 
 # (b) Another integrator policy.
@@ -758,8 +906,8 @@ sol2 = integrate(cp; integrator_policy = fbdf_policy())
 ## 11.11 Cross-references
 
 - The mass-matrix system, the policies and their rules, the domain test,
-  `StructuredKLU`, `StructuredUMFPACK`, the colored Jacobian and its pattern, and the dense
-  reference: **Technical Reference §15**.
+  `StructuredKLU`, `StructuredUMFPACK`, `SplitUMFPACK`, the colored Jacobian and its
+  pattern, and the dense reference: **Technical Reference §15**.
 - Deactivation, the correction and their defaults: **Chapter 10** and
   **Technical Reference §14** and **§11**.
 - Building a problem and the configurations `setup` derives from it:

@@ -357,7 +357,8 @@ more dimensions `setup` applies a pooling film only on a tag whose every face lo
 along the mesh's last coordinate direction, the outward normal's last component at
 least $1-10^{-8}$, and refuses it elsewhere ("the pooling film of :… is the model of an
 apparatus's upward sample face: on a mesh of … dimensions it applies on a flat tag that
-looks along the last coordinate direction, and the face … does not"); on a line either
+looks along the last coordinate direction, and the face … does not"), and on every tag of
+such a mesh that moves (§9.4.2); on a line either
 end may carry it. `volatiles`
 gives the outflow as one lumped `GasSpecies`, whose molar mass and diffusivity
 stand for every gas component other than the free stream in $M_{\text{face}}$
@@ -598,7 +599,8 @@ exchanging and its closed ones not.
 
 These conditions apply on every boundary tag of a mesh, as the thermal conditions do:
 one gas binding per tag (§12.7.3), a tag the set does not name being impermeable. On a
-fixed mesh of more dimensions the sides of a box, the circles of an annulus and the
+mesh of more dimensions that carries gas, a fixed one or one of two dimensions that the
+column closure moves, the sides of a box, the circles of an annulus and the
 outer face of a meridian section exchange gas as the end of a line does, each face
 through the half path from its cell's centre over the centre-to-face distance along the
 normal, its parameters bound at the face (§12.7.5). Under the material's frames each
@@ -629,9 +631,10 @@ pressure conditions are valid with either transport model.
 ## 12.6 Mesh-motion boundary conditions (ALE)
 
 On a moving mesh (`use_ale = true`; Chapter 11) the node positions $z_n$ are
-differential unknowns and the node velocities algebraic ones, and the mesh-velocity
+differential unknowns and the node velocities algebraic ones (where a closure moves a mesh
+of more dimensions, one multiplier per cell in their place, §11.3.5), and the mesh-velocity
 boundary treatment is **fixed by the formulation, not user-configurable**: the
-mesh's pinned node — on a line the back node, $z=0$ — is at rest, $0=w_1$, and
+mesh's pinned node — on a line the back node, $z=0$ — is at rest, $0=w_1$, and on a line
 every other node velocity follows from the balance rows of the cells,
 $0 = A_{i+1}(w-c)_{i+1} - A_i(w-c)_i - (\theta_i-\theta_A)V_i$ (`BalanceRowClosure`,
 §11.3.2), which on a planar line without a correction is the recursion
@@ -643,14 +646,18 @@ Mesh motion has no condition types of its own. `BoundaryConditionSet` holds ther
 mass conditions and symmetry tags (§12.7.6); a symmetry tag is a declaration of the thermal
 problem that also keeps its plane in place on a moving mesh. What a user chooses is
 `use_ale` (without it every node is pinned and the geometry never changes), the mesh itself
-(`line_mesh` pins its first node; `cell_mesh` and `box_mesh` pin the nodes of the tags in
-`pinned`, by default those of `:bottom` where the mesh has it, and the polar meshes none;
-`fixed = true` pins every node), the `lagrangian` nodes that always move with the solid
-(layer interfaces; §11.7.4), and on a mesh of more dimensions `closure` and `slip`
-(§11.3.5); `PrescribedCorrection` prescribes every node's velocity for verification
-(§11.7.7). Under every closure the radial component of each node on the axis of a meridian
-section and the normal component of each node of a symmetry tag are held at zero
-(§11.3.5). On a line the balance rows need exactly one pinned node, at an end of the line.
+(`line_mesh` pins its first node; the meshes of more dimensions pin the nodes of the tags in
+`pinned`: by default a box those of the side its columns start from, unless that is the
+axis, `cell_mesh` those of `:bottom` where the mesh has it, and the polar meshes none
+(§13.9.6, §13.9.7); `fixed = true` pins every node), the `lagrangian` nodes that always
+move with the solid (layer interfaces; §11.7.4), and on a mesh of more dimensions `closure`
+and `slip` (§11.3.5); `PrescribedCorrection` prescribes every node's velocity for verification
+(§11.7.7). On a mesh of more dimensions the radial component of each node on the axis of a
+meridian section and the normal component of each node of a symmetry tag are held at zero,
+under either closure, whatever the plane's angle, and under a prescribed velocity; under the
+column closure every node keeps to its column besides, and every line of nodes along the
+columns is held at one end (§11.3.5). On a line the balance rows need exactly one pinned
+node, at an end of the line.
 See Chapter 11 for the full mesh-velocity derivation and the geometric conservation law.
 
 ---
@@ -783,7 +790,8 @@ The local surface solves (§12.2) find their primal root with the condition's
 plain values (`primal_face`) and differentiate the converged equations with the
 dual ones, so the implicit derivative of §12.2.3 holds this term too. The
 diagnostic heat-flux decomposition of the solution binds each face the same way
-(§12.9.1). Under the material's frames (§7.1.3), on the fixed mesh they need, the prescribed
+(§12.9.1). Where the conduction takes the material's frames (§7.1.3), on a moving mesh and on
+a fixed one off the two-point form, the prescribed
 temperature of a `DirichletThermalBC` given as `AtFace` is also differentiated in position
 at the face centre, by forward-mode differentiation of $g$, for its derivative along the
 face, so its function must accept dual numbers in $\mathbf x$.
@@ -830,10 +838,11 @@ the absolute tolerance $10^{-8}$, and of the tensor at the start within $10^{-8}
 $\lvert\mathbf K_{i,f}\hat{\mathbf n}\rvert$, and refuses the problem otherwise, naming the
 face and its tag (§7.1.3): a plane normal to an axis of the material passes, one oblique
 to two axes of different laws does not. On a moving mesh the tag keeps its plane: its
-faces must be normal to one coordinate axis, and the velocity component along that axis is held at zero at each of
-its nodes under every closure, a prescribed mesh velocity included (§11.3.5, §11.7.7). On
-a line, where no gradient is fitted, a symmetry tag is an adiabatic, impermeable tag like
-one the set does not name, on the same code path.
+faces must share one normal, and the velocity component along it is held at zero at each of
+its nodes. The plane may lie at any angle under either closure (§11.3.5), but under a lateral
+shrinkage law (§11.3.3) and under a prescribed mesh velocity (§11.7.7) its normal must be a
+coordinate axis. On a line, where no gradient is fitted, a symmetry tag is an adiabatic,
+impermeable tag like one the set does not name, on the same code path.
 
 **The axis.** On a meridian section (§13.2.6) `cell_mesh` tags `:axis` every boundary face
 whose nodes all lie at $r=0$, without calling `tag` for it, and refuses a `tag` that returns
@@ -893,7 +902,8 @@ state from $T_i(0)$ (the temperature, or the inventory $H_i=\sum_j m_{j,i}h_j(T_
 under `energy_state = :enthalpy`), writes the history pair under a lateral law
 (§12.8.3) and the node positions on a moving mesh, and then sets the algebraic
 unknowns consistent with them (`consistent_state!`: the area and lateral rate,
-the radiative face fluxes, the node velocities; §15.4). For example:
+the radiative face fluxes, the node velocities or the cells' multipliers; §15.4). For
+example:
 
 ```julia
 using Pyrolysis
@@ -995,7 +1005,7 @@ solid (§11.7.4), so no relative flux crosses them. The masses
 $m_{j,i}\equiv0$, $j\notin\mathcal H_{R(i)}$, are therefore an invariant of the
 equations. The solver makes them exact: the state mapping reads them as zero, their
 rows are identity rows, and the Jacobian pattern keeps only their diagonals
-(§13.10.2, §15.3.2, §15.11). A cell that holds no gas has no pore state: the
+(§13.10.2, §15.3.2, §15.10). A cell that holds no gas has no pore state: the
 initial pore-volume validation, the domain test's pore and transport-domain checks,
 the pressure-error norm and the transport-support check skip it (§9.10), so a
 sample on a substrate with no pore volume is a supported deck. Held components that
@@ -1109,8 +1119,9 @@ its `:front` end as the surface; with the two swapped, the surface and back seri
 swap and the fields $T$, $m$ are unchanged. On a line the node positions `z`, the
 corrections `correction_velocity` and `extras.thickness_history` are masked
 (`NaN`) beyond the outermost live node of the line's last face, the face at its
-last node, in node order whatever its tag; on a mesh of more dimensions
-`thickness_history` is `NaN`.
+last node, in node order whatever its tag; on a moving mesh of more dimensions that
+declares its columns `thickness_history` is the mean of their lengths, and on every
+other mesh of more dimensions `NaN`.
 
 **Every tag.** Each boundary tag has, at every saved time, the current area of its
 live faces, $A_t=\sum_{f\in t}A_f$ (`sol.boundary_area[tag]`); the per-tag means
@@ -1137,6 +1148,42 @@ of an end its height. The smallest extent of a
 live cell (§15.5.6) is `extras.min_cell_thickness`, on a meridian section a length of the
 section.
 
+**The shape of a moving mesh.** On a moving mesh of more dimensions `extras.corner_fraction`
+is the smallest corner fraction of a live cell, $\min_i\varsigma_i$ (§11.8), `NaN` on a line
+and on a fixed mesh; the solve ends where it falls to 0.05. Where the moving mesh declares
+its columns (§13.9.6), the solution also reports the lines of nodes along them and the faces
+across them, the rows (on every other mesh `sol.columns` is empty and the two series of the
+rows are `NaN`):
+
+- `sol.columns` has one row per line of nodes: `base`, the reference coordinates of the node
+  $n$ the line starts from, the one at rest where the closure holds one, and `thickness`, at
+  every saved time the chord from that node to the line's far one, projected on the unit
+  vector $\hat{\mathbf d}_n$ between the two at the reference positions: the length the
+  thickness stop reads (§14.6).
+- `extras.thickness_history` is the mean of those lengths, each weighted by the part of the
+  base its line stands on, $\sum_f\lvert\mathbf s_{q(n),f}\cdot\hat{\mathbf d}_n\rvert$ over the
+  faces $f$ of the base at the node $n$, with $\mathbf s_{q,f}$ their sweep vectors at the
+  reference positions, and by equal shares of each face where the base has no area, the axis
+  of a meridian section. Under the column closure, which keeps every line of nodes along its
+  column, that mean is the body's volume over its base on a slab and on a meridian section
+  whose columns run along the axis; under the potential closure and under a prescribed mesh
+  velocity, where a line may leave its column, it is the mean of the columns' lengths and
+  not that volume.
+- `extras.row_tilt` is the largest tilt $\vartheta_{\text{row}}$ of a row [rad], the angle
+  between the normal of a face across the columns and its normal at the reference positions,
+  over every such face, and `extras.row_alternation`, on a mesh of two dimensions, how far
+  the rows alternate from one column to the next, a slope (§13.6.1), with gas transport or
+  without.
+
+The solve's stops read every accepted step and these series the saved times alone, and the
+tilt of the rows is a transient that two saved times can miss. On the Douglas fir section
+with open sides and its grain along its width, moving with its solid on $20\times10$ cells
+over 600 s at a pressure tolerance of 10 Pa
+(`douglas_fir_section(20, 10; grain = true, fixed = false, t_end = 600.0)`), the tilt read
+at 60, 120, 300 and 600 s is 1.3°, 3.4°, 8.6° and 3.3°, and its largest over the accepted
+steps 20.3°, at 413 s; on $40\times20$ cells that largest is 31.2°, at 423 s.
+`saveat = Float64[]` records the series at every accepted step.
+
 **On a mesh of more dimensions** the series are not reconstructed afterwards. The
 integrator keeps the state it ends on, and an observer of each accepted step, run after
 the step's callbacks, takes the state at each output time the step reached (the time
@@ -1153,28 +1200,37 @@ derived from them on demand (`snapshot`). On a mesh of two dimensions the areas,
 flows and the extensive series (the outflows, the inventories and the ledger, a
 snapshot's masses) are those of the mesh's cross-section measure: of its depth on a
 planar mesh, 1 m by default, and of its wedge on a meridian section, the full turn by
-default, whose areas are those of surfaces of revolution (§13.2.5, §13.2.6).
+default, whose areas are those of surfaces of revolution (§13.2.5, §13.2.6). Under a
+lateral shrinkage law the depth is the one in force at each time, $A_0\lambda_A$
+(§10.6.2), in every series and in a snapshot, whose `cross_section` gives it; so
+`mass_loss_rate` is per unit of the present area of the surface faces, the depth's change
+included, and `extras.MLR_gauge` per unit of their initial area (§10.8.2).
 
-**The gas monitors.** On a fixed mesh of more dimensions the gas crosses the faces of
+**The gas monitors.** On a mesh of more dimensions the gas crosses the faces of
 the tags whose mass conditions let it (§12.4), and `boundary_outflow`, `mass_loss_rate`
-and the per-tag exchange series read it as on a line. The gas diagnostics `sol.gas`
+and the per-tag exchange series read it as on a line. On a mesh of two dimensions that the
+column closure moves the boundary faces move with the solid, and the gas is all that
+crosses them (§13.6.1). The gas diagnostics `sol.gas`
 (`src/Outputs/gas_diagnostics.jl`) hold on every mesh the per-tag series
 `sol.gas.boundary[tag]` (the species fluxes, the surface partial pressures, the Darcy
 velocity, the carried enthalpy, heat and energy, and the surface solve's residual and
 iterations), the species ledger's inventories, production, escape and ingress (§9.11),
-and three series per saved time: `pressure_min` and `pressure_max`, the smallest and the
+and four series per saved time: `pressure_min` and `pressure_max`, the smallest and the
 largest pore pressure of the derived state over the live cells [Pa], `NaN` where the
-material holds no gas, and `orthogonality`, the largest K-orthogonality defect of the
-faces that carry gas [rad] (§13.6.1), zero on a line with gas transport and `NaN`
-without it. The per-cell and per-face arrays (the porosity, the pressures and the
+material holds no gas; `orthogonality`, the largest K-orthogonality defect of the
+faces that carry gas [rad]; and `dropped_conductance`, the largest share $\eta_{\text{dr}}$
+of such a face's conductance along the grain that its two-point flux leaves out, reported
+on a fixed mesh too, where no stop reads it (§13.6.1). Both are zero on a line with gas
+transport and `NaN` without it.
+The per-cell and per-face arrays (the porosity, the pressures and the
 fractions of every cell, `peclet` and `numerical_diffusion` of every face) are
 a line's and are empty on a mesh of more dimensions; there the pore pressure `P`, the
 porosity `φ` and the partial pressures `p` of every cell are a snapshot's, `NaN` in a
 dead cell and in every cell of a material without gas, so that two snapshots are
 compared field by field with `isequal`.
 
-**Without gas transport** (a material without gas, one whose gas cannot move, and every
-moving mesh of more dimensions, where `setup` refuses gas transport, §11.3.5) a gas a
+**Without gas transport** (a material without gas, or one whose gas cannot move, which runs
+on the moving meshes where `setup` refuses gas transport as well, §11.3.5) a gas a
 reaction produces stays in its cell and stores its heat there. On a fixed mesh and on a
 mesh that moves with the solid no mass then crosses a boundary face:
 `boundary_outflow` is zero on every tag and `mass_loss_rate` zero where the mesh has a
@@ -1320,7 +1376,7 @@ analogy, or is explicit data, a constant, a temperature law or an `AtFace` funct
 of the face position and time. Mass conditions and films apply on every boundary tag
 of a mesh, one closure per tag, their parameters bound and validated face by face
 (§12.4, §12.7.5); on a mesh of more dimensions a pooling film applies only on a tag
-that looks along the last coordinate direction (§12.3.3). A hydraulic
+of a fixed mesh that looks along the last coordinate direction (§12.3.3). A hydraulic
 resistance specifies whether it relates Darcy velocity or mass flux to the
 pressure drop. A single surface temperature represents
 LTE at the wall; incoming enthalpy uses the complete reservoir state.

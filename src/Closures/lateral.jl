@@ -2,7 +2,7 @@
 # Variable cross section
 # ============================================================================
 
-# Half-width of the band outside [0, 1] into which the column conversion is
+# Width of the band on each side of [0, 1] into which the conversion is
 # clamped before the lateral law: the clamp is the identity on every physical
 # conversion and bounds the law's argument on trial states.
 const LATERAL_CLAMP_WIDTH = 1e-3
@@ -25,9 +25,12 @@ row's own rate is exactly `θ_A A`. `χ̄_c` is `χ̄` smoothly clamped into
 is smoothly floored at `M_floor`. Both rows read every cell's history pair,
 the lateral one also its rates: they are the system's two dense rows. On a mesh
 of two dimensions the sums run over every cell of the mesh and `A₀` is the
-mesh's cross-section measure, the depth of a planar section or the wedge angle
-of a meridian section, so that `A/A₀` is the law's ratio on every mesh
-([`LateralStretch`](@ref)).
+mesh's cross-section measure, the depth `Θ₀` of a planar section or the wedge
+angle of a meridian section, so that `A/A₀` is the law's ratio on every mesh
+and its square root the section's uniform lateral stretch
+([`LateralStretch`](@ref)): the depth in force is then `Θ₀ √(A/A₀)`
+([`LateralMeasure`](@ref Pyrolysis.Meshes.LateralMeasure)), and a meridian
+section keeps its wedge angle, its radii taking the stretch.
 
 `dry_gas` flags the dry pyrolysis gases, the gases the solids give off
 through the reaction graph ([`dry_gas_flags`](@ref)).
@@ -42,11 +45,13 @@ end
 """
 	LateralShrinkage(material, A₀, M₀)
 
-The cross section of initial area `A₀` [m²] of a column holding the initial
-dry solid mass `M₀` [kg]. The material's law must be positive and finite on
-`[−w, 1 + w]` and equal one at zero conversion, and the column must hold dry
-solid. The dry gases are those of [`dry_gas_flags`](@ref), which throws when a
-gas descends from the solids and from another reactant as well.
+The cross section of a mesh of initial cross-section measure `A₀` (a line's
+area [m²], a planar section's depth [m], a meridian section's wedge angle
+[rad]) whose cells together hold the initial dry solid mass `M₀` [kg]. The
+material's law must be positive and finite on `[−w, 1 + w]` and equal one at
+zero conversion, and the cells must hold dry solid. The dry gases are those of
+[`dry_gas_flags`](@ref), which throws when a gas descends from the solids and
+from another reactant as well.
 """
 function LateralShrinkage(material::Material{NC}, A₀::Real, M₀::Real) where {NC}
     law = material.lateral_shrinkage_law

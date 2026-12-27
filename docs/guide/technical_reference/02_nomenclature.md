@@ -66,7 +66,7 @@ Conventions:
 
 | Symbol | Meaning | SI units |
 |---|---|---|
-| $A$ | Cross-sectional area of the 1D column (the mesh's cross-section measure; an algebraic unknown under a lateral-shrinkage law); on a mesh of two dimensions the measure is the depth of a planar section or the wedge angle $\Theta$ of a meridian section (§13.2.1) | m², m, sr or rad (§13.2.1) |
+| $A$ | Cross-sectional area of the 1D column (the mesh's cross-section measure; an algebraic unknown under a lateral-shrinkage law); on a mesh of two dimensions the measure is the depth of a planar section or the wedge angle $\Theta$ of a meridian section (§13.2.1). Under a lateral-shrinkage law $A$ is an unknown there too, with $A/A_0$ the law's ratio: a planar section's depth is then $A_0\lambda_A$, and a meridian section's wedge angle stays $A_0$ (§10.6, §11.3.3) | m², m, sr or rad (§13.2.1) |
 | $A_0$ | Initial / calibration-reference cross-sectional area (fixed at setup) | m² |
 | $A_f$, $A_n$ | Area of face $f$ ($A$ in planar coordinates; $2\pi r A$, $A r^{2}$ on cylindrical and spherical lines; on a planar mesh of quadrilaterals the edge's length times the depth $A$, on a meridian section $\Theta L_f(r_1+r_2)/2$, the surface of revolution of an edge of length $L_f$ between radii $r_1$ and $r_2$ within the wedge, zero on the axis; §13.2.5, §13.2.6). On a line face $n$ sits at node $n$, so the balance rows' $A_i$, $A_{i+1}$ are the areas of the two faces of cell *i* (overload A3) | m² |
 | $A_{\alpha\beta}$, $A_i$ | Arrhenius pre-exponential factor for reaction *i* (or *αβ*) | s⁻¹ |
@@ -83,6 +83,8 @@ Conventions:
 | $b_1,\dots,b_6$ | Coefficients of the saturation curve of water, (6.12) | – |
 | $C_i$ | Heat-capacity sum of cell *i*, $\sum_j m_{j,i} c_{p,j}(\tilde T_i)$ at the trial temperature, smoothly floored at $C_{\text{floor},i}$ | J·K⁻¹ |
 | $\mathbf C_{i,f}$, $c_{i,a}$ | Tensor of a gas transport coefficient of cell *i* at face *f* (a wall coefficient, the molecular resistance or the Darcy mobility) under the material's frames on a mesh of more dimensions, $\sum_a c_{i,a}\mathbf p_a\mathbf p_a^{\mathsf T}$, with $c_{i,a}$ the cell's coefficient along material axis $a$; the face's interface law reads $\hat{\mathbf n}\cdot\mathbf C_{i,f}\hat{\mathbf n}=\sum_a c_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$ (§9.6) | as the coefficient |
+| $c_{\text{tp}}$, $c_{\text{dr}}$ | Two-point and dropped coefficient of a gas transport coefficient at a face: the parts of $\mathbf C\hat{\mathbf n}=c_{\text{tp}}\,\hat{\mathbf c}+c_{\text{dr}}\,\hat{\mathbf t}$ along the line the face's flux is taken along (unit vector $\hat{\mathbf c}$) and along the face (unit vector $\hat{\mathbf t}$); the two-point flux carries the first (§13.6.1; overload C1) | as the coefficient |
+| $c_g$ | Conductance of a gas transport coefficient along the grain, the first of the material's axes that has a part in the mesh's directions (§13.6.1; overload C1) | as the coefficient |
 | $C_{\text{floor},i}$ | Capacity floor of cell *i*, $\rho c_{p,\text{floor}} V_i(0)$ (§5.4.3, §13.10.4) | J·K⁻¹ |
 | $C_{\text{reg},i}$ | Regularizing capacity of the extended caloric relation: zero while the cell's guaranteed heat capacity is at least $2C_{\text{floor},i}$, rising to $C_{\text{floor},i}$ as that capacity vanishes (§5.4.3, §13.10.4, §16.4) | J·K⁻¹ |
 | $c_{r,i}$ | Lineage coefficient of reaction *r* in cell *i*: its reference as a fraction of the cell's initial condensed mass (§6.5.5) | – |
@@ -96,22 +98,25 @@ Conventions:
 | $d$, $d_L$, $d_R$, $d_o$, $d_n$, $d_{LR}$ | Distance from cell center to face (left/right, owner/neighbour) / between adjacent cell centers (overload D1) | m |
 | $d_m$, $d_H$, $d_m^{\text{rel}}$, $d_H^{\text{rel}}$ | Mass and energy defects of the conservation audit, and each over the largest term of its balance (§16.3.3, §16.5.4; overload D1) | kg; J; – |
 | $\mathbf{d}_k$ | Transmission image of neighbour *k* in a cell's least-squares gradient: the vector between the cell centres, moved across a material interface for the jump of the normal slope; across a symmetry or axis face the mirror image $2d\,\hat{\mathbf n}$, $d$ the centre-to-face distance (more dimensions, §13.6.4; overload D1) | m |
+| $\hat{\mathbf d}_n$ | Unit direction of the column of node *n* on a mesh that declares its columns, the direction the column closure keeps the node's velocity to (§11.3.5; overload D1) | – |
 | $E$, $E_{\alpha\beta}$, $E_i$ | Activation energy for reaction *i* | J·mol⁻¹ |
 | $E_i$ (assembly) | Energy right-hand side of cell *i*, $S_{E,i} - \sum_f s_{if} A_f F^E_f$: its sources plus its face energy fluxes (§1.4.4, §7.3.3, §13.3.4) | W |
 | $e$ | Euler's number / base of natural log (literal) | – |
 | $\mathcal{E}_i(T; m)$ | Extended caloric relation of cell *i*: its sensible-enthalpy inventory as a function of the temperature at the masses $m$, $\sum_j (m_j)^{+} h_j(T) + C_{\text{reg},i}(m)(T - T_{\text{ref}})$ (§13.10.4, §14.3.3) | J |
 | $F$ | Radiative view factor (overload F1) | – |
 | $F_b(x)$ | Film factor $x/(e^x - 1)$ of the blowing models (§12.3.3; overload F1) | – |
-| $F_i$ | Deformation gradient of cell *i* (planar meshes of more dimensions, `setup`'s `deformation`; refused on a meridian section; §15.3.2; overload F1) | – |
+| $F_i$, $\mathbf F_i$ | Deformation gradient of cell *i* (moving meshes of more dimensions, `setup`'s `deformation`); on a meridian section the gradient in the section, the circumferential stretch following from the node positions (§11.3.5, §15.3.2; overload F1) | – |
 | $F_f$, $F_{j,f}$ | Face flux per unit area along the face normal (of component *j*: the mass flux the kernels write) | (flux units)·m⁻² |
 | $F^E_f$, $F^E_{\text{rel},f}$ | Face energy flux per unit area along the normal, $q_f + \sum_j F_{j,f} h_j(T_f)$: conduction (at an interior face with the gas transport's added conduction $D_f (T_o - T_n)/(d_o + d_n)$) plus the sensible enthalpy the mass fluxes carry; $F^E_{\text{rel},f}$ its relative-flux part (§1.4.4, §7.3.3, §11.6.4, §16.5.1) | W·m⁻² |
 | $\mathcal{F}_{\text{live}}$ | Set of live boundary faces: for each boundary face of the mesh, the face that bounds the live cells on its side (§16.3.2) | – |
 | $f$ | Generic field, or Newton-residual function $f(T_s)$ ($\Phi$ where the face index $f$ is in the same formula) | varies |
 | $G_i$ | Cumulative dry pyrolysis gas produced by cell *i*: first member of the conversion-history pair (variable cross section) | kg |
 | $\mathbf G_s$ | Derivative of a prescribed temperature along a held face at its centre: the part tangential to the face of the gradient of the prescribed field there (§7.1.3) | K·m⁻¹ |
+| $\mathbf G_f$, $\mathbf G_3$ | Gradient at face *f* of the map from the reference mesh to the moving one, $[\mathbf t\;\mathbf c]\,[\mathbf t_0\;\mathbf c_0]^{-1}$, with $\mathbf t$ the face's edge, $\mathbf c$ the vector between its two cells' centres (from its cell's centre to its own on a boundary face) and the subscript 0 the reference mesh; and its extension $\operatorname{diag}(\mathbf G_f,\lambda_\perp)$ by the direction the section does not resolve (§7.1.3; overload F1) | – |
 | $\mathcal{G}$ | Gas-exchange conductance of the pooling film without outflow, for a gas with the free stream's molar mass that diffuses as fast as heat (`PoolingFilm` keyword `g`, default 0.0109; the heat–mass analogy gives $h/\bar c_{p,\infty}$) (§12.3.3) | kg·m⁻²·s⁻¹ |
 | $g_{\psi}$ | Mass-film conductance of a face under the pooling model, $\psi\,\mathcal{G}\,s_v^{n_D}$ (§9.4.2) | kg·m⁻²·s⁻¹ |
 | $g$ | Gravitational acceleration (Darcy buoyancy, comparison only) | m·s⁻² |
+| $g$ (geometry) | Geometric dimension of a mesh of quadrilaterals, the dimension of the body it describes: 2 for a planar section, 3 for a meridian one (`geometric_dimension`; §10.6, §11.3.3; the $d$ of the volume identity of §13.2.5; overload G2) | – |
 | $g(x)$ | One-sided onset of the depletion limiter, $x = \xi/\xi_{\text{th}}$ (§6.3) | – |
 | $H(\cdot)$ | Heaviside step (implemented as smooth tanh ramp; overload H2) | – |
 | $H_{\text{min},i}(T)$, $H_{\text{max},i}(T)$ | Smooth lower / upper temperature gates of reaction *i*, tanh ramps at $T_{\text{min},i}$, $T_{\text{max},i}$ (§6.2.2; overload H2) | – |
@@ -170,6 +175,7 @@ Conventions:
 | $\mathsf{N}_i$ | Normal matrix of the least-squares gradient of cell *i*, $\sum_k w_k \mathbf{d}_k \mathbf{d}_k^{T}$, a mirror image contributing $\hat{\mathbf n}\hat{\mathbf n}^{T}$ (§13.6.4) | – |
 | $n$ | Number of finite-volume cells | – |
 | $n_c$ | Number of colors of the colored Jacobian (§15.6) | – |
+| $n_{\rm ax}$ | Number of coordinate axes that some node of a moving mesh of quadrilaterals moves along, 1 or 2 (§15.6) | – |
 | $n_{\text{layer}}$ | Number of cells across a layer of the equidistribution correction; its gain is $n_{\text{layer}}^{2}/\tau_{\text{eq}}$ (§11.7.2; overload N1) | – |
 | $n_{\text{nodes}}$, $n_{\text{faces}}$ | Number of mesh nodes / faces (= n+1 in 1D) | – |
 | $n_{i,j}$, $n_s$ | Reaction order of reaction *i* w.r.t. reactant *j*, an order on the conversion for $n \ne 1$ | – |
@@ -180,7 +186,8 @@ Conventions:
 | $p_{\text{sat}}(T)$, $p_{\text{eq}}(X,T)$ | Saturation pressure of a liquid / partial pressure of its vapour in sorption equilibrium, $a\,p_{\text{sat}}$, (6.11)–(6.12) | Pa |
 | $\mathbf p_a$ | In-plane part of material axis $a$ at a face centre: the first $D$ components of $\hat{\mathbf e}_a$ there (§7.1.3) | – |
 | $p_c$, $T_c$ | Critical pressure and temperature of water (22.064 MPa, 647.096 K), (6.12) | Pa; K |
-| $\mathbf Q$, $\hat{\mathbf e}_a$ | Frame of the material's axes at a reference position (the problem's `orientation`): a 3 × 3 matrix whose columns $\hat{\mathbf e}_1$, $\hat{\mathbf e}_2$, $\hat{\mathbf e}_3$ are the axes in priority order, written in the mesh's directions followed by the one it does not resolve (§7.1.3) | – |
+| $\mathbf Q$, $\hat{\mathbf e}_a$ | Frame of the material's axes at a reference position (the problem's `orientation`): a 3 × 3 matrix whose columns $\hat{\mathbf e}_1$, $\hat{\mathbf e}_2$, $\hat{\mathbf e}_3$ are the axes in priority order, written in the mesh's directions followed by the one it does not resolve; at a face of a moving mesh the frame convected there, $\hat{\mathbf e}^0_a$ then its axes at the start (§7.1.3) | – |
+| $\boldsymbol\Pi_n$ | Orthogonal projection on the directions node *n* of a moving mesh of more dimensions is free to move in: the unit matrix at a free node, $\hat{\mathbf d}_n\hat{\mathbf d}_n^{\mathsf T}$ under the column closure, zero at a node at rest (`NodeDirections`; §11.3.5) | – |
 | $Q_{\text{rxn}}$ | Volumetric reaction heat source, $-\sum h_r r_r$ | W·m⁻³ |
 | $Q_{\text{pc}}$ | Volumetric heat source of the phase changes, $-\sum h_{\text{pc}} r_{\text{pc}}$, (6.17) | W·m⁻³ |
 | $Q_{\text{rad}}$ | Volumetric radiative source, absorption less emission, (8.2) | W·m⁻³ |
@@ -190,11 +197,14 @@ Conventions:
 | $q^{\text{in}}_e$, $q^{\text{in}}_b$ | Diffuse radiation arriving from outside at the exposed / back face: $F\sigma T_\infty^4$ per `RadiativeBC` and $q_{\text{inc}}$ per diffuse `RadiativeFluxBC` (§8.4) | W·m⁻² |
 | $q_{\text{scale}}$, $q^{\text{arr}}$ | Scale of the radiation rows' tolerance, and the radiation arriving from outside at the exposed face and an open back that sets it (§8.7.3) | W·m⁻² |
 | $R_b$ | Blowing ratio $h_{\text{eff}}/h$ of a convective condition's blowing model, 1 at zero species fluxes (§12.3.3; the code's $\chi$, overload B1) | – |
+| $R_c$ | Contact resistance $1/h_c$ of a face on an interface between regions (§7.1.2, §13.7.1; overload R2) | m²·K·W⁻¹ |
+| $\mathcal R$ | Ratio of the conductances along and across the grain of a gas transport coefficient (§13.6.1; overload R2) | – |
 | $R_g$ ($R$, $R_{\text{gas}}$) | Universal gas constant (= 8.31446261815324) | J·mol⁻¹·K⁻¹ |
 | $\mathrm{RH}$ | Relative humidity of a reservoir, $x_{v,\infty}P/p_{\text{sat}}(T_\infty)$ (§6.7.6, §12.4) | – |
 | $r$, $r_i$ | Reaction rate (per unit volume) of reaction *i* | kg·m⁻³·s⁻¹ |
 | $r_{\text{pc}}$ | Rate of a phase change, liquid to vapour per unit volume, positive on evaporation or desorption, (6.15) (the code's `ω_v`) | kg·m⁻³·s⁻¹ |
 | $r$ (geometry), $r_1$, $r_2$ | Radius: the node position of a cylindrical or spherical line, the first coordinate of a meridian section $(r,z)$; $r_1$, $r_2$ the radii of a face's two nodes, $r_{\text{in}}$, $r_{\text{out}}$ the inner and outer radii of a polar mesh (§13.2, §13.9.7; overload R1) | m |
+| $r_i^c$; $r_f$, $r_{f,0}$ | Radius of the centre of cell *i* of a meridian section; of the centre of face *f*, and in the reference mesh (§7.1.3, §11.3.5; overload R1) | m |
 | $r_{\text{hi}}$, $r_{\text{lo}}$ | Activation bounds of the equidistribution correction, fractions of a cell's initial thickness (defaults 0.3, 0.1) | – |
 | $S$ | Sutherland constant (= 110.4 K, air) in the viscosity law | K |
 | $S_j$, $S_{j,i}$ | Species source term for component *j* (in cell *i*), $\sum_r \nu_{r,j} r_r \pm r_{\text{pc}}$ (= $\omega_{j,i}$); the rows carry the cell's reaction source $\omega_{j,i} \tilde V_i$ [kg·s⁻¹] | kg·m⁻³·s⁻¹ |
@@ -222,6 +232,7 @@ Conventions:
 | $u$ | Flat DAE state vector | mixed |
 | $du$ | Time derivative of state vector | mixed |
 | $V$, $V_i$, $V_i(0)$ | Cell volume (of cell *i*; initial) | m³ |
+| $\dot{\mathbf V}$ | Volume rates the node velocities of a closure have to sweep, one per live cell: the right-hand side of the consistent multipliers (§15.4) | m³·s⁻¹ |
 | $\tilde V_i$ | Smoothly floored cell volume, $\operatorname{smooth\_floor}(V_i, 10^{-8} V_i(0))$, the volume the concentrations and the reaction sources use (code `V_eval`; §5.13.1, §13.10.2, §13.10.3) | m³ |
 | $v_g$ | Bulk (Darcy, superficial) gas velocity at a face | m·s⁻¹ |
 | $v_s$ | Solid (skeleton) velocity; at the nodes $v_s = w - c$ | m·s⁻¹ |
@@ -231,13 +242,17 @@ Conventions:
 | $v_{\text{out}}$ | Outward Darcy velocity a pressure condition drives at a boundary face (§12.5, §13.7.5) | m·s⁻¹ |
 | $v_{\text{rel},f}$ | Velocity of the solid relative to face *f* along its normal, $(v_s - w)\cdot\hat n_f = -c_f \hat n_f$ (§11.6.1) | m·s⁻¹ |
 | $W$ | The integrator's iteration matrix $J - M/(\gamma_{\text{RK}} \Delta t)$ | – |
-| $w$, $w_n$ | Mesh node velocity (at node *n*), $w = v_s + c$; an algebraic unknown on a moving mesh (overload W1) | m·s⁻¹ |
+| $W_{pp}$, $W_{pm}$, $W_{mp}$, $W_{mm}$ | Blocks of $W$ in the split linear solve, rows then columns, *p* the physics' unknowns and *m* the mesh's (§15.9) | – |
+| $W_n$ | Lumped volume of node *n* over the live cells, the weight of its velocity in the closures' norm (§11.3.5; overload W1) | m³ |
+| $w$, $w_n$ | Mesh node velocity (at node *n*), $w = v_s + c$; an algebraic unknown on a moving line and under a prescribed mesh velocity, a function of the multipliers $\phi_i$ where a closure moves a mesh of more dimensions (overload W1) | m·s⁻¹ |
 | $w_k$ | Weight $\lvert\mathbf{d}_k\rvert^{-2}$ of neighbour *k* in the least-squares gradient (§13.6.4); a quadrature weight in §16.5.3 (overload W1) | m⁻²; – |
 | $w_h$ | Share of a collimated or cone heater's flux carried by beam *h*, $\sum_h w_h = 1$ (§8.4.2; overload W1) | – |
 | $X$, $X_0$ | Moisture content of a phase change's liquid over its weighted sorbing solids, (6.10) / the activity laws' vanishing scale (`X0`, default $10^{-4}$) | kg·kg⁻¹ |
 | $X_{\alpha}$ | Volume fraction (FDS/Gpyro V2 comparison notation, Greek subscript; internally $v_j$) | – |
 | $x$, $y$ | Transverse/lateral coordinates (the coordinates of a planar mesh of quadrilaterals, the polar meshes included, and comparison text) | m |
 | $x_a$ | Conversion of reactant $a$ against its reference, $\xi_a/\xi_{\text{ref}}$ (§6.4) | – |
+| $\mathbf X_i$ | Jacobian matrix of the multilinear map of cell *i* at its centre, on a mesh of more dimensions; $J_{i,c}$ the determinant of the map's Jacobian matrix at its corner *c* (§11.3.5, §11.8) | m; m², on hexahedra m³ |
+| $x_0$ | Coordinate, across the columns, of the plane a section shrinks towards under a lateral-shrinkage law; zero on a meridian section (§10.6, §11.3.3) | m |
 | $x_J$ | Join of the depletion limiter's onset, in units of its threshold (`join`, default 1; §6.3.2) | – |
 | $x_j$, $x_{j,s}$, $x_{j,\infty}$ | Mole fraction of gas component *j* in the pooling film, at the face and in the reservoir (§9.4.2, §12.3.3); $x_{v,\infty}$ that of the vapour of a phase change in the reservoir (§6.7.6) | – |
 | $x_{\text{th}}$, $\delta_x$ | Conversion scales of the depletion limiter's onset and finite base (`conversion_threshold`, `conversion_base`; §6.3.2) | – |
@@ -282,9 +297,11 @@ Conventions:
 | $\epsilon_{\xi}$, $\epsilon_T$, $\epsilon_G$ | Slope scales of the van Albada reconstruction for the concentrations, the temperature and the history values: the square of a tolerance over the upwind cell's reference thickness (§11.6.2; overload E1) | (field units)²·m⁻² |
 | $\epsilon_{\text{LS}}$ | Relative regularization of the least-squares normal matrix, 10⁻⁸ (`GRADIENT_REGULARIZATION`), switched on smoothly by the fit's conditioning (§13.6.4; overload E1) | – |
 | $\eta$ | Guard of the distance-weighted harmonic face means, 10⁻²⁰ in the property's units (`FACE_MEAN_GUARD`; §1.4.4, §5.12, §7.1.2); in §17 the relative finite-difference step (overload E2) | property units |
+| $\eta_{\text{dr}}$ | Dropped share of a face that carries gas, $\lvert c_{\text{dr}}\rvert/c_g$: the conductance the two-point flux leaves out over the conductance along the grain (`dropped_conductance`; §13.6.1; overload E2) | – |
 | $\theta$, $\theta_i$ | Volumetric strain rate (dilation) of cell *i*, $(1/V) dV/dt$ (bold $\theta$ in §17 is the parameter vector; overload A2) | s⁻¹ |
 | $\theta_A$ | Column-global **radial** volumetric strain rate, $(1/A) dA/dt$ (an algebraic unknown under a lateral-shrinkage law) | s⁻¹ |
 | $\theta_L$ | **Axial** volumetric strain rate ($\theta - \theta_A$) | s⁻¹ |
+| $\theta_\perp$ | Strain rate normal to a section of two dimensions under a lateral-shrinkage law, the share of $\theta_A$ the section does not resolve and each cell's balance carries, $\theta_A(3-g)/2$: $\theta_A/2$ on a planar section, zero on a meridian one (§10.6, §11.3.3) | s⁻¹ |
 | $\theta_i^j$ | Stoichiometric coefficient (ThermaKin comparison notation; internally $\nu_{i,j}$) | – |
 | $\theta_1$, $\theta_2$ | Polar angles from the face normal bounding a cone heater, `Cone(θ₁, θ₂)` (§8.4.2; overload A2) | rad |
 | $\Theta$ | Wedge angle of a meridian section: the cross-section measure $A$ of a cylindrical mesh of quadrilaterals, in $(0,2\pi]$, $2\pi$ by default (§13.2.6) | rad |
@@ -295,6 +312,8 @@ Conventions:
 | $\Lambda_c$, $\Lambda_w$ | Centre and width of the pooling factor's logistic switch in $\Lambda$ (`PoolingFilm` keywords `Λc`, `Λw`, defaults 0.383, 0.102; §12.3.3) | – |
 | $\lambda$ ($\lambda_j$, $\lambda_{\text{face}}$, $\lambda_{\text{eff}}$) | Gas transfer (diffusion) coefficient | m²·s⁻¹ |
 | $\lambda_{\tau}$ | Factor of the layer equidistribution time, $\tau_{\text{eq},k} = \lambda_{\tau} L_{\text{layer}}/\vert \dot L_{\text{layer}}\vert $ at each estimate (`ActivationTime`, default 1.8; overload A6) | – |
+| $\lambda_A$ | Lateral stretch of a section of two dimensions under a lateral-shrinkage law, $(A/A_0)^{1/2}$ (§10.6, §11.3.3; overload A6) | – |
+| $\lambda_\perp$ | Stretch at a face of the direction a section does not resolve: the hoop stretch $r_f/r_{f,0}$ on a meridian section, $\lambda_A$ on a planar one under a lateral-shrinkage law, 1 otherwise (§7.1.3; overload A6) | – |
 | $\ell$ | Characteristic particle/pore diameter (Carman–Kozeny); in §17 the scalar loss | m |
 | $\mu$, $\mu_i$ | Gas dynamic (Sutherland) viscosity (of cell *i*; overload M2) | Pa·s |
 | $\bar\mu$ | Mean direction cosine of the two-stream closure, 2/3: a hemispherical flux is attenuated at $\alpha/\bar\mu$ (`DIFFUSIVITY` $=1/\bar\mu$; §8.3.1; overload M2) | – |
@@ -320,6 +339,7 @@ Conventions:
 | $\sigma$ | Stefan–Boltzmann constant (= 5.670374419×10⁻⁸) | W·m⁻²·K⁻⁴ |
 | $\sigma_s$ | Scattering coefficient (not modeled) | m⁻¹ |
 | $\sigma_{AB}$ | Lennard-Jones collision diameter | Å |
+| $\varsigma_i$ | Corner fraction of cell *i* of a mesh of more dimensions, $\min_c J_{i,c}/\overline{J_i}$, with $J_{i,c}$ the Jacobian determinant of its map at its corner *c* and $\overline{J_i}$ their mean: 1 on a parallelogram, 0 where the map is singular at a corner (`corner_fraction`; LaTeX `\varsigma`; §11.8) | – |
 | $\tau_{\text{eq}}$ | Equidistribution time of a layer in the correction (keyword `τ`; overload T1) | s |
 | $\tau_{\text{eq},1}$, $\tau_{\text{eq},2}$ | A layer's first and second estimate of its equidistribution time under `ActivationTime` (§11.7.5; overload T1) | s |
 | $\tau_i$ | Optical thickness of cell *i*, $\alpha_i \Delta z_i$ (always subscripted or called optical; overload T1) | – |
@@ -327,7 +347,9 @@ Conventions:
 | $\tau_w$ | Time in which bound water follows a change in its surroundings under a phase change (§6.7.3; overload T1) | s |
 | $\varphi$ | Porosity (gas void fraction), $1 - \sum_{S,L} \xi_j/\rho_{i,j}$ (U+03C6, LaTeX `\varphi`; overload A8) | – |
 | $\vartheta$ | Reduced temperature $1 - T/T_c$ of the saturation curve of water, (6.12) | – |
-| $\phi_i$ | Multiplier of cell *i* in the potential closure (multi-dimensional meshes only; U+03D5, LaTeX `\phi`; overload A8) | m²·s⁻¹ |
+| $\vartheta_{\text{row}}$, $\vartheta_k$ | Tilt of a row of a moving mesh: the angle between a face across the columns and its direction at the start; $\vartheta_k$ that angle, signed, at row face $k$ (§13.6.1, §12.9.1; overload A2) | rad |
+| $\phi_i$ | Multiplier of cell *i* in the closure of a moving mesh of more dimensions, the column closure or the potential closure (U+03D5, LaTeX `\phi`; overload A8) | m²·s⁻¹ |
+| $\varpi_i$ | Weight of cell *i* in the column closure's norm on a meridian section whose columns run along the axis of revolution, $(\bar r_i/R)^{-2}$, with $\bar r_i$ the mean radius of its nodes and $R$ the section's largest radius, both at the start; every cell counts alike elsewhere (§11.3.5; overloads B1, W1) | – |
 | $\chi$, $\chi_i$ | **Pyrolysis progress** in cell *i*, $G_i/m_{\text{dry},i}$ (cumulative dry-gas mass released per unit initial dry-solid mass) | – |
 | $\bar{\chi}$ | Column conversion, $\sum_i G_i / \sum_i m_{\text{dry},i}$ (the $m_{\text{dry}}$-weighted mean of $\chi_i$) | – |
 | $\bar{\chi}_c$ | Column conversion smoothly clamped into $[-10^{-3}, 1 + 10^{-3}]$ (`LATERAL_CLAMP_WIDTH`), the argument of the lateral-shrinkage law (§10.4) | – |
@@ -395,7 +417,7 @@ Conventions:
 | $x(0)$ | Value at the initial (reference) state, e.g. $V_i(0)$, $\Delta z_i(0)$, $m^s_i(0)$ |
 | $x^{+}$, $x^{-}$ (radiation) | Hemispherical flux toward the exposed face / toward the back ($I^+$, $I^-$, §8) |
 | $x^{+}$ | One-sided positive part, e.g. $\xi^{+}$, $(m)^{+}$ (zero at and below zero, the identity above the scale $\delta_i$); never a state after an event, which carries a hat |
-| $\hat x$ (hat) | The receiver's state after a deactivation merge ($\hat m_{j,k}$, $\hat V_k$, §14.3.3); $\hat n_f$ the unit normal of face *f* |
+| $\hat x$ (hat) | The receiver's state after a deactivation merge ($\hat m_{j,k}$, $\hat V_k$, §14.3.3); $\hat n_f$ the unit normal of face *f*, and on a bold letter a unit vector ($\hat{\mathbf n}$, $\hat{\mathbf c}$, $\hat{\mathbf t}$, $\hat{\mathbf d}_n$, $\hat{\mathbf e}_a$) |
 | $x^{\text{solid}}$ | Restricted to the condensed (solid and liquid) components |
 | $x^{\text{diff}}$, $x^{\text{adv}}$ | Diffusive / advective flux component |
 | $x^{E}$ | Energy (the face energy flux $F^E_f$) |
@@ -459,7 +481,14 @@ Conventions:
 | Tolerance of a frame's orthonormality, on every entry of $\mathbf Q^{\mathsf T}\mathbf Q-\mathbf I$ | — | 10⁻⁸ | – | `FRAME_TOLERANCE` |
 | Largest turn of the material's frame between the two cells of a face where gas moves, as the sine of the angle a group of axes turns | — | $\sin 50°$ | – | `FRAME_TURN` |
 | Tolerance of an aligned face: the sine of the angle between each group's $\sum_{a\in g}\mathbf p_a(\mathbf p_a\cdot\hat{\mathbf n})$, or $\mathbf C\hat{\mathbf n}$, and the line of the flux; and the share of a tensor's largest coefficient along the axes at and below which $\lvert\mathbf C\hat{\mathbf n}\rvert$ carries no flux along the normal | — | 10⁻¹⁰ | – | `ALIGNED_TOLERANCE` |
-| Largest K-orthogonality defect of the gas transport, at the start and, where the flux's direction changes with the state, at every accepted state | — | 1° | rad | `GAS_ORTHOGONALITY_TOLERANCE` |
+| Largest K-orthogonality defect of the gas transport at the start, on a fixed or a moving mesh; and, on a fixed mesh where the flux's direction changes with the state, at every accepted state | — | 1° | rad | `GAS_ORTHOGONALITY_TOLERANCE` |
+| Dropped share of a face's gas conductance along the grain above which a solve with gas transport on a moving mesh of two dimensions ends, read at every accepted state (§13.6.1) | $\eta_{\text{dr}}$ | 0.3 | – | `DROPPED_CONDUCTANCE_LIMIT` |
+| Alternation of the rows from one column to the next, the slope of a zigzag, above which such a solve ends, read at every accepted state (§13.6.1) | — | 0.2 | – | `ROW_ALTERNATION_LIMIT` |
+| Corner fraction of a live cell at which a solve on a moving mesh of more dimensions ends, and at or below which a moving mesh is refused at the start (§11.8) | $\varsigma_i$ | 0.05 | – | `CORNER_FRACTION_LIMIT` |
+| Smooth floor of the squared length of a convected material axis (§7.1.3) | — | 10⁻¹⁶ | – | `AXIS_FLOOR` |
+| Normal shared by the faces of a plane, a symmetry tag of a moving mesh or a slip wall `tag => :normal`: the least $\lvert\hat{\mathbf n}\cdot\hat{\mathbf n}'\rvert$ of a face's normal and the first face's, and the least $\lvert\hat n_k\rvert$ at which the plane counts as normal to coordinate axis $k$ (§11.3.5) | — | $1-10^{-12}$ | – | `_plane_normal` |
+| Wall against a column under the column closure: the squared cosine between the wall's normal and the column's direction $\hat{\mathbf d}_n$ is at most this where the wall contains the column and at least one less this where it stops it; a column between the two crosses the wall obliquely and is refused (§11.3.5) | — | 10⁻¹² | – | `_free_directions` |
+| Straightness of the columns a mesh declares: the largest part along the column, over its length, of a sweep vector of a cell's side that lies between two columns (§13.9.6) | — | 10⁻¹⁰ | – | `_COLUMN_TOLERANCE` |
 | Floor of a centre-to-face distance, fraction of its reference value | — | 10⁻⁸ | – | `DISTANCE_FLOOR_FRACTION` |
 | Floor of a cell volume, fraction of its initial value | — | 10⁻⁸ | – | `VOLUME_FLOOR_FRACTION` |
 | Length floor of a collapsed face or cell, fraction of the reference length $L_{\text{ref}}$ | — | 10⁻⁸ | – | `LENGTH_FLOOR_FRACTION` |
@@ -467,7 +496,7 @@ Conventions:
 | Smooth floor of the conductivity the gas transport and the gas-bearing boundary read, a cell's or its conductivity along the face normal | — | 10⁻⁶ | W·m⁻¹·K⁻¹ | `CONDUCTIVITY_FLOOR` |
 | Half-width of the clamp band of $\bar{\chi}_c$ | — | 10⁻³ | – | `LATERAL_CLAMP_WIDTH` |
 | Deactivation threshold | $\varepsilon_m$ | 10⁻² | – | `solve(...; threshold)` |
-| Near-threshold band under a moving correction | $\varepsilon_{\text{band}}$ | 0.1 | – | `CORRECTION_BAND` |
+| Near-threshold band under a moving correction and on a fixed mesh | $\varepsilon_{\text{band}}$ | 0.1 | – | `CORRECTION_BAND` |
 | Activation bounds | $(r_{\text{hi}}, r_{\text{lo}})$ | (0.3, 0.1) | – | `EquidistributionCorrection` |
 | Layer-time factor | $\lambda_{\tau}$ | 1.8 | – | `ACTIVATION_TIME_FACTOR` |
 | A fixed equidistribution time, for `EquidistributionCorrection(τ = …)` | $\tau_{\text{eq}}$ | 720 | s | `EQUIDISTRIBUTION_TIME` |
@@ -476,6 +505,9 @@ Conventions:
 | Scale of the finite power base | $\delta_b$ | 10⁻⁸ | kg·m⁻³ | `DepletionLimiter()` |
 | Diffusivity of the two-stream rows | $1/\bar\mu$ | 3/2 | – | `DIFFUSIVITY` |
 | Floor of the exposed face's transmissivity | — | 10⁻³ | – | `INTERFACE_FLOOR` |
+| Residual estimate at which the iteration of the split linear solve stops, over the right-hand side in the same scaled units (§15.9) | — | 10⁻⁹ | – | `SPLIT_TOLERANCE` |
+| Most products with the matrix that iteration takes before the whole matrix is factored (§15.9) | — | 10 | – | `SPLIT_PRODUCTS` |
+| Residual of the split solve's solution, formed with one product more, above which the whole matrix is factored (§15.9) | — | 10⁻⁸ | – | `SPLIT_ACCEPT` |
 
 ---
 
@@ -501,7 +533,9 @@ below is authoritative; writers must use the disambiguating subscript/context.
   immediately mapped to $\nu_{i,j}$. The one exception is §17 (sensitivity), where
   the bold $\theta \in \mathbb{R}^p$ is the vector of parameters and $\theta_q$ its *q*-th entry;
   the strain rate does not appear in that chapter. In Chapter 8 $\theta_1 < \theta_2$ are
-  the polar angles of a cone heater, never a cell's strain rate.
+  the polar angles of a cone heater, never a cell's strain rate. The tilt of a
+  mesh's row is an angle and is written $\vartheta_{\text{row}}$ ($\vartheta_k$ at row face $k$), never $\theta$; bare $\vartheta$
+  is the reduced temperature of (6.12).
 
 - **A — A3 [area vs. pre-exponential factor].** $A$ is the **cross-sectional
   area** and $A_f$ the area of face $f$; the Arrhenius pre-exponential is $A_i$ /
@@ -539,7 +573,11 @@ below is authoritative; writers must use the disambiguating subscript/context.
   `CouetteFilm` (default 1/2), which appears only inside $B_{\lambda} = 2\lambda \dot m'' c_{p,g}/h$
   in §12.3.3 and the User Guide's blowing passage, always with `CouetteFilm`
   named. The layer-time factor is never written $\Lambda$; $\Lambda$ is the pooling film's
-  face buoyancy (B1).
+  face buoyancy (B1). The stretches of a section of two dimensions always carry
+  their subscript: $\lambda_A$ is the lateral stretch under a lateral-shrinkage law and
+  $\lambda_\perp$ the stretch at a face of the direction the section does not resolve,
+  while a numeral or the axis index $a$ in the subscript ($\lambda_a$, $\lambda_{i,a}$) marks
+  the transfer coefficient along a material axis.
 
 - **ρ subscripts — A7 [bulk vs. intrinsic].** $\rho_j$ = bulk density (mixing,
   mixture density); $\rho_{i,j}$ = intrinsic/skeletal density (skeletal volume
@@ -583,7 +621,7 @@ below is authoritative; writers must use the disambiguating subscript/context.
   evaluated unclamped where admissibility is tested and floored smoothly at
   10⁻¹² where the pressure closure divides by it. The all-phase gas volume
   fraction $\sum v_j^{\text{gas}}$ is a different quantity and is not written $\varphi$. The
-  potential closure's per-cell multiplier (code `φ`) is written $\phi_i$ (U+03D5,
+  per-cell multiplier of the column and the potential closure (code `φ`) is written $\phi_i$ (U+03D5,
   LaTeX `\phi`); since the two glyphs are easily confused, $\phi$ appears only with
   its cell subscript and only in the multi-dimensional closure. The blowing
   models' film parameter, which the code calls `φ`, is written $B_{\lambda}$ or $B_{\Gamma}$
@@ -610,7 +648,8 @@ below is authoritative; writers must use the disambiguating subscript/context.
   denominator of a guarded harmonic face mean, in the units of the averaged
   property (10⁻²⁰), for thermal conduction. In
   §17 $\eta$ is the relative finite-difference step and $\eta_{\text{abs}}$ its absolute
-  floor; no face mean appears there.
+  floor; no face mean appears there. The share of a face's gas conductance the
+  two-point flux leaves out is written $\eta_{\text{dr}}$, always with its subscript.
 
 - **τ — T1 [optical thickness vs. equidistribution time].** $\tau_i$ with a cell
   subscript, or "optical thickness" in words, is $\alpha_i \Delta z_i$; $\tau_{\text{eq}}$ in the
@@ -620,6 +659,9 @@ below is authoritative; writers must use the disambiguating subscript/context.
   never a cell). $\tau_L$ is the optical thickness of a whole layer or slab, $\int\alpha\,\mathrm dz$
   over it (§8). $\tau_w$ (liquid subscript, §6.7.3) is the time in which bound water
   follows its surroundings. A time variable of integration is written $t$, never $\tau$.
+  In §15.9 alone $\tau_i$ is the absolute tolerance of row $i$, the $\text{atol}_r$ of
+  §15.5.4, in the test of the union's entries and in the norm $\lVert\cdot\rVert_\tau$ of the
+  split solve.
 
 - **M — M1 [molar mass vs. mass matrix vs. history].** $M$, $M_j$
   (and $M_{\text{face}}$, $M_{\infty}$) is molar mass; $M$ in the linear-algebra context of §15
@@ -630,7 +672,15 @@ below is authoritative; writers must use the disambiguating subscript/context.
 
 - **c — C1 [heat capacity vs. correction].** The specific heat capacity is
   always $c_p$ ($c_{p,j}$); bare $c$ (or $c_n$ at node $n$) is the node correction
-  $w - v_s$.
+  $w - v_s$. A gas transport coefficient at a face of a mesh of more dimensions
+  carries a label: $c_{\text{tp}}$ and $c_{\text{dr}}$ its two-point and dropped parts, $c_g$ its
+  value along the grain ($g$ for the grain, not the gas) and $c_{i,a}$ cell $i$'s
+  along material axis $a$. The hatted $\hat{\mathbf c}$ is the unit vector of the line a
+  face's flux is taken along and $\hat{\mathbf t}$ the unit vector along the face
+  (§13.6.1). In $\mathbf G_f$ alone (F1) the bold $\mathbf c$ is the vector between the two
+  cells' centres and $\mathbf t$ the face's edge; elsewhere the bold $\mathbf c$ is the
+  vector of the node corrections, and in §7.1.3 $\mathbf t$ the part of $\mathbf K\hat{\mathbf n}$
+  off the line of the flux.
 
 - **a — A9 [absorptivity vs. activation].** $a_j$, $a_{\text{eff}}$, $a_s$ (component,
   effective or surface subscript) are surface absorptivities; $a_i$, $a_n$ (cell
@@ -652,27 +702,49 @@ below is authoritative; writers must use the disambiguating subscript/context.
   $F_b(x) = x/(e^x - 1)$ is the film factor, $\psi$ the pooling factor ($\psi_0$ its
   floor) and $\Lambda$ the face buoyancy ($\Lambda_c$, $\Lambda_w$ the switch constants). Code
   keyword names (`λ`, `n_Γ`, `n_D`, `ψ0`, `Λc`, `Λw`) are kept as they are in
-  code wherever a keyword is meant.
+  code wherever a keyword is meant. The weight of a cell in the column closure's
+  norm, which the code calls `ψ`, is written $\varpi_i$, never $\psi$.
 
 - **d — D1 [distances vs. defects vs. least-squares vectors].** $d$ with a face
   or cell subscript ($d_L$, $d_o$, $d_{U,f}$, $d_{LR}$) is a distance;
   $d_m$, $d_H$ (and their relative forms $d^{\text{rel}}$) are the conservation audit's
   mass and energy defects (§16); the bold $\mathbf{d}_k$ is the centre-to-centre vector
-  of the least-squares gradient (§13.6.4).
+  of the least-squares gradient (§13.6.4). The bold and hatted $\hat{\mathbf d}_n$ is the
+  unit direction of the column of node $n$ (§11.3.5), where the bare $d_n$ is the
+  distance from the neighbour's centre to a face.
 
 - **F — F1 [view factor vs. fluxes vs. film factor vs. deformation].** Bare $F$
   is the radiative view factor; $F_f$, $F_{j,f}$, $F^E_f$ (face subscript) are
-  face fluxes; $F_b(x)$ is the blowing models' film factor; $F_i$ (cell
-  subscript, meshes of more dimensions) is the deformation gradient.
+  face fluxes; $F_b(x)$ is the blowing models' film factor; $F_i$ or $\mathbf F_i$ (cell
+  subscript, meshes of more dimensions) is the deformation gradient. The
+  gradient of the mesh map at a face is $\mathbf G_f$ and its extension by the
+  direction a section does not resolve $\mathbf G_3$ (§7.1.3), never $\mathbf F_f$; neither is
+  the history unknown $G_i$ or the surface gradient $\mathbf G_s$ of a prescribed
+  temperature.
 
 - **Γ — G1 [thermal property ratio vs. sweep].** $\Gamma = k/c_p$ (with $\infty$ or $g$,
   free stream or leaving gas) belongs to the blowing models of §12.3.3; $\Gamma_i$
   with a cell subscript is the volume rate the node corrections sweep (§11.5.2).
 
+- **g — G2 [geometric dimension vs. gravity vs. labels].** In the rows of a
+  lateral-shrinkage law on a section of two dimensions (§10.6, §11.3.3) $g$ is the
+  section's geometric dimension, 2 or 3; the gravitational acceleration $g$
+  appears in comparison text only. As a subscript $g$ is the gas phase, in $c_g$
+  the grain, and in $\mathbf B_g$ and $\sum_{a\in g}$ a group of material axes.
+
 - **w — W1 [node velocity vs. weights].** $w$, $w_n$ is the mesh node velocity;
   $w_k$ (neighbour or quadrature-node subscript) is a weight of the
   least-squares gradient (§13.6.4) or of a quadrature rule (§16.5.3); $w_h$ (beam
   subscript, Chapter 8 only) is the share of a heater's flux carried by beam $h$.
+  $W_n$ is a node's lumped volume (§11.3.5), $\varpi_i$ a cell's weight in the column
+  closure's norm (B1). $w_{ij}$ with two subscripts (§15.9 alone) is an entry of the
+  matrix $W$ of the stage solves.
+
+- **R — R2 [gas constant vs. contact resistance vs. conductance ratio].** The gas
+  constant is $R_g$. $R_c$ is the contact resistance $1/h_c$ of a face on an interface
+  between regions (§7.1.2, §13.7.1). The ratio of a gas transport coefficient's
+  conductances along and across the grain (§13.6.1) is the calligraphic $\mathcal R$,
+  never $R_c$.
 
 - **r — R1 [reaction rate vs. radius].** $r$, $r_i$, $r_r$ with a reaction
   subscript is the reaction rate (kinetics, energy); in the subscript list $r$

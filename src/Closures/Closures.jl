@@ -11,7 +11,9 @@ every direction no wall holds; or under verification a prescribed mesh
 velocity. A correction moves the mesh relative to the solid,
 the node velocities then being the solid's plus the correction's. A variable
 cross section adds its two algebraic rows, the area and its lateral strain
-rate, which close the column's volume balance laterally.
+rate, which close the volume balance laterally: on a line as a change of the
+cross section, on a section of two dimensions as a uniform lateral stretch,
+which also gives every node its velocity across the columns.
 """
 module Closures
 

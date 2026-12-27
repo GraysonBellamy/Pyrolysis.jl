@@ -154,8 +154,9 @@ equal cells at 50 kW/m², the top heated, convective and re-radiating and open t
 ambient air through an explicit film, the back adiabatic and impermeable, the wood at
 6 % moisture on a dry basis with its pore vapour in equilibrium with the bound water
 and the rest of 101325 Pa air;
-`douglas_fir_section(nx, ny; sides = :open, grain = false, t_end = 60.0, output_times)`,
-the same deck on a fixed planar section 5 cm wide and 12 mm deep; and
+`douglas_fir_section(nx, ny; sides = :open, grain = false, fixed = true, t_end = 60.0,
+output_times)`, the same deck on a planar section 5 cm wide and 12 mm deep, its mesh fixed
+or, with `fixed = false`, built to move with the solid; and
 `DOUGLAS_FIR_SOLVE`, the solve keywords beside `use_ale` (`abstol = 1e-9`,
 `reltol = 1e-7`, `dtmin = 1e-14`, `radiation_model = SURFACE_ABSORPTION`,
 `min_thickness = 0.5e-3`). The script includes the file on every worker and wraps the
@@ -229,8 +230,8 @@ builds the whole problem at each resolution through
 moving mesh.
 
 The same deck file builds the wood on a planar section: `douglas_fir_section(nx, ny)`
-is the line's deck on a fixed `box_mesh` of `nx × ny` equal cells, 5 cm wide and 12 mm
-deep, its top and bottom as the line's and its sides open to the ambient air (both
+is the line's deck on a `box_mesh` of `nx × ny` equal cells, fixed at every node, 5 cm wide
+and 12 mm deep, its top and bottom as the line's and its sides open to the ambient air (both
 convective and re-radiating at 300 K and exchanging gas with the line's reservoir
 through the film the heat–mass analogy gives), or with `sides = :sealed` adiabatic and
 impermeable; `grain = true` gives the six solids their gas transfer coefficient ten
@@ -248,6 +249,32 @@ The first solve of a process compiles the section's residual and Jacobian: with 
 grain, alone on one core, the first `setup` takes about 10 s, the first `residual!`
 about 11 s and the first `jacobian!` about 24 s, at 5,000 cells as at 2×10⁴
 (§15.13.2, §15.13.3).
+
+`fixed = false` builds the same section to move with the solid: the nodes of its bottom are
+pinned, and its columns are the lines of nodes through its depth. It is solved with
+`use_ale = true`:
+
+```julia
+problem = douglas_fir_section(20, 10; grain = true, fixed = false)
+solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
+```
+
+No closure is named: a mesh of quadrilaterals that declares its columns takes the column
+closure, which keeps every node to its column (§8.7) and under which the gas moves and the
+grain turns with the rows (§6.8.4, §6.8.5). The deck's `min_thickness` of 0.5 mm is then the
+least length of a column, 12 mm at the start, and not of a cell, so cells thinner than it
+run. `pressure_tolerance` is the call's and not the deck's: 10 Pa is what the section's long
+runs take (§15.13.3). `solution.columns.thickness` holds the length of every line of nodes
+through the depth at each output time and `solution.extras.thickness_history` their mean over
+the width (§9.7). Over 600 s
+(`t_end = 600.0`) the solve reaches its end on 20 × 10 and on 40 × 20 cells, its columns
+0.61 of their 12 mm on average. On the way its columns shrink unevenly and its rows tilt, by
+at most 20.3° on 20 × 10 cells and 31.2° on 40 × 20, between 410 and 425 s: there the
+two-point flux leaves out 0.037 and 0.060 of a face's conductance along the grain, against
+the limit of 0.3 at which a solve ends, a limit that bounds no error of the flux (§6.8.4).
+At 600 s the rows are back to 3.3° and 5.2°.
+These largest tilts are read over every accepted step: output times far apart miss them.
+§15.13.4 sizes such a run.
 
 ---
 

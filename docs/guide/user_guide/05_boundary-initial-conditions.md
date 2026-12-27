@@ -135,8 +135,9 @@ composition, the part of `K n` along the face must be within `1e-8` of `|K n|` (
 face … of :left takes the mirror datum, but at the start the material's conductivities
 turn the flux through it off its normal: the tangential part is … of the flux, above
 1.0e-8`). The mirror datum is then exact to `1e-8` of the flux at the start, and at a
-later state to `1e-8` times that state's ratio of the largest to the smallest
-conductivity along the axes. Where gas moves, the normal must also be a principal
+later state of a fixed mesh to `1e-8` times that state's ratio of the largest to the smallest
+conductivity along the axes; on a moving mesh, whose frames follow the solid, only the
+start is tested. Where gas moves, the normal must also be a principal
 direction of each group of axes that share a permeability and a gas transfer coefficient
 law, to the same `1e-8`, whatever the conductivity (`the face … of :left takes the
 mirror datum, but its normal is not a principal direction of the material's frame there
@@ -146,13 +147,16 @@ moves, one permeability and one gas transfer coefficient law along every axis. O
 fixed mesh aligned with the transport no cell fits a gradient: a symmetry face conducts
 nothing, as an adiabatic one does, and the temperature reported at it is its cell's.
 
-On a moving mesh the velocity component of the tag's nodes along its normal is held at
-zero under every closure, a prescribed mesh velocity included, so the plane stays in
-place. Every face of the tag must then be normal to the same coordinate axis (`the
-symmetry tag :… is not normal to a coordinate axis: a symmetry face of a moving mesh must
-be`), and under `closure = :balance` the tag must lie on a lateral side of the column or
-have its nodes pinned. On a line a symmetry tag is an adiabatic, impermeable tag, as one
-the set does not name.
+On a moving mesh of two or three dimensions the velocity component of the tag's nodes along
+its normal is held at zero under either closure (§8.7) and under a prescribed mesh velocity,
+so the plane stays in place. Every face of the tag must then share one normal (`the symmetry
+tag :… is not a plane: a symmetry face of a moving mesh must be`), at any angle to the
+coordinate axes. Under the column closure the plane contains the columns of its nodes, or is
+normal to them and holds their end at rest; one that crosses them obliquely is refused
+(§15.2.3). Under a prescribed mesh velocity the normal must be a coordinate axis (`the
+symmetry tag :… is not normal to a coordinate axis: under a prescribed mesh velocity a
+symmetry face must be`), and so it must under a lateral shrinkage law (§7.6.2). On a line a
+symmetry tag is an adiabatic, impermeable tag, as one the set does not name.
 
 The axis of a meridian section (§6.8) is a symmetry line the mesh carries itself. Its
 faces, which the mesh constructor tags `:axis`, have zero area: the axis carries no flux
@@ -568,12 +572,16 @@ of the free-stream gas alone and a face with no other convective condition. An
 explicit `MassTransferFilm` there is rejected, since it would leave the gas
 exchange without the `ψ` the heat exchange applies, and `AnalogyFilm(Le = ...)`
 must keep `Le = 1`. The model is that of an apparatus's upward sample face: on a
-mesh of two or three dimensions a `PoolingFilm` applies only on a tag whose every
+mesh of two or three dimensions a `PoolingFilm` applies only on a fixed mesh and on
+a tag whose every
 face has its outward normal along the mesh's last coordinate direction, as the
 `:top` of a `box_mesh` has, and `setup` refuses it on any other (`the pooling film
 of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions
 it applies on a flat tag that looks along the last coordinate direction, and the
-face … does not`). Lumped volatiles are counted at the surrogate's molar mass
+face … does not`) and on a moving mesh, whose faces turn with their nodes (`a
+pooling film on a moving mesh is a line's: the mesh has 2 dimensions, and the film
+of :… is the model of a face that keeps looking along the last coordinate
+direction`). Lumped volatiles are counted at the surrogate's molar mass
 in this film, whatever the material's gas components carry for pore transport.
 
 The reservoir must be the model's free-stream gas alone. A purge of air works
@@ -751,15 +759,19 @@ two-flux sweep agrees with a diffuse heater at the attenuation of Technical Refe
 Mesh motion is **not configured through boundary conditions** — there are no
 mesh-motion BC types, and the `thermal` and `mass` slots of a
 `BoundaryConditionSet` say nothing about it. With `solve(problem; use_ale = true)`
-the mesh's pinned node (on a line the back node, `z = 0`) stays at rest and
+the mesh's pinned nodes (on a line the back node, `z = 0`) stay at rest and
 every other node moves with the solid velocity plus a correction, `w = v_s + c`.
 The solid velocity follows from the cells' volumetric strain rates through one
 algebraic balance row per cell (on a mesh of two or three dimensions through the
 closure of §8.7), so the top surface follows the material as it shrinks or
-swells. On a moving mesh of two dimensions velocity components are also held
-without a condition: a symmetry tag of the set holds its nodes' component along
-its normal, and the axis of a meridian section the radial component of its
-nodes, whose radius stays zero (§5.1.1). The correction
+swells. On a moving mesh of two or three dimensions velocity components are also
+held without a condition: a symmetry tag of the set holds its nodes' component
+along its normal, the axis of a meridian section the radial component of its
+nodes, whose radius stays zero (§5.1.1), and a wall named by the `slip` keyword of
+`solve` the component it gives (§8.7). Under the column closure every node keeps
+to its column besides, and every line of nodes along the columns is held at one
+end, by a pinned tag, by a symmetry plane or a slip wall normal to them, or by the
+axis. The correction
 `c` is zero unless an equidistribution correction is installed, which `setup`
 does where the mesh moves, cells are deactivated and a layer can vanish; it
 moves the nodes inside a vanishing layer so that its cells thin together, and
@@ -1110,8 +1122,9 @@ radiation of its own condition (§5.6).
 
 A sample 5 cm wide and 12 mm deep, heated over its top and open to the ambient air
 through its top and its two sides, on an insulating, gas-tight holder: a fixed planar
-section (`fixed = true` pins every node; gas transport on a mesh of two dimensions needs a
-fixed mesh, §6.8.4). The sides convect and re-radiate to the room and exchange gas with
+section (`fixed = true` pins every node; a section that moves with the solid carries its gas
+under the column closure, §6.8.4).
+The sides convect and re-radiate to the room and exchange gas with
 its air through the film their `ConvectiveBC` gives by the heat–mass transfer analogy
 (§5.3.3), the top does the same under the heater, and the bottom is adiabatic and
 impermeable:
@@ -1178,7 +1191,8 @@ pressure.
 `examples/douglas_fir_deck.jl` builds this deck for the Douglas fir of the cone
 calorimeter at 50 kW/m² (fourteen components, five pyrolysis steps and the phase change
 of its moisture, the ambient air humid): `douglas_fir_section(nx, ny; sides = :open,
-grain = true)` is the section 5 cm wide and 12 mm deep, its top that of the 12 mm line
+grain = true)` is the section 5 cm wide and 12 mm deep on a fixed mesh, its top that of the
+12 mm line
 `douglas_fir_line` (the heater, convection and re-radiation, an `AmbientGasBC` reservoir
 through an explicit film), its sides open as above, its grain along the width with ten
 times the transfer coefficient and a thousand times the permeability it has across it;
@@ -1200,6 +1214,10 @@ one, to 1.0075e5 Pa, and the sides draw air in while they vent: over the minute
 1.65e-3 kg of air enters and 1.86e-3 kg of it leaves, per metre of depth. The sealed
 section reproduces the line's mean mass-loss rate to seven digits. These are the figures
 of this mesh, not converged values.
+
+With `fixed = false` the deck builds the section to move with the solid, its bottom held
+and its columns the lines of nodes through its depth; `use_ale = true` then solves it
+(§14.3), and §15.13.4 sizes such a run.
 
 ---
 

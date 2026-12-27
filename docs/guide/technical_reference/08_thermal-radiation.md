@@ -680,7 +680,7 @@ $I^-$ and $I^+$ at the same face read each other, since any face can become the
 exposed face and the back reflects $I^-$ into $I^+$; and at the back face $I^+$ reads
 every beam arriving there. Each cell row
 reads every family at its two faces. The pattern is built from these reaches
-(§15.11). Each family adds exactly two colors to the coloring, which a test asserts
+(§15.10). Each family adds exactly two colors to the coloring, which a test asserts
 against its color model (`test/jacobian/test_pattern.jl`). The derivatives are those of the colored
 forward-mode differentiation of the residual (§15.6); nothing is hand-coded.
 

@@ -90,9 +90,11 @@ end
 	COLORING_ORDERS
 
 The vertex orders the greedy column coloring tries, keeping the one with the
-fewest colors. On a moving mesh the natural order takes one color more than
-the largest row degree, the lower bound; smallest-last and incidence-degree
-orders reach it on every configuration of the test suite.
+fewest colors. On a moving line the natural order takes one color more than
+the largest row degree, the lower bound; the smallest-last and
+incidence-degree orders reach it on every line of the test suite. On a lattice
+of two or three dimensions the greedy coloring takes more colors than the
+tilings of [`ColoredJacobianCache`](@ref).
 """
 const COLORING_ORDERS = (NaturalOrder(), LargestFirst(), SmallestLast(), IncidenceDegree())
 

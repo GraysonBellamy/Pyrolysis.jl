@@ -270,7 +270,8 @@ mass defect of a recorded solve is the difference between the integrator's
 update of the mass states and the recorder's quadrature of the outflow
 (§16.5.3). In the inventory form under KenCarp4 and Rodas5P that quadrature is
 the integrator's own over the step's stages, and the defect is the residual of
-the stage solves: round-off under Rodas5P, the Newton solves' residual under
+the stage solves: round-off under Rodas5P (under the split linear solve the residual
+that solve accepts, §15.9), the Newton solves' residual under
 KenCarp4. Otherwise it is the quadrature on the step's interpolant, set by the
 interpolant's accuracy, and the defect falls with the tolerance. Across
 deactivation events, on fixed and moving meshes, the module test
@@ -459,7 +460,8 @@ $$
 
 Where $R$ is a sum of the residual's rows, the appended row is that sum of the
 state's rows plus a constant, and the ledgers close to the residuals of the
-stage solves: to round-off under Rodas5P, whose stages are linear solves, and to
+stage solves: to round-off under Rodas5P, whose stages are linear solves (to the
+residual it accepts where the solve is the split one, §15.9), and to
 the Newton solves' residual under KenCarp4, $4\times10^{-9}$ to $4\times10^{-7}$ of
 the inflow at `reltol = 1e-6` on the line and planar decks measured (compressed,
 reacting, gasifying and burning-out columns and slabs); read on the step's
@@ -496,9 +498,11 @@ interpolant, except on a step an event ends or modifies.
 root of its condition (§14, §15). The recorder reads every step's end before
 the step's events are applied, through a continuous callback whose condition
 never crosses zero, so that it sees each step and never fires. When one of the
-event conditions it knows crosses zero downward inside the step (the threshold
+event conditions it knows crosses zero downward inside the step (the margin of the
+transport domain's end, the threshold
 margin of a located deactivation, the activation margin of the layer times,
-the thickness margin of the `min_thickness` stop), it locates the first
+the thickness margin of the `min_thickness` stop and, on a moving mesh of more
+dimensions, the margin of the corner fraction's stop, §11.8), it locates the first
 crossing by 60 bisections on the interpolant and integrates up to it as well:
 under the stage quadrature by the method's dense output of the integral (under
 KenCarp4 the cubic Hermite with the rates at the step's ends as its derivatives,
@@ -637,7 +641,7 @@ condition's applied flux at the face.
 
 ## 16.7 Deactivation events in the ledger
 
-A cell whose condensed mass falls below the threshold is deactivated (§14):
+A cell whose reactive inventory falls below the threshold is deactivated (§14):
 its inventories go to the live cell inward of it, the **receiver**, and its
 rows are masked. The event changes the state between two steps; the recorder
 reads the inventories after it (§16.5.3), so whatever the event takes out of
@@ -883,7 +887,8 @@ Guide §§9.5 and 9.8 shows which observables and audit quantities to compare.
 
 With the recorder the integrals are, in the inventory form under KenCarp4 and
 Rodas5P, the integrator's own quadrature over each accepted step's stages, and
-the defect is the residual of the stage solves (round-off under Rodas5P);
+the defect is the residual of the stage solves (round-off under Rodas5P with a direct
+linear solve, the accepted residual under the split one);
 otherwise three-point Gauss–Legendre on each accepted step's interpolant, and
 the defect falls with the tolerance; without it they are the trapezoid on the
 saved series. The relative defect divides by

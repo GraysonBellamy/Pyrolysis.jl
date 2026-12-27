@@ -445,7 +445,7 @@ code, also with other parameter values (UG 15).
 | `use_ale` | `false` | moves the mesh with the solid (surface recession); with `false` the condensed phase degrades at constant volume: the porosity rises and the geometry does not recede; `setup` says so, once a session, when a reaction changes the condensed volume |
 | `radiation_model` | `SURFACE_ABSORPTION` | absorbs the cone flux at the surface |
 | `min_thickness` | `1e-6` | on a moving mesh, ends the solve when the thickness falls below it [m] |
-| `deactivation` | `false` | deactivates a cell once its condensed mass falls below `threshold` (default `1e-2`) of its initial condensed mass |
+| `deactivation` | `false` | deactivates a cell once its reactive inventory, the mass of the reactions' condensed reactants, falls below `threshold` (default `1e-2`) of its reference (UG 10) |
 | `progress` | `false` | progress bar |
 
 With `use_ale = true` and `deactivation = true` on a layer that can burn out
@@ -495,14 +495,14 @@ UG 8):
 - **`integrator_policy`** (default `default_policy()`, the `Rodas5P` Rosenbrock
   method; `fbdf_policy` and `kencarp4_policy` are the alternatives) — the time
   integrator. Its argument is the sparse linear solver; without one the policy
-  takes the mesh's, `StructuredKLU()` on a line and `StructuredUMFPACK()` on a
-  mesh of two or three dimensions, and with one (`StructuredKLU()`,
-  `StructuredUMFPACK()` or LinearSolve's `UMFPACKFactorization()`) it keeps it
-  on every mesh (UG 8.4, UG 11).
+  takes the mesh's, `StructuredKLU()` on a line, `StructuredUMFPACK()` on a
+  fixed mesh of two or three dimensions and `SplitUMFPACK()` on one that moves
+  with the solid, and with one (any of the three, or LinearSolve's
+  `UMFPACKFactorization()`) it keeps it on every mesh (UG 8.4, UG 11).
 - **`energy_state`** (default `:temperature`) — `:enthalpy` integrates each
   cell's enthalpy inventory instead of its temperature.
 - **`threshold`** (default `1e-2`) — the deactivation threshold `ε_m`, a fraction
-  of each cell's initial condensed mass, which also scales the mass tolerances
+  of each cell's reference inventory, which also scales the mass tolerances
   (UG 10).
 - **`saveat`** (default `problem.output_times`), **`dtmax`**, **`maxiters`** —
   saving and step control.
@@ -534,7 +534,7 @@ UG 8):
 | `solution.surface_T` | `Vector{Float64}` | solved surface temperature per time [K] |
 | `solution.mass_loss_rate` | `Vector{Float64}` | mass leaving through every boundary face, per unit current area of the top face [kg/(m²·s)] |
 | `solution.retcode` | `Symbol` | integrator status (`:Success`, `:Terminated`, `:Failure`, …) |
-| `solution.outcome` | `Symbol` | `:none` unless burnout or the thickness stop ended the solve |
+| `solution.outcome` | `Symbol` | which event of the solve ended it (burnout, the thickness stop, …) or what its domain test was rejecting when it stopped; `:none` otherwise |
 | `solution.events` | `Vector` | the deactivation events, in order |
 | `solution.statistics` | `SolverStatistics` | accepted and rejected steps, Jacobians, deactivation invocations, … |
 | `solution.solve_time` | `Float64` | wall-clock solve time [s] |

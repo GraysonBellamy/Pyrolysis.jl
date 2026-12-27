@@ -25,19 +25,26 @@ and conservative lumped or dusty-gas transport.
   the mesh connectivity, a stiff Rosenbrock integrator by default, and a
   conservation recorder and audit
 - Planar and axisymmetric (r–z) two-dimensional conduction and reactions, on a
-  fixed mesh or a moving one (a slab between slip walls, a single column, a
-  prescribed mesh velocity), with symmetry planes, polar cross-sections (annuli
-  and sectors), and snapshots, probes, profiles and contours
-- Gas transport on fixed meshes of two and three dimensions: the lumped or
+  fixed mesh or a moving one (along the columns the mesh declares, under the
+  column closure; between slip walls, under the potential closure; or under a
+  prescribed mesh velocity), with symmetry planes and slip walls at any angle,
+  polar cross-sections (annuli and sectors), and snapshots, probes, profiles
+  and contours
+- Gas transport on meshes of two and three dimensions: the lumped or
   dusty-gas law of the line through every face, each cell's coefficients taken
   along the face's normal, gas exchange through any boundary tag, and a mesh
   refused where its faces carry the gas more than 1° off the line between their
-  cell centres
-- Conduction and gas transport along a material's axes on fixed meshes of two
+  cell centres; on a fixed mesh, and on a mesh of two dimensions that moves
+  with the solid under the column closure, where a solve ends once the
+  two-point flux leaves out too much of a face's conductance or the rows of
+  the mesh zigzag too steeply from one column to the next
+- Conduction and gas transport along a material's axes on meshes of two
   and three dimensions: one conductivity, permeability and gas transfer
   coefficient per axis (`PerAxis`), mixed axis by axis, in a frame the problem
   gives, uniform, a function of position or growth rings about a pith
-  (`grain_along`, `rings_about`)
+  (`grain_along`, `rings_about`); the frame stays as given on a fixed mesh and
+  is convected with the solid on a mesh of two dimensions under the column
+  closure
 - Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Quick start
@@ -108,7 +115,7 @@ advanced users. Highlights:
 | Radiation | `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`, `Diffuse`, `Collimated`, `Cone` |
 | Mesh | `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`, `cell_mesh`, `annulus_mesh`, `sector_mesh`, `Planar`, `Cylindrical`, `Spherical` |
 | Problem & solve | `PyrolysisProblem`, `grain_along`, `rings_about`, `validate_problem`, `solve`, `setup`, `integrate`, `PreparedProblem`, `parameter_sweep` |
-| Solver configuration | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `StructuredUMFPACK`, `EquidistributionCorrection`, `ActivationTime`, `NoCorrection`, `PrescribedCorrection` |
+| Solver configuration | `default_policy`, `rodas5p_policy`, `fbdf_policy`, `kencarp4_policy`, `StructuredKLU`, `StructuredUMFPACK`, `SplitUMFPACK`, `EquidistributionCorrection`, `ActivationTime`, `NoCorrection`, `PrescribedCorrection` |
 | Solution | `PyrolysisSolution`, `get_gas_composition`, `get_boundary_exchange`, `get_profile`, `succeeded`, `completed`, `interior_events`, `ConservationRecorder`, `conservation_audit` |
 | Fields in two or three dimensions | `SnapshotStore`, `snapshot`, `snapshot_times`, `open_snapshots`, `probe`, `line_profile`, `boundary_distribution`, `contour`, `write_vtk` |
 

@@ -54,6 +54,14 @@ What the kernels return, with the derived state's element type `T`:
   molecular resistance, the Darcy mobility and the unfloored conductivity:
   `3 (NG + 3) × n_cells`), which the gas transport kernel writes where it
   holds the material's frames ([`transport_rows`](@ref)); no rows otherwise
+- `p_surface`: the surface partial pressure of every gas component at a boundary
+  face that exchanges gas (`NC × n_faces`) [Pa]; `surface_pressure_raw` their
+  total before the trial-state guard, which the domain test reads
+- `darcy_velocity`: the Darcy velocity along the face normal there [m/s]
+- `boundary_enthalpy`, `boundary_heat`: per unit boundary face area the outward
+  enthalpy of the gas and the heat into the material [W/m²]
+- `surface_residual`, `surface_iterations`: the residual and the iterations of
+  the face's coupled surface solve
 
 `rates`, `heats` and `species` are per-cell scratch of the reaction kernel.
 """

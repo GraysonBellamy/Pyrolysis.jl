@@ -7,10 +7,13 @@
 
 Whether the solve finished: with return code `:Success`, or `:Terminated`
 by a complete burnout (outcome `:burned_out`) or the `min_thickness` stop
-(outcome `:min_thickness`). An interior void (`:interior`) and `:Failure`
-(among them an event that leaves the state inadmissible or the node
-velocities inconsistent) are not; nor is a termination by a callback of the
-caller's. [`completed`](@ref) is the strict test.
+(outcome `:min_thickness`). Every other end is not a success: `:Terminated`
+with an interior void (`:interior`), a cell about to fold (`:invalid_cell`), the
+end of the transport domain (`:matrix_exhausted`,
+`:unsupported_endpoint_occupancy`) or a face whose gas conductance the two-point
+flux does not hold (`:misaligned`), a termination by a callback of the caller's,
+and `:Failure` (among them an event that leaves the state inadmissible or the
+node velocities inconsistent). [`completed`](@ref) is the strict test.
 """
 succeeded(sol::PyrolysisSolution) =
     sol.retcode === :Success ||

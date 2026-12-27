@@ -222,7 +222,9 @@ a matrix, the same everywhere; a function of the reference position returning on
 `radial` and the third along the remaining one; or `rings_about(pith; grain = 3)`, the
 first axis along direction `grain`, the second pointing away from the line through `pith`
 along the grain, the third along the rings. `setup` evaluates it once per face, at the face
-centre $\mathbf x_f$ of the reference geometry, and the tensor of cell $i$ at face $f$ is
+centre $\mathbf x_f$ of the reference geometry. On a fixed mesh that is the frame at the face
+at every state; on a mesh that moves with the solid it is the frame of the start, which the
+residual convects. The tensor of cell $i$ at face $f$ is
 the block of $\mathbf Q\,\operatorname{diag}(k_{i,1},k_{i,2},k_{i,3})\,\mathbf Q^{\mathsf T}$
 in the mesh's directions there,
 
@@ -232,7 +234,7 @@ $$
 \mathbf K_{i,f}\hat{\mathbf n}=\sum_{a=1}^{3}k_{i,a}\,(\mathbf p_a\cdot\hat{\mathbf n})\,\mathbf p_a,
 $$
 
-with $\mathbf p_a$ the first $D$ components of $\hat{\mathbf e}_a(\mathbf x_f)$ and $k_{i,a}$
+with $\mathbf p_a$ the first $D$ components of $\hat{\mathbf e}_a$ at the face and $k_{i,a}$
 the cell's conductivities along the axes, each mixed from its components' entries along
 axis $a$ by the material's own rule at the cell's mixing fractions and trial temperature
 (§5), unfloored, in every residual evaluation (`axis_conductivity`, §5.13.2). The tensor is
@@ -242,9 +244,11 @@ lies, to the frame's tolerance, between the smallest and the largest $k_{i,a}$, 
 vanishes only with the cell's conducting mass. Both cells of a face form their tensors in
 the frame of that face: where their conductivities along the axes are equal, so are their
 tensors at the face, whatever the frame does between the two cells. The kernels hold the
-frames' rows in the mesh's directions face by face, with the material along each axis
-(`FaceFrames`, attached to the conduction kernel by `with_frames` and shared with the
-thermal boundary kernel). Where gas moves (§9.6), the gas transport kernel and the
+material along each axis with, on a fixed mesh, the frames' rows in the mesh's directions
+face by face (`FaceFrames`), and on a moving one the frames of the start (`ConvectedFrames`),
+the rows of the state being read from the derived state. Either is attached to the conduction
+kernel by `with_frames` and shared with the thermal boundary kernel. Where gas moves (§9.6),
+the gas transport kernel and the
 gas-bearing boundary faces hold a table of the same frames and materials, without the
 table of faces held at a prescribed temperature, and form each cell's transport coefficients and its conductivity along
 the face normal from it in the same way, $\sum_a c_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$
@@ -257,12 +261,73 @@ its tag and the position ("face …, tagged :…: the material axes at … are n
 an entry of QᵀQ − I reaches …, above 1.0e-8"). `rings_about` is defined on the pith's line
 itself only where the grain lies in the plane of a mesh of two dimensions, the radial axis
 being then the section's other direction (so `rings_about((0, 0); grain = 2)` serves a
-meridian section from its axis); a face centred on the line elsewhere is refused. An
-orientation needs a fixed mesh: `setup` and `solve` refuse it with `use_ale = true` ("an
-orientation needs a fixed mesh (use_ale = false): on a moving mesh the material's frame
-turns with the solid"), and `PyrolysisProblem` refuses one on a line ("a line takes no
+meridian section from its axis); a face centred on the line elsewhere is refused.
+`PyrolysisProblem` refuses an orientation on a line ("a line takes no
 orientation: its material runs along the axis its mesh declares, line_mesh(x;
 material_axis)").
+
+On a moving mesh of two dimensions under the column closure (§11.3.5) the cells are the
+solid's, and the frame at a face is the frame of the start convected by the gradient of the
+mesh map there. With $\mathbf t$ the face's edge from its first node to its second,
+$\mathbf c$ the vector from the centre of the face's owner to its neighbour's, or to the
+face's own centre on a boundary face, and $\mathbf t_0$, $\mathbf c_0$ the same two in the
+reference mesh,
+
+$$
+\mathbf G_f=[\,\mathbf t\;\;\mathbf c\,]\,[\,\mathbf t_0\;\;\mathbf c_0\,]^{-1},
+\qquad
+\mathbf G_3=\operatorname{diag}(\mathbf G_f,\lambda_\perp),
+$$
+
+$\lambda_\perp$ the stretch of the direction the section does not resolve: on a meridian
+section $r_f/r_{f,0}$, the radius of the face's centre over its radius in the reference mesh
+(one at a face on the axis); on a planar section under a lateral shrinkage law
+$\lambda_A=(A/A_0)^{1/2}$, the stretch of the depth (§10.6); one otherwise. The axes
+$\hat{\mathbf e}^0_a$ of the start become
+
+$$
+\hat{\mathbf e}_1=\frac{\mathbf G_3\hat{\mathbf e}^0_1}{\lvert\mathbf G_3\hat{\mathbf e}^0_1\rvert},
+\qquad
+\hat{\mathbf e}_2\propto
+\mathbf G_3\hat{\mathbf e}^0_2-(\hat{\mathbf e}_1\cdot\mathbf G_3\hat{\mathbf e}^0_2)\,\hat{\mathbf e}_1,
+\quad\lvert\hat{\mathbf e}_2\rvert=1,
+\qquad
+\hat{\mathbf e}_3=\hat{\mathbf e}_1\times\hat{\mathbf e}_2
+$$
+
+(`face_map_gradient`, `material_axes`). An orthogonal frame cannot keep two convected
+directions, and the axes' priority decides: the first follows the material line it starts
+on, and the second is kept normal to it. $\mathbf G_f$ takes the face's reference edge to its
+edge exactly, so on a face along the grain the first axis is the face's own edge. The first
+two axes are divided by the square root of the smooth floor at $10^{-16}$ (`AXIS_FLOOR`) of
+their squared length, which is their own length from a square of $2\times10^{-16}$ on, so that
+the frame and its derivatives stay finite where a trial state collapses the mesh. The
+residual forms the frames once per state, in `derive!` after the geometry (§13.10.2), from
+the node positions and, under a law, the state's $A$; the conduction with its gradient fits,
+the gas transport and the boundary faces all read them there.
+
+`setup` makes its checks of the frames once, on the reference mesh: their form at every
+face, the principal directions on a meridian section and at the faces that take the mirror
+datum, and, where gas moves, the turn across a face. On every other moving mesh it refuses
+an orientation, whatever the material: under a prescribed mesh velocity ("an orientation
+needs a mesh that moves with the solid: a prescribed mesh velocity moves the mesh through a
+solid at rest, whose frame the mesh's motion does not turn"), on hexahedra ("an orientation
+on a moving mesh needs two dimensions: the frame at a face is convected along the face's
+edge") and under the potential closure ("an orientation on a moving mesh is supported under
+the column closure alone (closure = :column, on a mesh that declares its columns)").
+
+The edge is the chord of a material line that has curved. On a face along the grain the first
+axis departs from the line's direction at the face's centre by an angle of second order in the
+cells' width, and the flux through the face errs by that angle times the ratio of the
+conductivities along and across the grain. For a temperature linear in position on the unit
+square in 64 × 64 cells, the grain along the rows and the rows' height shrunk by the fraction
+$0.3\sin\pi x$, the largest error over the faces along the grain is 0.87 %, 8.9 % and 95 % of
+the largest flux through them at ratios of $10^2$, $10^3$ and $10^4$, and about a quarter of
+that on 128 × 128 cells; over the faces across the grain it is 0.02 % at each ratio.
+The stretch $\lambda_\perp$ matters where an axis leaves the section's plane: on a planar
+section of 8 × 4 cells after 10 s under a lateral shrinkage law, $\lambda_A=0.917$, a frame
+formed with $\lambda_\perp=1$ is off by up to 0.033 in a component for a grain 30° out of the
+plane, and by nothing beyond round-off for a grain along the rows.
 
 Which materials take the frames is decided by law, not by value. The axes are grouped by
 conductivity law, two axes in one group where every component has the same law along
@@ -328,9 +393,11 @@ $\lvert\mathbf K_{i,f}\hat{\mathbf n}-(\hat{\mathbf n}\cdot\mathbf K_{i,f}\hat{\
 ("the face … of :… takes the mirror datum, but at the start the material's conductivities
 turn the flux through it off its normal: the tangential part is … of the flux, above
 1.0e-8"). The mirror datum is thus exact to $10^{-8}$ of the flux at the start; at a later
-state the tangential part of $\mathbf K_{i,f}\hat{\mathbf n}$ is at most
+state of a fixed mesh the tangential part of $\mathbf K_{i,f}\hat{\mathbf n}$ is at most
 $10^{-8}\sum_g k_{i,g}$, of the order of $10^{-8}$ times that state's ratio of the cell's
-largest to its smallest axis conductivity. Where gas moves, the first test is made as
+largest to its smallest axis conductivity. On a moving mesh the frame at such a face turns
+with the face's edge and the line from its cell's centre to its own, and no test follows the
+start's. Where gas moves, the first test is made as
 well for each group of axes that share a permeability and a gas transfer coefficient law
 (`transport_groups`, §4.4.11), whose tensors $\mathbf C_{i,f}$ the gas transport forms from
 the same frames (§9.6), whatever the conductivity, one per cell included ("the face … of :… takes the
@@ -406,7 +473,7 @@ section of rectangles take this form with one conductivity per cell, or under a 
 whose axes lie along the mesh's directions or normal to its plane; a skewed mesh, or a
 frame turned in the plane of the mesh, does not. Every fixed problem that passes the test
 takes it, with gas transport or without, and a cell's rows then reach its face neighbours
-alone in the Jacobian's pattern (§15.11). The test is of the frames and the geometry
+alone in the Jacobian's pattern (§15.10). The test is of the frames and the geometry
 alone, whereas the K-orthogonality the gas transport reports and refuses is read with the
 coefficients at a state (§9.6).
 
@@ -511,7 +578,8 @@ derivative along the face there: zero for a temperature uniform over its tag, an
 `AtFace` function of position the tangential part of its gradient by forward-mode
 differentiation, so such a function must accept dual numbers. Since $\mathbf t$ is
 tangential, only that derivative enters: the flux depends on the state through the cell's
-temperature alone and is exact for a field linear in position, and locally it is the
+temperature and composition, and on a moving mesh the node positions, and not through the
+cell's gradient; it is exact for a field linear in position, and locally it is the
 two-point secant along the normal, first order, as on the isotropic path. The cell's
 gradient, which the cross parts of its interior faces read, is fitted to second order with
 the prescribed temperatures among its data (§13.6.4). A face that element death exposes
@@ -1027,11 +1095,14 @@ rather than skipped (§15.2). The sequence is:
    produces the masses, volumes, concentrations and positive parts, the temperatures (the
    stored temperature, or the inversion of the enthalpy inventory) and their trial clamp, the
    heat-capacity sum and the sensible enthalpies, the cell properties, and the pore-gas
-   properties the gas transport needs; on a moving mesh, the geometry from the node positions.
+   properties the gas transport needs; on a moving mesh, the geometry from the node positions,
+   and the material's frames at the faces where they are convected with it (§7.1.3).
 2. **The node corrections** (`correction!`): zero without a correction, the node
    velocities themselves under a prescribed mesh velocity, the solid being at rest
    (§11.7.7), and the relaxed
-   equidistribution of each layer under the equidistribution correction (§11.7).
+   equidistribution of each layer under the equidistribution correction (§11.7). Where a
+   closure moves a mesh of more dimensions the step forms the node velocities from the
+   cells' multipliers (§11.3.5).
 3. **Reset** (`reset!`): every face flux and cell source of the contributions is zeroed.
 4. **The kernels**, in assembler order (`_kernels`, `src/Integration/setup.jl`), each adding
    its face fluxes and cell sources:
@@ -1057,7 +1128,7 @@ rather than skipped (§15.2). The sequence is:
 5. **The mesh closure** (`closure_rows!`, on a moving mesh): the cell strain rates
    $\theta_i$ from the reaction mass sources (`volume_change_rate` at the trial temperature),
    the history sources under a variable cross section, and the residuals of the velocity rows
-   (§10, §11.3).
+   or of the multipliers' (§10, §11.3).
 6. **The external sources** (`add_sources!`): a manufactured mass source, for verification.
 7. **The row assembly** (`assemble_rows!`): the scatter (7.4) of every face flux, the mass
    rows (7.12), the energy row (7.9) or (7.10), the radiation, motion, history and
@@ -1117,7 +1188,7 @@ The kernels write into a pre-allocated buffer of contributions (`Contributions{N
 | `T_face` | $n_{\text{faces}}$ | face temperatures; on a boundary face the surface temperature of its energy balance | K |
 | `r_radiation` | $N_{\text{rad}}\times n_{\text{faces}}$ | residuals of the radiation rows (`RADIATIVE_TRANSFER`) | $\text{W}\,\text{m}^{-2}$ |
 | `r_velocity` | $D\cdot n_{\text{nodes}}$ | residuals of the node-velocity rows (moving mesh) | those of the rows (§11.3) |
-| `r_multiplier` | $n_{\text{cells}}$ | residuals of the closure multipliers (potential closure, more dimensions) | those of the rows (§11.3.5) |
+| `r_multiplier` | $n_{\text{cells}}$ | residuals of the closure multipliers (the column and the potential closure, more dimensions) | those of the rows (§11.3.5) |
 | `F_carried`, `S_carried` | $2\times n_{\text{faces}}$, $2\times n_{\text{cells}}$ | flux and source of the conversion-history pair (variable cross section) | $\text{kg}\,\text{m}^{-2}\text{s}^{-1}$, $\text{kg}\,\text{s}^{-1}$ |
 | `gradient` | $D\times n_{\text{cells}}$ | least-squares cell temperature gradients (more dimensions; unwritten and unread in the two-point form) | $\text{K}\,\text{m}^{-1}$ |
 | `axis_conductivity` | $3\times n_{\text{cells}}$, or no rows | unfloored conductivity of every cell along each material axis, written by conduction and read by the thermal boundary where they hold the material's frames | $\text{W}\,\text{m}^{-1}\text{K}^{-1}$ |
