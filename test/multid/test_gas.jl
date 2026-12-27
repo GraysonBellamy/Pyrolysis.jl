@@ -18,6 +18,7 @@ using Pyrolysis.Kernels:
     bound_condition,
     FaceFrames,
     axis_conductivities,
+    axis_weights,
     ConductionKernel,
     TwoPoint
 using Pyrolysis.Integration: setup, PreparedProblem
@@ -285,6 +286,59 @@ function _evaluate(@nospecialize(cp), u; t = 0.5)
     residual!(du, u, cp.def, t, cp.ws)
     ds, c = buffers(cp.ws, cp.def, Float64)
     return du, ds, c
+end
+
+# ============================================================================
+# The weights along the material axes at a face
+# ============================================================================
+
+# At every face the squares of the parts of its unit normal along the three
+# material axes, which sum to one: `frames` a table whose frame at face `f` is
+# `P`, the three axes' parts in the plane.
+function _weights_at_faces(frames, ds)
+    departure, off_unit = 0.0, 0.0
+    for f in eachindex(frames.frame)
+        P, n = frames.frame[f], ds.geometry.face_normal[f]
+        w = axis_weights(frames, ds, f)
+        departure = max(departure, maximum(a -> abs(w[a] - dot(P[:, a], n)^2), 1:3))
+        off_unit = max(off_unit, abs(sum(w) - 1))
+    end
+    @test departure <= 1e-14
+    @test off_unit <= 1e-14
+    return (; departure, off_unit)
+end
+
+# A frame turned by `φ` about x, then by `θ` about the depth: no axis lies in
+# the plane or across it.
+function _tilted_frame(θ, φ)
+    about_depth = @SMatrix [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
+    about_x = @SMatrix [1.0 0.0 0.0; 0.0 cos(φ) -sin(φ); 0.0 sin(φ) cos(φ)]
+    return about_depth * about_x
+end
+
+# On the box of the per-axis wood, whose material axes lie along the mesh's, by
+# the table its gas transport holds and by a table of one frame turned out of
+# the mesh's axes, where every face's normal has a part along all three; and on
+# the annulus, whose frame turns from face to face.
+function _axis_weights(energy)
+    box = setup(_box(:darcy; oriented = true); use_ale = false, energy_state = energy)
+    _, ds, _ = _evaluate(box, _states(box, :top).mixed)
+    table = find_kernel(GasTransportKernel, box.def.kernels).frames
+    @test table isa FaceFrames
+    _weights_at_faces(table, ds)
+    P = _tilted_frame(0.4, 0.7)[SOneTo(2), :]
+    turned = FaceFrames(fill(P, length(table.frame)), table.axes)
+    _weights_at_faces(turned, ds)
+    @test all(f -> minimum(axis_weights(turned, ds, f)) > 0.05, eachindex(turned.frame))
+    annulus = setup(_annulus(:darcy); use_ale = false, energy_state = energy)
+    _, ds, _ = _evaluate(annulus, _states(annulus, :outer).mixed)
+    _weights_at_faces(find_kernel(GasTransportKernel, annulus.def.kernels).frames, ds)
+end
+
+@testset "the weights along the material axes are the squares of the normal's parts and sum to one: $energy form" for energy in
+                                                                                                                      _FORMS
+
+    _axis_weights(energy)
 end
 
 # ============================================================================

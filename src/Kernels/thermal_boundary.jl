@@ -40,7 +40,8 @@ The assembled outward energy `H_r-q_r` includes incoming energy exactly once.
 
 The conductivity is the cell's tensor `K`: `k I`, `k` the cell's unfloored
 conductivity, where `frames` is `nothing`; under the material's frames at the
-faces ([`FaceFrames`](@ref), shared with the [`ConductionKernel`](@ref)) the
+faces ([`FaceFrames`](@ref), or [`ConvectedFrames`](@ref) on a moving mesh,
+shared with the [`ConductionKernel`](@ref)) the
 in-plane block `Σ_a k_a p_a p_aᵀ` of the frame at the face, `k_a` the cell's
 conductivities along the material axes. The flux conducted from the face into
 its cell is
@@ -88,9 +89,10 @@ One patch per boundary tag of the mesh, holding the thermal condition the
 boundary-condition set assigns to that tag (adiabatic for a tag it does not
 name; a tag it names that the mesh lacks is refused); `laws` are the caloric
 laws when gas crosses the boundary faces; `frames` the material's frames at
-the faces, those of the [`ConductionKernel`](@ref) ([`FaceFrames`](@ref);
-`nothing` where each cell has one conductivity; either in a [`TwoPoint`](@ref)
-where the conduction is two-point), each face's flux then formed
+the faces, those of the [`ConductionKernel`](@ref) ([`FaceFrames`](@ref), or
+[`ConvectedFrames`](@ref) on a moving mesh; `nothing` where each cell has one
+conductivity; a table or `nothing` in a [`TwoPoint`](@ref) where the conduction
+is two-point), each face's flux then formed
 in the frame of the face from the conductivities along the material axes the
 conduction kernel stores; `exposed` the tag whose condition the faces element death exposes take there,
 `closed` the faces that exchange no gas (by face; `nothing` for none), and

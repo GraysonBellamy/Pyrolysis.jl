@@ -1,13 +1,15 @@
 using Test
 using ForwardDiff
 using LinearAlgebra
+using Random
+using StaticArrays
 using Pyrolysis
 using Pyrolysis.Materials: T_REF, T_PROPERTY_MIN, T_PROPERTY_MAX
 using Pyrolysis.Materials: RADIATIVE_TRANSFER, STEFAN_BOLTZMANN
 using Pyrolysis.Meshes
 using Pyrolysis.States
 using Pyrolysis.Meshes: MeshGeometry
-using Pyrolysis.States: StateLayout, state_length
+using Pyrolysis.States: StateLayout, state_length, AXIS_FLOOR
 using Pyrolysis.Integration: setup
 
 @testset "state layout: interleaved blocks and row kinds" begin
@@ -419,6 +421,73 @@ end
     @test material_axes(fill(3.0, 1, 1), fill(1.0, 1, 1)) == fill(1.0, 1, 1)
     @test [f.name for f in CONVERSION_HISTORY] == [:G, :M]
     @test_throws ArgumentError CarriedField(:x, :mesh, false, :none)
+end
+
+# A rotation of the plane by `θ`, and `A` with the direction out of the plane
+# left as it is.
+_rotation(θ) = [cos(θ) -sin(θ); sin(θ) cos(θ)]
+_with_depth(A) = SMatrix{3,3}([A zeros(2); 0.0 0.0 1.0])
+
+@testset "in two dimensions the material's axes are the reference's convected, the second on its own side" begin
+    plain = [1.0 0.0; 0.0 1.0]
+    clockwise = [1.0 0.0; 0.0 -1.0]
+    @test material_axes([2.0 0.0; 0.0 1.0], plain) ≈ plain atol = 1e-14
+    # A second axis that is the clockwise normal of the first, in the reference
+    # frame or through a deformation that turns the plane over, stays on its side.
+    @test material_axes([2.0 0.0; 0.0 1.0], clockwise) ≈ clockwise atol = 1e-14
+    @test material_axes(clockwise, plain) ≈ clockwise atol = 1e-14
+    # Deformations of stretches between 1/2 and 2, of either sign of the
+    # determinant, and reference frames of either hand: the rule of three
+    # dimensions with the direction out of the plane unstretched. The first axis
+    # lies along `F a₁`, the second on the side of it `F a₂` lies on.
+    rng = Xoshiro(20)
+    for n = 1:20
+        stretches = Diagonal(exp2.(2 .* rand(rng, 2) .- 1))
+        F = _rotation(2π * rand(rng)) * stretches * _rotation(2π * rand(rng))
+        Q = _rotation(2π * rand(rng))
+        isodd(n) && (F = F * clockwise)
+        n % 4 in (1, 2) && (Q = Q * clockwise)
+        axes = material_axes(F, Q)
+        rule = material_axes(_with_depth(F), _with_depth(Q))
+        @test maximum(abs, axes - rule[1:2, 1:2]) <= 1e-14
+        a = F * Q[:, 1] / norm(F * Q[:, 1])
+        side = sign(det(F) * det(Q))
+        @test maximum(abs, axes - [a side * [-a[2], a[1]]]) <= 1e-14
+    end
+end
+
+@testset "a convected axis the deformation takes to zero keeps the frame and its derivatives finite" begin
+    reference = SMatrix{3,3}(1.0I)
+    rate(F) =
+        ForwardDiff.jacobian(x -> vec(material_axes(SMatrix{3,3}(x), reference)), vec(F))
+    collapsed = (
+        @SMatrix([0.0 0.3 0.0; 0.0 1.2 0.0; 0.0 0.0 1.0]),
+        # The second axis along the first, and every axis.
+        @SMatrix([1.0 0.5 0.0; 0.0 0.0 0.0; 0.0 0.0 1.0]),
+        zero(SMatrix{3,3,Float64}),
+    )
+    for F in collapsed
+        @test all(isfinite, material_axes(F, reference))
+        @test all(isfinite, rate(F))
+    end
+    # From twice the floor of its squared length on, an axis is divided by its
+    # own length, in every bit. The parts of these axes are integers times a
+    # power of two, small enough that their squares and the sum of them are
+    # exact in whatever order and with whatever fused products `dot` is
+    # compiled; the third part of the last axis is the least that keeps its
+    # squared length at or above that edge.
+    rng = Xoshiro(3)
+    unit = 2.0^-46
+    p, q = 600_000, 500_000
+    r = ceil(sqrt(2AXIS_FLOOR / unit^2 - p^2 - q^2))
+    shortest = SVector(p, q, r) * unit
+    @test 1 <= dot(shortest, shortest) / 2AXIS_FLOOR < 1 + 1e-5
+    seeded = [SVector{3}(rand(rng, -1000:1000, 3)) * 2.0^-k for k in (0, 10, 20, 30)]
+    for a in (seeded..., shortest)
+        F = hcat(a, randn(rng, SMatrix{3,2}))
+        @test F * reference[:, 1] == a && dot(a, a) >= 2AXIS_FLOOR
+        @test isequal(material_axes(F, reference)[:, 1], a / sqrt(dot(a, a)))
+    end
 end
 
 @testset "the caloric extension refuses a non-positive scale, floor or heat capacity" begin

@@ -30,15 +30,15 @@ _transport_rows(::Any) = 0
 _transport_rows(::FramedGasKernel{M,NC,NG}) where {M,NC,NG} = 3 * (NG + 3)
 
 """
-	axis_weights(frames::FaceFrames, geometry, f) -> SVector{3}
+	axis_weights(frames::FaceFrames, ds, f) -> SVector{3}
 
-The squares `(p_a·n)²` of the parts of face `f`'s unit normal along the three
-material axes: the weights of a cell's coefficients along the axes in its
-coefficient along the normal, `n·C n = Σ_a c_a (p_a·n)²`. They sum to one for
-a normal in the mesh's directions.
+The squares `(p_a·n)²` of the parts of face `f`'s unit normal in the derived
+state `ds` along the three material axes: the weights of a cell's coefficients
+along the axes in its coefficient along the normal, `n·C n = Σ_a c_a (p_a·n)²`.
+They sum to one for a normal in the mesh's directions.
 """
-@inline function axis_weights(frames::FaceFrames, g, f)
-    s = (@inbounds frames.frame[f])' * g.face_normal[f]
+@inline function axis_weights(frames::FaceFrames, ds, f)
+    s = _frame(frames, ds, f)' * ds.geometry.face_normal[f]
     return s .* s
 end
 
@@ -135,7 +135,7 @@ end
     i,
 ) where {M,NC,NG}
     p = SVector{NG}(ntuple(k -> ds.p[kernel.indices[k], i], Val(NG)))
-    w = axis_weights(frames, ds.geometry, f)
+    w = axis_weights(frames, ds, f)
     R = NG + 3
     A = c.axis_transport
     K = SVector{NG}(
@@ -154,7 +154,7 @@ end
     i,
 ) where {M,NC,NG}
     p = SVector{NG}(ntuple(k -> ds.p[kernel.indices[k], i], Val(NG)))
-    w = axis_weights(frames, ds.geometry, f)
+    w = axis_weights(frames, ds, f)
     co = axis_coefficients(frames, kernel, ds, i)
     return p,
     (
@@ -174,7 +174,7 @@ end
     f,
     i,
 ) where {M,NC,NG}
-    w = axis_weights(frames, ds.geometry, f)
+    w = axis_weights(frames, ds, f)
     R = NG + 3
     A = c.axis_transport
     return smooth_floor(
@@ -183,13 +183,13 @@ end
     )
 end
 @inline _face_conductivity(frames::FaceFrames, ::Nothing, kernel, ds, f, i) = smooth_floor(
-    dot(axis_weights(frames, ds.geometry, f), axis_conductivities(frames, ds, i)),
+    dot(axis_weights(frames, ds, f), axis_conductivities(frames, ds, i)),
     CONDUCTIVITY_FLOOR,
 )
 
 # A boundary face's data with its weights along the material axes.
 @inline _along_normal(frames::FaceFrames, ds, f, data) =
-    merge(data, (w = axis_weights(frames, ds.geometry, f),))
+    merge(data, (w = axis_weights(frames, ds, f),))
 
 # At a face held at a prescribed temperature that exchanges gas, under frames
 # that hold such faces: the cross part read with the tangential gradient of
@@ -255,7 +255,7 @@ end
 # frame): its conormal is zero, and the side has no defect for it.
 @inline function _conormals(frames::FaceFrames, kernel, ds, f, i, n)
     co = axis_coefficients(frames, kernel, ds, i)
-    P = @inbounds frames.frame[f]
+    P = _frame(frames, ds, f)
     s = P' * n
     mob = SVector(co[1].mob, co[2].mob, co[3].mob)
     wall = SVector(co[1].K[1], co[2].K[1], co[3].K[1])

@@ -38,6 +38,147 @@ end
 FaceFrames(frame, axes) = FaceFrames(frame, axes, nothing)
 
 """
+	ConvectedFrames{D,L,Mats,H,S}
+	ConvectedFrames(reference, topology, geometry, axes, held, stretch)
+
+The orientation of a material whose conductivity differs between its axes on a
+moving mesh of two dimensions whose cells are the solid's, so that the
+material's frame turns and stretches with the mesh: `reference[f]` the 3 × 3
+frame at the centre of face `f` of the reference mesh, `inverse[f]` the
+inverse of `[t₀ c₀]` there (`t₀` the face's edge from its first node to its
+second, `c₀` the vector from its owner's centre to its neighbour's, or to the
+face's centre on a boundary face), `axes` and `held` as in
+[`FaceFrames`](@ref), and `stretch` the stretch of the direction the section
+does not resolve: `nothing` (none), a [`HoopStretch`](@ref) on a meridian
+section, a [`DepthStretch`](@ref) on a planar section under a lateral law.
+
+The frame at a face is the reference frame convected by the gradient of the
+mesh map there, `F = [t c] [t₀ c₀]⁻¹` ([`face_map_gradient`](@ref)) in the
+section and the stretch beside it, with the axis priority of
+[`States.material_axes`](@ref): along the first axis exactly `F a₁`, so on a
+face along the grain the frame's first axis is the face's own edge. The
+residual forms it once per state, in [`derive!`](@ref) after the geometry,
+into the derived state's buffer `frame`, which every reader of a face's frame
+takes it from ([`FaceFrames`](@ref)'s readers, through the same accessor).
+"""
+struct ConvectedFrames{D,L,Mats<:Tuple,H,S}
+    reference::Vector{SMatrix{3,3,Float64,9}}
+    inverse::Vector{SMatrix{D,D,Float64,L}}
+    axes::Mats
+    held::H
+    stretch::S
+end
+
+function ConvectedFrames(
+    reference::Vector{SMatrix{3,3,Float64,9}},
+    topo::MeshTopology{2},
+    g::MeshGeometry{2,Float64},
+    axes::Tuple,
+    held,
+    stretch,
+)
+    inverse = map(1:n_faces(topo)) do f
+        o, nb = topo.faces[f].cells
+        n₁, n₂ = topo.faces[f].nodes
+        c = nb == 0 ? g.face_center[f] : g.cell_center[nb]
+        inv(hcat(g.node_position[n₂] - g.node_position[n₁], c - g.cell_center[o]))
+    end
+    return ConvectedFrames(reference, inverse, axes, held, stretch)
+end
+
+"""
+	HoopStretch(radius)
+
+The stretch along the circumference at the faces of a meridian section whose
+mesh moves with the solid: the radius of a face's centre over `radius[f]`, its
+radius in the reference mesh; one at a face on the axis, where the frame's
+in-plane rows do not depend on it.
+"""
+struct HoopStretch
+    radius::Vector{Float64}
+end
+
+"""
+	DepthStretch(measure)
+
+The stretch of the depth of a planar section under a lateral shrinkage law:
+`√(A/A₀)`, `A` the cross-section measure of the state and `A₀ = measure` the
+mesh's.
+"""
+struct DepthStretch
+    measure::Float64
+end
+
+# The stretch of the direction the section does not resolve at face `f`.
+@inline _out_of_plane(::Nothing, ds, g, f) = one(eltype(ds.T))
+@inline function _out_of_plane(s::HoopStretch, ds, g, f)
+    r₀ = @inbounds s.radius[f]
+    r = @inbounds g.face_center[f][1]
+    return r₀ > 0 ? r / r₀ : one(r)
+end
+@inline _out_of_plane(s::DepthStretch, ds, g, f) = sqrt(ds.A[] / s.measure)
+
+"""
+	face_map_gradient(p₁, p₂, c₁, c₂, inverse) -> SMatrix{2,2}
+
+The gradient at a face of the map from the reference mesh to the current one:
+`[t c] [t₀ c₀]⁻¹` with `t = p₂ − p₁` the face's edge between its two nodes and
+`c = c₂ − c₁` the vector between its two cells' centres (its cell's centre and
+its own centre on a boundary face), and `inverse` the inverse of the same
+matrix in the reference mesh ([`ConvectedFrames`](@ref)). It maps the face's
+reference edge to its edge exactly.
+"""
+@inline face_map_gradient(p₁, p₂, c₁, c₂, inverse) = hcat(p₂ - p₁, c₂ - c₁) * inverse
+
+# The deformation gradient of the solid in the section, `F`, with the stretch
+# `s` of the direction the section does not resolve.
+@inline function _with_stretch(F::SMatrix{2,2}, s)
+    z = zero(s)
+    return SMatrix{3,3}(F[1, 1], F[2, 1], z, F[1, 2], F[2, 2], z, z, z, s)
+end
+
+# The in-plane rows of the convected frame at every face into the derived
+# state's buffer.
+function _convect!(
+    ds::DerivedState,
+    frames::ConvectedFrames,
+    topo::MeshTopology{D},
+) where {D}
+    g = ds.geometry
+    @inbounds for f = 1:n_faces(topo)
+        o, nb = topo.faces[f].cells
+        n₁, n₂ = topo.faces[f].nodes
+        c = nb == 0 ? g.face_center[f] : g.cell_center[nb]
+        F = face_map_gradient(
+            g.node_position[n₁],
+            g.node_position[n₂],
+            g.cell_center[o],
+            c,
+            frames.inverse[f],
+        )
+        s = _out_of_plane(frames.stretch, ds, g, f)
+        Q = material_axes(_with_stretch(F, s), frames.reference[f])
+        P = Q[SOneTo(D), :]
+        for k = 1:(3*D)
+            ds.frame[k, f] = P[k]
+        end
+    end
+    return nothing
+end
+
+_convected_rows(::ConvectedFrames{D}) where {D} = 3 * D
+
+# The material's frames a kernel forms a face's tensor in: a fixed mesh's
+# table or a moving mesh's convected frames.
+const Frames = Union{FaceFrames,ConvectedFrames}
+
+# The in-plane rows of the material's frame at face `f`: the table's entry for
+# `FaceFrames`, the derived state's for `ConvectedFrames`.
+@inline _frame(A::FaceFrames, ds, f) = @inbounds A.frame[f]
+@inline _frame(::ConvectedFrames{D}, ds, f) where {D} =
+    SMatrix{D,3}(ntuple(k -> (@inbounds ds.frame[k, f]), Val(3 * D)))
+
+"""
 	HeldFaces(conditions, index)
 
 The boundary faces under a prescribed temperature: `conditions` the
@@ -68,26 +209,33 @@ function held_faces(bc_set, topo::MeshTopology)
     return HeldFaces(Tuple(thermal_condition(bc_set, tag) for tag in tags), index)
 end
 
-# A table of frames that holds faces under a prescribed temperature.
-const HeldFrames = FaceFrames{D,L,M,<:HeldFaces} where {D,L,M}
+# Frames that hold faces under a prescribed temperature.
+const HeldFrames = Union{
+    FaceFrames{D,L,M,<:HeldFaces} where {D,L,M},
+    ConvectedFrames{D,L,M,<:HeldFaces} where {D,L,M},
+}
 
 """
 	with_frames(kernel::ConductionKernel, frames) -> ConductionKernel
 
-`kernel` forming each face's conductivity tensor from the [`FaceFrames`](@ref)
-`frames`; `kernel` itself where `frames` is `nothing`. The kernel is the
-conduction kernel of a fixed mesh of more than one dimension that holds no
-frames, contact table or mirror table yet (attach a mirror table
-after the frames, [`with_mirror`](@ref)); any other is refused.
+`kernel` forming each face's conductivity tensor from the frames `frames`;
+`kernel` itself where `frames` is `nothing`. A table of frames
+([`FaceFrames`](@ref)) goes to the conduction kernel of a fixed mesh of more
+than one dimension, convected frames ([`ConvectedFrames`](@ref)) to that of a
+moving mesh of two dimensions, either holding no frames, contact table or
+mirror table yet (attach a mirror table after the frames,
+[`with_mirror`](@ref)); any other is refused.
 """
 with_frames(kernel::ConductionKernel, ::Nothing) = kernel
 with_frames(k::ConductionKernel{Nothing,true,Nothing,Nothing}, frames::FaceFrames) =
     ConductionKernel{typeof(frames),true,Nothing}(k.d_floor, frames, nothing)
-with_frames(::ConductionKernel, ::FaceFrames) = throw(
+with_frames(k::ConductionKernel{Nothing,false,Nothing,Nothing}, frames::ConvectedFrames) =
+    ConductionKernel{typeof(frames),false,Nothing}(k.d_floor, frames, nothing)
+with_frames(::ConductionKernel, ::Frames) = throw(
     ArgumentError(
-        "the material's frames are attached to the conduction kernel of a fixed mesh " *
-        "of more than one dimension that holds no frames, contact table or mirror " *
-        "table yet",
+        "the material's frames are attached to the conduction kernel of a mesh of " *
+        "more than one dimension that holds no frames, contact table or mirror table " *
+        "yet: a table of frames to a fixed mesh's, convected frames to a moving one's",
     ),
 )
 
@@ -95,34 +243,35 @@ with_frames(::ConductionKernel, ::FaceFrames) = throw(
 	axis_rows(kernels::Tuple) -> Int
 
 The rows the contributions buffer keeps per cell for the conductivities along
-the material axes: 3 where the conduction kernel holds [`FaceFrames`](@ref),
-0 otherwise.
+the material axes: 3 where the conduction kernel holds the material's frames
+([`FaceFrames`](@ref) or [`ConvectedFrames`](@ref)), 0 otherwise.
 """
 axis_rows(kernels::Tuple) = _axis_rows(find_kernel(ConductionKernel, kernels))
 _axis_rows(::Any) = 0
-_axis_rows(::ConductionKernel{<:FaceFrames}) = 3
+_axis_rows(::ConductionKernel{<:Frames}) = 3
 
 """
-	axis_conductivities(frames::FaceFrames, ds, i) -> SVector{3}
-	axis_conductivities(frames::FaceFrames, ξ::Tuple, T) -> SVector{3}
+	axis_conductivities(frames, ds, i) -> SVector{3}
+	axis_conductivities(frames, ξ::Tuple, T) -> SVector{3}
 	axis_conductivities(c::Contributions, i) -> SVector{3}
 
 The unfloored conductivities [W/(m·K)] of a cell along the three material
-axes, each mixed by its axis's material ([`FaceFrames`](@ref)'s `axes`) at the
+axes, each mixed by its axis's material (the `axes` of the frames `frames`,
+[`FaceFrames`](@ref) or [`ConvectedFrames`](@ref)) at the
 mixing fractions of the material along the first axis: of cell `i` of the
 derived state `ds` at its trial temperature, the values the derived state's
 scalar conductivity is formed from; of a cell of concentrations `ξ` at the
 temperature `T`; or as the conduction kernel stored them in the contributions
 `c`.
 """
-@inline function axis_conductivities(frames::FaceFrames, ds::DerivedState{NC}, i) where {NC}
+@inline function axis_conductivities(frames::Frames, ds::DerivedState{NC}, i) where {NC}
     @inbounds begin
         Tt = ds.T_trial[i]
         ξ⁺ = ntuple(j -> ds.ξ⁺[j, i], Val(NC))
     end
     return axis_conductivities(frames, ξ⁺, Tt)
 end
-@inline function axis_conductivities(frames::FaceFrames, ξ::Tuple, T)
+@inline function axis_conductivities(frames::Frames, ξ::Tuple, T)
     axes = frames.axes
     v = mixing_volume_fractions(ξ, T, axes[1])
     return SVector(
@@ -148,7 +297,7 @@ end
 # frame of the face.
 function contribute!(
     c::Contributions,
-    kernel::ConductionKernel{<:FaceFrames},
+    kernel::ConductionKernel{<:Frames},
     ds::DerivedState,
     topo::MeshTopology{D},
     material,
@@ -194,7 +343,7 @@ end
     d_o,
     d_n,
 ) where {D}
-    P = @inbounds kernel.frames.frame[f]
+    P = _frame(kernel.frames, ds, f)
     n = _metric(kernel, g.face_normal[f])
     Kn_o = _oriented_direction(P, axis_conductivities(c, o), n)
     Kn_n = _oriented_direction(P, axis_conductivities(c, nb), n)
@@ -276,7 +425,7 @@ end
 # held face: the length of its quadratic fit's basis; zero where the cell is
 # dead or has no held face.
 @inline function _held_scale(held::HeldFaces, kernel, ds, topo, i)
-    @inbounds ds.active[i] || return 0.0
+    @inbounds ds.active[i] || return _no_scale(kernel, ds)
     g = ds.geometry
     for f in topo.cells[i].faces
         if @inbounds held.index[f] > 0
@@ -284,8 +433,13 @@ end
             return sqrt(dot(Δ, Δ))
         end
     end
-    return 0.0
+    return _no_scale(kernel, ds)
 end
+
+# The zero `_held_scale` returns, at the number type of the distances the
+# kernel reads: plain on a fixed mesh, the state's on a moving one.
+@inline _no_scale(kernel, ds) = 0.0
+@inline _no_scale(::ConductionKernel{<:ConvectedFrames}, ds) = zero(eltype(ds.T))
 
 # The normal matrix and right-hand side of the quadratic fit of live cell `i`,
 # its basis of length `s`, element type `T`, at the time `t` (`_held_fit`).
@@ -327,7 +481,7 @@ function _held_normal_equations(
             continue
         end
         ds.active[j] || continue
-        P = @inbounds frames.frame[f]
+        P = _frame(frames, ds, f)
         n = _metric(kernel, g.face_normal[f])
         Kn_i = _oriented_direction(P, k_i, n)
         Kn_j = _oriented_direction(P, axis_conductivities(c, j), n)
@@ -445,7 +599,7 @@ end
 # if neither cell does), the branch chosen on the plain values.
 @inline function _oriented_datum(kernel, ds, f, i, j, k_i, k_j)
     g = ds.geometry
-    P = @inbounds kernel.frames.frame[f]
+    P = _frame(kernel.frames, ds, f)
     n = _metric(kernel, g.face_normal[f])
     Kn_i, Kn_j = _oriented_direction(P, k_i, n), _oriented_direction(P, k_j, n)
     a_j = dot(n, Kn_j)
@@ -463,14 +617,14 @@ end
 # The fit as `gradient_support` reads it, the conductivities from the derived
 # state.
 @inline _normal_equations(
-    kernel::ConductionKernel{<:FaceFrames,F,C,Nothing},
+    kernel::ConductionKernel{<:Frames,F,C,Nothing},
     ds,
     topo::MeshTopology{D},
     i,
     ::Type{T},
 ) where {F,C,D,T} = _oriented_normal_equations(kernel, ds, topo, i, T, nothing)
 @inline _normal_equations(
-    kernel::ConductionKernel{<:FaceFrames,F,C,Vector{Bool}},
+    kernel::ConductionKernel{<:Frames,F,C,Vector{Bool}},
     ds,
     topo::MeshTopology{D},
     i,
@@ -481,7 +635,7 @@ end
 # part `t·∇T_i` of the flux conducted from the face into the cell, the cell's
 # tensor formed in the frame of the face.
 @inline function _boundary_conduction(
-    A::FaceFrames,
+    A::Frames,
     c,
     ds,
     topo::MeshTopology{D},
@@ -493,10 +647,10 @@ end
 end
 
 # The same with the cross part `t·∇T` read with the gradient `∇T`.
-@inline function _framed_conduction(A::FaceFrames, ∇T, c, ds, topo, f, i, d)
+@inline function _framed_conduction(A::Frames, ∇T, c, ds, topo, f, i, d)
     g = ds.geometry
     n = _outward(topo, f, i) * g.face_normal[f]
-    Kn = _oriented_direction((@inbounds A.frame[f]), axis_conductivities(c, i), n)
+    Kn = _oriented_direction(_frame(A, ds, f), axis_conductivities(c, i), n)
     k_n = dot(n, Kn)
     t = Kn - k_n * (g.face_center[f] - g.cell_center[i]) / d
     return k_n, dot(t, ∇T)
@@ -506,7 +660,8 @@ end
 	HeldValue(value, gradient)
 
 A prescribed temperature bound at a boundary face of a kernel whose frames
-hold faces under a prescribed temperature ([`FaceFrames`](@ref)): its value
+hold faces under a prescribed temperature ([`FaceFrames`](@ref),
+[`ConvectedFrames`](@ref)): its value
 [K] at the face centre and the gradient [K/m] there of the prescribed field
 (zero for a temperature uniform over its tag; for an [`AtFace`](@ref)
 temperature, its derivatives in position by forward-mode differentiation, so

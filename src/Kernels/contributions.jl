@@ -47,7 +47,8 @@ What the kernels return, with the derived state's element type `T`:
 - `axis_conductivity`: the unfloored conductivity of every cell along each of
   the three material axes (`3 × n_cells`) [W/(m·K)], which the conduction
   kernel writes and the thermal boundary kernel reads where they hold the
-  material's frames ([`FaceFrames`](@ref), in either form); no rows otherwise
+  material's frames ([`FaceFrames`](@ref), in either form, or
+  [`ConvectedFrames`](@ref)); no rows otherwise
 - `axis_transport`: the gas transport coefficients of every cell along each of
   the three material axes (per axis the wall coefficient of every gas, the
   molecular resistance, the Darcy mobility and the unfloored conductivity:

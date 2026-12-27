@@ -1207,6 +1207,8 @@ end
 # An orientation through setup
 # ============================================================================
 
+using Pyrolysis.Kernels: ConvectedFrames, FaceFrames, with_frames
+
 # `problem` with `orientation`, every other field as it is.
 _oriented(problem, orientation) = PyrolysisProblem(;
     mesh = problem.mesh,
@@ -1257,20 +1259,153 @@ _oriented(problem, orientation) = PyrolysisProblem(;
     end
 end
 
-@testset "an orientation is refused on a moving mesh" begin
-    problem = _oriented(_example(), grain_along(1; radial = 2))
-    for run in (setup, solve)
-        caught =
-            @test_throws ArgumentError run(problem; use_ale = true, closure = :potential)
-        @test occursin(
-            "an orientation needs a fixed mesh (use_ale = false)",
-            _message(caught),
-        )
-        @test occursin(
-            "on a moving mesh the material's frame turns with the solid",
-            _message(caught),
-        )
+# The 2D example of the wood and char that conduct four times as well along the
+# grain as across it, the grain along x: on its box unbent, whose lines of nodes
+# along z are its columns, or on its box as `_inside` bends it, which declares
+# none; `inert`, its components without the reaction.
+_along_the_grain(; bent = false, inert = false) = _example(
+    material = inert ?
+               Material(name = :inert, components = _grained_wood().components) :
+               _grained_wood(),
+    orientation = grain_along(1; radial = 2),
+    transform = bent ? _inside : identity,
+)
+
+# A 2 cm × 2 cm × 1 cm box of 2 × 2 × 3 hexahedra of the same material and grain,
+# heated on top.
+_hexahedra_along_the_grain() = PyrolysisProblem(;
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.02; length = 3),
+        range(0.0, 0.01; length = 4),
+    ),
+    material = _grained_wood(),
+    bc_set = BoundaryConditionSet(thermal = (top = _top(),)),
+    T_initial = x -> 600.0 + 2e4 * x[3],
+    ξ_initial = [x -> f(x[3]) for f in _Ξ],
+    tspan = (0.0, 1.0),
+    orientation = grain_along(1; radial = 2),
+)
+
+# `run()` throws an `ArgumentError` whose message holds `phrase`.
+function _refused(run, phrase)
+    caught = try
+        run()
+        nothing
+    catch e
+        e
     end
+    @test caught isa ArgumentError
+    @test occursin(phrase, caught === nothing ? "" : sprint(showerror, caught))
+end
+
+# The mesh the column closure moves holds the material's frames convected with
+# it, one object in the state's setup and in the kernels that read a face's
+# frame, and solves; the same box fixed holds a table of them, in the two-point
+# form a box whose faces lie along the material's axes takes, and none in the
+# state's setup.
+function _orientation_on_a_moving_mesh(energy)
+    problem = _along_the_grain()
+    moving = setup(problem; energy_state = energy, use_ale = true)
+    frames = find_kernel(ConductionKernel, moving.def.kernels).frames
+    @test frames isa ConvectedFrames
+    @test moving.def.setup.frames === frames
+    @test find_kernel(ThermalBoundaryKernel, moving.def.kernels).frames === frames
+    fixed = setup(problem; energy_state = energy)
+    @test find_kernel(ConductionKernel, fixed.def.kernels).frames isa TwoPoint{<:FaceFrames}
+    @test fixed.def.setup.frames === nothing
+    sol = solve(problem; energy_state = energy, use_ale = true)
+    @test sol.retcode === :Success
+    @test sol.t[end] == problem.tspan[2]
+    @test all(k -> all(isfinite, snapshot(sol, k).T), eachindex(snapshot_times(sol)))
+end
+
+# What a moving mesh with an orientation is refused for, by `setup` and by
+# `solve`: the potential closure, named on a mesh that declares its columns or
+# the default of one that declares none; a prescribed mesh velocity, over a
+# material that does not react, as one moving through a solid at rest needs; three
+# dimensions, under either closure.
+function _orientation_refused(energy)
+    column =
+        "an orientation on a moving mesh is supported under the column closure " *
+        "alone (closure = :column, on a mesh that declares its columns)"
+    velocity =
+        "an orientation needs a mesh that moves with the solid: a prescribed mesh " *
+        "velocity moves the mesh through a solid at rest, whose frame the mesh's " *
+        "motion does not turn"
+    dimensions =
+        "an orientation on a moving mesh needs two dimensions: the frame at a face " *
+        "is convected along the face's edge"
+    at_rest = PrescribedCorrection((x, t) -> zero(x))
+    members = (
+        (
+            "the potential closure named",
+            _along_the_grain(),
+            (closure = :potential,),
+            column,
+        ),
+        ("a mesh without columns", _along_the_grain(bent = true), (;), column),
+        (
+            "a prescribed mesh velocity",
+            _along_the_grain(inert = true),
+            (correction = at_rest,),
+            velocity,
+        ),
+        ("hexahedra", _hexahedra_along_the_grain(), (;), dimensions),
+        (
+            "hexahedra, the column closure named",
+            _hexahedra_along_the_grain(),
+            (closure = :column,),
+            dimensions,
+        ),
+    )
+    @testset "$name" for (name, problem, options, phrase) in members
+        for run in (setup, solve)
+            _refused(phrase) do
+                run(problem; energy_state = energy, use_ale = true, options...)
+            end
+        end
+    end
+end
+
+@testset "an orientation is accepted on a mesh the column closure moves, and refused under the potential closure, under a prescribed mesh velocity and in three dimensions: $(energy) form" for energy in
+                                                                                                                                                                                                (
+    :temperature,
+    :enthalpy,
+)
+    _orientation_on_a_moving_mesh(energy)
+    _orientation_refused(energy)
+end
+
+# A conduction kernel takes one set of frames: a second set is refused on a
+# kernel that holds one, and so is a set of the other kind than its mesh's.
+function _one_set_of_frames()
+    phrase =
+        "the material's frames are attached to the conduction kernel of a mesh of more " *
+        "than one dimension that holds no frames, contact table or mirror table yet"
+    problem = _along_the_grain()
+    bare(cp) = ConductionKernel(cp.def.setup.topology, cp.ws.derived.geometry)
+    moving, fixed = setup(problem; use_ale = true), setup(problem)
+    convected = moving.def.setup.frames
+    table = find_kernel(ConductionKernel, fixed.def.kernels).frames.frames
+    @test with_frames(bare(moving), convected).frames === convected
+    @test with_frames(bare(fixed), table).frames === table
+    @testset "$name" for (name, kernel, frames) in (
+        (
+            "a second set on a moving mesh's kernel",
+            with_frames(bare(moving), convected),
+            convected,
+        ),
+        ("a second set on a fixed mesh's kernel", with_frames(bare(fixed), table), table),
+        ("convected frames on a fixed mesh's kernel", bare(fixed), convected),
+        ("a table of frames on a moving mesh's kernel", bare(moving), table),
+    )
+        _refused(() -> with_frames(kernel, frames), phrase)
+    end
+end
+
+@testset "a conduction kernel takes one set of frames, a table on a fixed mesh and convected frames on a moving one" begin
+    _one_set_of_frames()
 end
 
 # A 2 cm × 1 cm rectangle of 2 × 2 cells of `_wood`, heated on top.
@@ -1330,8 +1465,6 @@ end
 # ============================================================================
 # The mirror datum, the axis and the per-axis materials under the material's frame
 # ============================================================================
-
-using Pyrolysis.Kernels: FaceFrames
 
 # A wood charring to a char, no gas, each conducting per material axis by `kw`
 # and `kc` [W/(m·K)]; `wood` the wood's further properties.

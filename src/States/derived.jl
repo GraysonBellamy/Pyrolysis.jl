@@ -92,8 +92,11 @@ Whether cell `i` holds the material's gases under the [`ComponentMask`](@ref)
 Everything the state mapping reads besides the state vector: the mesh
 topology, the material, its caloric laws, the per-cell reference data, for
 the inventory form the caloric extension (`nothing` for the temperature
-form), the [`GasTransport`](@ref) model, and the [`ComponentMask`](@ref) of the
-cells' held components (`nothing` when every cell holds every component).
+form), the [`GasTransport`](@ref) model, the [`ComponentMask`](@ref) of the
+cells' held components (`nothing` when every cell holds every component), and
+the material's frames convected with a moving mesh, which [`derive!`](@ref)
+turns into the frames at the faces of every state (`nothing` on a line, on a
+fixed mesh and without an orientation).
 """
 struct StateSetup{
     TopT<:MeshTopology,
@@ -102,6 +105,7 @@ struct StateSetup{
     CalT,
     G<:GasTransport,
     K<:Union{Nothing,ComponentMask},
+    Fr,
 }
     topology::TopT
     material::Mat
@@ -110,6 +114,7 @@ struct StateSetup{
     caloric::CalT
     gas::G
     mask::K
+    frames::Fr
 end
 
 """
@@ -126,6 +131,7 @@ StateSetup(topo::MeshTopology, material::Material, reference::CellReference, cal
         reference,
         caloric,
         has_gas(material) ? material.gas_transport : NoGasTransport(),
+        nothing,
         nothing,
     )
 
@@ -160,6 +166,9 @@ automatic differentiation):
 - `F`: the deformation gradient per cell, column by column (`D² × n`,
   deformation gradient)
 - `geometry`: the mesh metrics at `x`
+- `frame`: the material's frames at the faces of a mesh that convects them
+  with the solid, the `3D` entries of face `f`'s `D × 3` in-plane rows in
+  column `f` (no entries otherwise)
 - `k`: cell thermal conductivities, smoothly floored at `CONDUCTIVITY_FLOOR`
   (the gas transport and the gas-bearing boundary)
 - `k_physical`: the same conductivities unfloored (conduction and the thermal
@@ -199,6 +208,7 @@ struct DerivedState{NC,T,G<:MeshGeometry}
     M::Vector{T}
     F::Matrix{T}
     geometry::G
+    frame::Matrix{T}
     k::Vector{T}
     k_physical::Vector{T}
     ε::Vector{T}
@@ -234,6 +244,7 @@ function DerivedState{T}(
     x = T.(ref.positions)
     A = Ref{T}(T(ref.cross_section))
     geometry!(geometry, x, A[], topo)
+    rows = _convected_rows(setup.frames)
     return DerivedState{NC,T,typeof(geometry)}(
         zeros(T, NC, n),
         zeros(T, NC, n),
@@ -254,6 +265,7 @@ function DerivedState{T}(
         zeros(T, n),
         zeros(T, dimension(layout)^2, n),
         geometry,
+        zeros(T, rows, rows == 0 ? 0 : n_faces(topo)),
         zeros(T, n),
         zeros(T, n),
         zeros(T, n),
@@ -286,7 +298,8 @@ Map the state vector `u` to the derived state.
 Order: the live cells from the layout's mask; the geometry from the node
 positions (a fixed mesh keeps its precomputed geometry), with the node
 velocities or the closure's multipliers, and under a variable cross section
-the area and its lateral rate; the carried fields; the radiation rows; the
+the area and its lateral rate, then the material's frames at the faces where
+the setup convects them; the carried fields; the radiation rows; the
 masses (exactly zero where the setup's [`ComponentMask`](@ref) says the cell
 does not hold the component) and their concentrations, the cell temperatures (the stored
 temperature, or the inversion of the enthalpy inventory), their trial clamp,
@@ -315,6 +328,7 @@ function derive!(
             ds.θ_A[] = u[lateral_rate_index(layout)]
         end
         geometry!(ds.geometry, ds.x, _measure(layout, topo, ds), topo)
+        _convect!(ds, setup.frames, topo)
     end
     if has_history(layout)
         @inbounds for i = 1:n
@@ -370,6 +384,15 @@ function derive!(
     end
     return ds
 end
+
+# The material's frames at the faces of the derived state's geometry, where
+# the setup convects them with the mesh (the kernels' methods); nothing
+# otherwise.
+@inline _convect!(ds, ::Nothing, topo) = nothing
+
+# The rows of the derived state's buffer of frames per face: none where
+# nothing convects.
+_convected_rows(::Nothing) = 0
 
 # The mass of component `j` in cell `i`, row `k` of `u`: exactly zero where the
 # cell does not hold the component, so that no row depends on its column.

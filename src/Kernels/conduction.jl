@@ -40,7 +40,8 @@ with either cell's conductivity.
 On a mesh of more than one dimension every cell has a conductivity tensor
 `K_i`: `k_i I`, `k_i` its unfloored effective conductivity, where `frames` is
 `nothing`; where `frames` holds the material's frames at the faces
-([`FaceFrames`](@ref), attached by [`with_frames`](@ref)), the cell's tensor
+([`FaceFrames`](@ref) on a fixed mesh, [`ConvectedFrames`](@ref) on a moving
+one, attached by [`with_frames`](@ref)), the cell's tensor
 at face `f` is the in-plane block `Σ_a k_{i,a} p_a p_aᵀ` of the frame there,
 `k_{i,a}` its conductivities along the material axes, and both cells of a
 face form theirs in that face's frame. The flux is the

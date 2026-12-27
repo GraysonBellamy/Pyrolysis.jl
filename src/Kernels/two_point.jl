@@ -57,7 +57,7 @@ end
 @inline _conductivity_along(::Nothing, c, ds, f, i, n) =
     dot(n, _flux_direction(nothing, ds, i, n))
 @inline _conductivity_along(A::FaceFrames, c, ds, f, i, n) =
-    dot(n, _oriented_direction((@inbounds A.frame[f]), axis_conductivities(c, i), n))
+    dot(n, _oriented_direction(_frame(A, ds, f), axis_conductivities(c, i), n))
 
 # The conductivities along the axes into the buffer where the kernel holds
 # frames, then the two-point flux of every interior live face.

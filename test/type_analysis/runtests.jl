@@ -21,7 +21,10 @@ and a material that conducts per material axis on four fixed meshes: a box of
 hexahedra under a frame with no axis along a coordinate direction, a waved
 planar mesh beside a symmetry plane under a frame whose grain leaves the plane,
 an annulus whose rings lie about a pith off its centre, and a waved meridian
-section from the axis with the grain along the axis, and a gas-bearing material
+section from the axis with the grain along the axis, and on two meshes the column
+closure moves, its frame convected with the solid: a planar slab with the grain
+along it and one side held, and a meridian section from the axis with the grain
+along the axis and its bottom held, and a gas-bearing material
 under a frame on a fixed planar mesh whose conductivity, permeability and
 transfer coefficient per material axis hold laws of different types along its
 axes, its gas moving under the lumped law with Darcy flow and under the
@@ -368,6 +371,48 @@ _oriented_meridian() = PyrolysisProblem(
     orientation = grain_along(2; radial = 1),
 )
 
+# A 2 cm × 1 cm slab of 4 × 4 quadrilaterals of that wood, the grain along x:
+# heated on top and on the right, the left side held at a temperature that varies
+# along it.
+_oriented_slab() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 5)),
+    material = _axes_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heating(),
+            right = _oriented_heating(),
+            left = DirichletThermalBC(AtFace((x, t) -> 600.0 + 2e4 * x[2])),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 3e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 100.0),
+    orientation = grain_along(1; radial = 2),
+)
+
+# A cylinder 2 cm in radius and 1 cm high, its meridian section of 4 × 4
+# quadrilaterals from the axis, the grain along the axis: heated on top and on
+# its side, the bottom held at a temperature that varies along the radius.
+_oriented_cylinder() = PyrolysisProblem(
+    mesh = box_mesh(
+        range(0.0, 0.02; length = 5),
+        range(0.0, 0.01; length = 5);
+        coordinates = Cylindrical(),
+    ),
+    material = _axes_wood(),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = _oriented_heating(),
+            right = _oriented_heating(),
+            bottom = DirichletThermalBC(AtFace((x, t) -> 600.0 + 3e3 * x[1])),
+        ),
+    ),
+    T_initial = x -> 600.0 + 2e4 * x[2] + 3e3 * x[1],
+    ξ_initial = [x -> 450.0, x -> 15.0],
+    tspan = (0.0, 100.0),
+    orientation = grain_along(2; radial = 1),
+)
+
 # A wood that chars and makes a pyrolysis gas, with air in its pores, its gas
 # moving under the lumped law with Darcy flow.
 function _gas_wood()
@@ -645,6 +690,14 @@ const _configurations = (
     oriented_planar = (problem = _oriented_planar, options = (;)),
     oriented_annulus = (problem = _oriented_annulus, options = (;)),
     oriented_meridian = (problem = _oriented_meridian, options = (;)),
+    oriented_planar_moving = (
+        problem = _oriented_slab,
+        options = (use_ale = true, closure = :column),
+    ),
+    oriented_meridian_moving = (
+        problem = _oriented_cylinder,
+        options = (use_ale = true, closure = :column),
+    ),
     oriented_gas = (problem = () -> _oriented_gas_box(LumpedTransfer()), options = (;)),
     oriented_dusty_gas = (
         problem = () -> _oriented_gas_box(

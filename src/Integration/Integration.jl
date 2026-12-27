@@ -46,7 +46,7 @@ using ..BoundaryConditions: mass_condition, thermal_condition, AdiabaticBC
 using ..Meshes
 using ..States
 using ..Kernels
-using ..Kernels: ALIGNED_TOLERANCE
+using ..Kernels: ALIGNED_TOLERANCE, HoopStretch, DepthStretch
 using ..Closures
 using ..Closures: _on_one_blas_thread
 using ..Assembly

@@ -37,6 +37,7 @@ using ..Physics:
 using ..Physics: moisture_content, phase_change_rate, phase_change_heat
 using ..Meshes
 using ..States
+import ..States: _convect!, _convected_rows
 
 include("contributions.jl")
 include("reactions.jl")
@@ -57,6 +58,7 @@ export PhaseChangeKernel, phase_change_exchange
 export ConductionKernel, with_mirror, cell_gradient, gradient_support
 export face_conductivity
 export FaceFrames, HeldFaces, held_faces, with_frames, axis_rows, axis_conductivities
+export ConvectedFrames
 export GasTransportKernel, face_peclet
 export transport_rows, axis_weights, axis_coefficients, gas_orthogonality
 export exchanging_faces, steady_direction
