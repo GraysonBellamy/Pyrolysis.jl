@@ -529,8 +529,8 @@ end
 end
 
 @testset "outputs before, at and after a stop; no time recorded twice" begin
-    # The box's rows are compressed at the rate α: the bottom row reaches
-    # half its height at ln 2/α ≈ 0.35 s, where the solve stops.
+    # The box is compressed at the rate α: its columns, 10 mm tall, reach half
+    # their height at ln 2/α ≈ 0.35 s, where the solve stops.
     α = 2.0
     squeeze(x, t) = SVector(0.0, -α * x[2])
     problem = PyrolysisProblem(
@@ -545,18 +545,18 @@ end
     t_stop = log(2) / α
     for saveat in ([0.1, 0.2, 0.3, 0.5, 0.8], [0.1, 0.3], 0.05, Float64[])
         a =
-            @test_logs (:warn, r"m across") match_mode = :any Pyrolysis.Integration._integrate(
+            @test_logs (:warn, r"m long") match_mode = :any Pyrolysis.Integration._integrate(
                 cp,
                 Val(true);
                 saveat,
-                min_thickness = 0.5e-3,
+                min_thickness = 5e-3,
             )
         b =
-            @test_logs (:warn, r"m across") match_mode = :any Pyrolysis.Integration._integrate(
+            @test_logs (:warn, r"m long") match_mode = :any Pyrolysis.Integration._integrate(
                 cp,
                 Val(false);
                 saveat,
-                min_thickness = 0.5e-3,
+                min_thickness = 5e-3,
             )
         @test a.outcome === b.outcome === :min_thickness
         @test last(a.t) ≈ t_stop rtol = 1e-4

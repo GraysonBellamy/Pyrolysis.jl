@@ -265,13 +265,13 @@ end
     # A passing proposal clears it.
     @test check(copy(cp.u0), nothing, 0.1) == false
     @test check.monitor.outcome === :none
-    # Integrated, the solve fails on the fold with that outcome.
-    sol = @test_logs (:warn, r"invalid_cell: cell 4 is not valid") match_mode = :any solve(
+    # Integrated, the solve ends before the fold, with that outcome.
+    sol = @test_logs (:warn, r"cell 4 is about to fold") match_mode = :any solve(
         problem;
         use_ale = true,
         correction = PrescribedCorrection(centre),
     )
-    @test sol.retcode !== :Success
+    @test sol.retcode === :Terminated
     @test sol.outcome === :invalid_cell
     @test sol.t[end] < 1.0
     @test isempty(sol.z) && isempty(sol.correction_velocity)
@@ -299,40 +299,139 @@ end
     @test check.monitor.message == ""
 end
 
-@testset "the thickness stop on a mesh of two dimensions" begin
-    # A box whose rows are 1, 2, 3 and 4 mm tall, compressed along its height
-    # at the rate α: every cell's height falls as exp(−α t), the bottom row's
-    # reaching half its own at ln 2/α.
-    α = 2.0
-    squeeze(x, t) = SVector(0.0, -α * x[2])
-    problem = _slab(_inert(); nx = 2, transform = identity)
-    problem = PyrolysisProblem(
-        mesh = problem.mesh,
-        material = problem.material,
-        bc_set = BoundaryConditionSet(thermal = (top = AdiabaticBC(),)),
-        T_initial = x -> 500.0,
-        ξ_initial = [x -> 800.0],
-        tspan = (0.0, 1.0),
+# An inert solid at 500 K, insulated, on `mesh`, over 1 s.
+_insulated(mesh) = PyrolysisProblem(
+    mesh = mesh,
+    material = _inert(),
+    bc_set = BoundaryConditionSet(thermal = (top = AdiabaticBC(),)),
+    T_initial = x -> 500.0,
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 1.0),
+)
+
+# The nodes, cells and boundary tags of the slab of 2 columns over rows 1, 2, 3
+# and 4 mm tall, each node moved by `move`, with the keyword `columns` of
+# `cell_mesh`.
+function _slab_cells(; move = identity, kw...)
+    box = _slab(_inert(); nx = 2, transform = identity).mesh
+    (; faces, cells) = box.topology
+    return cell_mesh(
+        move.(box.positions),
+        [cell.nodes for cell in cells];
+        tag = (i, k, s) -> faces[cells[i].faces[2k-1+s]].tag,
+        pinned = (:bottom,),
+        kw...,
     )
-    sol = @test_logs (:warn, r"cell [12] is .* m across") match_mode = :any solve(
-        problem;
+end
+
+# The rate at which the meshes below are compressed [1/s]: a length L falls as
+# L exp(−α t) and reaches half its own at ln 2/α.
+const _SQUEEZE = 2.0
+
+# The compression of `mesh` at the velocity `w`, solved until its thickness stop,
+# whose warning matches `named`.
+function _thickness_stop(mesh, w, min_thickness, named)
+    sol = @test_logs (:warn, named) match_mode = :any solve(
+        _insulated(mesh);
         use_ale = true,
-        correction = PrescribedCorrection(squeeze),
-        min_thickness = 0.5e-3,
+        correction = PrescribedCorrection(w),
+        min_thickness,
     )
     @test sol.retcode === :Terminated
     @test sol.outcome === :min_thickness
-    @test sol.t[end] ≈ log(2) / α rtol = 1e-4
+    @test sol.t[end] ≈ log(2) / _SQUEEZE rtol = 1e-4
+    return sol
+end
+
+@testset "the thickness stop on a mesh with columns reads its shortest line of nodes" begin
+    # The columns are 10 mm tall and their rows 1, 2, 3 and 4 mm: every cell is
+    # thinner than the lengths the stops are set at. Nodes 1 to 3 are the
+    # bottom's and 13 to 15 the top's.
+    squeeze(x, t) = SVector(0.0, -_SQUEEZE * x[2])
+    box = _slab(_inert(); nx = 2, transform = identity).mesh
+    @testset "every column compressed alike" begin
+        _thickness_stop(
+            box,
+            squeeze,
+            5e-3,
+            r"the line of nodes from node [123] \(:bottom\) to node 1[345] \(:top\) is .* m long, at min_thickness = 0\.005 m",
+        )
+    end
+    @testset "columns compressed in proportion to their distance from the left side" begin
+        # The rate is α at the right side, whose line is the shortest.
+        _thickness_stop(
+            box,
+            (x, t) -> SVector(0.0, -_SQUEEZE * x[2] * x[1] / 0.02),
+            5e-3,
+            r"the line of nodes from node 3 \(:bottom\) to node 15 \(:top\) is .* m long, at min_thickness = 0\.005 m",
+        )
+    end
+    @testset "a column at min_thickness at the start is refused, one just above it stops at once" begin
+        cp = setup(
+            _insulated(box);
+            use_ale = true,
+            correction = PrescribedCorrection(squeeze),
+        )
+        @test_throws r"the line of nodes from node [123] \(:bottom\) to node 1[345] \(:top\) is 0\.01 m long at the start, not more than min_thickness = 0\.01 m$" integrate(
+            cp;
+            min_thickness = 0.01,
+        )
+        just = @test_logs (:warn, r"m long") match_mode = :any integrate(
+            cp;
+            min_thickness = prevfloat(0.01),
+        )
+        @test just.outcome === :min_thickness
+        @test just.t[end] < 1e-6
+    end
+    @testset "the shortest of columns of unequal length" begin
+        # The top falls across the width: the columns are 10, 9 and 8 mm tall.
+        mesh = _slab_cells(; move = x -> SVector(x[1], x[2] * (1 - 10x[1])), columns = 2)
+        @test [mesh.positions[n][2] for n = 13:15] ≈ [0.01, 0.009, 0.008] rtol = 1e-14
+        cp = setup(
+            _insulated(mesh);
+            use_ale = true,
+            correction = PrescribedCorrection(squeeze),
+        )
+        @test_throws "the line of nodes from node 3 (:bottom) to node 15 (:top) is 0.008 m long at the start, not more than min_thickness = 0.0085 m" integrate(
+            cp;
+            min_thickness = 8.5e-3,
+        )
+    end
+    @testset "radial columns of a meridian section" begin
+        # Three rings 2, 3 and 5 mm thick from the axis, two rows tall; nodes
+        # 1, 5 and 9 lie on the axis and 4, 8 and 12 on the right side.
+        section = box_mesh(
+            [0.0, 0.002, 0.005, 0.01],
+            [0.0, 0.005, 0.01];
+            coordinates = Cylindrical(),
+            columns = 1,
+        )
+        _thickness_stop(
+            section,
+            (x, t) -> SVector(-_SQUEEZE * x[1], 0.0),
+            5e-3,
+            r"the line of nodes from node [159] \(:axis\) to node (4|8|12) \(:right\) is .* m long, at min_thickness = 0\.005 m",
+        )
+    end
+end
+
+@testset "the thickness stop on a mesh without columns reads its thinnest live cell" begin
+    # The mesh declares no columns, so it has no line of nodes to measure, and
+    # the thickness read is a cell's: the bottom row's, 1 mm tall, reaches half
+    # its own at ln 2/α.
+    squeeze(x, t) = SVector(0.0, -_SQUEEZE * x[2])
+    mesh = _slab_cells()
+    @test mesh.topology.columns === nothing
+    _thickness_stop(mesh, squeeze, 0.5e-3, r"cell [12] is .* m across")
     # A cell at min_thickness at the start is refused; one just above it starts
     # and stops at once.
-    mesh = problem.mesh
     x = reduce(vcat, mesh.positions)
     e = minimum(
         minimum(cell_extents(cell_corners(x, mesh.topology, i))) for
         i = 1:n_cells(mesh.topology)
     )
     @test e ≈ 1e-3 rtol = 1e-12
-    cp = setup(problem; use_ale = true, correction = PrescribedCorrection(squeeze))
+    cp = setup(_insulated(mesh); use_ale = true, correction = PrescribedCorrection(squeeze))
     @test_throws "not more than min_thickness" integrate(cp; min_thickness = e)
     just = @test_logs (:warn, r"m across") match_mode = :any integrate(
         cp;
@@ -1295,28 +1394,60 @@ end
     _through_the_axis(energy, policy)
 end
 
+using Pyrolysis.Integration: least_corner_fraction
+using OrdinaryDiffEq: DiscreteCallback
+
 # The body's centre node carried by the bump along the diagonal of the
-# section across the diagonal of its outer upper cell, which folds at
-# (9.5, 7.5) mm: the planar fold above, on a meridian section. The domain test
-# rejects every proposal with the folded cell, naming it and its corner; the
-# solve ends with :invalid_cell, the node on that diagonal. Under KenCarp4 the
-# Newton iterations of a step that folds it run through folded iterates.
+# section toward the diagonal of its outer upper cell, where that cell folds, at
+# (9.5, 7.5) mm: the planar fold above, on a meridian section. With the node a
+# part δ of the cell's side along both axes from where it starts, the cell's
+# corner Jacobians are as 1 − 2δ, 1 − δ, 1 − δ and 1, the smallest
+# (1 − 2δ)/(1 − δ) of their mean. The solve ends where that is 0.05, at
+# δ = 0.95/1.95, short of the fold, naming the cell, with :invalid_cell; every
+# accepted state before is above the limit.
 function _folded_in_a_solve(energy, policy)
     cp = _driven(_Drive(zero(SVector{2,Float64}), SVector(0.01, 0.01)), energy)
-    L = cp.def.layout
+    L, topo = cp.def.layout, cp.def.setup.topology
+    # The smallest corner fraction and its cell, over every cell's corners.
+    function smallest(u)
+        x = [u[position_index(L, nd, k)] for nd = 1:n_nodes(topo) for k = 1:2]
+        return findmin(i -> corner_fraction(cell_corners(x, topo, i)), 1:n_cells(topo))
+    end
+    steps =
+        @NamedTuple{t::Float64, smallest::Tuple{Float64,Int}, named::Tuple{Float64,Int}}[]
+    recorder = DiscreteCallback(
+        (u, t, integrator) -> true,
+        integrator -> begin
+            u = integrator.u
+            named = least_corner_fraction(u, L, topo)
+            push!(steps, (; integrator.t, smallest = smallest(u), named))
+        end;
+        save_positions = (false, false),
+    )
     sol = @test_logs (
         :warn,
-        r"invalid_cell: cell 4 is not valid: the Jacobian of its map is not positive at its corner node 5",
-    ) match_mode = :any integrate(cp; integrator_policy = policy)
-    @test sol.retcode !== :Success
+        r"solve\(\): the solve ends at t = .*, where cell 4 is about to fold: the Jacobian of its map at a corner is 0\.0[45].* of its mean over the corners \(:invalid_cell\)",
+    ) match_mode = :any integrate(cp; integrator_policy = policy, callback = recorder)
+    @test sol.retcode === :Terminated
     @test sol.outcome === :invalid_cell
     @test sol.t[end] < 1.0
     u = sol.raw_solution.u[end]
-    @test SVector(u[position_index(L, 5, 1)], u[position_index(L, 5, 2)]) ≈
-          SVector(0.0095, 0.0075) rtol = 1e-9
+    q, cell = least_corner_fraction(u, L, topo)
+    @test cell == 4
+    @test abs(q - 0.05) <= 1e-10
+    @test (q, cell) == smallest(u)
+    node = SVector(u[position_index(L, 5, 1)], u[position_index(L, 5, 2)])
+    @test node ≈ SVector(0.007, 0.005) .+ 0.005 * 0.95 / 1.95 rtol = 1e-9
+    @test length(steps) == sol.statistics.accepted
+    @test steps[end].t == sol.t[end]
+    @test count(step -> !(step.smallest[1] > 0.05), steps[1:(end-1)]) == 0
+    @test count(step -> step.named != step.smallest, steps) == 0
+    @info "a hollow body about to fold, $energy form" t = sol.t[end] q - 0.05 cell Tuple(
+        node,
+    ) sol.statistics.accepted sol.statistics.rejected
 end
 
-@testset "a hollow body folded on its meridian section ends with :invalid_cell under $name: $(energy) form" for (
+@testset "a hollow body about to fold on its meridian section ends with :invalid_cell under $name: $(energy) form" for (
         name,
         policy,
     ) in _POLICIES,
@@ -1329,7 +1460,6 @@ end
 # The axis radius through a moving solve
 # ============================================================================
 
-using OrdinaryDiffEq: DiscreteCallback
 using SparseArrays: nzrange, nonzeros, rowvals
 
 # The Newton matrix the integrator factored last, in its own linear cache or

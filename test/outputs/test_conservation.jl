@@ -915,8 +915,8 @@ end
 # nodes at 0.01 (b/8)^1.6 m, b = 0:8, heated at the top by 2e4 W/m², its mesh
 # moving at w = −s z over the solid at rest. Every height shrinks by e^{−st},
 # and the top face sweeps the solid out through it, carrying its mass and
-# enthalpy: half the mass has left when the thinnest cell (the bottom row of
-# a box), or a line's whole thickness, has halved, at ln 2 / s.
+# enthalpy: half the mass has left when the thickness, a line's own or that of
+# a box's columns, has halved, at ln 2 / s.
 const _S = 0.2
 const _T_STOP = log(2) / _S
 const _HEIGHTS = 0.01 .* (collect(0:8) ./ 8) .^ 1.6
@@ -937,11 +937,42 @@ function _compressed(mesh, thermal)
     )
 end
 
+# `problem` on a mesh of the same nodes, cells and boundary tags that declares
+# no columns.
+function _without_columns(problem)
+    (; faces, cells) = problem.mesh.topology
+    return PyrolysisProblem(
+        mesh = cell_mesh(
+            problem.mesh.positions,
+            [cell.nodes for cell in cells];
+            tag = (i, k, s) -> faces[cells[i].faces[2k-1+s]].tag,
+            pinned = (:bottom,),
+        ),
+        material = problem.material,
+        bc_set = problem.bc_set,
+        T_initial = problem.T_initial,
+        ξ_initial = problem.ξ_initial,
+        tspan = problem.tspan,
+    )
+end
+
+# The thickness the stop of `deck` measures, at the end of `sol`: the line's
+# own, the shortest of the box's five columns (nodes 1 to 5 at the bottom, 41
+# to 45 at the top) or the reacting slab's thinnest cell.
+function _stopped_thickness(deck, sol)
+    deck == "line" && return sol.extras.thickness_history[end]
+    deck == "box" || return sol.extras.min_cell_thickness[end]
+    x = snapshot(sol, length(snapshot_times(sol))).x
+    return minimum(x[40+n][2] - x[n][2] for n = 1:5)
+end
+
 # Each deck: the problem, the solve's options, its exposed area per metre of
 # depth (`NaN` where the stop's time is not known in closed form) and the
-# warning that names the cell the stop ends on (`nothing` on a line, whose
-# stop measures the whole thickness). The reacting slab's top cell of column
-# 3, under the peak of the flux, thins fastest (cell 31).
+# warning that names what the stop measured: a line of nodes along the box's
+# columns, a cell of the reacting slab, whose mesh declares no columns, and
+# `nothing` on a line, whose stop measures the whole thickness. The reacting
+# slab's top cell of column 3, under the peak of the flux, thins fastest
+# (cell 31).
 const _STOP_DECKS = (
     "line" => (
         () -> _compressed(
@@ -969,18 +1000,20 @@ const _STOP_DECKS = (
         (;
             use_ale = true,
             correction = PrescribedCorrection((x, t) -> SVector(0.0, -_S * x[2])),
-            min_thickness = _HEIGHTS[2] / 2,
+            min_thickness = _HEIGHTS[end] / 2,
         ),
         0.02,
-        # The four bottom cells' extents agree to an ulp: any of them.
-        r"cell [1-4] is",
+        # The five columns' lengths agree to an ulp: any of them.
+        r"the line of nodes from node [1-5] \(:bottom\) to node 4[1-5] \(:top\) is",
     ),
     "reacting slab" => (
-        () -> _slab(
-            top = RadiativeFluxBC(
-                AtFace((x, t) -> 5e4 * (1 - 0.6abs(x[1] - 0.0125) / 0.0125)),
-            ) + RadiativeBC(T_inf = 300.0),
-            tspan = (0.0, 60.0),
+        () -> _without_columns(
+            _slab(
+                top = RadiativeFluxBC(
+                    AtFace((x, t) -> 5e4 * (1 - 0.6abs(x[1] - 0.0125) / 0.0125)),
+                ) + RadiativeBC(T_inf = 300.0),
+                tspan = (0.0, 60.0),
+            ),
         ),
         (;
             use_ale = true,
@@ -1024,10 +1057,7 @@ if !_fast()
             # forms, 1.09e-7 s (the box under KenCarp4, inventory form).
             @test abs(sol.t[end] - _T_STOP) <= 1.1e-6
         end
-        thickness =
-            deck == "line" ? sol.extras.thickness_history[end] :
-            sol.extras.min_cell_thickness[end]
-        @test thickness ≈ options.min_thickness rtol = 1e-3
+        @test _stopped_thickness(deck, sol) ≈ options.min_thickness rtol = 1e-3
         # The last step was booked up to the cut, not whole and not `NaN`.
         @test !isnan(rec.cut) && isapprox(sol.t[end], rec.cut; rtol = 1e-10)
         @test rec.steps == sol.statistics.accepted
@@ -1050,6 +1080,63 @@ if !_fast()
         else
             @info "recorder across the stop ($deck, $name policy, temperature form)" audit.mass audit.energy
         end
+    end
+end
+
+# A 2 × 2 box of an inert solid at rest, heated on top, whose centre node a
+# prescribed mesh velocity moves toward the far corner, until the cell there is
+# about to fold.
+function _folding_box()
+    return PyrolysisProblem(
+        mesh = box_mesh([0.0, 0.5, 1.0], [0.0, 0.5, 1.0]),
+        material = Material(
+            name = :inert,
+            components = (SolidComponent(:solid, ρ = 800.0, c = 1200.0, k = 0.2),),
+        ),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+end
+_to_far_corner(x, t) = 16x[1] * (1 - x[1]) * x[2] * (1 - x[2]) * SVector(1.0, 1.0)
+
+if !_fast()
+    @testset "the recorder across the validity stop: $(name) policy, $(energy) form" for (
+            name,
+            policy,
+        ) in (
+            ("default", default_policy()),
+            ("KenCarp4", kencarp4_policy()),
+        ),
+        energy in (:temperature, :enthalpy)
+
+        rec = ConservationRecorder()
+        sol =
+            @test_logs (:warn, r"cell 4 is about to fold") match_mode = :any Integration.solve(
+                _folding_box();
+                energy_state = energy,
+                reltol = 1e-6,
+                abstol = 1e-8,
+                callback = rec,
+                integrator_policy = policy,
+                use_ale = true,
+                correction = PrescribedCorrection(_to_far_corner),
+            )
+        @test sol.retcode === :Terminated && sol.outcome === :invalid_cell
+        # The last step was booked up to the cut.
+        @test !isnan(rec.cut) && isapprox(sol.t[end], rec.cut; rtol = 1e-10)
+        @test rec.steps == sol.statistics.accepted
+        audit = conservation_audit(sol, rec)
+        # The mesh moves inside a fixed outline: nothing enters or leaves.
+        @test audit.mass.inflow == 0
+        @test abs(audit.mass.defect) <= 1e-12 * audit.mass.initial
+        # The heat that entered through the top is booked up to the cut as well.
+        @test audit.energy.inflow > 0
+        energy === :enthalpy && @test abs(audit.energy.relative) <= 1e-6
+        past_cut = sol.t[end] - rec.cut
+        mass_defect = audit.mass.defect / audit.mass.initial
+        @info "recorder across the validity stop ($name policy, $energy form)" sol.t[end] past_cut rec.steps mass_defect audit.energy
     end
 end
 

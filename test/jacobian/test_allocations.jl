@@ -6,7 +6,7 @@ using Pyrolysis.Assembly
 using Pyrolysis.Assembly: residual!
 using Pyrolysis.ColoredJacobian
 using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME, slot_gains!
-using Pyrolysis.Integration: setup, DomainCheck
+using Pyrolysis.Integration: Integration, setup, DomainCheck, least_corner_fraction
 using Pyrolysis.Kernels:
     ConductionKernel,
     FaceFrames,
@@ -852,4 +852,69 @@ end
     energy in (:temperature, :enthalpy)
 
     _framed_gas_allocations(build, model, energy, conduction)
+end
+
+# The margins of a moving mesh of two dimensions that a solve reads at every
+# accepted step: the smallest corner fraction of its cells, and the least
+# thickness, that of its columns where it declares them and of its cells where
+# it does not.
+_validity_box() =
+    box_mesh(collect(range(0.0, 0.02; length = 4)), collect(range(0.0, 0.01; length = 5)))
+function _without_columns(mesh)
+    topo = mesh.topology
+    return cell_mesh(
+        mesh.positions,
+        [cell.nodes for cell in topo.cells];
+        tag = (i, k, s) -> topo.faces[topo.cells[i].faces[2k-1+s]].tag,
+    )
+end
+
+# Allocations of each margin after warm-up, measured inside a function that takes
+# what the margin reads.
+function _margin_allocations(u, layout, topo, ends)
+    least_corner_fraction(u, layout, topo)
+    Integration._least_thickness(u, layout, topo, ends)
+    q = @allocated least_corner_fraction(u, layout, topo)
+    h = @allocated Integration._least_thickness(u, layout, topo, ends)
+    return q, h
+end
+
+function _validity_allocations(mesh, Ends, energy)
+    problem = PyrolysisProblem(
+        mesh = mesh,
+        material = Material(
+            name = :inert,
+            components = (SolidComponent(:solid, ρ = 800.0, c = 1200.0, k = 0.2),),
+        ),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(1e4),)),
+        T_initial = x -> 500.0,
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 1.0),
+    )
+    cp = setup(
+        problem;
+        use_ale = true,
+        energy_state = energy,
+        correction = PrescribedCorrection((x, t) -> -1e-3 * x),
+    )
+    topo = cp.def.setup.topology
+    ends = only(Integration._column_ends(cp, topo))
+    @test ends isa Ends
+    q, h = _margin_allocations(copy(cp.u0), cp.def.layout, topo, ends)
+    @info "bytes allocated by the validity and thickness margins, $energy form" Ends q h
+    @test q == 0
+    @test h == 0
+end
+
+@testset "the validity and thickness margins allocate nothing: $(name), $(energy) form" for (
+        name,
+        build,
+        Ends,
+    ) in (
+        ("a box with columns", _validity_box, Integration.ColumnEnds),
+        ("a mesh without columns", () -> _without_columns(_validity_box()), Nothing),
+    ),
+    energy in (:temperature, :enthalpy)
+
+    _validity_allocations(build(), Ends, energy)
 end

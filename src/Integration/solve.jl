@@ -67,16 +67,22 @@ dimensions a moving mesh keeps its nodes to their columns (`closure = :column`),
 is a slab between slip walls with one free surface (the potential closure with
 `slip`), or moves with a prescribed velocity; the potential closure
 without walls runs, and is not a model of a body shrinking freely on several
-sides. A proposed state with a live cell whose map has a non-positive
-Jacobian determinant at a corner is rejected, and a solve that fails on such
-rejections ends with outcome `:invalid_cell`, the cell named in a warning.
+sides. There every accepted state holds a valid mesh: a proposed state with a
+live cell whose map has a non-positive Jacobian determinant at a corner is
+rejected, and the solve ends with return code `:Terminated` and outcome
+`:invalid_cell`, a warning naming the cell, where a live cell's smallest corner
+determinant falls to [`CORNER_FRACTION_LIMIT`](@ref) of their mean. A mesh that
+starts with a live cell within that limit is refused, whichever moves it: the
+column closure, the potential closure or a prescribed mesh velocity.
 On a moving mesh the solve ends with return code
 `:Terminated` and outcome `:min_thickness` when the thickness falls below
 `min_thickness` [m] (default 1e-6): on a line the distance from the first node
-to the outermost live one; on a mesh of more dimensions the smallest extent
-of a live cell ([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents)), read at
-the steps' ends, with a warning naming the cell, every cell having to start
-thicker than `min_thickness`. Under gas transport it ends with `:Terminated`
+to the outermost live one; on a mesh of more dimensions that declares its
+columns the length along them of the shortest line of nodes
+([`node_lines`](@ref Pyrolysis.Meshes.node_lines)), on one that declares none the
+smallest extent of a live cell ([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents)),
+read at the steps' ends, with a warning naming the line or the cell, every one having
+to start longer than `min_thickness`. Under gas transport it ends with `:Terminated`
 where a live cell reaches the end of the declared transport domain
 ([`transport_domain`](@ref)), at the crossing an event locates on
 [`transport_margin`](@ref), with a warning naming the cell: outcome
@@ -264,7 +270,8 @@ function _integrate(
             "tolerance, a live cell at or below absolute zero, or crossed nodes",
         ),
     )
-    _refuse_thin_start(u0, layout, def.setup.topology, min_thickness)
+    lengths = _column_ends(cp, topo)
+    _refuse_thin_start(u0, layout, topo, min_thickness, lengths...)
     _holds_masked_mass(u0, layout, def.setup.mask) && throw(
         ArgumentError(
             "the initial state holds mass of a component in a cell whose region " *
@@ -338,8 +345,14 @@ function _integrate(
         save_positions = (false, false),
     )
     outcome = Ref(:none)
-    thin =
-        _thickness_termination(layout, def.setup.topology, Float64(min_thickness), outcome)
+    thin = _thickness_termination(
+        layout,
+        def.setup.topology,
+        Float64(min_thickness),
+        outcome,
+        lengths...,
+    )
+    folding = _folding_termination(layout, def.setup.topology, outcome)
     domain_end = _transport_domain_end(check, outcome)
     alignment_end = _misalignment_end(check, outcome)
     events = _deactivation_callback(cp, check, policy)
@@ -387,6 +400,7 @@ function _integrate(
         events...,
         layer_times...,
         thin...,
+        folding...,
         domain_end,
         alignment_end,
         observers...,
@@ -632,8 +646,9 @@ function _record!(
 end
 
 # The conditions of the events that can end a step before its end: the
-# deactivation's threshold margin, the layer times' activation margin, the
-# thickness stop's margin and the transport domain's.
+# transport domain's margin, the deactivation's threshold margin, the layer
+# times' activation margin, the thickness stop's margin and the validity
+# margin of a moving mesh of more than one dimension.
 function _crossings(cp::PreparedProblem, check::DomainCheck, min_thickness::Real)
     layout = cp.def.layout
     cells = cp.deactivation
@@ -644,23 +659,127 @@ function _crossings(cp::PreparedProblem, check::DomainCheck, min_thickness::Real
         reference = cp.def.setup.reference
         push!(out, _ScalarWrapper(u -> layer_time_margin(corr, layout, reference, u)))
     end
-    is_moving(layout) &&
-        push!(out, _thickness_margin(layout, cp.def.setup.topology, Float64(min_thickness)))
+    topo = cp.def.setup.topology
+    is_moving(layout) && push!(
+        out,
+        _thickness_margin(layout, topo, Float64(min_thickness), _column_ends(cp, topo)...),
+    )
+    append!(out, _folding_margins(layout, topo))
     return out
+end
+
+"""
+	CORNER_FRACTION_LIMIT
+
+The corner fraction of a cell ([`corner_fraction`](@ref Pyrolysis.Meshes.corner_fraction))
+at which a solve on a moving mesh of more than one dimension ends, before the
+cell's map is singular at the corner.
+"""
+const CORNER_FRACTION_LIMIT = 0.05
+
+# The validity margin of a moving mesh of more than one dimension: the smallest
+# corner fraction of the live cells less its limit, positive on a mesh whose every
+# live cell is valid at its corners. None on a line, whose cells have one
+# determinant, or on a fixed mesh.
+_folding_margins(layout::StateLayout, ::MeshTopology{1}) = ()
+_folding_margins(layout::StateLayout, topo::MeshTopology) =
+    is_moving(layout) ?
+    (
+        _ScalarWrapper(
+            u -> least_corner_fraction(u, layout, topo)[1] - CORNER_FRACTION_LIMIT,
+        ),
+    ) : ()
+
+"""
+	least_corner_fraction(u, layout, topology) -> (fraction, cell)
+
+The smallest corner fraction of the live cells of the state `u` of a moving mesh
+([`corner_fraction`](@ref Pyrolysis.Meshes.corner_fraction)) and the first cell
+that has it.
+"""
+function least_corner_fraction(u, layout::StateLayout, topo::MeshTopology)
+    least, cell = Inf, 0
+    @inbounds for i = 1:n_cells(layout)
+        layout.mask[energy_index(layout, i)] || continue
+        q = corner_fraction(_state_corners(u, layout, topo, i))
+        q >= least || ((least, cell) = (q, i))
+    end
+    return least, cell
+end
+
+"""
+	ColumnEnds{D}
+
+The lines of nodes along a mesh's columns ([`node_lines`](@ref
+Pyrolysis.Meshes.node_lines)) as the thickness stop reads them: each line's first and
+last node, their boundary tags and the unit vector from the first to the last at the
+reference positions.
+"""
+struct ColumnEnds{D}
+    nodes::Vector{NTuple{2,Int}}
+    tags::Vector{NTuple{2,Symbol}}
+    direction::Vector{SVector{D,Float64}}
+end
+
+# What the thickness stop reads beside the state, as trailing arguments: nothing on a
+# line, whose thickness is its own; on a mesh of more dimensions the lines of nodes
+# along its columns, or `nothing` on one that declares none or does not move.
+_column_ends(cp::PreparedProblem, ::MeshTopology{1}) = ()
+function _column_ends(cp::PreparedProblem, topo::MeshTopology{D}) where {D}
+    (is_fixed(topo) || topo.columns === nothing) && return (nothing,)
+    positions = cp.problem.mesh.positions
+    at_rest = nodes_at_rest(cp.def.closure, topo)
+    (; lines, tags) = node_lines(topo, positions; at_rest)
+    chords = [positions[line[end]] - positions[line[1]] for line in lines]
+    return (
+        ColumnEnds{D}(
+            [(line[1], line[end]) for line in lines],
+            tags,
+            [chord / norm(chord) for chord in chords],
+        ),
+    )
+end
+
+# The length along its column of line `l` of `ends` in the state `u`: the chord
+# between the line's end nodes along its reference direction. Every cell of a mesh
+# of more dimensions lives through a solve (`setup` keeps deactivation to a line),
+# so the line's ends are the body's.
+@inline function _line_length(u, layout::StateLayout, ends::ColumnEnds{D}, l::Int) where {D}
+    first_node, last_node = ends.nodes[l]
+    chord = SVector{D}(
+        ntuple(Val(D)) do k
+            u[position_index(layout, last_node, k)] - u[position_index(layout, first_node, k)]
+        end,
+    )
+    return dot(chord, ends.direction[l])
+end
+
+# The shortest line of nodes along a mesh's columns, or its thinnest live cell where it
+# declares none: the length, and its name in a message.
+_least_thickness(u, layout, topo, ::Nothing) = _thinnest_extent(u, layout, topo)
+_least_thickness(u, layout, topo, ends::ColumnEnds) =
+    minimum(l -> _line_length(u, layout, ends, l), eachindex(ends.nodes))
+function _thinnest(u, layout, topo, ::Nothing)
+    e, i = thinnest_cell(u, layout, topo)
+    return e, "cell $i", "across"
+end
+function _thinnest(u, layout, topo, ends::ColumnEnds)
+    e, l = findmin(l -> _line_length(u, layout, ends, l), eachindex(ends.nodes))
+    return e, _line_name(ends.nodes[l], ends.tags[l]), "long"
 end
 
 # The thickness stop's margin: on a line the distance from the first node to
 # the outermost live one less `min_thickness`; on a mesh of more dimensions
-# the smallest extent of the live cells less `min_thickness`
-# ([`thinnest_cell`](@ref)).
+# the least length of its columns, or extent of its live cells where it declares
+# none, less `min_thickness` (`_least_thickness`).
 function _thickness_margin(layout::StateLayout, ::MeshTopology{1}, h::Float64)
     bottom = position_index(layout, 1)
     return _ScalarWrapper(
         u -> u[position_index(layout, _top_live_node(layout))] - u[bottom] - h,
     )
 end
-_thickness_margin(layout::StateLayout, topo::MeshTopology, h::Float64) =
-    _ScalarWrapper(u -> _thinnest_extent(u, layout, topo) - h)
+_thickness_margin(layout::StateLayout, topo::MeshTopology, h::Float64, ends) =
+    _ScalarWrapper(u -> _least_thickness(u, layout, topo, ends) - h)
 
 # The smallest extent of cell `i` of the state `u` of a moving mesh.
 @inline _least_extent(u, layout, topo, i) =
@@ -777,9 +896,10 @@ end
 
 # The solve's end when a moving mesh thins below `min_thickness`, with the
 # outcome `:min_thickness`: on a line the distance from the first node to the
-# outermost live one; on a mesh of more dimensions the smallest extent of a
-# live cell, at the first root of its margin inside a step where it turns
-# negative, read at the step's ends only, with a warning naming the cell.
+# outermost live one; on a mesh of more dimensions the length of its shortest
+# column, or the smallest extent of a live cell where it declares none, at the
+# first root of its margin inside a step where it turns negative, read at the
+# step's ends only, with a warning naming the line of nodes or the cell.
 function _thickness_termination(
     layout::StateLayout,
     ::MeshTopology{1},
@@ -808,13 +928,14 @@ function _thickness_termination(
     topo::MeshTopology,
     min_thickness::Float64,
     outcome::Base.RefValue{Symbol},
+    ends,
 )
     is_moving(layout) || return ()
-    margin = _thickness_margin(layout, topo, min_thickness)
+    margin = _thickness_margin(layout, topo, min_thickness, ends)
     stop = FunctionWrapper{Nothing,Tuple{_StateVector,Float64}}(
         (u, t) -> begin
-            e, i = thinnest_cell(u, layout, topo)
-            @warn "solve(): the solve ends at t = $t, where cell $i is $e m across, " *
+            e, name, size = _thinnest(u, layout, topo, ends)
+            @warn "solve(): the solve ends at t = $t, where $name is $e m $size, " *
                   "at min_thickness = $min_thickness m (:min_thickness)"
             outcome[] = :min_thickness
             return nothing
@@ -835,17 +956,62 @@ function _thickness_termination(
     )
 end
 
-# A mesh of more than one dimension starts with every live cell thicker than
-# `min_thickness`, so its stop is a crossing from above; a line's stop is the
-# line's own.
+# The solve's end where a live cell of a moving mesh of more than one dimension
+# comes within `CORNER_FRACTION_LIMIT` of folding at a corner: at the first root of
+# the validity margin inside the step where it turns negative, with the outcome
+# `:invalid_cell` and a warning naming the cell. Read at the end of every accepted
+# step, it is also the assertion that the mesh of an accepted state is valid.
+function _folding_termination(
+    layout::StateLayout,
+    topo::MeshTopology,
+    outcome::Base.RefValue{Symbol},
+)
+    margins = _folding_margins(layout, topo)
+    isempty(margins) && return ()
+    margin = only(margins)
+    stop = FunctionWrapper{Nothing,Tuple{_StateVector,Float64}}(
+        (u, t) -> begin
+            q, i = least_corner_fraction(u, layout, topo)
+            @warn "solve(): the solve ends at t = $t, where cell $i is about to fold: " *
+                  "the Jacobian of its map at a corner is $q of its mean over the " *
+                  "corners (:invalid_cell)"
+            outcome[] = :invalid_cell
+            return nothing
+        end,
+    )
+    return (
+        ContinuousCallback(
+            (u, t, integrator) -> margin(u),
+            nothing;
+            affect_neg! = integrator -> begin
+                stop(integrator.u, integrator.t)
+                terminate!(integrator)
+            end,
+            rootfind = SciMLBase.LeftRootFind,
+            interp_points = 0,
+            save_positions = (false, false),
+        ),
+    )
+end
+
+# A mesh of more than one dimension starts with every column longer, or every live
+# cell thicker where it declares none, than `min_thickness`, so its stop is a
+# crossing from above; a line's stop is the line's own.
 _refuse_thin_start(u0, layout, ::MeshTopology{1}, min_thickness) = nothing
-function _refuse_thin_start(u0, layout, topo::MeshTopology, min_thickness)
+function _refuse_thin_start(u0, layout, topo::MeshTopology, min_thickness, ends)
     is_moving(layout) || return nothing
-    e, i = thinnest_cell(u0, layout, topo)
+    e, name, size = _thinnest(u0, layout, topo, ends)
     e > min_thickness || throw(
         ArgumentError(
-            "cell $i is $e m across at the start, not more than min_thickness = " *
+            "$name is $e m $size at the start, not more than min_thickness = " *
             "$min_thickness m",
+        ),
+    )
+    q, i = least_corner_fraction(u0, layout, topo)
+    q > CORNER_FRACTION_LIMIT || throw(
+        ArgumentError(
+            "cell $i starts about to fold: the Jacobian of its map at a corner is $q of " *
+            "its mean over the corners, not more than $CORNER_FRACTION_LIMIT",
         ),
     )
     return nothing

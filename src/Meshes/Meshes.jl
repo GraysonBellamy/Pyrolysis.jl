@@ -39,7 +39,8 @@ export uniform_mesh, stretched_mesh
 export MeshGeometry, geometry!, cell_distance, center_to_face_distance
 export reference_face_centers
 export cell_volume_quadrature
-export corner_jacobians, invalid_corner, cell_valid, cell_extents, cell_corners
+export corner_jacobians, invalid_corner, corner_fraction, cell_valid
+export cell_extents, cell_corners
 export node_lines
 
 end # module Meshes

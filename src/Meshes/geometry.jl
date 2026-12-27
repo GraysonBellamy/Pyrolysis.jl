@@ -465,6 +465,22 @@ every corner ([`invalid_corner`](@ref)).
 @inline cell_valid(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T} =
     invalid_corner(p) == 0
 
+"""
+	corner_fraction(p) -> Real
+
+The smallest Jacobian determinant of the cell with corners `p` at its corners
+([`corner_jacobians`](@ref)), as a fraction of their mean: one on a line's cell
+and on a parallelogram, zero where the map is singular at a corner, negative
+beyond it. A cell that shrinks alike throughout keeps its fraction; one of two
+sides `h₁ ≤ h₂` apart along parallel columns has `2 h₁/(h₁ + h₂)`. A cell turned
+inside out at every corner reads at least one, the largest of its determinants
+over their mean: [`invalid_corner`](@ref) tells it from a valid cell.
+"""
+@inline function corner_fraction(p::Tuple{SVector{D,T},Vararg{SVector{D,T}}}) where {D,T}
+    J = corner_jacobians(p)
+    return minimum(J) / (sum(J) / length(J))
+end
+
 # The area vector of side `s ∈ (0, 1)` of axis `k` of the cell with corners `p`
 # in the planar metric of unit cross-section measure, up to its sign: one on a
 # line, the edge's area vector on a quadrilateral, the bilinear face's on a
