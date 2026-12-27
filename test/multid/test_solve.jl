@@ -1020,14 +1020,6 @@ function _axis_refusals()
     caught = @test_throws ArgumentError setup(_axis_problem(rz; symmetry = (:axis,)))
     @test occursin("the axis :axis is a symmetry line of the mesh", _message(caught))
     @test occursin("it is not declared one", _message(caught))
-    caught = @test_throws ArgumentError setup(
-        _axis_problem(rz);
-        use_ale = true,
-        closure = :potential,
-        deformation = true,
-    )
-    @test occursin("the deformation gradient's rows", _message(caught))
-    @test occursin("the mesh is axisymmetric", _message(caught))
     # A planar side tagged :axis takes them: a mass condition, and a symmetry
     # declaration. The box is K-orthogonal, so its conduction is two-point and
     # holds no mirror table; with the box's rows sheared the conduction fits
@@ -1046,8 +1038,110 @@ function _axis_refusals()
     @test findall(kernel.mirror) == sort(boundary_faces(topo, :axis))
 end
 
-@testset "a meridian section's axis takes no condition, no symmetry and no deformation gradient" begin
+@testset "a meridian section's axis takes no condition and no symmetry" begin
     _axis_refusals()
+end
+
+# ============================================================================
+# The deformation gradient on a meridian section
+# ============================================================================
+
+using Pyrolysis.Closures: held_positions
+
+# The deformation gradient of cell `i` in the state `u`.
+_carried_gradient(L, u, i) =
+    SMatrix{2,2}(ntuple(e -> u[deformation_index(L, i, mod1(e, 2), cld(e, 2))], Val(4)))
+
+# Whether every cell's deformation gradient in the state `u` is the identity in every
+# bit.
+_carries_identity(L, u) =
+    all(i -> isequal(_carried_gradient(L, u, i), one(SMatrix{2,2,Float64})), 1:n_cells(L))
+
+# `setup` takes the rows on a meridian section and the closure no keyword names, the
+# column closure: every node's radius is held, which the potential closure leaves free
+# off the axis.
+function _deformation_accepted(energy)
+    prepared(; options...) = setup(
+        _axis_problem(Cylindrical());
+        energy_state = energy,
+        use_ale = true,
+        deformation = true,
+        options...,
+    )
+    cp = prepared()
+    L = cp.def.layout
+    @test has_deformation(L)
+    @test _carries_identity(L, cp.u0)
+    held = held_positions(cp.def.closure)
+    @test all(held[1:2:end])
+    @test held == held_positions(prepared(; closure = :column).def.closure)
+    @test held != held_positions(prepared(; closure = :potential).def.closure)
+end
+
+# A mesh moved at a prescribed velocity, zero along the radius on the axis, over a
+# solid at rest: the radius of every cell's centre changes, and the gradient the state
+# carries is the solid's. Its rows are differences of equal velocities, zero in every
+# bit.
+function _prescribed_over_a_solid_at_rest(energy)
+    swirl(x, t) = 1e-4 * SVector(x[1] * (x[2] - 0.005) / 2e-4, x[1] - 0.01) * sin(2π * t)
+    problem = PyrolysisProblem(
+        mesh = box_mesh(
+            range(0.0, 0.02; length = 5),
+            range(0.0, 0.01; length = 5);
+            coordinates = Cylindrical(),
+        ),
+        material = _inert(),
+        bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(2e4),)),
+        T_initial = x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+        ξ_initial = [x -> 800.0],
+        tspan = (0.0, 2.0),
+    )
+    cp = setup(
+        problem;
+        energy_state = energy,
+        use_ale = true,
+        correction = PrescribedCorrection(swirl),
+        deformation = true,
+    )
+    L = cp.def.layout
+    saveat = collect(0.0:0.25:2.0)
+    sol = integrate(cp; saveat)
+    @test sol.retcode === :Success
+    @test sol.t == snapshot_times(sol) == saveat
+    centers = snapshot(sol, 1).cell_centers
+    departure, hoop = 0.0, 0.0
+    for k in eachindex(sol.t)
+        u = Pyrolysis.Outputs._snapshot_state(sol.snapshots, k)
+        @test _carries_identity(L, u)
+        departure = maximum(
+            i -> maximum(abs, _carried_gradient(L, u, i) - one(SMatrix{2,2,Float64})),
+            1:n_cells(L);
+            init = departure,
+        )
+        moved = snapshot(sol, k).cell_centers
+        # The field's phase is a whole number of turns at t = 0, 1 and 2 s.
+        isinteger(sol.t[k]) || @test all(i -> moved[i][1] != centers[i][1], 1:n_cells(L))
+        hoop = maximum(i -> abs(moved[i][1] / centers[i][1] - 1), 1:n_cells(L); init = hoop)
+    end
+    @info "a prescribed mesh velocity over a solid at rest, $energy form" steps =
+        sol.statistics.accepted departure_from_the_identity = departure hoop_stretch = hoop
+end
+
+@testset "a meridian section carries the deformation gradient on a moving mesh, and under a prescribed mesh velocity its rows keep the identity" begin
+    @testset "$energy form" for energy in (:temperature, :enthalpy)
+        _deformation_accepted(energy)
+        _prescribed_over_a_solid_at_rest(energy)
+    end
+    # A line carries none.
+    caught = @test_throws ArgumentError setup(
+        _line(n = 4, tend = 1.0);
+        use_ale = true,
+        deformation = true,
+    )
+    @test occursin(
+        "`deformation` applies to meshes of two or three dimensions",
+        _message(caught),
+    )
 end
 
 # ============================================================================

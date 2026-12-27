@@ -1,11 +1,18 @@
 """
 The kernels, closures, assembly and boundary conditions see a mesh only through
 its geometry and through questions of the topology that name no coordinate
-system, so every coordinate system runs one residual. The coordinate system is
-read where the metric is computed (`Meshes`) and where a problem is checked and
-set up (`setup`). No source file under `src/Kernels`, `src/Closures`,
-`src/Assembly` or `src/BoundaryConditions` names a coordinate type, asks for the
-coordinate system's dimension, or reads a topology's coordinates.
+system, so every coordinate system runs one residual but for one term. The
+coordinate system is read where the metric is computed (`Meshes`) and where a
+problem is checked and set up (`setup`). No source file under `src/Kernels`,
+`src/Closures`, `src/Assembly` or `src/BoundaryConditions` names a coordinate
+type, asks for the coordinate system's dimension, or reads a topology's
+coordinates.
+
+The one term is the velocity gradient of the deformation gradient's rows, which
+is taken from the cell's shape functions on a meridian section and from the sum
+over its faces on every other mesh. `src/Assembly/residual.jl` selects it by the
+topology's type, through the alias of a meridian section's topology that `Meshes`
+defines (`MeridianTopology`), and names no coordinate type itself.
 """
 
 using Test

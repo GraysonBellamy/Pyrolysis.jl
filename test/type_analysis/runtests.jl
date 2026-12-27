@@ -11,24 +11,24 @@ radiative transfer (an open back, and a cone heater) and lumped wall and Darcy
 transport, a moving mesh under the equidistribution correction, a moving mesh
 with a phase change, boundary parameters of position on a moving mesh (a gas
 boundary with a resistance) and under radiative transfer on a fixed one, and a
-planar mesh of quadrilaterals, fixed, moving between slip walls and moving
-under a lateral shrinkage law, and fixed beside a symmetry plane, a meridian
-section from the axis, fixed and moving between slip walls at its ends, a
-fixed annulus of planar quadrilaterals, a fixed planar mesh whose pore gas
-moves under the lumped law with Darcy flow and leaves through a film, and a
-material that conducts per material axis on four fixed meshes: a box of
+planar mesh of quadrilaterals, fixed, moving between slip walls, without and
+with the deformation gradient, and moving under a lateral shrinkage law, and
+fixed beside a symmetry plane, a meridian section from the axis, fixed and
+moving between slip walls at its ends, without and with the deformation
+gradient, a fixed annulus of planar quadrilaterals, a fixed planar mesh whose
+pore gas moves under the lumped law with Darcy flow and leaves through a film,
+and a material that conducts per material axis on four fixed meshes: a box of
 hexahedra under a frame with no axis along a coordinate direction, a waved
-planar mesh beside a symmetry plane under a frame whose grain leaves the
-plane, an annulus whose rings lie about a pith off its centre, and a waved
-meridian section from the axis with the grain along the axis, and a
-gas-bearing material under a frame on a fixed planar mesh whose conductivity,
-permeability and transfer coefficient per material axis hold laws of different
-types along its axes, its gas moving under the lumped law with Darcy flow and
-under the dusty-gas law, and the Douglas fir section of
-`examples/douglas_fir_deck.jl`, fourteen components with a phase change, its
-gas transfer coefficient and permeability per material axis under the grain
-along the section, open at both sides; in both energy forms. Reports are
-limited to the package's own modules.
+planar mesh beside a symmetry plane under a frame whose grain leaves the plane,
+an annulus whose rings lie about a pith off its centre, and a waved meridian
+section from the axis with the grain along the axis, and a gas-bearing material
+under a frame on a fixed planar mesh whose conductivity, permeability and
+transfer coefficient per material axis hold laws of different types along its
+axes, its gas moving under the lumped law with Darcy flow and under the
+dusty-gas law, and the Douglas fir section of `examples/douglas_fir_deck.jl`,
+fourteen components with a phase change, its gas transfer coefficient and
+permeability per material axis under the grain along the section, open at both
+sides; in both energy forms. Reports are limited to the package's own modules.
 """
 
 using Test
@@ -611,6 +611,15 @@ const _configurations = (
         problem = _slab,
         options = (use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)),
     ),
+    planar_moving_deformation = (
+        problem = _slab,
+        options = (
+            use_ale = true,
+            closure = :potential,
+            slip = (:left => 1, :right => 1),
+            deformation = true,
+        ),
+    ),
     planar_lateral = (
         problem = () -> _slab(law = χ -> 1.0 - 0.3 * χ),
         options = (use_ale = true,),
@@ -620,6 +629,15 @@ const _configurations = (
     axisymmetric_moving = (
         problem = () -> _cylinder(pinned = ()),
         options = (use_ale = true, closure = :potential, slip = (:bottom => 2, :top => 2)),
+    ),
+    axisymmetric_moving_deformation = (
+        problem = () -> _cylinder(pinned = ()),
+        options = (
+            use_ale = true,
+            closure = :potential,
+            slip = (:bottom => 2, :top => 2),
+            deformation = true,
+        ),
     ),
     annulus_fixed = (problem = _annulus, options = (;)),
     planar_gas = (problem = _gas_box, options = (;)),

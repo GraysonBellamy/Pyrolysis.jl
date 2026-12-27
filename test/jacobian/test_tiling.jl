@@ -300,6 +300,84 @@ end
     _moving_box_colors()
 end
 
+# Every cell of `cp` hot, partly converted and at its own temperature and, where the
+# state holds the history pair, its own conversion; the closure's unknowns those of the
+# state.
+function _hot_section(@nospecialize(cp))
+    L, s = cp.def.layout, cp.def.setup
+    u = copy(cp.u0)
+    for i = 1:n_cells(L)
+        m = (300.0, 40.0, 1.0) .* s.reference.volume[i]
+        for j in eachindex(m)
+            u[mass_index(L, i, j)] = m[j]
+        end
+        u[energy_index(L, i)] =
+            energy_state_value(energy_state(L), s, 850.0 + 20.0 * sin(i), m, i)
+        has_history(L) &&
+            (u[history_index(L, i, 1)] = (0.4 + 0.1 * sin(i)) * u[history_index(L, i, 2)])
+    end
+    return consistent_state!(u, cp.def, cp.ws, 0.5)
+end
+
+# The colored Jacobian of `cp` against dense differentiation outside the held columns,
+# at the start and at the hot state `hot`: the largest difference over its row's
+# largest entry.
+function _containment(@nospecialize(cp), hot)
+    cj = cp.jacobian
+    difference = 0.0
+    for u in (cp.u0, hot)
+        J = jacobian!(jac_prototype(cj), cj, u, 0.5)
+        free = without_held_columns(dense_jacobian(cp.def, cp.ws, u, 0.5), cp, u, 0.5; J)
+        @test isempty(missing_entries(free, cj.pattern))
+        compared = compare_entries(Matrix(J), free; rtol = 1e-12)
+        @test compared.passed
+        difference = max(difference, 1e-12 * compared.worst_ratio)
+    end
+    return difference
+end
+
+# A section of 20 × 10 cells under the column closure whose cells carry the deformation
+# gradient. A gradient's row reads the velocities of its cell's nodes, and with them the
+# multipliers of the nine cells about its own, beside all that its cell's other rows
+# read: wider than the tiling has colors, so the greedy colors are kept.
+function _deforming_colors(; coordinates = Planar())
+    problem = _heated(
+        box_mesh(range(0.0, 0.02; length = 21), range(0.0, 0.01; length = 11); coordinates),
+        (top = _heat(),),
+        x -> 600.0 + 2e4 * x[2] + 5e3 * x[1],
+    )
+    cp = setup(problem; use_ale = true, closure = :column, deformation = true)
+    def, cj = cp.def, cp.jacobian
+    S = cj.pattern
+    held = _held_unknowns(def)
+    @test has_deformation(def.layout)
+    # Every node's coordinate across the columns, and the heights of the 21 of the base.
+    @test count(held) == 21 * 11 + 21
+    @test _tiled_colors(S, def.layout, def.setup.topology, _pattern_reach(def), held) ===
+          nothing
+    greedy, K = _greedy_colors(S)
+    colors = [held[i] ? 0 : greedy[i] for i in eachindex(greedy)]
+    @test _column_colors(S, def) == (colors, K)
+    @test _rows_differ(S, colors)
+    @test cj.n_colors == K
+    @test color_count(def) == cj.n_colors
+    widest = _largest_row(S)
+    @test cj.n_colors > widest
+    return (; colors = cj.n_colors, widest, difference = _containment(cp, _hot_section(cp)))
+end
+
+@testset "a moving box that carries the deformation gradient keeps the greedy coloring" begin
+    counts = _deforming_colors()
+    @info "a slab of 20 × 10 cells with deformation rows" counts...
+    @test counts.colors == 158
+    @test counts.widest == 137
+end
+
+@testset "a moving meridian section that carries the deformation gradient keeps the greedy coloring" begin
+    counts = _deforming_colors(; coordinates = Cylindrical())
+    @info "a meridian section of 20 × 10 cells with deformation rows" counts...
+end
+
 # Under a lateral shrinkage law the state holds the cross-section area and its lateral
 # rate beside the cells and the nodes, and every node moves along both axes. The
 # coloring sees the pattern without the two rows that read every cell. Its widest row
@@ -318,40 +396,13 @@ _section_under_law(; deformation = false, options...) = setup(
     deformation,
 )
 
-# Every cell of `cp` hot, partly converted and at its own temperature and conversion;
-# the area, its rate and the multipliers those of the state.
-function _hot_section(@nospecialize(cp))
-    L, s = cp.def.layout, cp.def.setup
-    u = copy(cp.u0)
-    for i = 1:n_cells(L)
-        m = (300.0, 40.0, 1.0) .* s.reference.volume[i]
-        for j in eachindex(m)
-            u[mass_index(L, i, j)] = m[j]
-        end
-        u[energy_index(L, i)] =
-            energy_state_value(energy_state(L), s, 850.0 + 20.0 * sin(i), m, i)
-        u[history_index(L, i, 1)] = (0.4 + 0.1 * sin(i)) * u[history_index(L, i, 2)]
-    end
-    return consistent_state!(u, cp.def, cp.ws, 0.5)
-end
-
-# The colored Jacobian of `cp` against dense differentiation outside the held columns,
-# at the start and at a hot state whose area is not the start's: the largest
-# difference over its row's largest entry.
+# The colored Jacobian of a section under the law against dense differentiation, the hot
+# state's area not the start's.
 function _law_containment(@nospecialize(cp))
-    cj, area = cp.jacobian, area_index(cp.def.layout)
+    area = area_index(cp.def.layout)
     hot = _hot_section(cp)
     @test hot[area] != cp.u0[area]
-    difference = 0.0
-    for u in (cp.u0, hot)
-        J = jacobian!(jac_prototype(cj), cj, u, 0.5)
-        free = without_held_columns(dense_jacobian(cp.def, cp.ws, u, 0.5), cp, u, 0.5; J)
-        @test isempty(missing_entries(free, cj.pattern))
-        compared = compare_entries(Matrix(J), free; rtol = 1e-12)
-        @test compared.passed
-        difference = max(difference, 1e-12 * compared.worst_ratio)
-    end
-    return difference
+    return _containment(cp, hot)
 end
 
 function _law_colors(name, @nospecialize(cp); tiles)
@@ -393,6 +444,11 @@ end
     _law_colors(
         "a slab with deformation rows",
         _section_under_law(; deformation = true);
+        tiles = false,
+    )
+    _law_colors(
+        "a meridian section with deformation rows",
+        _section_under_law(; coordinates = Cylindrical(), deformation = true);
         tiles = false,
     )
 end

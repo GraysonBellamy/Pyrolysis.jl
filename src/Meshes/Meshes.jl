@@ -42,6 +42,6 @@ export reference_face_centers
 export cell_volume_quadrature
 export corner_jacobians, invalid_corner, corner_fraction, cell_valid
 export cell_extents, cell_corners
-export node_lines
+export node_lines, cell_velocity_gradient, hoop_stretch
 
 end # module Meshes

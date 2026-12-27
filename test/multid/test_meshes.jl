@@ -741,6 +741,36 @@ end
     _wedge_angle_scales_the_measures()
 end
 
+# The hoop stretch of every cell of a distorted section of 4 × 4 cells from the axis,
+# its nodes moved from the reference by a scaling of every radius, where it is the
+# factor, and by a translation along the axis, where it is one.
+function _hoop_stretch()
+    r = collect(range(0, 0.01; length = 5))
+    mesh = box_mesh(r, r; coordinates = Cylindrical(), transform = _rz_wave)
+    n = n_cells(mesh.topology)
+    reference = _geometry(mesh)
+    stretches(motion) = (
+        g = _geometry(mesh, reduce(vcat, map(motion, mesh.positions)));
+        [hoop_stretch(g, reference, i) for i = 1:n]
+    )
+    @test n == 16
+    difference = 0.0
+    for (factor, motion) in (
+        (0.8, x -> SVector(0.8 * x[1], x[2])),
+        (1.3, x -> SVector(1.3 * x[1], x[2])),
+        (1.0, x -> SVector(x[1], x[2] + 0.004)),
+    )
+        λ = stretches(motion)
+        @test all(i -> isapprox(λ[i], factor; rtol = 1e-14), 1:n)
+        difference = max(difference, maximum(abs, λ ./ factor .- 1))
+    end
+    @info "the hoop stretch under a radial scaling and an axial translation" difference
+end
+
+@testset "the hoop stretch of a cell is the radius of its centre over its reference radius" begin
+    _hoop_stretch()
+end
+
 function _meridian_tags_and_refusals()
     z = [0.0, 0.004, 0.01]
     solid = box_mesh([0.0, 0.003, 0.01], z; coordinates = Cylindrical()).topology

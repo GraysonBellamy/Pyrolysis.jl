@@ -434,8 +434,9 @@ end
 	SplitUMFPACK()
 
 The linear solve of the integrator's `W` on a mesh that moves, split between the
-physics and the mesh. The unknowns of the mesh are its node positions and the
-closure's multipliers (or node velocities); every other unknown is the physics'.
+physics and the mesh. The unknowns of the mesh are its node positions, the
+closure's multipliers (or node velocities) and the cells' deformation gradients
+where the state carries them; every other unknown is the physics'.
 `W` passes the union filter of [`StructuredUMFPACK`](@ref), and of the union two
 blocks are factored by UMFPACK: the physics' rows on the physics' columns `W_pp`,
 its analysis ordered by the better of AMD and METIS at each growth, and the mesh's
@@ -629,8 +630,12 @@ function _bind!(s::SplitState, mesh::BitVector)
     return s
 end
 
-# The unknowns of the mesh in `layout`: the node positions, and the closure's
-# multipliers or node velocities.
+# The unknowns of the mesh in `layout`: the node positions, the closure's multipliers or
+# node velocities, and the cells' deformation gradients where the state carries them.
+# The preconditioner solves the rows of these unknowns exactly, so at every product the
+# residual in them is a multiple of the right-hand side: a deformation gradient whose
+# rate follows its nodes' rates then follows their positions to round-off, whatever the
+# tolerance the iteration stops at.
 function _mesh_unknowns(layout::StateLayout)
     mesh = falses(state_length(layout))
     is_moving(layout) || return mesh
@@ -644,6 +649,12 @@ function _mesh_unknowns(layout::StateLayout)
             mesh[multiplier_index(layout, i)] = true
         end
     end
+    if has_deformation(layout)
+        D = dimension(layout)
+        for i = 1:n_cells(layout), b = 1:D, a = 1:D
+            mesh[deformation_index(layout, i, a, b)] = true
+        end
+    end
     return mesh
 end
 
@@ -651,8 +662,8 @@ end
 	bind_mesh_unknowns!(integrator, layout) -> integrator
 
 Hand a [`SplitUMFPACK`](@ref) solve the unknowns of the mesh of `layout`: its node
-positions, and the closure's multipliers or node velocities. Any other linear
-solve is left as it is.
+positions, the closure's multipliers or node velocities, and the cells' deformation
+gradients where the state carries them. Any other linear solve is left as it is.
 """
 function bind_mesh_unknowns!(integrator, layout::StateLayout)
     c = _structured_cache(integrator.cache)

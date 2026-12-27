@@ -1230,12 +1230,12 @@ function _jacobian_under_law(name, mesh, energy, deformation)
         hot[shared[1]] / topo.cross_section whole rows columns
 end
 
-# The sections, each with whether its cells carry the deformation gradient: its rows
-# take a planar velocity gradient, so a meridian section carries none.
+# The sections, each with whether its cells carry the deformation gradient.
 const _SECTIONS_UNDER_LAW = (
     ("a slab", _lattice_under_law(), false),
     ("a slab", _lattice_under_law(), true),
     ("a meridian section", _lattice_under_law(; coordinates = Cylindrical()), false),
+    ("a meridian section", _lattice_under_law(; coordinates = Cylindrical()), true),
 )
 
 @testset "the colored Jacobian of a section under a lateral shrinkage law contains the dense one at physical and trial states: $(name), $(energy) form, deformation $(deformation)" for (

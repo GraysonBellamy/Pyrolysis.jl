@@ -225,6 +225,11 @@ function _fields(L)
         closure_unknowns(L) === :multipliers ?
         ["multipliers" => [multiplier_index(L, i) for i in cells]] :
         ["velocity $k" => [velocity_index(L, n, k) for n in nodes] for k in axes]
+        has_deformation(L) ?
+        [
+            "deformation gradient" =>
+                [deformation_index(L, i, a, b) for i in cells for b in axes for a in axes],
+        ] : Pair{String,Vector{Int}}[]
     ]
 end
 
@@ -295,6 +300,16 @@ const _DECKS =
             (; use_ale = true, closure = :potential, slip = (:left => 1, :right => 1)),
         ),
         ("a box of hexahedra", () -> _hexahedra(20.0), _COLUMN),
+        (
+            "a slab that carries the deformation gradient",
+            () -> _slab_problem(20, 10, 20.0),
+            (; _COLUMN..., deformation = true),
+        ),
+        (
+            "a meridian section that carries the deformation gradient",
+            () -> _meridian(20, 10, 20.0),
+            (; _COLUMN..., deformation = true),
+        ),
     )
 
 function _against_the_whole_factorization(deck, problem, options)
@@ -390,6 +405,49 @@ end
     _no_counts(line, default_policy(), StructuredKLU)
     _no_counts(setup(_slab_problem(6, 5, 1.0)), default_policy(), StructuredUMFPACK)
     _no_counts(setup(_stirred(); _PRESCRIBED...), default_policy(), StructuredUMFPACK)
+end
+
+# ============================================================================
+# The deformation gradient
+# ============================================================================
+
+# A cell's deformation gradient follows its nodes' velocities and nothing of the
+# physics reads it: its unknowns are the mesh's, whose rows the split solves exactly at
+# every product, so that the gradient follows the node positions to round-off whatever
+# the tolerance the iteration stops at.
+function _deformation_in_the_mesh_block(problem)
+    plain = setup(problem; _COLUMN...).def.layout
+    cp = setup(problem; _COLUMN..., deformation = true)
+    L = cp.def.layout
+    D, cells = dimension(L), 1:n_cells(L)
+    mesh = Integration._mesh_unknowns(L)
+    carried = [deformation_index(L, i, a, b) for i in cells for b = 1:D for a = 1:D]
+    @test all(mesh[carried])
+    @test count(mesh) == count(Integration._mesh_unknowns(plain)) + D^2 * n_cells(L)
+    @test !any(mesh[[energy_index(L, i) for i in cells]])
+    @test !any(mesh[[mass_index(L, i, j) for i in cells for j = 1:n_components(L)]])
+    bound = Ref{Any}(nothing)
+    reader = DiscreteCallback(
+        (u, t, integrator) -> true,
+        integrator -> (bound[] = Integration._structured_cache(integrator.cache));
+        save_positions = (false, false),
+    )
+    sol = integrate(cp; callback = reader)
+    @test sol.retcode === :Success
+    @test sol.raw_solution.alg.linsolve isa SplitUMFPACK
+    @test bound[].inner.mesh == mesh
+    @test sol.statistics.whole_factorizations == 0
+end
+
+@testset "the split solve holds the cells' deformation gradients with the mesh's unknowns: $(name)" for (
+    name,
+    problem,
+) in (
+    ("a slab", _slab_problem(6, 5, 1.0)),
+    ("a meridian section", _meridian(6, 5, 1.0)),
+)
+
+    _deformation_in_the_mesh_block(problem)
 end
 
 # ============================================================================

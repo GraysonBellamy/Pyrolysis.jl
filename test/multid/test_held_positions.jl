@@ -233,17 +233,19 @@ const _DECKS = (
     ),
 )
 
-# The slab under the column closure with the deformation gradient's rows, which a
-# meridian section does not take.
-const _DEFORMING = merge(
-    _DECKS[1],
-    (;
-        name = _DECKS[1].name * ", deformation rows",
-        options = (; closure = :column, deformation = true, history = true),
-    ),
-)
+# The slab and the meridian sections with axial and with radial columns under the
+# column closure, with the deformation gradient's rows.
+const _DEFORMING = map((1, 5, 7)) do k
+    merge(
+        _DECKS[k],
+        (;
+            name = _DECKS[k].name * ", deformation rows",
+            options = (; closure = :column, deformation = true, history = true),
+        ),
+    )
+end
 
-const _ALL_DECKS = (_DECKS..., _DEFORMING)
+const _ALL_DECKS = (_DECKS..., _DEFORMING...)
 const _FORMS = (:temperature, :enthalpy)
 
 # Each deck is set up once per energy form.

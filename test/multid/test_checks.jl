@@ -554,6 +554,16 @@ _squeeze(x, t) = SVector(-0.2 * x[1] * (1 + sin(3t)), -0.3 * x[2] * cos(2t))
 _squeeze3(x, t) =
     SVector(-0.2 * x[1] * (1 + sin(3t)), 0.1 * x[2] * x[1] / 0.015, -0.3 * x[3] * cos(2t))
 
+# A meridian section from the axis under the column closure, its columns along the
+# coordinate axis `columns`.
+_column_section(energy; columns, deformation = false) = setup(
+    _trial_problem(box_mesh(_XS, _ZS; coordinates = Cylindrical(), columns), _wood());
+    energy_state = energy,
+    use_ale = true,
+    closure = :column,
+    deformation,
+)
+
 # On a meridian section the box's first side is the axis, where the radial
 # part of `_squeeze` vanishes.
 const _TRIAL_DECKS = (
@@ -627,6 +637,49 @@ const _TRIAL_DECKS = (
         ),
     ),
     (
+        "2D, column closure, deformation rows",
+        :quad,
+        e -> setup(
+            _trial_problem(box_mesh(_XS, _ZS), _wood());
+            energy_state = e,
+            use_ale = true,
+            closure = :column,
+            deformation = true,
+        ),
+    ),
+    (
+        "meridian section, column closure with axial columns",
+        :meridian,
+        e -> _column_section(e; columns = 2),
+    ),
+    (
+        "meridian section, column closure with axial columns, deformation rows",
+        :meridian,
+        e -> _column_section(e; columns = 2, deformation = true),
+    ),
+    (
+        "meridian section, column closure with radial columns",
+        :meridian,
+        e -> _column_section(e; columns = 1),
+    ),
+    (
+        "meridian section, column closure with radial columns, deformation rows",
+        :meridian,
+        e -> _column_section(e; columns = 1, deformation = true),
+    ),
+    (
+        "meridian section, potential closure with a slip side, deformation rows",
+        :meridian,
+        e -> setup(
+            _trial_problem(box_mesh(_XS, _ZS; coordinates = Cylindrical()), _wood());
+            energy_state = e,
+            use_ale = true,
+            closure = :potential,
+            slip = (:right => 1,),
+            deformation = true,
+        ),
+    ),
+    (
         "3D, potential closure between slip walls",
         :hex,
         e -> setup(
@@ -686,6 +739,40 @@ function _emptied(cp, base, i)
         u[mass_index(L, i, j)] = -1e-3 * cp.u0[mass_index(L, i, j)]
     end
     return u
+end
+
+# States of the cells and the nodes on the axis of a meridian section: the axis nodes
+# below zero by less than their radial tolerances, which the domain test admits; the
+# column of cells on the axis folded onto it, thinned to 1e-13 of its width and turned
+# past it; a cell on the axis whose section has no height, and one whose section is a
+# point of the axis; and the whole section without a width, and at one point.
+function _axis_states(cp, base)
+    L = cp.def.layout
+    P = (a, b) -> _at(cp, _node(a, b))
+    tol(b) = cp.abstol[position_index(L, _node(1, b), 1)]
+    column(scale) = [_node(2, b) => SVector(scale * P(2, b)[1], P(2, b)[2]) for b = 1:5]
+    return [
+        "an axis node below zero by half its tolerance" =>
+            _moved(cp, base, [_node(1, 3) => SVector(-0.5tol(3), P(1, 3)[2])]),
+        "every axis node below zero by 0.99 of its tolerance" =>
+            _moved(cp, base, [_node(1, b) => SVector(-0.99tol(b), P(1, b)[2]) for b = 1:5]),
+        "the column of cells on the axis collapsed onto it" =>
+            _moved(cp, base, [_node(2, b) => P(1, b) for b = 1:5]),
+        "the column of cells on the axis at 1e-13 of its width" =>
+            _moved(cp, base, column(1e-13)),
+        "the column of cells on the axis turned past it" => _moved(cp, base, column(-0.3)),
+        "a cell on the axis of zero height" =>
+            _moved(cp, base, [_node(1, 3) => P(1, 2), _node(2, 3) => P(2, 2)]),
+        "a cell on the axis collapsed to a point of it" => _moved(
+            cp,
+            base,
+            [_node(1, 3) => P(1, 2), _node(2, 3) => P(1, 2), _node(2, 2) => P(1, 2)],
+        ),
+        "the outer side of the section on the axis" =>
+            _moved(cp, base, [_node(5, b) => P(1, b) for b = 1:5]),
+        "every node at one point of the axis" =>
+            _moved(cp, base, [_node(a, b) => P(1, 1) for a = 1:5 for b = 1:5]),
+    ]
 end
 
 function _trial_states(cp, kind)
@@ -777,6 +864,7 @@ function _trial_states(cp, kind)
                     base,
                     [_node(3, 3) => SVector(-0.2 * P(3, 3)[1], P(3, 3)[2])],
                 ),
+                _axis_states(cp, base)...,
             ],
         )
     end

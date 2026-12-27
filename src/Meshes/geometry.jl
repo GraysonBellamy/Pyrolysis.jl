@@ -584,6 +584,46 @@ of the `D` coordinates of every node in turn.
     map(nd -> SVector{D}(ntuple(k -> x[D*(nd-1)+k], Val(D))), topo.cells[i].nodes)
 
 """
+	cell_velocity_gradient(g, topology::MeridianTopology, i, v) -> SMatrix{2,2}
+
+The mean over the section of cell `i` of a meridian section, not weighted by the
+radius, of the gradient in the section's own coordinates of the velocity with the node
+values `v(n)`: the shape functions' gradient at the cell's centre, `∂v/∂ξ (∂x/∂ξ)⁻¹`,
+which equals that mean on a straight-sided quadrilateral. Exact for a linear velocity.
+Its trace is the rate of the section's area over the area, so with the hoop stretch
+([`hoop_stretch`](@ref)) the strain rates add to the volume's. The section's area is
+floored where the cell collapses, as its centre is guarded ([`geometry!`](@ref)).
+"""
+@inline function cell_velocity_gradient(
+    g::MeshGeometry{2},
+    topo::MeridianTopology,
+    i::Int,
+    v::F,
+) where {F}
+    n = topo.cells[i].nodes
+    p = map(k -> g.node_position[k], n)
+    w = map(v, n)
+    # Twice the derivatives of the bilinear map at the cell's centre.
+    x1, x2 = p[2] - p[1] + p[4] - p[3], p[3] - p[1] + p[4] - p[2]
+    w1, w2 = w[2] - w[1] + w[4] - w[3], w[3] - w[1] + w[4] - w[2]
+    # Four times the section's area, floored.
+    φ = LENGTH_FLOOR_FRACTION * topo.reference_length^2
+    a = smooth_floor(x1[1] * x2[2] - x1[2] * x2[1], 4φ)
+    return (w1 * SVector(x2[2], -x2[1])' + w2 * SVector(-x1[2], x1[1])') / a
+end
+
+"""
+	hoop_stretch(g, reference, i) -> Real
+
+The stretch along the circumference of cell `i` of a meridian section whose mesh
+moves with the solid: the radius of its centre over its radius in the `reference`
+geometry. The determinant of the cell's deformation gradient times this stretch is
+its volume over its reference volume.
+"""
+@inline hoop_stretch(g::MeshGeometry{2}, reference::MeshGeometry{2}, i::Int) =
+    g.cell_center[i][1] / reference.cell_center[i][1]
+
+"""
 	cell_distance(g, topology, f)
 
 Distance between the centers of the two cells of interior face `f`, measured

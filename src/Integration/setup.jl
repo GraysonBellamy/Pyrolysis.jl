@@ -73,14 +73,6 @@ function _require_supported(
             needed && throw(ArgumentError("$what is a line's: the mesh has $D dimensions"))
         end
         _require_axis_free(problem.bc_set, problem.mesh.topology)
-        deformation &&
-            geometric_dimension(problem.mesh.topology) > D &&
-            throw(
-                ArgumentError(
-                    "the deformation gradient's rows take a planar velocity gradient: the " *
-                    "mesh is axisymmetric",
-                ),
-            )
     end
     if problem.orientation !== nothing
         use_ale && throw(
@@ -1674,7 +1666,9 @@ On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
 component of every node on the axis is held at zero under each closure, the
 cells on the axis take the mirror datum in their gradient fits where the
 conduction fits gradients, the axis takes no boundary condition, and
-`deformation` is refused; under `:column` on a section whose columns are declared as
+`deformation` carries the gradient in the section, the circumferential stretch
+following from the positions ([`hoop_stretch`](@ref Pyrolysis.Meshes.hoop_stretch));
+under `:column` on a section whose columns are declared as
 its axial coordinate each cell counts in the norm by the inverse square of its mean
 radius at the start, so that the motion near the axis does not grow with the mesh
 (columns given node by node count every cell alike). Under an orientation the normal
