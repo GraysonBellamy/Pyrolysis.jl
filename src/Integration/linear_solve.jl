@@ -90,8 +90,10 @@ count.
 """
 struct StructuredUMFPACK <: LinearSolve.AbstractSparseFactorization end
 
-# The prototype's structure, whose stored values hold those of a `W` that holds
-# part of it, spread over it; which of its entries are in the union; the ordering
+# The prototype's structure: a copy of the structure of the matrix the solve is
+# built on, whose stored values hold those of a `W` that holds part of it, spread
+# over it, or, under a split solve that shares it, that matrix itself, the
+# integrator's `W`; which of its entries are in the union; the ordering
 # of every factorization, zero-based, empty where the factorization orders each
 # union itself; each row's diagonal entry in the prototype's stored order (zero if
 # not stored); the union's matrix, whose stored entries are the prototype's in the
@@ -114,8 +116,10 @@ const _TAKEN_IN = 1e-3 * _NEGLIGIBLE
 
 # The cache of a union that holds the diagonal of `A`'s structure, with the
 # factorization's state and ordering that `factorization(union, prototype)` returns.
-function _union_cache(factorization, A::SparseMatrixCSC{Float64,Int})
-    prototype = copy(A)
+# The prototype is a copy of `A`, or `A` itself where `shared`; the union starts
+# with zeros.
+function _union_cache(factorization, A::SparseMatrixCSC{Float64,Int}, shared::Bool = false)
+    prototype = shared ? A : copy(A)
     in_union = falses(nnz(prototype))
     diagonal = zeros(Int, size(prototype, 2))
     rows = rowvals(prototype)
@@ -125,7 +129,8 @@ function _union_cache(factorization, A::SparseMatrixCSC{Float64,Int})
             diagonal[col] = k
         end
     end
-    union = _union_matrix(prototype, in_union, fill!(nonzeros(prototype), 0.0))
+    union = _union_matrix(prototype, in_union, nonzeros(prototype))
+    fill!(nonzeros(union), 0.0)
     inner, order = factorization(union, prototype)
     return StructuredCache(prototype, in_union, order, diagonal, union, inner, Float64[], 0)
 end
@@ -280,6 +285,16 @@ function _prototype_values!(c::StructuredCache, A::SparseMatrixCSC, alg)
         end
     end
     return spread
+end
+
+# The stored values of `A` under a split solve that shares its structure: `A` is the
+# matrix the solve was built on, with the stored entries it had.
+function _shared_values(c::StructuredCache, A::SparseMatrixCSC)
+    A === c.prototype ||
+        error("SplitUMFPACK: W is not the matrix whose structure the solve shares")
+    nnz(A) == length(c.in_union) ||
+        error("SplitUMFPACK: the stored entries of the W the solve shares have changed")
+    return nonzeros(A)
 end
 
 # Copy `from`, stored values on the prototype's structure, into the union's matrix,
@@ -472,13 +487,26 @@ The unknowns of the mesh are those `bind_mesh_unknowns!` hands the solve.
 Unbound, as under a direct `OrdinaryDiffEq` solve, every unknown is the physics'
 and `W_pp` is the whole union: a solve whose first product converges takes two,
 the iteration's and the check's.
+
+The union filter keeps a copy of the structure of the Jacobian's prototype, an
+array of the size of `W`. The filter of the solve that
+[`default_linear_solver`](@ref) gives a mesh whose solve splits keeps none: it
+reads the structure of the integrator's own `W`, which under the mass matrix of a
+state's layout (`mass_matrix`) holds the prototype's stored entries at every
+solve.
 """
 struct SplitUMFPACK <: LinearSolve.AbstractSparseFactorization
     # Whether the check refuses every solution, so that every `W` a solve
     # iterates on is factored whole: the way a test reaches the whole
     # factorization on a mesh the split serves.
     refuse::Bool
-    SplitUMFPACK(; refuse::Bool = false) = new(refuse)
+    # Whether the filter reads the structure of the matrix the solve is built on and
+    # keeps no copy of it: for a solve handed that one matrix every time, with the
+    # stored entries it had, as the integrator hands its `W` under a layout's mass
+    # matrix. Another matrix, or that one with another number of stored entries, is
+    # an error.
+    shared::Bool
+    SplitUMFPACK(; refuse::Bool = false, shared::Bool = false) = new(refuse, shared)
 end
 
 """
@@ -604,7 +632,7 @@ function LinearSolve.init_cacheval(
     verbose::Union{Bool,LinearSolve.LinearVerbosity},
     assumptions::LinearSolve.OperatorAssumptions,
 )
-    return _union_cache(A) do union, prototype
+    return _union_cache(A, alg.shared) do union, prototype
         return SplitState(size(prototype, 2)), Int[]
     end
 end
@@ -919,7 +947,7 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::SplitUMFPACK; kwa
     c = cache.cacheval
     s = c.inner
     if cache.isfresh
-        from = _prototype_values!(c, cache.A, alg)
+        from = alg.shared ? _shared_values(c, cache.A) : _prototype_values!(c, cache.A, alg)
         _release_whole!(s)
         grown = !_load!(c, from)
         grown && _grow!(c, from)
@@ -1004,12 +1032,13 @@ end
 The linear solve of a policy that names none, on a mesh of `topology` whose state
 has `layout`: [`StructuredKLU`](@ref) on a line; on a mesh of two or three
 dimensions [`SplitUMFPACK`](@ref) where it moves and its state holds the closure's
-multipliers, and [`StructuredUMFPACK`](@ref) otherwise, as without a layout.
+multipliers, sharing the structure of the integrator's `W`, and
+[`StructuredUMFPACK`](@ref) otherwise, as without a layout.
 """
 default_linear_solver(::MeshTopology{1}) = StructuredKLU()
 default_linear_solver(::MeshTopology) = StructuredUMFPACK()
 default_linear_solver(topology::MeshTopology, layout::StateLayout) =
-    _splits(layout) ? SplitUMFPACK() : default_linear_solver(topology)
+    _splits(layout) ? SplitUMFPACK(shared = true) : default_linear_solver(topology)
 
 # Whether a mesh's solve splits: one that moves under the closure's multipliers,
 # which a mesh of more dimensions alone holds.

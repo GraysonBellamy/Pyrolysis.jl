@@ -919,7 +919,8 @@ const SERIES = (
 )
 
 # The bytes held at the end of the solve. UMFPACK's memory is outside Julia's and comes
-# from its own count.
+# from its own count. A filter that reads the structure of `W` holds no copy of it: `W`
+# is counted on its own line alone.
 function say_bytes(cp, sol)
     cache = solver_cache(sol.raw_solution.interp.cache)
     c = cache.linsolve.cacheval
@@ -934,7 +935,7 @@ function say_bytes(cp, sol)
         "J" => cache.J,
         "W" => (cache.W, cache.linsolve.A),
         "the integrator's vectors" => vectors,
-        "the filter of W" => rest(c, (:union, :inner)),
+        "the filter of W" => filter(x -> x !== cache.W, rest(c, (:union, :inner))),
         "the union" => c.union,
         "the physics' block" => s.pp,
         "the mesh's block" => s.mm,

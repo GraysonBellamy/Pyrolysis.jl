@@ -1372,20 +1372,20 @@ end
     )
     @test is_moving(last(prescribed))
     @test default_linear_solver(prescribed...) isa StructuredUMFPACK
-    @test default_linear_solver(slab...) isa SplitUMFPACK
+    @test default_linear_solver(slab...) === SplitUMFPACK(shared = true)
     between_walls = _topology_and_layout(
         _charring_slab(6, 5);
         use_ale = true,
         closure = :potential,
         slip = (:left => 1, :right => 1),
     )
-    @test default_linear_solver(between_walls...) isa SplitUMFPACK
+    @test default_linear_solver(between_walls...) === SplitUMFPACK(shared = true)
     for mesh in (
         box_mesh(_nodes(4, 0.02), _nodes(4, 0.01); coordinates = Cylindrical()),
         box_mesh(_nodes(2, 0.02), _nodes(2, 0.02), _nodes(3, 0.01)),
     )
         moving = _topology_and_layout(_charring(mesh); use_ale = true, closure = :column)
-        @test default_linear_solver(moving...) isa SplitUMFPACK
+        @test default_linear_solver(moving...) === SplitUMFPACK(shared = true)
     end
     for policy in (default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy)
         # On a line, the policy that names the structured KLU, in type and in
@@ -1394,7 +1394,8 @@ end
         resolved = Integration._resolved(policy(), line...)
         @test resolved === named
         @test Integration._resolved(policy(), section...).alg.linsolve isa StructuredUMFPACK
-        @test Integration._resolved(policy(), slab...).alg.linsolve isa SplitUMFPACK
+        @test Integration._resolved(policy(), slab...).alg.linsolve ===
+              SplitUMFPACK(shared = true)
         # A policy that names its solver keeps it on every mesh.
         for linsolve in (
             StructuredKLU(),
@@ -2086,6 +2087,203 @@ _scaled_rhs(W, τ, phase = 0.0) = sin.((1:size(W, 1)) .+ phase) ./ _scales(W, τ
         moving = dense[m, m] \ (v[m] - dense[m, p] * physics)
         @test LinearAlgebra.norm(z[p] - physics) <= 1e-12 * LinearAlgebra.norm(physics)
         @test LinearAlgebra.norm(z[m] - moving) <= 1e-12 * LinearAlgebra.norm(moving)
+    end
+end
+
+# Whether two vectors hold the same numbers in every bit.
+_same_bits(a::Vector{Float64}, b::Vector{Float64}) =
+    reinterpret(UInt64, a) == reinterpret(UInt64, b)
+
+# `W = J − M/(γΔt)` as the integrator forms it under a layout's mass matrix: one over
+# the step's scale taken off the diagonal of the rows `differential` flags.
+function _formed!(W, J, differential, γΔt)
+    mass = LinearAlgebra.Diagonal(LumpedMass(Float64.(differential), Int[]))
+    Integration.OrdinaryDiffEqDifferentiation.jacobian2W!(W, mass, γΔt, J)
+    return W
+end
+
+@testset "the filter of a split solve that shares the structure of its W keeps no copy of it, leaves W as formed and forms the union of one that keeps a copy" begin
+    mesh, τ = _SPLIT_MESH, _SPLIT_TOLERANCES
+    p, m = findall(!, mesh), findall(mesh)
+    structure = _split_matrix(grown = true)
+    N, n = nnz(structure), size(structure, 2)
+    # A Jacobian that holds one entry of each block far below the filter's bar, and
+    # the same with those entries at their size.
+    full = _split_matrix(phase = 1.0, grown = true)
+    faint = copy(full)
+    for (i, j) in ((p[1], p[6]), (m[2], m[6]), (m[1], p[9]), (p[12], m[1]))
+        faint[i, j] = 1e-30
+    end
+    @test nnz(faint) == nnz(full) == N
+    differential = [i % 5 != 0 for i = 1:n]
+    b = _scaled_rhs(structure, τ)
+    # The iteration serves the solves of the first pair of solvers, the factors of
+    # the whole union those of the pair that refuses every solution of an iteration.
+    for refuse in (false, true)
+        # One matrix is the sharing solve's `W` from its start to its end, as the
+        # integrator's is; the solve that keeps a copy is handed another at every
+        # solve.
+        W = copy(structure)
+        shared = LinearSolve.init(
+            LinearSolve.LinearProblem(W, b),
+            SplitUMFPACK(; refuse, shared = true),
+        )
+        Integration.bind_tolerances!((; cache = (; linsolve = shared)), τ)
+        Integration._bind!(shared.cacheval.inner, mesh)
+        copied = _bound_split(structure, b, τ, mesh; refuse)
+        cs, cc = shared.cacheval, copied.cacheval
+        @test shared.A === W
+        @test cs.prototype === W
+        @test cc.prototype !== copied.A
+        @test _same_bits(nonzeros(W), nonzeros(structure))
+        # Beside the union and the factorization's state the sharing solve's filter
+        # holds a bit an entry and at most three numbers a column, and no array of
+        # the size of `W`.
+        @test _filter_bytes(cs) - _array_bytes(W) <= 8cld(N, 64) + 24(n + 1)
+        @test _filter_bytes(cc) >= 16N
+        # The first `W`; the same Jacobian at half the step, the attempt after a
+        # rejection; and a Jacobian whose faint entries have grown, which grows the
+        # union.
+        for (J, γΔt, growths, left_out) in
+            ((faint, 0.02, 1, 4), (faint, 0.01, 1, 4), (full, 0.02, 2, 0))
+            formed = copy(_formed!(W, J, differential, γΔt))
+            @test formed[p[3], p[3]] == J[p[3], p[3]] - differential[p[3]] / γΔt
+            shared.A = W
+            copied.A = formed
+            @test LinearSolve.solve!(shared).retcode === OrdinaryDiffEq.ReturnCode.Success
+            @test LinearSolve.solve!(copied).retcode === OrdinaryDiffEq.ReturnCode.Success
+            @test _same_bits(nonzeros(W), nonzeros(formed))
+            @test cs.prototype === W
+            @test cs.growths == cc.growths == growths
+            @test cs.in_union == cc.in_union
+            @test nnz(cs.union) == N - left_out
+            @test cs.union.colptr == cc.union.colptr &&
+                  rowvals(cs.union) == rowvals(cc.union)
+            @test _same_bits(nonzeros(cs.union), nonzeros(cc.union))
+            @test _same_bits(shared.u, copied.u)
+            @test _counted(shared) == _counted(copied)
+            @test cs.inner.whole_serves == cc.inner.whole_serves == refuse
+            @test _own_residual(shared.u, formed, b, _scales(formed, τ)) <=
+                  Integration.SPLIT_ACCEPT
+        end
+        @test (last(_counted(shared)) == 3) == refuse
+    end
+end
+
+@testset "a split solve that shares the structure of its W refuses another matrix and its own W with another number of stored entries" begin
+    structure = _split_matrix(grown = true)
+    b = _scaled_rhs(structure, _SPLIT_TOLERANCES)
+    fresh() = begin
+        W = copy(structure)
+        cache = LinearSolve.init(
+            LinearSolve.LinearProblem(W, b),
+            SplitUMFPACK(shared = true),
+        )
+        @test LinearSolve.solve!(cache).retcode === OrdinaryDiffEq.ReturnCode.Success
+        W, cache
+    end
+    W, cache = fresh()
+    cache.A = copy(W)
+    @test_throws "W is not the matrix whose structure the solve shares" LinearSolve.solve!(
+        cache,
+    )
+    # A stored entry dropped from the shared matrix itself, as a sparse broadcast
+    # drops the entries that compute to zero.
+    W, cache = fresh()
+    W[2, 1] = 0.0
+    SparseArrays.dropzeros!(W)
+    @test nnz(W) == nnz(structure) - 1
+    cache.A = W
+    @test_throws "the stored entries of the W the solve shares have changed" LinearSolve.solve!(
+        cache,
+    )
+    # A solve that keeps a copy takes both.
+    cache = LinearSolve.init(LinearSolve.LinearProblem(copy(structure), b), SplitUMFPACK())
+    for A in (copy(structure), W)
+        cache.A = A
+        @test LinearSolve.solve!(cache).retcode === OrdinaryDiffEq.ReturnCode.Success
+    end
+end
+
+# A callback that keeps the integrator's linear solve, its own or its nonlinear
+# solver's, with the `W` beside it, in `held` at every accepted step.
+_keeping_solve(held) = DiscreteCallback(
+    (u, t, integrator) -> true,
+    integrator -> begin
+        cache = integrator.cache
+        hasproperty(cache, :nlsolver) && (cache = cache.nlsolver.cache)
+        held[] = (cache.linsolve, cache.W)
+    end;
+    save_positions = (false, false),
+)
+
+@testset "the default solve of a mesh whose solve splits reads the structure of the integrator's W, and every other solve keeps a copy: $(name)" for (
+    name,
+    problem,
+    options,
+    policies,
+    shares,
+) in (
+    ("a line", _slab(6), (;), (default_policy,), false),
+    ("a moving line", _slab(6), (; use_ale = true), (default_policy,), false),
+    ("a fixed section", _section(4, 3), (;), (default_policy,), false),
+    (
+        "a section under a prescribed mesh velocity",
+        _inert_section(4, 3),
+        (; use_ale = true, correction = PrescribedCorrection((x, t) -> -1e-4 * x)),
+        (default_policy,),
+        false,
+    ),
+    (
+        "a moving slab",
+        _charring_slab(6, 5),
+        (; use_ale = true, closure = :column),
+        (default_policy, fbdf_policy, kencarp4_policy),
+        true,
+    ),
+)
+    for policy in policies
+        held = Ref{Any}(nothing)
+        sol = Integration.solve(
+            problem;
+            integrator_policy = policy(),
+            callback = _keeping_solve(held),
+            options...,
+        )
+        @test sol.retcode === :Success
+        linsolve, W = held[]
+        c = linsolve.cacheval
+        @test c isa Integration.StructuredCache
+        @test linsolve.A === W
+        @test (c.prototype === W) == shares
+        @test (rowvals(c.prototype) === rowvals(W)) == shares
+        shares || continue
+        @test sol.raw_solution.alg.linsolve === SplitUMFPACK(shared = true)
+        @test _filter_bytes(c) - _array_bytes(W) <= 8cld(nnz(W), 64) + 24(size(W, 2) + 1)
+        # The same solve with the split named keeps a copy, and takes the steps and
+        # the values of the one that shares, in every bit.
+        named = Integration.solve(
+            problem;
+            integrator_policy = policy(SplitUMFPACK()),
+            callback = _keeping_solve(held),
+            options...,
+        )
+        linsolve, W = held[]
+        @test named.raw_solution.alg.linsolve === SplitUMFPACK()
+        @test linsolve.cacheval.prototype !== W
+        @test named.retcode === :Success
+        @test named.raw_solution.t == sol.raw_solution.t
+        @test all(_same_bits.(named.raw_solution.u, sol.raw_solution.u))
+        for count in (
+            :accepted,
+            :rejected,
+            :jacobians,
+            :linear_solves,
+            :linear_products,
+            :whole_factorizations,
+        )
+            @test getfield(named.statistics, count) == getfield(sol.statistics, count)
+        end
     end
 end
 

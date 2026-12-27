@@ -1090,9 +1090,11 @@ end
 @testset "the split solve allocates nothing on a solve of an unchanged W" begin
     cp = setup(_charring_slab(); use_ale = true, closure = :column)
     # The iteration serves the solves of the first solver, the factors of the whole
-    # matrix those of the one that refuses every solution of an iteration.
-    for refuse in (false, true)
-        cache = _bound_solve(cp, SplitUMFPACK(; refuse))
+    # matrix those of the one that refuses every solution of an iteration; each
+    # keeping a copy of the structure of its `W` and sharing it.
+    for refuse in (false, true), shared in (false, true)
+        cache = _bound_solve(cp, SplitUMFPACK(; refuse, shared))
+        @test (cache.cacheval.prototype === cache.A) == shared
         LinearSolve.solve!(cache)
         s = cache.cacheval.inner
         products = s.products
