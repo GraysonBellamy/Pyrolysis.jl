@@ -85,10 +85,48 @@ equal the provenance files beside the matched data. `external.py` records them.
 
 ## The linear solve of a two-dimensional deck
 
-`douglas_fir_section_run.jl` times one run of the Douglas fir section of
-`examples/douglas_fir_deck.jl` in its parts (`setup`, the first residual and
+`douglas_fir_section_run.jl` makes one run of the Douglas fir section of
+`examples/douglas_fir_deck.jl`, on a fixed mesh or, with `--moving`, on one that
+moves with the solid.
+
+The fixed run times the solve in its parts (`setup`, the first residual and
 Jacobian, the solve) and prints its counts, its linear solver and its resident
-peak. `factorization_regression.jl` holds the linear solve of that deck to the
+peak.
+
+The moving run solves the section with its bottom held and its columns through
+its depth, by the mesh's own linear solver (`SplitUMFPACK`), and reads the solve
+as it goes without changing a bit of it: a recorder around the linear solver
+forms every solution's residual against the matrix it was asked to solve, and an
+observer reads the mesh at every accepted step. Beside the fixed run's figures it
+prints the largest row tilt, dropped conductance and alternation of the rows, the
+least corner fraction, the columns' thickness at the end, and the linear solve's
+products, whole factorizations and largest residuals; one `MARK` line of
+`key=value` pairs at 1, 10, 30, 60, 120, 300 and 600 s, where they lie within the
+run, and at its end, with the wall time, the counts, the factors' entries and the
+resident peak so far; and one `END` line. It exits 3 where the largest relative
+residual `‖W x − b‖/‖b‖` of a linear solve is not below 1e-8, a residual is not
+finite, the recorder's count of solves is not the solver's, or no residual above
+zero was recorded between two marks; and 4 where the solve does not end `Success`
+at the end time. Its output times are one second apart, or `S` seconds with
+`--output-every S`. The section at 100 × 50 cells over 600 s, an output every
+10 s:
+
+```sh
+OPENBLAS_NUM_THREADS=1 taskset -c 1 julia --project=test --startup-file=no \
+    --threads=1 scripts/timing/douglas_fir_section_run.jl 100 50 600 10 \
+    --moving --output-every 10
+```
+
+With `--unit-costs` beside `--moving`, the run makes the same solve and, once it has
+read the solve's resident peak, measures at the solve's last state the bytes its
+arrays hold, `setup` again, compiled, one residual and one Jacobian with the bytes
+each allocates, the Jacobians' share of the solve's wall, and the parts of the linear
+solve on its last matrix: each block's factorization on its analysis and afresh, a
+solve and a product with the union. Each time is the least and the median of its
+repeats. The resident peak of the `END` line is the solve's own; the process's grows
+past it with the second `setup` and the second Jacobian.
+
+`factorization_regression.jl` holds the linear solve of the fixed section to the
 figures below: it solves the section at 40 × 20 cells over 600 s at a pressure
 tolerance of 10 Pa under the default policy, checks the solver's counts against
 the ones it records, and times the solve's unit costs at the last state. Both

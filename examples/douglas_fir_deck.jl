@@ -1,12 +1,18 @@
 # The Douglas fir of the cone calorimeter at 50 kW/m² and the problems built
 # on it: the 12 mm line of `convergence_douglas_fir.jl`, and a planar section
 # of the same depth and 5 cm wide whose sides are open to the ambient air or
-# sealed, the wood isotropic or with its grain along the section. It loads with
-# Pyrolysis alone:
+# sealed, the wood isotropic or with its grain along the section, its mesh fixed
+# or built to move with the solid. It loads with Pyrolysis alone:
 #
 #     include("examples/douglas_fir_deck.jl")
 #     problem = douglas_fir_section(20, 10; grain = true)
 #     solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = false)
+#
+# and on a mesh that moves with the solid, its bottom held, at the pressure
+# tolerance of 10 Pa that the runs of `scripts/timing` give the section:
+#
+#     problem = douglas_fir_section(20, 10; grain = true, fixed = false)
+#     solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
 
 using Pyrolysis
 
@@ -15,7 +21,7 @@ const DOUGLAS_FIR_THICKNESS = 12.0e-3
 const DOUGLAS_FIR_WIDTH = 0.05
 
 # The solve keywords of the decks beside `use_ale`: the line moves with its
-# solid, the section is fixed
+# solid, and so does a section built with `fixed = false`
 const DOUGLAS_FIR_SOLVE = (
     abstol = 1e-9,
     reltol = 1e-7,
@@ -284,11 +290,13 @@ douglas_fir_line(
 )
 
 """
-    douglas_fir_section(nx, ny; sides = :open, grain = false, t_end = 60.0, output_times = collect(0.0:1.0:t_end))
+    douglas_fir_section(nx, ny; sides = :open, grain = false, fixed = true, t_end = 60.0, output_times = collect(0.0:1.0:t_end))
 
-The line's deck on a fixed planar section 5 cm wide (the first coordinate) and
+The line's deck on a planar section 5 cm wide (the first coordinate) and
 12 mm deep (the second) of `nx × ny` equal cells, its top and bottom as the
-line's. `sides = :open`: both sides convective and re-radiating at 300 K and
+line's. The section's mesh is fixed; `fixed = false` builds it to move with the
+solid (`use_ale = true`), its bottom pinned and its columns the lines of nodes
+through its depth. `sides = :open`: both sides convective and re-radiating at 300 K and
 open to the line's ambient air through the film the heat–mass transfer
 analogy gives; `:sealed`: both adiabatic and impermeable. `grain = true`: the
 wood of [`douglas_fir_material`](@ref) with its grain along the section's
@@ -300,6 +308,7 @@ function douglas_fir_section(
     ny::Int;
     sides::Symbol = :open,
     grain::Bool = false,
+    fixed::Bool = true,
     t_end::Float64 = 60.0,
     output_times::Vector{Float64} = collect(0.0:1.0:t_end),
 )
@@ -308,7 +317,7 @@ function douglas_fir_section(
     mesh = box_mesh(
         collect(range(0.0, DOUGLAS_FIR_WIDTH; length = nx + 1)),
         collect(range(0.0, DOUGLAS_FIR_THICKNESS; length = ny + 1));
-        fixed = true,
+        fixed,
     )
     return _douglas_fir_problem(
         mesh,

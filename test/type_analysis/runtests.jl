@@ -31,7 +31,8 @@ axes, its gas moving under the lumped law with Darcy flow and under the
 dusty-gas law, and the Douglas fir section of `examples/douglas_fir_deck.jl`,
 fourteen components with a phase change, its gas transfer coefficient and
 permeability per material axis under the grain along the section, open at both
-sides; in both energy forms. Reports are limited to the package's own modules.
+sides, on a fixed mesh and on one that moves with the solid; in both energy forms.
+Reports are limited to the package's own modules.
 """
 
 using Test
@@ -714,6 +715,15 @@ const _configurations = (
     douglas_fir_section = (
         problem = () -> douglas_fir_section(4, 2; grain = true, t_end = 1.0),
         options = (use_ale = false, radiation_model = SURFACE_ABSORPTION),
+    ),
+    douglas_fir_section_moving = (
+        problem = () ->
+            douglas_fir_section(4, 2; grain = true, fixed = false, t_end = 1.0),
+        options = (
+            use_ale = true,
+            radiation_model = SURFACE_ABSORPTION,
+            pressure_tolerance = 10.0,
+        ),
     ),
 )
 
