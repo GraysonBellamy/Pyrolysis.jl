@@ -153,8 +153,12 @@ function _recorded_rates!(R::AbstractVector{T}, def::ResidualDefinition, ws, ids
                 Outputs._outward_sign(topo, ds.active, f) *
                 c.F_mass[j, f] *
                 ds.geometry.face_area[f]
-            R[2+ng+g] += max(N, zero(T))
-            R[2+2ng+g] += max(-N, zero(T))
+            # What the face lets out and what it lets in, chosen by the flux's
+            # value: a flux of zero adds the constant zero to both, whatever
+            # derivatives it carries.
+            v = ForwardDiff.value(N)
+            R[2+ng+g] += v <= 0 ? zero(T) : N
+            R[2+2ng+g] += v >= 0 ? zero(T) : -N
         end
     end
     return R

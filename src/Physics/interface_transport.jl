@@ -36,7 +36,7 @@ end
     # it, so a face is without a viscous coefficient only where both are zero
     # with every derivative.
     viscous=!(iszero(ml) && iszero(mr))
-    Pd=max(Pr, zero(Pr))
+    Pd=primal(Pr)<=0 ? zero(Pr) : Pr
     # δ=P*-Pr is the root in [0,Δ] of Cv δ²+(Av+Bv)δ-Av Δ=0, the balance of the
     # two halves' fluxes: without a viscous coefficient each half's wall term
     # alone, with one the left half's k(Pl+P*)(Pl-P*) and the right half's
