@@ -192,11 +192,11 @@ jobs:
     env:
       JULIA_PKG_PRECOMPILE_AUTO: "0"
     steps:
-      - uses: actions/checkout@v5
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: "1.10"
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Build without the precompile workloads
         run: |
           mkdir -p "$RUNNER_TEMP/oldest"

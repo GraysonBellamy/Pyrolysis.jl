@@ -41,7 +41,7 @@ jobs:
       - name: Run Aqua
         run: julia --project=test/quality test/quality/aqua.jl
 
-  # JET is advisory: it reports but must not fail the build yet.
+  # The job fails on a report of JET in the package's own code.
   jet:
     name: JET (type analysis)
     runs-on: ubuntu-latest
@@ -63,11 +63,11 @@ jobs:
     name: VTK writer (extension)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
-          version: "1"
-      - uses: julia-actions/cache@v2
+          version: "1.13"
+      - uses: julia-actions/cache@v3
       - name: Instantiate the VTK environment
         run: julia --project=test/vtk -e 'using Pkg; Pkg.instantiate()'
       # The test environment only loads Pyrolysis here (the call without
