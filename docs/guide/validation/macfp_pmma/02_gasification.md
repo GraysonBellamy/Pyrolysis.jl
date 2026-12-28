@@ -18,7 +18,7 @@ BUW-FZJ_A is reported on its own below.
 | DBI_1 | FDS | 7.6 (1.0) | 8.0 (1.6) | – | – | – |
 | GIDAZE+ | Gpyro | 3.6 (3.6) | 2.7 (4.3) | 0.1 (4.6) | 6.2 (13.6) | 5.4 (5.2) |
 | NIST | FDS | 0.5 (0.7) | 0.5 (0.5) | 1.0 (1.7) | 0.7 (0.3) | – |
-| UMD | ThermaKin | 0.8 (6.7) | 2.2 (9.1) | – | 7.6 (16.4) | 2.9 (0.8) |
+| UMD | ThermaKin | 0.8 (6.9) | 2.2 (9.1) | – | 7.6 (16.4) | 2.9 (0.8) |
 | UMET_GP | Gpyro | 3.0 (5.4) | 6.0 (12.4) | 1.2 (1.7) | – | – |
 | UMET_TK | ThermaKin | 5.5 (5.7) | 6.3 (6.7) | 5.3 (5.2) | 4.6 (5.9) | 6.1 (6.2) |
 
@@ -57,7 +57,7 @@ them.
 | GIDAZE+ | in-depth | 1.2 (1.6) | 3.5 (6.8) | 9.6 (18.1) | 2.1 (1.1) |
 | NIST-StMU | in-depth | 0.7 (0.9) | – | – | – |
 | NIST | surface | 0.0 (0.0) | 0.8 (1.2) | 0.3 (0.4) | – |
-| UMD | in-depth | 1.0 (0.9) | – | 9.4 (19.8) | 1.9 (0.4) |
+| UMD | in-depth | 1.0 (0.9) | – | 9.4 (19.8) | 1.9 (0.5) |
 | UMET_GP | in-depth | 3.4 (5.7) | 2.2 (3.0) | – | – |
 | UMET_TK | in-depth | 1.2 (0.8) | 0.2 (0.5) | 4.5 (6.6) | 0.7 (0.5) |
 
@@ -81,7 +81,7 @@ express, `fds_matched` also aligns it. FDS 6.11.1's runs of the same decks:
 | DBI_calibrated | 1.203 | – | 0.23 | 0.15 | 0.36 | 0.90 / 0.38 | 0.61 | – |
 | GIDAZE+ | 1.172 | – | 0.21 | 0.03 | 0.58 | 0.38 / 1.05 | 0.55 | 0.70 / 0.46 |
 | NIST-StMU | 1.184 | – | 0.05 | 0.00 | 0.25 | 0.26 / 0.50 | 0.22 | – |
-| UMD | 1.172 | no gas enthalpy | 0.10 | 0.03 | 0.53 | 0.83 / 0.62 | 0.41 | 0.43 / 0.46 |
+| UMD | 1.172 | no gas enthalpy | 0.10 | 0.03 | 0.54 | 0.58 / 0.63 | 0.41 | 0.43 / 0.46 |
 | UMET_GP | 1.180 | reaction 2 first order | 0.32 | 0.04 | 0.43 | 1.87 / 0.19 | 0.30 | 0.32 / 0.21 |
 | UMET_TK | 1.180 | no gas enthalpy | 0.19 | 0.00 | 0.20 | 0.23 / 0.30 | 0.14 | 0.31 / 0.21 |
 
@@ -150,11 +150,11 @@ Bold: the variant closest to that column's run in t₅₀.
 
 | variant | submission | FDS 6.11.1 | ThermaKin2Ds MAX | ThermaKin2Ds RAND |
 |---|---|---|---|---|
-| `base` | **0.8 (6.7)** | 1.0 (0.9) | 9.4 (19.8) | 1.9 (0.4) |
-| `collimated` | 2.1 (10.6) | 2.0 (3.7) | 11.6 (24.9) | 2.3 (7.0) |
+| `base` | **0.8 (6.9)** | 1.0 (0.9) | 9.4 (19.8) | 1.9 (0.5) |
+| `collimated` | 2.1 (10.7) | 2.0 (3.7) | 11.6 (25.0) | 2.3 (7.0) |
 | `fds_closure` | 0.9 (5.9) | 2.0 (2.4) | 8.3 (18.3) | 2.7 (1.4) |
 | `fds_matched` | 2.2 (9.3) | **0.0 (0.2)** | 9.8 (21.1) | **0.8 (1.5)** |
-| `surface` | 15.2 (17.8) | 16.9 (18.4) | **4.0 (1.8)** | 18.6 (17.6) |
+| `surface` | 15.2 (17.3) | 16.9 (17.9) | **4.0 (1.6)** | 18.6 (17.0) |
 
 **UMET_GP** (calibrated in Gpyro)
 
@@ -220,16 +220,16 @@ it is kept out of the medians above. Median / max |Δt₅₀| over the six cases
 
 | run | against | median \|Δt₅₀\| | max \|Δt₅₀\| | median \|Δpeak\| |
 |---|---|---|---|---|
-| Pyrolysis.jl, 20 cells/mm | submission | 23.9 | 34.5 | 44.2 |
-| Pyrolysis.jl, 40 cells/mm | submission | 28.9 | 34.5 | 39.7 |
-| Pyrolysis.jl, h = 5.33, 20 cells/mm | submission | 7.8 | 39.8 | 12.6 |
-| Pyrolysis.jl, h = 5.33, 40 cells/mm | submission | 10.7 | 44.7 | 15.4 |
+| Pyrolysis.jl, 20 cells/mm | submission | 9.5 | 34.5 | 52.0 |
+| Pyrolysis.jl, 40 cells/mm | submission | 9.8 | 34.5 | 49.2 |
+| Pyrolysis.jl, h = 5.33, 20 cells/mm | submission | 3.6 | 14.7 | 6.7 |
+| Pyrolysis.jl, h = 5.33, 40 cells/mm | submission | 4.8 | 17.3 | 5.4 |
 | FDS, 50 µm | submission | 15.0 | 34.5 | 43.0 |
 | FDS, 25 µm | submission | 13.7 | 34.5 | 21.0 |
 | Gpyro V2 | submission | 32.6 | 47.4 | 27.5 |
 | ThermaKin2Ds MAX | submission | 16.4 | 34.7 | 63.4 |
-| Pyrolysis.jl, 40 cells/mm | Pyrolysis.jl, 20 cells/mm | 1.4 | 6.4 | 0.6 |
+| Pyrolysis.jl, 40 cells/mm | Pyrolysis.jl, 20 cells/mm | 0.5 | 1.8 | 0.9 |
 | FDS, 25 µm | FDS, 50 µm | 0.9 | 4.2 | 7.0 |
-| Pyrolysis.jl, 20 cells/mm | FDS, 50 µm | 11.0 | 46.6 | 4.8 |
+| Pyrolysis.jl, 20 cells/mm | FDS, 50 µm | 5.9 | 23.1 | 1.5 |
 
 The mass, mass-loss rate and temperature histories of every set are on [Gasification histories](03_histories.md).

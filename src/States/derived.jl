@@ -18,8 +18,12 @@ Constants fixed at setup, per cell unless stated:
 - `positions`: reference node positions [m], the geometry of a fixed mesh,
   the `D` coordinates of every node in turn
 - `thickness`: initial size `hᵢ(0)` [m]: on a line the distance between the
-  cell's two nodes, in more dimensions `Vᵢ(0)^(1/D)`
+  cell's two nodes, in more dimensions the smallest of the cell's extents
+  (`cell_extents`, the mean chords of its quadrilateral or hexahedron; of
+  its meridian section on a cylindrical mesh)
 - `cross_section`: the cross-section measure `A₀` of the mesh
+- `pressure_tolerance`: the pressure budget [Pa] shared by the gas species, from
+  which the gas mass tolerances and the guard on the gas masses are sized
 """
 struct CellReference
     volume::Vector{Float64}
@@ -37,10 +41,11 @@ import ..Materials: GasTransport, NoGasTransport
 using ..Physics: POROSITY_FLOOR, pore_state
 using ..Properties: transport_coefficients
 
-# Smooth floor on the cell conductivity [W/(m·K)], far below any material's:
-# a trial state with no mass left has none, and on a line the face
-# temperatures of the boundary conditions divide by it. The tensor paths of
-# more dimensions read the unfloored conductivity.
+# Smooth floor on the cell conductivity [W/(m·K)], far below any material's,
+# read by the gas transport's face conductivity and by the gas-bearing
+# boundary, whose face temperature divides by it: a trial state with no mass
+# left has no conductivity. Conduction and the thermal boundary read the
+# unfloored conductivity on every mesh.
 const CONDUCTIVITY_FLOOR = 1e-6
 
 # ============================================================================
@@ -48,26 +53,77 @@ const CONDUCTIVITY_FLOOR = 1e-6
 # ============================================================================
 
 """
+	ComponentMask(held, material)
+
+The components each cell holds, `held[j, i]` for component `j` in cell `i`,
+and whether each cell holds the material's gases (`gas[i]`; a cell holds every
+gas or none). A component a cell does not hold has no mass there: the state
+mapping reads its mass as zero and its row is an identity row.
+"""
+struct ComponentMask
+    held::Matrix{Bool}
+    gas::Vector{Bool}
+end
+function ComponentMask(held::AbstractMatrix{Bool}, material::Material)
+    gases = findall(is_gas, material.components)
+    gas = [any(j -> held[j, i], gases) for i in axes(held, 2)]
+    return ComponentMask(Matrix{Bool}(held), gas)
+end
+
+"""
+	holds(mask, j, i) -> Bool
+
+Whether cell `i` holds component `j` under the [`ComponentMask`](@ref) `mask`
+(every cell holds every component under `nothing`).
+"""
+@inline holds(::Nothing, j, i) = true
+@inline holds(mask::ComponentMask, j, i) = @inbounds mask.held[j, i]
+
+"""
+	holds_gas(mask, i) -> Bool
+
+Whether cell `i` holds the material's gases under the [`ComponentMask`](@ref)
+`mask` (every cell does under `nothing`).
+"""
+@inline holds_gas(::Nothing, i) = true
+@inline holds_gas(mask::ComponentMask, i) = @inbounds mask.gas[i]
+
+"""
 	StateSetup
 
 Everything the state mapping reads besides the state vector: the mesh
 topology, the material, its caloric laws, the per-cell reference data, for
 the inventory form the caloric extension (`nothing` for the temperature
-form), and the [`GasTransport`](@ref) model.
+form), the [`GasTransport`](@ref) model, the [`ComponentMask`](@ref) of the
+cells' held components (`nothing` when every cell holds every component), and
+the material's frames convected with a moving mesh, which [`derive!`](@ref)
+turns into the frames at the faces of every state (`nothing` on a line, on a
+fixed mesh and without an orientation).
 """
-struct StateSetup{TopT<:MeshTopology,Mat<:Material,LawT<:CaloricLaws,CalT,G<:GasTransport}
+struct StateSetup{
+    TopT<:MeshTopology,
+    Mat<:Material,
+    LawT<:CaloricLaws,
+    CalT,
+    G<:GasTransport,
+    K<:Union{Nothing,ComponentMask},
+    Fr,
+}
     topology::TopT
     material::Mat
     laws::LawT
     reference::CellReference
     caloric::CalT
     gas::G
+    mask::K
+    frames::Fr
 end
 
 """
 	StateSetup(topology, material, reference, caloric)
 
-The setup with the material's caloric laws built.
+The setup with the material's caloric laws built, every cell holding every
+component.
 """
 StateSetup(topo::MeshTopology, material::Material, reference::CellReference, caloric) =
     StateSetup(
@@ -77,6 +133,8 @@ StateSetup(topo::MeshTopology, material::Material, reference::CellReference, cal
         reference,
         caloric,
         has_gas(material) ? material.gas_transport : NoGasTransport(),
+        nothing,
+        nothing,
     )
 
 # ============================================================================
@@ -98,8 +156,10 @@ automatic differentiation):
 - `cp_sum`: the smoothly floored heat-capacity sum `Σⱼ mⱼ cⱼ(T_trial)` [J/K]
 - `h`: component sensible enthalpies at the cell temperature (`NC × n`)
 - `x`, `w`, `A`: node positions, node velocities (moving mesh) and the
-  cross-section measure; positions and velocities hold the `D` components of
-  every node in turn
+  cross-section area: the mesh's cross-section measure, or under a variable
+  cross section the state's unknown, which gives the metrics their measure
+  ([`lateral_measure`](@ref Pyrolysis.Meshes.lateral_measure)); positions and
+  velocities hold the `D` components of every node in turn
 - `multiplier`: the closure's multipliers per cell (moving mesh,
   multipliers), from which the closure fills the node velocities
 - `c`: the node corrections `c = w − vₛ`, the mesh velocity relative to the
@@ -110,10 +170,15 @@ automatic differentiation):
 - `F`: the deformation gradient per cell, column by column (`D² × n`,
   deformation gradient)
 - `geometry`: the mesh metrics at `x`
+- `frame`: the material's frames at the faces of a mesh that convects them
+  with the solid, the `3D` entries of face `f`'s `D × 3` in-plane rows in
+  column `f` (no entries otherwise)
 - `k`: cell thermal conductivities, smoothly floored at `CONDUCTIVITY_FLOOR`
-  (the line's conduction and boundary conditions)
-- `k_physical`: the same conductivities unfloored, the factor of the complete
-  tensor `k A` on a mesh of more than one dimension
+  (the gas transport and the gas-bearing boundary)
+- `k_physical`: the same conductivities unfloored (conduction and the thermal
+  boundary); under the material's frames on a mesh of more than one dimension
+  both hold the conductivity along the first material axis, which the
+  conduction and thermal boundary kernels do not read there
 - `ε`, `a`: cell surface emissivities and absorptivities (the mixing-weighted
   sums, which stay in `[0, 1]`)
 - `q`, `α`: the radiation rows of every face as stored, row `k` of face `f`
@@ -147,6 +212,7 @@ struct DerivedState{NC,T,G<:MeshGeometry}
     M::Vector{T}
     F::Matrix{T}
     geometry::G
+    frame::Matrix{T}
     k::Vector{T}
     k_physical::Vector{T}
     ε::Vector{T}
@@ -167,7 +233,8 @@ end
 	DerivedState{T}(layout, setup, T_warm) -> DerivedState
 
 Buffers with element type `T` for `layout`, the geometry of a fixed mesh
-already filled. `T_warm` is shared by every derived state of one problem.
+already filled. `T_warm` is held, not copied: the derived states of one workspace
+share theirs.
 """
 function DerivedState{T}(
     layout::StateLayout{NC},
@@ -182,6 +249,7 @@ function DerivedState{T}(
     x = T.(ref.positions)
     A = Ref{T}(T(ref.cross_section))
     geometry!(geometry, x, A[], topo)
+    rows = _convected_rows(setup.frames)
     return DerivedState{NC,T,typeof(geometry)}(
         zeros(T, NC, n),
         zeros(T, NC, n),
@@ -202,6 +270,7 @@ function DerivedState{T}(
         zeros(T, n),
         zeros(T, dimension(layout)^2, n),
         geometry,
+        zeros(T, rows, rows == 0 ? 0 : n_faces(topo)),
         zeros(T, n),
         zeros(T, n),
         zeros(T, n),
@@ -219,6 +288,13 @@ function DerivedState{T}(
     )
 end
 
+# The cross-section measure of the metrics at the derived state: under a variable
+# cross section the measure its area gives the mesh ([`lateral_measure`](@ref)), the
+# area itself on a line; otherwise the area, the mesh's own measure.
+@inline _measure(::StateLayout, topo, ds) = ds.A[]
+@inline _measure(::StateLayout{NC,E,Mov,Rad,true}, topo, ds) where {NC,E,Mov,Rad} =
+    lateral_measure(topo, ds.A[])
+
 """
 	derive!(ds, u, layout, setup) -> ds
 
@@ -227,8 +303,10 @@ Map the state vector `u` to the derived state.
 Order: the live cells from the layout's mask; the geometry from the node
 positions (a fixed mesh keeps its precomputed geometry), with the node
 velocities or the closure's multipliers, and under a variable cross section
-the area and its lateral rate; the carried fields; the radiation rows; the
-masses and their concentrations, the cell temperatures (the stored
+the area and its lateral rate, then the material's frames at the faces where
+the setup convects them; the carried fields; the radiation rows; the
+masses (exactly zero where the setup's [`ComponentMask`](@ref) says the cell
+does not hold the component) and their concentrations, the cell temperatures (the stored
 temperature, or the inversion of the enthalpy inventory), their trial clamp,
 the heat-capacity sum, the sensible enthalpies, the cell properties with the
 absorption coefficients under in-depth radiation, and the pore-gas properties
@@ -254,7 +332,8 @@ function derive!(
             ds.A[] = u[area_index(layout)]
             ds.θ_A[] = u[lateral_rate_index(layout)]
         end
-        geometry!(ds.geometry, ds.x, ds.A[], topo)
+        geometry!(ds.geometry, ds.x, _measure(layout, topo, ds), topo)
+        _convect!(ds, setup.frames, topo)
     end
     if has_history(layout)
         @inbounds for i = 1:n
@@ -279,7 +358,7 @@ function derive!(
         ds.V_eval[i] = Vf
         δ = ref.mass_scale[i]
         for j = 1:NC
-            m = u[mass_index(layout, i, j)]
+            m = _held_mass(setup.mask, u, mass_index(layout, i, j), j, i)
             ds.m[j, i] = m
             ds.ξ[j, i] = m / Vf
             ds.ξ⁺[j, i] = positive_part(m, δ) / Vf
@@ -310,6 +389,21 @@ function derive!(
     end
     return ds
 end
+
+# The material's frames at the faces of the derived state's geometry, where
+# the setup convects them with the mesh (the kernels' methods); nothing
+# otherwise.
+@inline _convect!(ds, ::Nothing, topo) = nothing
+
+# The rows of the derived state's buffer of frames per face: none where
+# nothing convects.
+_convected_rows(::Nothing) = 0
+
+# The mass of component `j` in cell `i`, row `k` of `u`: exactly zero where the
+# cell does not hold the component, so that no row depends on its column.
+@inline _held_mass(::Nothing, u, k, j, i) = @inbounds u[k]
+@inline _held_mass(mask::ComponentMask, u, k, j, i) =
+    holds(mask, j, i) ? (@inbounds u[k]) : zero(eltype(u))
 
 # The node positions and the closure's unknowns of a moving mesh.
 @inline function _motion!(ds, u, layout::StateLayout)

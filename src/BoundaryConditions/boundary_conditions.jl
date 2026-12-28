@@ -137,7 +137,8 @@ face's hemisphere. What it does depends on the `radiation_model` passed to
   crosses into the solid at the emissivity of the cell beside it, and the
   solid's own emission leaves through the same face from the radiation rows.
   `ε` must be `nothing`: the face transmits its cell's emissivity in both
-  directions. On `:bottom` the condition makes the back an open gray face.
+  directions. On the back of a transfer column the condition makes it an open
+  gray face.
 
 # Fields
 - `ε::Fε`: Surface emissivity [-], range 0-1 (`SURFACE_ABSORPTION` only). Can be:
@@ -316,8 +317,8 @@ Where the absorbed radiation goes depends on the `radiation_model` passed to
 - `RADIATIVE_TRANSFER`: the radiation crosses the face and is absorbed in depth.
   [`Diffuse`](@ref) radiation crosses the exposed face at the emissivity of the
   exposed cell, so it takes no `absorptivity`; [`Collimated`](@ref) and
-  [`Cone`](@ref) radiation enters as beams at the absorptivity. Only diffuse
-  radiation may arrive at `:bottom`.
+  [`Cone`](@ref) radiation enters as beams at the absorptivity. Beams arrive
+  at one end of a line only, the column's entry.
 
 # Fields
 - `flux::F`: Incident radiative flux [W/m²] (constant or time-dependent)
@@ -392,97 +393,161 @@ include("gas_boundaries.jl")
 """
 	BoundaryConditionSet{TT <: NamedTuple, MT <: NamedTuple}
 
-Type-stable, **tag-keyed** container for boundary conditions. Each tag
-(`:top` and `:bottom`, and the other tags of a mesh) maps to one
-`AbstractThermalBC` and one `AbstractMassBC`. Internal storage is a typed
-`NamedTuple` per BC kind, so symbol lookup compiles to a direct field read
-and the residual specializes statically.
+Type-stable, **tag-keyed** container for boundary conditions: each boundary
+tag it names maps to one `AbstractThermalBC` and one `AbstractMassBC`.
+Internal storage is a typed `NamedTuple` per BC kind, so symbol lookup
+compiles to a direct field read and the residual specializes statically. A
+boundary tag of the mesh that the set does not name is adiabatic and
+impermeable ([`thermal_condition`](@ref), [`mass_condition`](@ref)).
 
 # Fields
 - `thermal::TT`: `NamedTuple{tags, Tuple{<: AbstractThermalBC, ...}}`
 - `mass::MT`: `NamedTuple{tags, Tuple{<: AbstractMassBC, ...}}`
-
-# Tags
-- `:top` ↔ exposed surface
-- `:bottom` ↔ substrate
-
-# Construction
-Each BC kind takes a NamedTuple of `tag => BC` mappings, one per boundary tag of
-the mesh; `:top` and `:bottom` default to `AdiabaticBC()` and `ImpermeableBC()`.
+- `symmetry::Vector{Symbol}`: the tags of the planes the solution is even
+  across (see the keyword constructor)
 
 # Example
 ```julia
 bc_set = BoundaryConditionSet(
 	thermal = (top    = HeatFluxBC(50e3) + RadiativeBC(ε = 0.9, T_inf = 300),
 	           bottom = AdiabaticBC()),
-	mass    = (top    = AmbientGasBC(GasReservoir(P=0., T=300.)),
-	           bottom = ImpermeableBC()),
+	mass    = (top    = AmbientGasBC(GasReservoir(P=0., T=300.)),),
 )
 ```
 
-The conditions are read by tag: `bc_set.thermal.top`, `bc_set.mass.bottom`.
+A named condition is a field of its kind (`bc_set.thermal.top`); the
+condition of any tag, named or not, is `thermal_condition(bc_set, tag)` and
+`mass_condition(bc_set, tag)`.
 """
 struct BoundaryConditionSet{TT<:NamedTuple,MT<:NamedTuple}
     thermal::TT
     mass::MT
+    symmetry::Vector{Symbol}
 end
 
-# The conditions of `:top` and `:bottom` unless given.
-const _DEFAULT_THERMAL_BCS = (top = AdiabaticBC(), bottom = AdiabaticBC())
-const _DEFAULT_MASS_BCS = (top = ImpermeableBC(), bottom = ImpermeableBC())
+BoundaryConditionSet(thermal::NamedTuple, mass::NamedTuple) =
+    BoundaryConditionSet(thermal, mass, Symbol[])
 
 """
-	BoundaryConditionSet(; thermal::NamedTuple = (top = AdiabaticBC(),  bottom = AdiabaticBC()),
-						   mass::NamedTuple   = (top = ImpermeableBC(), bottom = ImpermeableBC()))
+	BoundaryConditionSet(; thermal::NamedTuple = (;), mass::NamedTuple = (;),
+	                     symmetry = ())
 
-The conditions by boundary tag: each kind (`thermal`, `mass`) takes a NamedTuple
-of `tag = BC` entries, merged over the defaults of `:top` and `:bottom`.
+The conditions by boundary tag: each kind (`thermal`, `mass`) takes a
+NamedTuple of `tag = BC` entries. The set holds exactly the tags it names.
+
+`symmetry` names the boundary tags of planes the solution is even across, a
+half domain's mid-plane for one: such a tag is adiabatic and impermeable and
+takes no condition of either kind, and on a mesh of two or three dimensions
+each of its cells' gradient fits takes its mirror neighbour's datum across
+it, so the half domain's rows are the full domain's. Under a material's
+orientation its faces' normals must be principal directions of the frame
+there, for every group of axes that share a conductivity law, and of the
+cells' conductivity tensors at the start (`setup` refuses the problem
+otherwise). On a moving mesh the normal component of its nodes'
+velocity is held at zero under every closure, a prescribed mesh velocity
+included, so the plane stays in place: its faces must be normal to one
+coordinate axis. On a line a symmetry tag is an adiabatic, impermeable tag,
+as one the set does not name.
 """
 function BoundaryConditionSet(;
-    thermal::NamedTuple = _DEFAULT_THERMAL_BCS,
-    mass::NamedTuple = _DEFAULT_MASS_BCS,
+    thermal::NamedTuple = (;),
+    mass::NamedTuple = (;),
+    symmetry = (),
 )
-    thermal_full = merge(_DEFAULT_THERMAL_BCS, thermal)
-    mass_full = merge(_DEFAULT_MASS_BCS, mass)
     # Validate that thermal and mass payloads are AbstractThermalBC / AbstractMassBC
     # at every tag — fail loudly if a user passes the wrong BC kind to the wrong slot.
-    for (tag, bc) in pairs(thermal_full)
+    for (tag, bc) in pairs(thermal)
         bc isa AbstractThermalBC || throw(
             ArgumentError("thermal[$tag] must be an AbstractThermalBC, got $(typeof(bc))"),
         )
     end
-    for (tag, bc) in pairs(mass_full)
+    for (tag, bc) in pairs(mass)
         bc isa AbstractMassBC ||
             throw(ArgumentError("mass[$tag] must be an AbstractMassBC, got $(typeof(bc))"))
     end
-    BoundaryConditionSet(thermal_full, mass_full)
+    tags = Symbol[]
+    for tag in (symmetry isa Symbol ? (symmetry,) : symmetry)
+        tag isa Symbol ||
+            throw(ArgumentError("a symmetry tag is a Symbol, got $(repr(tag))"))
+        (haskey(thermal, tag) || haskey(mass, tag)) && throw(
+            ArgumentError(
+                "the symmetry tag :$tag takes no condition: a symmetry plane is " *
+                "adiabatic and impermeable",
+            ),
+        )
+        tag in tags || push!(tags, tag)
+    end
+    BoundaryConditionSet(thermal, mass, tags)
+end
+
+"""
+	thermal_condition(bc_set, tag) -> AbstractThermalBC
+
+The thermal condition of the boundary tag `tag`: the one `bc_set` names, an
+`AdiabaticBC()` when it names none.
+"""
+thermal_condition(set::BoundaryConditionSet, tag::Symbol) =
+    get(set.thermal, tag, AdiabaticBC())
+
+"""
+	mass_condition(bc_set, tag) -> AbstractMassBC
+
+The mass condition of the boundary tag `tag`: the one `bc_set` names, an
+`ImpermeableBC()` when it names none.
+"""
+mass_condition(set::BoundaryConditionSet, tag::Symbol) = get(set.mass, tag, ImpermeableBC())
+
+"""
+	check_condition_tags(bc_set, tags)
+
+Throw an `ArgumentError` naming every tag of `bc_set`, of either kind or of
+symmetry, that is not in `tags`, the boundary tags of the mesh the conditions
+apply to.
+"""
+function check_condition_tags(set::BoundaryConditionSet, tags)
+    unknown = Symbol[
+        t for t in union(keys(set.thermal), keys(set.mass), set.symmetry) if !(t in tags)
+    ]
+    isempty(unknown) || throw(
+        ArgumentError(
+            "the boundary conditions name " *
+            join((":$t" for t in unknown), ", ") *
+            ", which the mesh does not have as boundary tags (mesh tags: " *
+            join((":$t" for t in tags), ", ") *
+            ")",
+        ),
+    )
+    return nothing
 end
 
 # ============================================================================
 # Time Dependence
 # ============================================================================
 
-_any_function(parameters...) = any(x -> x isa Function, parameters)
+_any_function(parameters...) = any(x -> x isa Union{Function,AtFace}, parameters)
 
 """
 	reads_time(bc) -> Bool
 
 Whether a boundary condition, or a [`BoundaryConditionSet`](@ref), can read the
-time: whether a parameter the residual evaluates at the time is a function. A
-function of the temperature, as `RadiativeBC`'s `ε`, a film's conductance and a
-hydraulic resistance are, does not count. A condition with no method of its own is taken to read it.
+time: whether a parameter the residual evaluates at the time is a function or
+an [`AtFace`](@ref). A function of the temperature, as `RadiativeBC`'s `ε`, a
+film's conductance and a hydraulic resistance may be, does not count; an
+[`AtFace`](@ref) in their place does. A condition with no method of its own is
+taken to read it.
 """
 reads_time(::Union{AbstractThermalBC,AbstractMassBC}) = true
 reads_time(::Union{AdiabaticBC,ImpermeableBC}) = false
 reads_time(bc::HeatFluxBC) = _any_function(bc.flux)
 reads_time(bc::ConvectiveBC) = _any_function(bc.h, bc.T_inf)
-reads_time(bc::RadiativeBC) = _any_function(bc.T_inf, bc.F)
+reads_time(bc::RadiativeBC) = _any_function(bc.T_inf, bc.F) || bc.ε isa AtFace
 reads_time(bc::DirichletThermalBC) = _any_function(bc.T)
 reads_time(bc::RadiativeFluxBC) = _any_function(bc.flux, bc.absorptivity)
 reads_time(bc::CombinedThermalBC) = any(reads_time, bc.bcs)
 reads_time(res::GasReservoir) = _any_function(res.P, res.T, res.mole_fractions)
-reads_time(bc::AmbientGasBC) = reads_time(bc.reservoir)
-reads_time(bc::ConvectivePressureBC) = reads_time(bc.reservoir)
+reads_time(bc::AmbientGasBC) = reads_time(bc.reservoir) || face_dependent(bc.film)
+reads_time(bc::ConvectivePressureBC) =
+    reads_time(bc.reservoir) || bc.resistance isa AtFace || face_dependent(bc.film)
 reads_time(bc::NeumannPressureBC) = _any_function(bc.gradient, bc.T, bc.mole_fractions)
 reads_time(bc::MassFluxBC) =
     _any_function(bc.fluxes...) || _any_function(bc.inflow_temperature...)

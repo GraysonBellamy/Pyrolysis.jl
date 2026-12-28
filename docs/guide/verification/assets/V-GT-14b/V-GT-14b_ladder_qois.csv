@@ -1,0 +1,7 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+40,"peak pressure's error against the reference, the flows' worst",0.14039830636338735,0.0,0.14039830636338735,0.3,true
+40,"share of the outflow through the top's left half, the flows' worst error",-0.10976982271411018,0.0,0.10976982271411018,0.25,true
+40,"share of the outflow through a quarter of the top, the flows' worst error",-0.34883931552021963,0.0,0.34883931552021963,Inf,true
+40,"Newton steps to the steady state, the most over the flows",8.0,NaN,8.0,26.0,true
+40,"gas outflow against the source, the flows' worst relative difference",-1.1725354907112477e-14,0.0,1.1725354907112477e-14,1.0e-9,true
+40,"lowest pressure of the flows less p₀",78.46704686184239,NaN,0.0,2.2250738585072014e-308,true

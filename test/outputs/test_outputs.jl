@@ -3,7 +3,6 @@ using Pyrolysis
 using Pyrolysis.Outputs
 using Pyrolysis.Integration
 using Pyrolysis.Integration: rodas5p_policy, fbdf_policy, kencarp4_policy, default_policy
-using Pyrolysis.Integration: default_linear_solver
 using Pyrolysis.Closures: EquidistributionCorrection, EQUIDISTRIBUTION_TIME
 using OrdinaryDiffEq: DiscreteCallback, terminate!
 
@@ -318,10 +317,10 @@ end
 _digest(sol) = hash((sol.T, sol.m, sol.z, sol.t, [e.t for e in sol.events], sol.statistics))
 
 @testset "the progress bar is inert: $(name)" for (name, policy) in (
-    ("default", default_policy(default_linear_solver())),
-    ("Rodas5P", rodas5p_policy(default_linear_solver())),
-    ("FBDF", fbdf_policy(default_linear_solver())),
-    ("KenCarp4", kencarp4_policy(default_linear_solver())),
+    ("default", default_policy()),
+    ("Rodas5P", rodas5p_policy()),
+    ("FBDF", fbdf_policy()),
+    ("KenCarp4", kencarp4_policy()),
 )
     for (problem, options) in (
         (_ablator(8; t_end = 0.1), (;)),
@@ -340,4 +339,82 @@ _digest(sol) = hash((sol.T, sol.m, sol.z, sol.t, [e.t for e in sol.events], sol.
         @test _digest(drawn) == _digest(quiet)
         @test drawn.retcode === quiet.retcode
     end
+end
+
+# A 2 cm × 1 cm slab of 4 × 3 cells of an inert solid heated on top.
+_heated_box() = PyrolysisProblem(
+    mesh = box_mesh(range(0.0, 0.02; length = 5), range(0.0, 0.01; length = 4)),
+    material = Material(
+        name = :solid,
+        components = (SolidComponent(:s, ρ = 800.0, c = 1200.0, k = 0.2, ε = 0.9),),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (
+            top = HeatFluxBC(2e4),
+            bottom = AdiabaticBC(),
+            left = AdiabaticBC(),
+            right = AdiabaticBC(),
+        ),
+    ),
+    T_initial = x -> 300.0,
+    ξ_initial = [x -> 800.0],
+    tspan = (0.0, 20.0),
+)
+
+@testset "a schedule's count holds the end once, as a solve of two dimensions records it" begin
+    schedule, count = Integration._Schedule, Integration._count
+    @test count(schedule(0.25, (0.0, 1.0)), 1.0) == 5
+    @test count(schedule([0.5, 1.0], (0.0, 1.0)), 1.0) == 2
+    @test count(schedule([0.5], (0.0, 1.0)), 1.0) == 2
+    @test count(schedule(Float64[], (0.0, 1.0)), 1.0) === nothing
+    problem = _heated_box()
+    for saveat in (5.0, 3.0, [7.5, 12.5], [0.0, 10.0, 20.0])
+        sol = Integration.solve(problem; saveat)
+        @test length(sol.t) ==
+              length(snapshot_times(sol)) ==
+              count(schedule(saveat, problem.tspan), problem.tspan[2])
+    end
+end
+
+# The bytes one call of the output observer allocates at the integrator's step.
+_observed_bytes(observer, integrator, method) =
+    @allocated Integration._observe_outputs!(observer, integrator, method, 0)
+
+@testset "a step that reaches no output time records nothing and allocates nothing" begin
+    schedule, none_due = Integration._Schedule, Integration._none_due
+    every = schedule(Float64[], (0.0, 1.0))
+    listed = schedule([0.5, 1.0], (0.0, 1.0))
+    @test !none_due(every, 1, 0.3)
+    @test none_due(listed, 3, 0.7)
+    @test none_due(listed, 1, 0.3)
+    @test none_due(listed, 2, 0.7)
+    @test !none_due(listed, 1, 0.5)
+    @test !none_due(listed, 2, 1.0)
+    # An observer that records at the end alone, called at every accepted step
+    # before the end from a callback of a solve of two dimensions.
+    problem = _heated_box()
+    cp = setup(problem)
+    observer = Integration._OutputObserver(
+        cp,
+        [problem.tspan[2]],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        Pyrolysis.Outputs.ProbeLocation[],
+    )
+    method = Integration.MethodDerivative(cp.u0, Integration._algebraic_rows(cp.def, cp.T0))
+    bytes = Int[]
+    observe = DiscreteCallback(
+        (u, t, integrator) -> t < problem.tspan[2],
+        integrator -> push!(bytes, _observed_bytes(observer, integrator, method));
+        save_positions = (false, false),
+    )
+    sol = integrate(cp; callback = observe)
+    @test sol.retcode === :Success
+    @test !isempty(bytes) && length(bytes) == sol.statistics.accepted - 1
+    @test all(==(0), bytes)
+    @test isempty(observer.t) && isempty(snapshot_times(observer.store))
 end

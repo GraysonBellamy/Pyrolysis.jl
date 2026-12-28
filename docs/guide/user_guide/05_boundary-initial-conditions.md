@@ -1,7 +1,9 @@
 # 5. Boundary and Initial Conditions
 
 Boundary conditions (BCs) tell the solver how heat and gas enter and leave the
-1-D column; initial conditions set the temperature and composition at `t = 0`.
+domain through each boundary tag of its mesh, the two ends of a line or the sides
+of a mesh of two or three dimensions; initial conditions set the temperature and
+composition at `t = 0`.
 This chapter shows how to build a `BoundaryConditionSet`, the complete catalogue
 of thermal, mass, and pressure BCs with every field and default,
 how the surface energy balance is solved, and how to specify initial
@@ -10,8 +12,8 @@ BC live in the Technical Reference §12 (and the radiation models in §8); this
 chapter is about *how to specify them correctly*.
 
 > **Coordinate and sign reminders** (see Technical Reference §2). The axial
-> coordinate is `z`. `z = 0` is the **bottom / substrate** (tag `:bottom`);
-> `z = L` is the **top / exposed surface** (tag `:top`). Heat normally enters from the top. For *all* BCs in this package the
+> coordinate is `z`. `z = 0` is the **bottom / substrate** (tag `:bottom` by
+> default); `z = L` is the **top / exposed surface** (tag `:top` by default). Heat normally enters from the top. For *all* BCs in this package the
 > sign convention is: **positive flux = into the domain** (heating, or mass
 > entering). A gas escaping out of the top therefore has a *negative* boundary
 > mass flux in the BC's own convention.
@@ -21,9 +23,11 @@ chapter is about *how to specify them correctly*.
 ## 5.1 The `BoundaryConditionSet`
 
 All boundary conditions are bundled in a single tag-keyed container,
-`BoundaryConditionSet`. It holds exactly two kinds of BC — **thermal** and
-**mass** — each as a `NamedTuple` keyed by boundary tag (`:top`, `:bottom` in
-1-D):
+`BoundaryConditionSet`. It holds two kinds of BC — **thermal** and **mass** —
+each as a `NamedTuple` keyed by the mesh's boundary tags (`:top` and `:bottom`
+on a line built with the default tags), and the **symmetry** tags, the
+boundary tags of planes the solution is even across, which take no condition
+(§5.1.1):
 
 ```julia
 using Pyrolysis
@@ -36,29 +40,40 @@ bc_set = BoundaryConditionSet(
 )
 ```
 
-Both keyword arguments default to fully-insulated, impermeable boundaries:
+The set holds exactly the tags it names. A boundary tag of the mesh that it
+does not name is **adiabatic** (`AdiabaticBC()`) and **impermeable**
+(`ImpermeableBC()`), so the set above is the same as
 
 ```julia
-# Equivalent to the explicit defaults below
-bc_set = BoundaryConditionSet()
-#   thermal = (top = AdiabaticBC(),   bottom = AdiabaticBC())
-#   mass    = (top = ImpermeableBC(), bottom = ImpermeableBC())
+bc_set = BoundaryConditionSet(
+    thermal = (top = HeatFluxBC(50e3) + RadiativeBC(ε = 0.9, T_inf = 300.0),),
+    mass    = (top = AmbientGasBC(GasReservoir(P=0., T=300.)),),
+)
 ```
+
+(note the trailing comma: a one-element `NamedTuple` needs it), and
+`BoundaryConditionSet()` leaves every face of the mesh insulated and
+gas-tight.
 
 Key facts about the constructor:
 
-- **Partial specification is allowed.** Whatever you supply is merged over the
-  defaults, so `BoundaryConditionSet(thermal = (top = HeatFluxBC(50e3),))`
-  leaves the bottom adiabatic and both mass faces impermeable. (Note the
-  trailing comma — a one-element `NamedTuple` needs it.)
+- **Read a condition by tag with `thermal_condition` and `mass_condition`.**
+  A named condition is a field of its kind (`bc_set.thermal.top`), but a
+  field read fails on a tag the set does not name. `thermal_condition(bc_set,
+  tag)` and `mass_condition(bc_set, tag)` return the condition of any tag,
+  named or not: `thermal_condition(bc_set, :bottom)` is `AdiabaticBC()` for
+  the second set above.
 - **Type checking is enforced at construction.** Passing a mass BC into a
   thermal slot (or vice-versa) throws an `ArgumentError` immediately.
 - **It is type-stable.** Each tag's condition is a concrete type, so the
   residual specializes on it statically.
-- **The tags are the mesh's.** A line mesh has `:top` and `:bottom`; validation
-  requires a thermal condition for every tag of the mesh (the merged defaults
-  supply them), and `setup` refuses a set that names a tag the mesh does not have
-  with an `ArgumentError`.
+- **The tags are the mesh's.** A line has the tags its constructor gives its
+  two end faces, `:bottom` and `:top` unless you name others (§6.2), and a
+  mesh of two or three dimensions those of its generator (§6.8); no tag is
+  required. `validate_problem` and `setup` refuse a set that names a tag
+  the mesh does not have, under `thermal`, `mass` or `symmetry`, with an
+  `ArgumentError` naming it and the mesh's tags. The `:axis` of a meridian
+  section takes no condition, and a symmetry tag takes none either (§5.1.1).
 
 The set is then handed to `PyrolysisProblem` via the `bc_set` keyword:
 
@@ -73,12 +88,91 @@ problem = PyrolysisProblem(
 )
 ```
 
-> **Note on mesh motion and radiation.** The `BoundaryConditionSet` has *only*
-> `thermal` and `mass` fields. Mesh motion needs no BC at all — it follows from
-> the physics (§5.7) — and there is no radiation BC type: external incident
+> **Note on mesh motion and radiation.** The `BoundaryConditionSet` has the
+> `thermal` and `mass` conditions and the `symmetry` tags, and nothing else.
+> Mesh motion needs no BC at all — it follows from the physics (§5.7), a
+> symmetry tag of a moving mesh holding its nodes' normal velocity at zero
+> (§5.1.1) — and there is no radiation BC type: external incident
 > radiation (cone heater, panel) is specified as a **thermal** BC
 > (`RadiativeFluxBC`, §5.2.6), and the radiation model chooses where it is
 > absorbed (§5.6).
+
+### 5.1.1 Symmetry planes and the axis
+
+A plane the solution is even across, the mid-plane of a half domain for one, is declared
+by its boundary tag in the set's `symmetry` keyword, a tag or a tuple of tags:
+
+```julia
+bc_set = BoundaryConditionSet(
+    thermal  = (top = HeatFluxBC(30e3), right = ConvectiveBC(h = 10.0, T_inf = 300.0)),
+    symmetry = (:left,),
+)
+```
+
+A symmetry tag is adiabatic and impermeable and takes no condition of either kind: a set
+that also names it under `thermal` or `mass` is refused (`the symmetry tag :left takes no
+condition: a symmetry plane is adiabatic and impermeable`), and the tag must be one of
+the mesh's, as every tag of the set. It differs from a face the set leaves adiabatic in
+the conduction gradient. On a mesh of two or three dimensions whose faces are not all
+aligned with the transport (§6.8.4) the conduction fits each cell a least-squares
+temperature gradient to its neighbours' centres, which the face fluxes read (Technical
+Reference §13.6.4); across a symmetry face the fit also takes the datum of the cell's
+mirror image, which lies twice the centre-to-face distance away along the normal at the
+cell's own temperature, so a half domain's cells have the full domain's rows. An
+`AdiabaticBC` face adds nothing to the fit. The datum holds the gradient along
+the normal at zero, which states that no heat crosses the face where the conductivity
+turns a gradient along the normal into a flux along it: everywhere for an isotropic
+material, and for a material conducting along its axes under an orientation (§6.8.5)
+where the face's normal is a principal direction of its conductivity tensor `K` at the
+face. `setup` checks this at every face of a symmetry tag or of the axis, on the aligned
+mesh as on any other, with the frame at the face's centre. The normal must be a principal
+direction of each group of the material's axes that share one conductivity law, to an
+absolute `1e-8`, so that it is one whatever the conductivities along the axes (`the
+face … of :left takes the mirror
+datum, but its normal is not a principal direction of the material's frame there`); and
+at the start, with the conductivities of the face's cell at the initial temperature and
+composition, the part of `K n` along the face must be within `1e-8` of `|K n|` (`the
+face … of :left takes the mirror datum, but at the start the material's conductivities
+turn the flux through it off its normal: the tangential part is … of the flux, above
+1.0e-8`). The mirror datum is then exact to `1e-8` of the flux at the start, and at a
+later state of a fixed mesh to `1e-8` times that state's ratio of the largest to the smallest
+conductivity along the axes; on a moving mesh, whose frames follow the solid, only the
+start is tested. Where gas moves, the normal must also be a principal
+direction of each group of axes that share a permeability and a gas transfer coefficient
+law, to the same `1e-8`, whatever the conductivity (`the face … of :left takes the
+mirror datum, but its normal is not a principal direction of the material's frame there
+for the gas transport coefficients`). A frame with an axis along the plane's normal
+passes, as does any orientation of a material with one conductivity law and, where gas
+moves, one permeability and one gas transfer coefficient law along every axis. On a
+fixed mesh aligned with the transport no cell fits a gradient: a symmetry face conducts
+nothing, as an adiabatic one does, and the temperature reported at it is its cell's.
+
+On a moving mesh of two or three dimensions the velocity component of the tag's nodes along
+its normal is held at zero under either closure (§8.7) and under a prescribed mesh velocity,
+so the plane stays in place. Every face of the tag must then share one normal (`the symmetry
+tag :… is not a plane: a symmetry face of a moving mesh must be`), at any angle to the
+coordinate axes. Under the column closure the plane contains the columns of its nodes, or is
+normal to them and holds their end at rest; one that crosses them obliquely is refused
+(§15.2.3). Under a prescribed mesh velocity the normal must be a coordinate axis (`the
+symmetry tag :… is not normal to a coordinate axis: under a prescribed mesh velocity a
+symmetry face must be`), and so it must under a lateral shrinkage law (§7.6.2). On a line a
+symmetry tag is an adiabatic, impermeable tag, as one the set does not name.
+
+The axis of a meridian section (§6.8) is a symmetry line the mesh carries itself. Its
+faces, which the mesh constructor tags `:axis`, have zero area: the axis carries no flux
+and takes no condition and no declaration. `setup` refuses a set that names it under
+`thermal` or `mass` (`the axis :axis takes no boundary condition: its faces have no
+area`) or under `symmetry` (`the axis :axis is a symmetry line of the mesh: it is not
+declared one`). The cells on the axis take the mirror datum in their gradient fits, as a
+symmetry face's cells do, which there states `∂T/∂r = 0` at `r = 0`; under an
+orientation the axis faces are checked as a symmetry face is, the radial direction being
+their normal, with the same messages naming `:axis`; and on a moving mesh the radial
+velocity component of every node on the axis is held at zero, so those nodes stay at
+`r = 0`. The solution still reports the axis as a tag (§9.2): `boundary_area[:axis]` is zero,
+`boundary_T[:axis]` is the plain mean of the temperatures of the cells on the axis, each
+at its centre (half a cell from the axis, not at `r = 0`), and
+`boundary_position[:axis]` reads `-0.0`. `surface = :axis` is refused, the surface
+series dividing by the surface's area; `back = :axis` is accepted.
 
 ---
 
@@ -107,9 +201,14 @@ All exported by `using Pyrolysis`.
 bc = AdiabaticBC()
 ```
 
-Zero heat flux. This is the default for both faces and the usual choice for the
-substrate (back face) in a cone-calorimeter idealization where the sample is
-mounted on insulation.
+Zero heat flux. This is the default for every tag the set does not name (both
+faces of a line) and the usual choice for the substrate (back face) in a
+cone-calorimeter idealization where the sample is mounted on insulation. On a
+mesh of two or three dimensions whose cells fit temperature gradients (§6.8.4)
+an adiabatic face adds nothing to its cell's gradient fit; a symmetry tag,
+adiabatic as well, adds its cells' mirror datum (§5.1.1). The temperature
+reported at an adiabatic face is the one through which its cell conducts
+nothing, its cell's own where the face carries no cross part.
 
 ### 5.2.2 `HeatFluxBC` — prescribed flux
 
@@ -208,7 +307,8 @@ with a solved film they accept nitrogen diffusing in against the outflow,
 provided the reservoir holds their free-stream gas alone.
 
 The free stream is a `GasSpecies` (molar mass, `c_p(T)`, `k(T)`, Fuller
-diffusion volume, optional viscosity); `NITROGEN` ships, and
+diffusion volume, optional viscosity); `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`,
+`CARBON_DIOXIDE` and `WATER_VAPOUR` ship, and
 `nasa7_heat_capacity` builds a heat capacity from NASA-7 coefficients. Each
 convective member of a combined BC applies its own model. The solution
 records the applied ratio `R_b` and, for the pooling model, `ψ`, the face fraction
@@ -266,7 +366,8 @@ That is the condition under `SURFACE_ABSORPTION`. Under `RADIATIVE_TRANSFER` a
 the solid at the exposed cell's `ε_eff`, and the solid's own emission leaves through
 the same face from the radiation rows. Its `ε` must then be `nothing`; `setup`
 refuses one given explicitly, since the face transmits the cell's emissivity in
-both directions (§5.6). On `:bottom` it makes the back an open gray face.
+both directions (§5.6). On the back of the column, the end of the line the
+radiation does not enter (§5.6), it makes the back an open gray face.
 
 ### 5.2.5 `DirichletThermalBC` — prescribed temperature
 
@@ -328,8 +429,8 @@ Under `RADIATIVE_TRANSFER` the diffuse members of a condition add to the diffuse
 radiation and each beam member adds its own beams. `absorptivity` belongs to beams: a diffuse member with its
 own `absorptivity`, or any diffuse member on a material where a component sets
 `absorptivity`, is refused, since diffuse radiation crosses the face at the
-emissivity. Beams enter through `:top` only; a diffuse member on `:bottom` makes the
-back an open gray face, and a radiative member on any other tag is refused. For a
+emissivity. Beams enter through one end of the line, the column's entry (§5.6); a
+diffuse member on the other end, the back, makes it an open gray face. For a
 beam, `absorptivity` is the fraction of the flux that enters the material (one minus
 the surface reflectance, 0.92–0.96 for PMMA), not the opaque absorptivity; under
 surface absorption it is the absorptivity to the heater's spectrum, which for wood
@@ -384,7 +485,12 @@ bc_set = BoundaryConditionSet(
 ## 5.3 Mass boundary conditions
 
 Species fluxes are positive outward, in kg/(m² s). Assign one complete mass
-condition to each tag; mass conditions do not combine with `+`.
+condition to each tag; mass conditions do not combine with `+`. Any boundary tag
+of the mesh may take one, the two ends of a line as any side of a fixed mesh of two or
+three dimensions (a tag the set leaves out is impermeable, §5.1). Each face of the tag
+exchanges under it with its own cell, so a corner cell exchanges through each of its
+boundary faces under that face's tag (§5.11.6), and a parameter given as `AtFace`
+(§5.9) takes its value at each face.
 
 ### 5.3.1 Impermeable and prescribed species flux
 
@@ -395,7 +501,8 @@ prescribed = MassFluxBC(fluxes=(product=1e-4,air=-2e-5),
 ```
 
 An inward species flux needs its incoming temperature. Fluxes and incoming
-temperatures may be functions of time. A prescribed flux requires no internal
+temperatures may be functions of time, or of the face's position and the time
+(`AtFace`). A prescribed flux requires no internal
 transport coefficient; its carried energy is still assembled.
 
 ### 5.3.2 Complete reservoirs
@@ -407,7 +514,8 @@ mass = (top=AmbientGasBC(reservoir),
 ```
 
 Reservoir mole fractions are named, nonnegative and sum to one. Unknown nonzero
-species are rejected. Pressure, temperature and composition may depend on time.
+species are rejected. Pressure, temperature and composition may depend on time,
+or on the face's position and the time (`AtFace`, §5.9).
 An explicit vacuum `GasReservoir(P=0.,T=300.)` may omit composition. Atmospheric
 exchange requires the atmosphere's tracked species and appropriate initial pore
 gas. Both escape and ingress follow the same constitutive path.
@@ -433,7 +541,8 @@ the `ConvectiveBC`'s `h` by the heat–mass transfer analogy,
 `g=h/(c_p Le^(2/3))`, with the reservoir gas's heat capacity. A face without a
 convective condition, or facing a vacuum, has no external film and the
 reservoir is in direct contact. `MassTransferFilm(g)` sets the conductance
-`g=ρD/δ` in kg/(m² s) explicitly, as a number or temperature law; `film=nothing`
+`g=ρD/δ` in kg/(m² s) explicitly, as a number, a law of the surface temperature
+or an `AtFace` parameter; `film=nothing`
 selects direct contact, which fixes the surface composition to the reservoir
 and is the wrong limit for an outgassing face whose matrix passes gas faster
 than the film would. A finite film solves surface fractions jointly with the
@@ -462,13 +571,23 @@ or a material with one gas besides the free stream. It also needs a reservoir
 of the free-stream gas alone and a face with no other convective condition. An
 explicit `MassTransferFilm` there is rejected, since it would leave the gas
 exchange without the `ψ` the heat exchange applies, and `AnalogyFilm(Le = ...)`
-must keep `Le = 1`. Lumped volatiles are counted at the surrogate's molar mass
+must keep `Le = 1`. The model is that of an apparatus's upward sample face: on a
+mesh of two or three dimensions a `PoolingFilm` applies only on a fixed mesh and on
+a tag whose every
+face has its outward normal along the mesh's last coordinate direction, as the
+`:top` of a `box_mesh` has, and `setup` refuses it on any other (`the pooling film
+of :… is the model of an apparatus's upward sample face: on a mesh of 2 dimensions
+it applies on a flat tag that looks along the last coordinate direction, and the
+face … does not`) and on a moving mesh, whose faces turn with their nodes (`a
+pooling film on a moving mesh is a line's: the mesh has 2 dimensions, and the film
+of :… is the model of a face that keeps looking along the last coordinate
+direction`). Lumped volatiles are counted at the surrogate's molar mass
 in this film, whatever the material's gas components carry for pore transport.
 
 The reservoir must be the model's free-stream gas alone. A purge of air works
 when air is one tracked component with a `GasSpecies` of its own as the free
 stream; air written as separate nitrogen and oxygen components, which
-oxygen-dependent kinetics need, is not supported on a `PoolingFilm` face yet.
+oxygen-dependent kinetics need, is not supported on a `PoolingFilm` face.
 Technical Reference §9.4.2 lists what supporting it would take.
 
 The reservoir composition is the gas at the edge of the boundary layer. Under
@@ -481,7 +600,12 @@ after ignition.
 ## 5.4 Surface temperature and carried energy
 
 The surface temperature is determined from the thermal condition and conduction
-through the current half-cell distance. With a mass film or hydraulic resistance,
+through the current half-cell distance, measured along the face's normal. On a mesh
+of two or three dimensions a face that exchanges gas conducts as a face without gas
+does: with its cell's conductivity along the normal, `n·K·n` (§6.8.5), and, where the
+cells fit temperature gradients (§6.8.4), the part of the flux along the face read
+from its cell's gradient; the gas leaves or enters with its cell's transport
+coefficients along the normal. With a mass film or hydraulic resistance,
 surface temperature, fractions and pressure are solved together whenever their
 equations couple. A bounded, scaled local Newton solve must converge and have a
 resolved nonsingular Jacobian; otherwise the solver diagnoses the local failure.
@@ -514,11 +638,28 @@ The pressure gradient is outward [Pa/m]. It determines surface pressure through
 the current half-cell distance; accepted surface pressure must be nonnegative.
 The resistance law is `P_surface-P_reservoir=resistance*flow`. Choose
 `:darcy_velocity` [m/s] or `:mass` [kg/(m² s)]; resistance units are pressure
-divided by that quantity, and the resistance is a constant or a law of the
-surface temperature (a Darcy skin has `R=μ(T)δ/(ρ_g K)`). A zero resistance
+divided by that quantity, and the resistance is a constant, a law of the
+surface temperature (a Darcy skin has `R=μ(T)δ/(ρ_g K)`) or an `AtFace`
+parameter (§5.9). A zero resistance
 fixes pressure. `ConvectivePressureBC` carries the same mass film as
 `AmbientGasBC` (`film=`, default `AnalogyFilm()`). Both variants supply
 complete composition and incoming energy data and support either gas model.
+
+A hydraulic resistance has a limit at a face whose cell is very permeable along
+the face's normal. Under Darcy flow or the dusty-gas law, with a permeability
+along the normal near `1e-10` m², the surface solve of a `ConvectivePressureBC`
+face stalls at a residual above its tolerance of `2e-12`: the evaluation fails
+and the step is rejected (`statistics.transport_rejections`, §8.14), on a line
+as on a mesh of two dimensions. A grain that ends at such a face meets it where
+its permeability reaches that size: a wood of `1e-13` m² across the grain and a
+thousand times that along it does, its grain along the normal of a face under the
+resistance. A larger resistance meets the limit at a smaller permeability, the
+balance's slope in the surface pressure growing with their product: under a
+resistance to the mass flux near `3e8` Pa m² s/kg a wood of `1e-12` m² meets it
+at some states, whose steps are rejected and retried. The Douglas fir
+section of §5.11.6, whose grain ends at its open sides, exchanges there through an
+`AmbientGasBC` and its film, and every surface solve of its sides converges within
+that tolerance.
 
 `ImpermeableBC` on the back face means an intact foil. A foil wrap is not a
 gas seal at the pore pressures pyrolysis generates, so when pore pressure is
@@ -540,26 +681,41 @@ thermal slot (§5.2.6), and the surface's own emission a `RadiativeBC` (§5.2.4)
 | `radiation_model` | Where radiation is absorbed and emitted | Requirements |
 |---|---|---|
 | `SURFACE_ABSORPTION` (default) | at the face: the `RadiativeFluxBC` and the `RadiativeBC` act in the surface balance of their face (opaque material) | — |
-| `RADIATIVE_TRANSFER` | through the solid: the radiation crosses the exposed face at the exposed cell's `ε_eff` both ways and every cell absorbs and emits at its `α` | a `RadiativeBC` or `RadiativeFluxBC` on `:top`; a planar line (a component with `α = 0` is transparent; nothing checks it) |
+| `RADIATIVE_TRANSFER` | through the solid: the radiation crosses the exposed face at the exposed cell's `ε_eff` both ways and every cell absorbs and emits at its `α` | a `RadiativeBC` or `RadiativeFluxBC` on an end of the line; a planar line (a component with `α = 0` is transparent; nothing checks it) |
 
 Under `RADIATIVE_TRANSFER` the radiation field is two hemispherical fluxes per face,
 toward the back and toward the exposed face, plus one beam per direction of a
 collimated or cone heater, all unknowns of the state solved with it; each is tied to
 its neighbour by the exact transfer across one cell, so the Jacobian stays banded
-(Technical Reference §8.3). How each face behaves:
+(Technical Reference §8.3).
+
+The radiation enters the line at one end, the column's **entry**, chosen by the
+conditions of the two ends whatever their tags:
+
+1. the end whose condition carries beams (a `RadiativeFluxBC` with a
+   `Collimated()` or `Cone` distribution);
+2. without beams, the one end whose condition has a `RadiativeBC` or a
+   `RadiativeFluxBC` member;
+3. with both ends radiating diffusely, the line's last face, the face at its
+   last node (`:top` on a line built with the default tags).
+
+The other end is the **back**. On a line with the default tags heated at `:top`
+the entry is `:top` and the back `:bottom`; a line tagged otherwise, or heated
+at its first face, follows the same rule. How each end behaves:
 
 | Face | Its condition | What the radiation rows do |
 |---|---|---|
-| `:top`, the exposed face | must hold a `RadiativeBC` or a `RadiativeFluxBC` | a gray interface at the exposed cell's `ε_eff` both ways, open to the diffuse radiation of its members (`F·σ·T_∞⁴` per `RadiativeBC`, the flux of each `Diffuse()` `RadiativeFluxBC`); beams enter there |
-| `:bottom`, the back | no `RadiativeBC` or `RadiativeFluxBC` | a mirror: it reflects everything that reaches it, beams included, which travel back up as diffuse radiation |
-| `:bottom` | a `RadiativeBC` and/or a `Diffuse()` `RadiativeFluxBC` | an open gray face at the last cell's `ε_eff`, facing the radiation of its members |
+| the entry, the exposed face | holds a `RadiativeBC` or a `RadiativeFluxBC` | a gray interface at the exposed cell's `ε_eff` both ways, open to the diffuse radiation of its members (`F·σ·T_∞⁴` per `RadiativeBC`, the flux of each `Diffuse()` `RadiativeFluxBC`); beams enter there |
+| the back | no `RadiativeBC` or `RadiativeFluxBC` | a mirror: it reflects everything that reaches it, beams included, which travel back up as diffuse radiation |
+| the back | a `RadiativeBC` and/or a `Diffuse()` `RadiativeFluxBC` | an open gray face at the last cell's `ε_eff`, facing the radiation of its members |
 
-`setup` refuses, under `RADIATIVE_TRANSFER`: a `:top` condition with neither member;
-a `RadiativeBC` with its own `ε` on any tag; a diffuse `RadiativeFluxBC` with its own
-`absorptivity`, or on a material where a component sets `absorptivity`; a collimated
-or cone `RadiativeFluxBC` on any tag other than `:top`; a radiative member on a tag
-other than `:top` and `:bottom`; more than one `:top` face; and a mesh of more than
-one dimension or non-planar coordinates. A substrate under the sample (an insulation
+`setup` refuses, under `RADIATIVE_TRANSFER`: a line neither of whose ends has a
+radiative member; beams on both ends (give one end's `RadiativeFluxBC` a
+`Diffuse()` distribution); a `RadiativeBC` with its own `ε` on any tag; a diffuse
+`RadiativeFluxBC` with its own `absorptivity`, or on a material where a component
+sets `absorptivity`; with `deactivation = true`, an entry at the line's first face,
+since cells leave a line at its last face (§8.9); and a mesh of more than one
+dimension or non-planar coordinates. A substrate under the sample (an insulation
 board, a holder) is best modelled as cells of its own material, which then absorb and
 emit through the same rows.
 
@@ -601,12 +757,21 @@ two-flux sweep agrees with a diffuse heater at the attenuation of Technical Refe
 ## 5.7 Mesh motion in ALE simulations (no boundary conditions needed)
 
 Mesh motion is **not configured through boundary conditions** — there are no
-mesh-motion BC types, and `BoundaryConditionSet` carries only `thermal` and
-`mass` slots. With `solve(problem; use_ale = true)` the mesh's pinned node (on a
-line the back node, `z = 0`) stays at rest and every other node moves with the
-solid velocity plus a correction, `w = v_s + c`. The solid velocity follows from
-the cells' volumetric strain rates through one algebraic balance row per cell,
-so the top surface follows the material as it shrinks or swells. The correction
+mesh-motion BC types, and the `thermal` and `mass` slots of a
+`BoundaryConditionSet` say nothing about it. With `solve(problem; use_ale = true)`
+the mesh's pinned nodes (on a line the back node, `z = 0`) stay at rest and
+every other node moves with the solid velocity plus a correction, `w = v_s + c`.
+The solid velocity follows from the cells' volumetric strain rates through one
+algebraic balance row per cell (on a mesh of two or three dimensions through the
+closure of §8.7), so the top surface follows the material as it shrinks or
+swells. On a moving mesh of two or three dimensions velocity components are also
+held without a condition: a symmetry tag of the set holds its nodes' component
+along its normal, the axis of a meridian section the radial component of its
+nodes, whose radius stays zero (§5.1.1), and a wall named by the `slip` keyword of
+`solve` the component it gives (§8.7). Under the column closure every node keeps
+to its column besides, and every line of nodes along the columns is held at one
+end, by a pinned tag, by a symmetry plane or a slip wall normal to them, or by the
+axis. The correction
 `c` is zero unless an equidistribution correction is installed, which `setup`
 does where the mesh moves, cells are deactivated and a layer can vanish; it
 moves the nodes inside a vanishing layer so that its cells thin together, and
@@ -631,7 +796,7 @@ in the 300–360 K range are common and used in the shipped examples.
 
 ---
 
-## 5.9 Time-dependent parameters
+## 5.9 Parameters of time and position
 
 Any BC parameter shown above as "constant or function of `t`" accepts a
 single-argument function. The solver evaluates it at the current time. Examples:
@@ -657,6 +822,53 @@ MassFluxBC(fluxes = (MMA = t -> t < 50 ? 0.0 : 1e-3,), inflow_temperature = (MMA
 > exposed face's rows read `q_inc(t)` at that time. A ramped or modulated
 > flux is therefore always tracked. You do not need to do anything special —
 > just supply `t -> …` as the flux.
+
+A parameter that depends on **where** the face is as well as on the time is
+written `AtFace(f)`, with `f(x, t)`: `x` the centre of the face the condition
+applies on, at the current node positions (a number on a line, an `SVector` on
+a mesh of more dimensions: on a meridian section `(r, z)`, the midpoint of the
+face's edge in the section; on a polar mesh the midpoint of the face's chord,
+inside the circle), and `t` the time [s]. `AtFace` is accepted wherever a
+parameter may be a number or a function of time: `HeatFluxBC`'s `flux`,
+`ConvectiveBC`'s `h` and `T_inf`, `RadiativeBC`'s `ε`, `T_inf` and `F`,
+`DirichletThermalBC`'s `T`, `RadiativeFluxBC`'s `flux` and `absorptivity`,
+`GasReservoir`'s `P`, `T` and `mole_fractions`, `NeumannPressureBC`'s `gradient`,
+`T` and `mole_fractions`, the entries of `MassFluxBC`'s `fluxes` and
+`inflow_temperature`, a `MassTransferFilm`'s conductance and
+`ConvectivePressureBC`'s `resistance`.
+
+```julia
+# On a moving mesh, a heater flux that falls as the surface recedes from its
+# initial position z = L (x is the surface position [m] on a line)
+L = 0.01
+heater = RadiativeFluxBC(AtFace((x, t) -> 50e3 * (0.025 / (0.025 + L - x))^2))
+
+# On a mesh of more dimensions, a flux map over the faces of one tag
+flux_map = HeatFluxBC(AtFace((x, t) -> 5e4 * (1 - 0.1 * (x[1] - 0.05)^2 / 0.05^2)))
+
+# A reservoir whose composition varies along the face: one AtFace returns the
+# whole named tuple of mole fractions
+reservoir = GasReservoir(P = 101325.0, T = 300.0,
+                         mole_fractions = AtFace((x, t) -> (N2 = 1 - 0.1x, steam = 0.1x)))
+```
+
+Each face of a tag reads its own value. On a fixed mesh the face centre is
+that of the mesh you built; on a moving mesh it is the centre the state gives,
+so the value follows the face as it moves, and the Jacobian carries its
+derivative with respect to the node positions. Under the frames of a material
+that conducts along its axes (§6.8.5), on a mesh whose cells fit temperature
+gradients (§6.8.4), a `DirichletThermalBC` temperature given
+as `AtFace` is differentiated in `x` at each face of its tag, by forward-mode
+automatic differentiation, so its function must accept dual numbers (branch only
+on `ForwardDiff.value`). An emissivity, a film
+conductance or a hydraulic resistance given as `AtFace` depends on the face and
+the time in place of the surface temperature, which their plain functions read.
+`validate_problem` and `setup` check a mass condition with `AtFace` parameters
+face by face, at the face centres of the mesh you built and the start of the
+time span, so a reservoir pressure that is negative on one face is refused
+there. Under `RADIATIVE_TRANSFER` the condition of the column's entry and its
+beams read the exposed face's centre, and an open back's condition the back
+face's (§5.6).
 
 ---
 
@@ -745,7 +957,11 @@ reads, `m_{dry,i} = V_i · Σ_{solid} ξ_{j,i}(0)` over the
 starts with one layer's composition. `setup` finds the layer interfaces from
 which condensed components each cell starts with, and on a moving mesh with
 deactivation it keeps those nodes with the solid (Chapter 10); the `lagrangian`
-keyword of `solve` names them explicitly.
+keyword of `solve` names them explicitly. A layered sample can also be written
+by layer: `regions` of `Region`s, each the cells it covers and its initial
+concentrations by component name, take the place of `ξ_initial`, and the
+regions can name the components their cells hold and the interfaces between
+them (§7.1.4).
 
 ### 5.10.3 Profile helper functions
 
@@ -882,6 +1098,127 @@ This permits both ingress and escape through the twin of the convective film;
 puts the reservoir in direct contact. Use `ConvectivePressureBC` with a named
 flow measure when the exterior instead has a hydraulic resistance.
 
+### 5.11.5 A line heated at both ends
+
+Each end takes the condition of its tag, so a sample exposed on both faces needs
+no special input; naming the ends after the experiment keeps the deck readable:
+
+```julia
+mesh = line_mesh(collect(range(0.0, 0.02; length = 41)); bottom = :rear, top = :front)
+heated = RadiativeFluxBC(3e4) + RadiativeBC(T_inf = 300.0) +
+         ConvectiveBC(h = 10.0, T_inf = 300.0)
+bc_set = BoundaryConditionSet(thermal = (front = heated, rear = heated))
+# … problem = PyrolysisProblem(mesh = mesh, bc_set = bc_set, …)
+solution = solve(problem; surface = :front, back = :rear)
+```
+
+The mesh has no `:top` or `:bottom`, so `solve` names the faces its surface and
+back series read (§9.2); without them those series are `NaN`. Under
+`RADIATIVE_TRANSFER` with both ends radiating diffusely the radiation enters at the
+line's last face, `:front` here, and the `:rear` end is an open back facing the
+radiation of its own condition (§5.6).
+
+### 5.11.6 A planar section with open sides
+
+A sample 5 cm wide and 12 mm deep, heated over its top and open to the ambient air
+through its top and its two sides, on an insulating, gas-tight holder: a fixed planar
+section (`fixed = true` pins every node; a section that moves with the solid carries its gas
+under the column closure, §6.8.4).
+The sides convect and re-radiate to the room and exchange gas with
+its air through the film their `ConvectiveBC` gives by the heat–mass transfer analogy
+(§5.3.3), the top does the same under the heater, and the bottom is adiabatic and
+impermeable:
+
+```julia
+using Pyrolysis
+
+wood = SolidComponent(:wood; ρ = 500.0, ρ_intrinsic = 1500.0, c = 1500.0, k = 0.15,
+                      ε = 0.9, λ = 5e-7, κ = 1e-15)
+char = SolidComponent(:char; ρ = 150.0, ρ_intrinsic = 1800.0, c = 1100.0, k = 0.08,
+                      ε = 0.95, λ = 1e-5, κ = 1e-12)
+gas  = GaseousComponent(:gas; M = 0.06, c = 1800.0, k = 0.03)
+air  = GaseousComponent(:air; M = 0.029, c = 1000.0, k = 0.026)
+pyrolysis = Reaction(:pyrolysis, :wood => (:char, :gas);
+                     A = 1e10, E = 1.5e5, h = 3e5, yields = (0.25, 0.75))
+material = Material(name = :wood, components = (wood, char, gas, air),
+                    reactions = (pyrolysis,))
+
+section = box_mesh(collect(range(0.0, 0.05; length = 21)),    # 5 cm wide, 20 columns
+                   collect(range(0.0, 0.012; length = 11));   # 12 mm deep, 10 rows
+                   fixed = true)
+ambient = GasReservoir(P = 101325.0, T = 300.0, mole_fractions = (air = 1.0,))
+losses = RadiativeBC(T_inf = 300.0) + ConvectiveBC(h = 10.0, T_inf = 300.0)
+bc_set = BoundaryConditionSet(
+    thermal = (top = RadiativeFluxBC(5e4) + losses, left = losses, right = losses,
+               bottom = AdiabaticBC()),
+    mass = (top = AmbientGasBC(ambient), left = AmbientGasBC(ambient),
+            right = AmbientGasBC(ambient), bottom = ImpermeableBC()),
+)
+ξ_air = background_gas_concentration(material, :air, (500.0, 0.0, 0.0, 0.0), 300.0)
+open_section(material; orientation = nothing) = PyrolysisProblem(
+    mesh = section, material = material, bc_set = bc_set,
+    ξ_initial = [x -> 500.0, x -> 0.0, x -> 0.0, x -> ξ_air],
+    tspan = (0.0, 60.0), orientation = orientation,
+)
+
+# The same wood with its grain along the section's width: along the grain ten times
+# the transfer coefficient and a thousand times the permeability it has across it
+grained = Material(name = :wood, reactions = (pyrolysis,), components = (
+    SolidComponent(:wood; ρ = 500.0, ρ_intrinsic = 1500.0, c = 1500.0, k = 0.15, ε = 0.9,
+                   λ = PerAxis(5e-6, 5e-7, 5e-7), κ = PerAxis(1e-12, 1e-15, 1e-15)),
+    SolidComponent(:char; ρ = 150.0, ρ_intrinsic = 1800.0, c = 1100.0, k = 0.08, ε = 0.95,
+                   λ = PerAxis(1e-4, 1e-5, 1e-5), κ = PerAxis(1e-9, 1e-12, 1e-12)),
+    gas, air))
+
+isotropic = solve(open_section(material))
+along = solve(open_section(grained; orientation = grain_along(1; radial = 2)))
+side_share(sol) = (sol.boundary_outflow[:left][end] + sol.boundary_outflow[:right][end]) /
+                  sum(sol.boundary_outflow[tag][end] for tag in (:top, :left, :right))
+side_share(isotropic), side_share(along)    # the sides' share of the outflow at the end
+```
+
+Each face of a tag exchanges under the tag's condition, so the two top corner cells
+exchange through their top face and their side face both. `grain_along(1; radial = 2)`
+puts the grain along the section's width, its first coordinate, and the radial axis
+through its depth. The conductivity is one law along every axis, so the conduction is
+isotropic, while the permeability and the transfer coefficient enter each face along its
+normal (§6.8.5). Every face of the rectangle carries its gas along the line between the
+cell centres, which `setup` checks (§6.8.4), and the conduction takes its two-point
+form. `sol.boundary_outflow[tag]` is the mass leaving through each tag at each saved
+time, per metre of depth [kg/s] (§9.2), and `sol.gas.pressure_max` the largest pore
+pressure.
+
+`examples/douglas_fir_deck.jl` builds this deck for the Douglas fir of the cone
+calorimeter at 50 kW/m² (fourteen components, five pyrolysis steps and the phase change
+of its moisture, the ambient air humid): `douglas_fir_section(nx, ny; sides = :open,
+grain = true)` is the section 5 cm wide and 12 mm deep on a fixed mesh, its top that of the
+12 mm line
+`douglas_fir_line` (the heater, convection and re-radiation, an `AmbientGasBC` reservoir
+through an explicit film), its sides open as above, its grain along the width with ten
+times the transfer coefficient and a thousand times the permeability it has across it;
+`grain = false` gives the isotropic wood and `sides = :sealed` adiabatic, impermeable
+sides.
+
+```julia
+include("examples/douglas_fir_deck.jl")       # from the repository root
+open_grain = solve(douglas_fir_section(20, 10; grain = true); DOUGLAS_FIR_SOLVE...,
+                   use_ale = false)
+```
+
+Over the first minute on 20 × 10 cells, in the temperature form, against the deck's
+line of 10 cells (`douglas_fir_line(10)`, on a fixed mesh), the open sides of the
+isotropic section carry 4.3 % of the outflow and its mean mass-loss rate is 3.8 % under
+the line's. With the grain along the section the sides carry 75 % of it and the rate is
+14 % above the line's; under the drying front the pore pressure falls below the ambient
+one, to 1.0075e5 Pa, and the sides draw air in while they vent: over the minute
+1.65e-3 kg of air enters and 1.86e-3 kg of it leaves, per metre of depth. The sealed
+section reproduces the line's mean mass-loss rate to seven digits. These are the figures
+of this mesh, not converged values.
+
+With `fixed = false` the deck builds the section to move with the solid, its bottom held
+and its columns the lines of nodes through its depth; `use_ale = true` then solves it
+(§14.3), and §15.13.4 sizes such a run.
+
 ---
 
 ## 5.12 Caveats and pitfalls
@@ -900,9 +1237,9 @@ flow measure when the exterior instead has a hydraulic resistance.
 - **`radiation_model` defaults to `SURFACE_ABSORPTION`.** A `RadiativeFluxBC` is
   always applied: under the default it is absorbed at the surface (the absorbed
   flux is applied as a boundary heat flux). Choose `RADIATIVE_TRANSFER`
-  (semi-transparent) to carry radiation through the solid; the exposed face then
-  needs a `RadiativeBC` or `RadiativeFluxBC`, a `RadiativeBC` takes no `ε`, and a
-  diffuse `RadiativeFluxBC` no `absorptivity` (§5.6).
+  (semi-transparent) to carry radiation through the solid; an end of the line
+  then needs a `RadiativeBC` or `RadiativeFluxBC`, a `RadiativeBC` takes no `ε`,
+  and a diffuse `RadiativeFluxBC` no `absorptivity` (§5.6).
 
 - **Only thermal and mass BCs go in the set.** `BoundaryConditionSet` accepts
   only `AbstractThermalBC` and `AbstractMassBC` payloads — a wrong-kind BC

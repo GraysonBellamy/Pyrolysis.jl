@@ -27,6 +27,25 @@ concentrations $\xi^{+}_{j,i}$ and the trial temperature $T_{\text{trial}}$ (§5
 equal $\xi_{j,i}$ and $T_i$ on every physical state the tolerances can
 distinguish.
 
+A component law given per material axis (`PerAxis`, §4.4.11) enters this chapter
+along a material axis: the material along an axis has the scalar entries of that axis
+as its conductivity, permeability and transfer coefficient, and every rule below applies
+to those entries exactly as to any scalar law. On a line the axis is the one the line
+runs along, so the mixing is along the line: a column along the grain of a wood mixes
+the along-grain conductivities of its components, a column across it the across-grain
+ones. On a mesh of two or three dimensions under the problem's orientation, where the
+conductivity law differs between two axes, every axis's conductivity is mixed
+separately, by the material's own rule at the cell's mixing fractions and trial
+temperature, into the cell's conductivities $k_{i,1}$, $k_{i,2}$, $k_{i,3}$ along the
+three axes, from which the conduction kernels form a tensor at each face (§7.1.3); the
+derived state's conductivity is then the one along the first axis (§5.5). Where gas
+moves and its conductivity, permeability or gas transfer coefficient law differs between
+two axes, the gas transport mixes the cell's permeability and transfer coefficient (and
+from them its wall coefficients, molecular resistance and Darcy mobility) along every axis
+separately in the same way, each with the material's own rule for that channel at the
+cell's matrix weights (§5.6, §5.7), and a face reads each coefficient along its normal
+(§9.6); the derived state's transport coefficients are then those along the first axis.
+
 ---
 
 ## 5.1 Inventory and property-weighting bases
@@ -54,7 +73,9 @@ Gas transport has a distinct basis: only the transport matrix enters
 $q_j=\xi_j/\rho_{b,j}$, every solid plus each liquid that declares $\lambda$ or a
 permeability that is not identically zero (`participates_in_transport`,
 §4.1.5). Their normalized weights determine $\Lambda$ and component-mixed
-$\kappa$. Gas loading never changes these weights. At absent matrix support,
+$\kappa$; under a law given per material axis, each axis's coefficients are mixed with
+the membership and the weights of the material along that axis (§9.3.1). Gas loading
+never changes these weights. At absent matrix support,
 the specified transport endpoint and its skeletal-occupancy domain apply (§9.3).
 
 A liquid outside the transport matrix has no matrix weight. It still has mass,
@@ -94,7 +115,8 @@ Trial concentrations are nonnegative extensions of raw inventories and the
 porosity divisor has a C¹ floor at $10^{-12}$. A physical state must lie above
 twice that floor plus its mass/temperature/geometry uncertainty margin.
 Initial validation, step acceptance and post-deactivation checks enforce this
-condition; smoothing does not legalize a filled pore volume.
+condition in every cell that holds gas (a cell whose region holds no gas has no
+pore state, §12.8.4); smoothing does not legalize a filled pore volume.
 
 ### 5.3.2 Porosity derivatives
 
@@ -288,13 +310,20 @@ resolves it (§8).
 The state mapping evaluates `k_i = effective_conductivity(ξ⁺_i, T_trial,i,
 material)` and keeps it twice: smoothly floored at
 `CONDUCTIVITY_FLOOR = 1e-6` W·m⁻¹·K⁻¹ ($k$, `src/States/derived.jl`), far below
-any material's conductivity, and unfloored (`k_physical`). A line reads the
-floored value: a trial state with no mass left has no conductivity, and the
-surface-temperature solve of its boundary faces divides by the cell
-conductivity (§12). A mesh of more dimensions reads the unfloored value as the
-factor of the complete tensor $k_i\mathbf A_i$: a floor on the factor alone would
-make the fluxes depend on how a conductivity is split between $k_i$ and
-$\mathbf A_i$, and its insulating limit is the operator's own (§7.1.3). The parallel, series and weighted rules
+any material's conductivity, and unfloored (`k_physical`). Conduction and the
+thermal boundary conditions read the unfloored value on every mesh, on a mesh of
+more dimensions as the factor of the tensor $k_i\mathbf I$, so that the insulating
+limit is the operator's own (§7.1.2, §7.1.3): a cell with no mass left, which only a
+trial state has, conducts nothing, and a boundary face of it is insulated (§12).
+Under the material's frames on a mesh of more dimensions (§7.1.3) they read in its place
+the cell's unfloored conductivities along the three material axes, each mixed by the same
+rule at the same point from the material along its axis; both stored values then hold
+the conductivity along the first axis, which no kernel that runs there reads. The gas
+transport's face conductivity and the gas-bearing boundary, whose
+surface-temperature solve divides by the cell conductivity, read the floored
+conductivity along the face normal: the floored value where the cell has one
+conductivity, and under the material's frames $\sum_a k_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$
+of the unfloored values along the axes, floored after the sum (§7.4.2, §9.6). The parallel, series and weighted rules
 do not evaluate the conductivity law of a component whose volume fraction is
 exactly zero (its partials included, under automatic differentiation); the
 result is the same for every finite conductivity.
@@ -458,6 +487,12 @@ at disappearing constituents require qualification; arbitrary positive floors
 are not used. `BRUGGEMAN` is a thermal closure and is rejected for gas transfer.
 A matrix-free limit requires an explicit endpoint and occupancy domain.
 
+A transfer coefficient given per material axis (§4.4.11) is mixed along each axis
+separately, from the material along that axis (`along_axis`): a line takes the value
+along its own axis, and on a mesh of more dimensions under the material's frames a face
+reads the cell's values along the axes through its normal, $\sum_a\lambda_{i,a}(\mathbf p_a\cdot\hat{\mathbf n})^2$,
+in the wall coefficients of the lumped law (§9.6).
+
 ---
 
 ## 5.7 Effective permeability
@@ -465,7 +500,11 @@ A matrix-free limit requires an explicit endpoint and occupancy domain.
 `effective_permeability(ξ,T,material,φ)` returns $\kappa$ [m²]. Condensed
 component mixing uses the same matrix basis as $\Lambda$. The default
 `WEIGHTED` rule combines parallel and exact series values. Gases and
-liquids outside the transport matrix carry no matrix permeability weight.
+liquids outside the transport matrix carry no matrix permeability weight. A
+permeability given per material axis is mixed along each axis separately, as the
+transfer coefficient is (§5.6), and a face on a mesh of more dimensions reads the
+cell's Darcy mobility along its normal, $\sum_a(\kappa_{i,a}/\mu)(\mathbf p_a\cdot\hat{\mathbf n})^2$
+(§9.6).
 
 ### 5.7.1 Component mixing
 
@@ -481,7 +520,8 @@ mechanism switch independently of wall transfer.
 $\kappa=\min(\ell^2\phi^3/[180(1-\phi)^2],\ell^2)$, with a finite divisor
 extension at unit porosity. The length scale is positive physical data.
 The cap and its branch derivative are part of this constitutive closure.
-It is evaluated even when component permeabilities are zero.
+It is evaluated even when component permeabilities are zero, and it is one value on
+every material axis: the entries of a permeability given per axis are not read.
 
 The form is the hydraulic-radius model of a packed bed of grains, with its
 constant fitted to such beds. It has no basis for cellular, fibrous or cracked
@@ -843,7 +883,9 @@ linear wall channel this reduces to the series resistance
 $R(d_LT_L/K_{j,L}+d_RT_R/K_{j,R})$. The coupled wall/molecular/Darcy law
 requires the interface pressure state and cannot generally be represented
 by separate harmonic means of its mechanisms. All distances use current
-geometry, including ALE motion.
+geometry, including ALE motion. On a mesh of more dimensions each distance is the
+centre-to-face distance along the face normal, and each side's coefficients are its
+values along that normal (§9.6).
 
 ---
 
@@ -898,10 +940,19 @@ and the other pore-gas transport read $\xi^{+}$.
 and, when present, radiation absorption. Every gas-bearing material also
 gets the common physical/trial pore state: porosity, intrinsic gas densities,
 partial and total pressures, and fractions. The declared transport model
-supplies gas-only wall coefficients, molecular resistance and Darcy mobility.
+supplies gas-only wall coefficients, molecular resistance and Darcy mobility; under
+a material given per axis, those of the material along the first axis (§4.4.11).
 A sealed gas material retains its EOS. Gas-free materials use the internal
 `NoGasTransport` specialization. Properties and derivatives use the same
-state and constitutive branches.
+state and constitutive branches. Under the material's frames on a mesh of more
+dimensions (§7.1.3) the conduction kernel also mixes each cell's conductivities along
+the three material axes, once per cell per residual evaluation at the same evaluation
+point, into the contributions buffer (`axis_conductivity`, three rows per cell, none
+otherwise), from which the conduction and thermal boundary kernels read them. Where
+gas moves under the material's frames (§9.6) the gas transport kernel likewise writes
+each cell's wall coefficients, molecular resistance, Darcy mobility and unfloored
+conductivity along the three axes (`axis_transport`, $3(N_g+3)$ rows per cell for $N_g$ gases, none
+otherwise), from which it forms each face's coefficients along the normal.
 
 ---
 
@@ -976,7 +1027,7 @@ branches, at which the derivative is that of the branch the value takes:
 Together with the smooth $\tanh$ temperature gates and the C¹ depletion limiter
 (§6), the C¹ guards of the state mapping (§5.13) and the property bracket
 (§4.4), this is what keeps the colored Jacobian the exact derivative of the
-residual — it is checked against a dense forward-mode Jacobian (§15.13) — and
+residual — it is checked against a dense forward-mode Jacobian (§15.12) — and
 the finite-difference sensitivities of §17 well-defined.
 
 ---

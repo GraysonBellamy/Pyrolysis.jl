@@ -30,8 +30,15 @@ rodas5p_policy
 fbdf_policy
 kencarp4_policy
 StructuredKLU
+StructuredUMFPACK
+SplitUMFPACK
+Integration.SPLIT_PRODUCTS
+Integration.SPLIT_TOLERANCE
+Integration.SPLIT_ACCEPT
+Integration.bind_mesh_unknowns!
 Integration.DomainCheck
 Integration.transport_margin
+Integration.domain_materials
 Integration.inadmissible
 Integration.consistent_state!
 Integration.default_linear_solver
@@ -39,6 +46,22 @@ Integration.constraint_residual
 Integration.bind_error_test!
 Integration.below_absolute_zero
 Integration.FAILURE_MEMORY_GROWTH
+```
+
+## The stops of a moving mesh
+
+On a moving mesh of two or three dimensions `solve` ends where a live cell is
+about to fold, and with gas transport where the two-point flux leaves out too
+much of a face's conductance or the rows of the mesh alternate too far from
+one column to the next; on a mesh that declares its columns its thickness
+stop reads the lines of nodes along them.
+
+```@docs
+Integration.CORNER_FRACTION_LIMIT
+Integration.least_corner_fraction
+Integration.DROPPED_CONDUCTANCE_LIMIT
+Integration.ROW_ALTERNATION_LIMIT
+Integration.ColumnEnds
 ```
 
 ## The mesh correction

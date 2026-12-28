@@ -1,25 +1,43 @@
 # Coupled surface species/thermal evaluation. q is positive into the material;
 # all species and assembled energy fluxes are positive outward.
-struct GasBoundaryBinding{B,I,M,N,F}
+struct GasBoundaryBinding{B,I,M,N,F,A}
     bc::B
     indices::I
     masses::M
     closed::Bool
     names::N
     film::F
+    frames::A
 end
-function GasBoundaryBinding(bc, material)
+# `frames` holds the material along each of its three axes where the faces read
+# their transport coefficients along the normal (`FaceFrames`; `ConvectedFrames`
+# on a moving mesh); otherwise `nothing`. The pore channel is closed where it is
+# closed along every axis.
+function GasBoundaryBinding(bc, material, frames = nothing)
     idx=gas_component_indices(material.components)
     M=SVector{length(idx)}(map(j->molar_mass(material.components[j]), idx))
     return GasBoundaryBinding(
         bc,
         idx,
         M,
-        closed_transport_channel(material),
+        frames===nothing ? closed_transport_channel(material) :
+        all(closed_transport_channel, frames.axes),
         map(c->c.name, material.components),
         _binding_film(bc),
+        frames,
     )
 end
+
+# A binding's parameters: those of its condition and its film.
+@inline BoundaryConditions.map_parameters(g, b::GasBoundaryBinding) = GasBoundaryBinding(
+    map_parameters(g, b.bc),
+    b.indices,
+    b.masses,
+    b.closed,
+    b.names,
+    map_parameters(g, b.film),
+    b.frames,
+)
 
 # The film a face declares, resolved once at binding: an isobaric film has no
 # meaning against a vacuum, so an `AnalogyFilm` on a constant-vacuum reservoir
@@ -36,11 +54,12 @@ end
 @inline _has_thermal_film(bc::CombinedThermalBC) = any(_has_thermal_film, bc.bcs)
 @inline _stream_temperature_check(::AbstractThermalBC, T, t) = nothing
 @inline function _stream_temperature_check(bc::ConvectiveBC, T, t)
-    isapprox(evaluate_param(bc.T_inf, t), T; rtol = 1e-12, atol = 1e-10) || throw(
-        ArgumentError(
-            "thermal film and mass reservoir describe the same gas stream and require the same incoming temperature",
-        ),
-    )
+    isapprox(primal(evaluate_param(bc.T_inf, t)), primal(T); rtol = 1e-12, atol = 1e-10) ||
+        throw(
+            ArgumentError(
+                "thermal film and mass reservoir describe the same gas stream and require the same incoming temperature",
+            ),
+        )
     return nothing
 end
 @inline function _stream_temperature_check(bc::CombinedThermalBC, T, t)
@@ -58,6 +77,8 @@ end
 struct PoolingGasFilm{C<:ConvectiveBC}
     convective::C
 end
+@inline BoundaryConditions.map_parameters(g, f::PoolingGasFilm) =
+    PoolingGasFilm(map_parameters(g, f.convective))
 
 # The convective member carrying a `PoolingFilm`, `nothing` without one, found
 # through the concrete member types so the resolved film stays inferred.
@@ -220,6 +241,12 @@ end
 @inline _surface_pressure(bc::Union{AmbientGasBC,ConvectivePressureBC}, data, t) = data.Pr
 @inline _surface_pressure(bc::NeumannPressureBC, data, t) =
     sum(data.pl)+data.d*evaluate_param(bc.gradient, t)
+# The total-pressure difference `Σpl − Ps` across the boundary half cell,
+# rounded once; under a prescribed gradient it is `−d ∂P/∂n` itself.
+@inline _surface_pressure_drop(::Union{AmbientGasBC,ConvectivePressureBC}, data, Ps, t) =
+    _total_pressure_difference(data.pl, Ps)
+@inline _surface_pressure_drop(bc::NeumannPressureBC, data, Ps, t) =
+    -data.d*evaluate_param(bc.gradient, t)
 
 @inline function _surface_data(
     film,
@@ -259,14 +286,28 @@ end
     end
     ps=Ps .* x
     Tpath=(data.Ttrial+Tt)/2
-    coeff=transport_coefficients(data.ξ, Tpath, material, data.φ)
+    coeff=_exchange_coefficients(bound.frames, data, Tpath, material)
     wall=coeff.K
     K=SVector{NG}(map(j->wall[j], bound.indices))
     mob=coeff.κ/material.gas_viscosity(Tpath)
     # A wall heat film places the gas in LTE at the physical surface.
     # Direct exchange without that film retains the incoming reservoir state.
     Tdonor=_has_thermal_film(thermal) ? Tt : data.Tin
-    half=pore_half_flux(data.pl, ps, data.Ttrial, Tdonor, Tpath, data.d, K, coeff.t, mob)
+    # The surface partial pressures sum to `Ps` only up to the rounding of `x`:
+    # the total-pressure difference is taken from `Ps` itself.
+    half=_pore_half_flux(
+        data.pl,
+        ps,
+        data.Ttrial,
+        Tdonor,
+        Tpath,
+        data.d,
+        K,
+        coeff.t,
+        mob,
+        data.pl-ps,
+        _surface_pressure_drop(bc, data, Ps, t),
+    )
     N=half.n .* bound.masses
     NC=n_components(material)
     J=ntuple(j->begin
@@ -376,7 +417,7 @@ end
                 flow=bc.flow===:darcy_velocity ? s.v : m
                 return (s.rawPs-data.Pr-R*flow)/pscale
             elseif thermal isa DirichletThermalBC
-                return (s.Ts-evaluate_param(thermal.T, t))/Tscale
+                return S((s.Ts-evaluate_param(thermal.T, t))/Tscale)
             else
                 return (data.k*(s.Ts-data.Tcell)/data.d-s.qsurf)/heatscale
             end
@@ -384,8 +425,44 @@ end
     )
 end
 
+# The conductivity of boundary face `f`'s cell `i` normal to the face,
+# smoothly floored, and the cell temperature the face's balance reads: the
+# cell's own less the cross part of the conducted flux over the face's
+# conductance, so that the balance conducts
+# `k (T_s − T_cell)/d + t·∇T_cell` as the thermal condition alone does.
+@inline function _exchange_conduction(kernel, thermal, c, ds, topo, f, i, d)
+    k_n, χ=_boundary_conduction(kernel.frames, c, ds, topo, f, i, d)
+    k=smooth_floor(k_n, CONDUCTIVITY_FLOOR)
+    return k, ds.T[i]-χ*d/k
+end
+
+# The transport coefficients of a boundary cell at the path temperature as its
+# face reads them: the cell's own where the binding holds no frames,
+# otherwise along the face normal, `Σ_a c_a w_a` with `w_a = (p_a·n)²` the
+# face's weights (`data.w`), each material read by literal index.
+@inline _exchange_coefficients(::Nothing, data, Tpath, material) =
+    transport_coefficients(data.ξ, Tpath, material, data.φ)
+@inline function _exchange_coefficients(frames::Frames, data, Tpath, material)
+    axes=frames.axes
+    c1=transport_coefficients(data.ξ, Tpath, axes[1], data.φ)
+    c2=transport_coefficients(data.ξ, Tpath, axes[2], data.φ)
+    c3=transport_coefficients(data.ξ, Tpath, axes[3], data.φ)
+    w=data.w
+    return (;
+        λ = w[1]*c1.λ+w[2]*c2.λ+w[3]*c3.λ,
+        κ = w[1]*c1.κ+w[2]*c2.κ+w[3]*c3.κ,
+        K = map((a, b, c)->w[1]*a+w[2]*b+w[3]*c, c1.K, c2.K, c3.K),
+        t = w[1]*c1.t+w[2]*c2.t+w[3]*c3.t,
+    )
+end
+
+# A boundary face's data with its weights along the material axes: none
+# without frames.
+@inline _along_normal(::Nothing, ds, f, data) = data
+
 coupled_gas_boundary(bound::GasBoundaryBinding, thermal, data, material, laws, t, rad) =
     _coupled_gas_boundary(
+        _newton_start,
         _resolve_film(bound.film, thermal),
         bound,
         thermal,
@@ -396,7 +473,74 @@ coupled_gas_boundary(bound::GasBoundaryBinding, thermal, data, material, laws, t
         rad,
     )
 
+# Behind a hydraulic resistance Newton's search over all the surface unknowns
+# together can end without a root that exists, by its line search or its
+# iteration count. The surface solve is then made again from a bracketed start
+# (`_bracketed_start`); every other failure is raised as it is.
+function coupled_gas_boundary(
+    bound::GasBoundaryBinding{<:ConvectivePressureBC},
+    thermal,
+    data,
+    material,
+    laws,
+    t,
+    rad,
+)
+    film=_resolve_film(bound.film, thermal)
+    try
+        return _coupled_gas_boundary(
+            _newton_start,
+            film,
+            bound,
+            thermal,
+            data,
+            material,
+            laws,
+            t,
+            rad,
+        )
+    catch failure
+        failure isa TransportFailure &&
+        failure.reason in (:interface_line_search, :interface_iterations) || rethrow()
+    end
+    return _coupled_gas_boundary(
+        _bracketed_start,
+        film,
+        bound,
+        thermal,
+        data,
+        material,
+        laws,
+        t,
+        rad,
+    )
+end
+
+# Where the surface solve starts. Newton's search starts from `z0`, the
+# reservoir's composition and pressure and the cell's temperature.
+@inline _newton_start(f, z0, k, plain, pscale, lower, admissible, tolerance) = z0
+# Behind a hydraulic resistance the surface pressure is unknown `k` and its
+# balance `P_s − P_r − R m` equation `k`: with `P_s` held and the other unknowns
+# solved, the balance's root is bracketed from the reservoir's and the cell's
+# pressures, the bracket extended where the root lies outside them
+# (`bracketed_transport_start`). That supplies a start alone, and the root is
+# the one `bounded_transport_root` qualifies from it.
+function _bracketed_start(
+    f::F,
+    z0,
+    k,
+    plain,
+    pscale,
+    lower,
+    admissible::A,
+    tolerance,
+) where {F,A}
+    ends=(Float64(plain.Pr/pscale), Float64(sum(plain.pl)/pscale))
+    return bracketed_transport_start(f, z0, k, ends; lower, admissible, tolerance)
+end
+
 function _coupled_gas_boundary(
+    start::S,
     film,
     bound::GasBoundaryBinding{B,I,<:StaticVector{NG}},
     thermal,
@@ -405,7 +549,7 @@ function _coupled_gas_boundary(
     laws,
     t,
     rad,
-) where {B,I,NG}
+) where {S,B,I,NG}
     bc=bound.bc
     nf=film===nothing ? 0 : NG-1
     hydraulic=_hydraulic(bc)
@@ -419,21 +563,24 @@ function _coupled_gas_boundary(
                 "an isobaric mass film requires a positive reservoir pressure; give film = nothing for a vacuum",
             ),
         )
-    pivot=argmax(data.Y∞)
+    # The primal stage reads plain data, conditions and film: parameters
+    # bound at a moving face carry the face's dual position.
+    plain=_primal_boundary(data)
+    pfilm, pbound, pthermal=primal_face(film), primal_face(bound), primal_face(thermal)
+    pivot=argmax(plain.Y∞)
     pscale=max(primal(sum(data.pl)), primal(data.Pr), data.pbudget)
-    Tscale=max(primal(data.Ttrial), data.Tin, 1.0)
+    Tscale=max(primal(data.Ttrial), plain.Tin, 1.0)
     z0=SVector{nunknown}(ntuple(Val(nunknown)) do k
-        k<=nf && return Float64(data.Y∞[k<pivot ? k : k+1])
-        hydraulic && k==nf+1 && return Float64(data.Pr/pscale)
+        k<=nf && return Float64(plain.Y∞[k<pivot ? k : k+1])
+        hydraulic && k==nf+1 && return Float64(plain.Pr/pscale)
         return Float64(primal(data.Tcell)/Tscale)
     end)
-    plain=_primal_boundary(data)
     s0=_surface_data(
-        film,
+        pfilm,
         z0,
         plain,
-        bound,
-        thermal,
+        pbound,
+        pthermal,
         material,
         laws,
         t,
@@ -450,11 +597,11 @@ function _coupled_gas_boundary(
         64eps(Float64)*abs(plain.Tcell)*plain.k/plain.d/2e-12,
     )
     fp=z->_surface_residual(
-        film,
+        pfilm,
         z,
         plain,
-        bound,
-        thermal,
+        pbound,
+        pthermal,
         material,
         laws,
         t,
@@ -469,7 +616,7 @@ function _coupled_gas_boundary(
     feasible=z->nf==0 || sum((z[k] for k = 1:nf); init = zero(z[end]))<=1
     root=bounded_transport_root(
         fp,
-        z0;
+        start(fp, z0, nf+1, plain, pscale, lower, feasible, 2e-12);
         lower = lower,
         admissible = feasible,
         tolerance = 2e-12,
@@ -520,26 +667,32 @@ function _exchange_patch!(
     t,
 ) where {B<:Union{AmbientGasBC,NeumannPressureBC,ConvectivePressureBC},I,NG}
     i, d=_boundary_cell(kernel, ds, topo, f)
+    k, Tcell=_exchange_conduction(kernel, thermal, c, ds, topo, f, i, d)
     pl, _=_cell_pore(ds, i, bound.indices)
     res=_boundary_reservoir(bound.bc, material, t)
     x∞=SVector{NG}(ntuple(k->res.x[bound.indices[k]], Val(NG)))
     weighted=x∞ .* bound.masses
     Y∞=sum(weighted)==0 ? zero(weighted) : weighted/sum(weighted)
-    data=(
-        pl = pl,
-        ξ = ntuple(j->ds.ξ⁺[j, i], Val(n_components(material))),
-        φ = ds.φ[i],
-        Ttrial = ds.T_trial[i],
-        Tcell = ds.T[i],
-        d = d,
-        k = ds.k[i],
-        ε = ds.ε[i],
-        a = ds.a[i],
-        Pr = res.P,
-        Tin = res.T,
-        x∞ = x∞,
-        Y∞ = Y∞,
-        pbudget = kernel.pressure_tolerance,
+    data=_along_normal(
+        bound.frames,
+        ds,
+        f,
+        (
+            pl = pl,
+            ξ = ntuple(j->ds.ξ⁺[j, i], Val(n_components(material))),
+            φ = ds.φ[i],
+            Ttrial = ds.T_trial[i],
+            Tcell = Tcell,
+            d = d,
+            k = k,
+            ε = ds.ε[i],
+            a = ds.a[i],
+            Pr = res.P,
+            Tin = res.T,
+            x∞ = x∞,
+            Y∞ = Y∞,
+            pbudget = kernel.pressure_tolerance,
+        ),
     )
     s=coupled_gas_boundary(
         bound,
@@ -568,9 +721,9 @@ function _exchange_patch!(
         st=kernel.states[f]
         st.T_surface=s.Ts
         st.q_applied=s.qsurf
-        st.q_conducted=ds.k[i]*(s.Ts-ds.T[i])/d
+        st.q_conducted=k*(s.Ts-Tcell)/d
         st.T_cell=ds.T[i]
-        st.k_eff=ds.k[i]
+        st.k_eff=k
         st.Δz_half=d
         st.converged=true
         st.iterations=s.iterations
@@ -579,7 +732,7 @@ function _exchange_patch!(
     return nothing
 end
 
-function _exchange_patch!(
+_exchange_patch!(
     c,
     thermal,
     bound::GasBoundaryBinding{<:ImpermeableBC},
@@ -589,7 +742,10 @@ function _exchange_patch!(
     topo,
     material,
     t,
-)
+) = _closed_patch!(c, thermal, f, kernel, ds, topo, material, t)
+
+# A face that exchanges no gas: the thermal condition alone.
+function _closed_patch!(c, thermal, f, kernel, ds, topo, material, t)
     q, Ts=boundary_energy_flux(thermal, f, kernel, c, ds, topo, material, t)
     c.F_energy[f]+=q
     c.T_face[f]=Ts
@@ -651,9 +807,9 @@ end
 The surface mass fractions the gas exchange solved at face `f` of patch `tag`,
 one per material component (zero for condensed ones), as the face's blowing
 model saw them; `nothing` where the face exchanges gas without a mass film, in
-which case the model saw none either. Recovered from the surface partial
-pressures `c.p_surface` with the material's molar masses, the basis they
-were written in.
+which case the model saw none either, and where the face's cell holds no gas.
+Recovered from the surface partial pressures `c.p_surface` with the
+material's molar masses, the basis they were written in.
 """
 function solved_surface_fractions(
     kernel::ThermalBoundaryKernel,
@@ -662,11 +818,30 @@ function solved_surface_fractions(
     f,
     material,
 )
-    kernel.exchange===nothing && return nothing
+    (kernel.exchange===nothing || _closed(kernel.closed, f)) && return nothing
     i=findfirst(p->p.tag===tag, kernel.patches)
     i===nothing && return nothing
     bound=kernel.exchange[i]
     _resolve_film(bound.film, kernel.patches[i].bc)===nothing && return nothing
     w=[c.p_surface[j, f] for j in bound.indices] .* bound.masses
     return _component_fractions(w/sum(w), bound, material)
+end
+
+"""
+	exchanging_faces(boundary::ThermalBoundaryKernel, topology) -> Vector{Bool}
+
+The boundary faces whose gas exchange is a two-point flux between the cell
+centre and the face: those of the tags under a reservoir, a hydraulic
+resistance or a pressure gradient, less the faces whose cell holds no gas.
+"""
+function exchanging_faces(boundary::ThermalBoundaryKernel, topo::MeshTopology)
+    flags = fill(false, n_faces(topo))
+    boundary.exchange === nothing && return flags
+    for (patch, bound) in zip(boundary.patches, boundary.exchange)
+        bound.bc isa Union{AmbientGasBC,ConvectivePressureBC,NeumannPressureBC} || continue
+        for f in patch.faces
+            flags[f] = !_closed(boundary.closed, f)
+        end
+    end
+    return flags
 end

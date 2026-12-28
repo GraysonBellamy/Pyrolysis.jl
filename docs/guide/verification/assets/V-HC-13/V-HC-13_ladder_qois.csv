@@ -1,0 +1,13 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+4,"L² cell-temperature error of the steady state",0.3830686953362321,0.0,0.3830686953362321,1.1493,true
+4,"L∞ cell-temperature error of the steady state",1.038396696957136,0.0,1.038396696957136,3.114,true
+4,"steady state's energy-row residual / the start's",7.35398855828836e-14,0.0,7.35398855828836e-14,1.0e-10,true
+8,"L² cell-temperature error of the steady state",0.10711703394213433,0.0,0.10711703394213433,1.1493,true
+8,"L∞ cell-temperature error of the steady state",0.35305488906192295,0.0,0.35305488906192295,3.114,true
+8,"steady state's energy-row residual / the start's",3.5324303116381923e-13,0.0,3.5324303116381923e-13,1.0e-10,true
+16,"L² cell-temperature error of the steady state",0.02791119879825029,0.0,0.02791119879825029,1.1493,true
+16,"L∞ cell-temperature error of the steady state",0.1011900152171279,0.0,0.1011900152171279,3.114,true
+16,"steady state's energy-row residual / the start's",1.6311345405918276e-12,0.0,1.6311345405918276e-12,1.0e-10,true
+32,"L² cell-temperature error of the steady state",0.007047976187817144,0.0,0.007047976187817144,1.1493,true
+32,"L∞ cell-temperature error of the steady state",0.026831750531982834,0.0,0.026831750531982834,3.114,true
+32,"steady state's energy-row residual / the start's",6.432830076423903e-12,0.0,6.432830076423903e-12,1.0e-10,true

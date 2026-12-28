@@ -7,7 +7,7 @@ The PyrolysisProblem type.
 # ============================================================================
 
 """
-	PyrolysisProblem{M,Mat,BCS,FT,Fξ}
+	PyrolysisProblem{M,Mat,BCS,FT,Fξ,R,I,O}
 
 Complete specification of a pyrolysis simulation problem.
 
@@ -17,6 +17,8 @@ Complete specification of a pyrolysis simulation problem.
 - `BCS`: BoundaryConditionSet type
 - `FT`: Initial temperature function type
 - `Fξ`: Initial concentration functions type
+- `R`, `I`: Regions and interfaces types
+- `O`: Orientation type
 
 # Fields
 - `mesh::M`: The computational mesh
@@ -27,6 +29,11 @@ Complete specification of a pyrolysis simulation problem.
 - `tspan::Tuple{Float64,Float64}`: Simulation time span (t_start, t_end)
 - `dt_initial::Float64`: Initial timestep [s]
 - `output_times::Vector{Float64}`: Times at which to save output
+- `regions::R`, `interfaces::I`: the regions and the contacts between them, or
+  `nothing`
+- `orientation::O`: the material's orientation on a mesh of two or three
+  dimensions (a frame, or a function of the reference position returning
+  one), or `nothing`
 
 # Example
 ```julia
@@ -45,7 +52,7 @@ problem = PyrolysisProblem(
 )
 ```
 """
-struct PyrolysisProblem{M,Mat,BCS,FT,Fξ}
+struct PyrolysisProblem{M,Mat,BCS,FT,Fξ,R,I,O}
     mesh::M
     material::Mat
     bc_set::BCS
@@ -54,7 +61,62 @@ struct PyrolysisProblem{M,Mat,BCS,FT,Fξ}
     tspan::Tuple{Float64,Float64}
     dt_initial::Float64
     output_times::Vector{Float64}
+    regions::R
+    interfaces::I
+    orientation::O
 end
+
+"""
+	resolve_axis(problem) -> PyrolysisProblem
+
+`problem` with its material along a material axis ([`along_axis`](@ref)),
+every other field as it is: the problem `setup` and `validate_problem` work
+on. On a line, the axis the line declares. On a mesh of more than one
+dimension, the first axis of the problem's orientation: there the conduction,
+gas transport and thermal boundary kernels mix each property along each axis
+themselves, and the material's scalar conductivity and gas transport
+coefficients, which the derived state holds, are those along the first axis.
+`problem` itself when the material has no [`PerAxis`](@ref) property. Refused
+when it has one and the line declares no axis or the problem gives no
+orientation.
+"""
+function resolve_axis(problem::PyrolysisProblem)
+    material = problem.material
+    per_axis(material) || return problem
+    topo = problem.mesh.topology
+    axis = topo isa Meshes.MeshTopology{1} ? topo.material_axis : _oriented_axis(problem)
+    if axis === nothing
+        c = first(c for c in material.components if Materials._per_axis(c))
+        where_ =
+            topo isa Meshes.MeshTopology{1} ?
+            "the line declares no material axis: line_mesh(x; material_axis = 1, 2 or 3)" :
+            "on a mesh of more than one dimension the problem gives the material's " *
+            "orientation: PyrolysisProblem(...; orientation = ...)"
+        throw(
+            ArgumentError(
+                "component :$(c.name) of material $(material.name) has a property per " *
+                "material axis, and $where_",
+            ),
+        )
+    end
+    return PyrolysisProblem(
+        problem.mesh,
+        along_axis(material, axis),
+        problem.bc_set,
+        problem.T_initial,
+        problem.ξ_initial,
+        problem.tspan,
+        problem.dt_initial,
+        problem.output_times,
+        problem.regions,
+        problem.interfaces,
+        problem.orientation,
+    )
+end
+
+# The axis a problem on a mesh of more than one dimension is set up along: the
+# first, where it gives an orientation; `nothing` without one.
+_oriented_axis(problem::PyrolysisProblem) = problem.orientation === nothing ? nothing : 1
 
 # ============================================================================
 # Constructors
@@ -62,8 +124,9 @@ end
 
 """
 	PyrolysisProblem(; mesh, material, bc_set::BoundaryConditionSet,
-					 T_initial=z->300.0, ξ_initial=nothing,
-					 tspan, dt_initial=1e-4, output_times=Float64[])
+					 T_initial=z->300.0, ξ_initial=nothing, regions=nothing,
+					 interfaces=nothing, orientation=nothing, tspan, dt_initial=1e-4,
+					 output_times=Float64[])
 
 Create a PyrolysisProblem. Radiative heating, convective coupling and ambient
 temperatures are carried by `bc_set` (`RadiativeFluxBC`, `ConvectiveBC`,
@@ -75,9 +138,29 @@ temperatures are carried by `bc_set` (`RadiativeFluxBC`, `ConvectiveBC`,
 - `bc_set`: BoundaryConditionSet with all boundary conditions
 - `T_initial=z->300.0`: Initial temperature function
 - `ξ_initial=nothing`: Initial concentration functions (defaults from material)
+- `regions=nothing`: a named tuple of [`Region`](@ref)s, which then give the
+  initial concentrations in place of `ξ_initial`
+- `interfaces=nothing`: a named tuple of [`Contact`](@ref)s between regions,
+  by interface name; the problem's `mesh` is then the given mesh with each
+  interface's interior faces tagged with its name
+- `orientation=nothing`: on a mesh of two or three dimensions, the frame of
+  the material's three axes (in priority order: for wood the grain, the radial
+  and the tangential axis) at each reference position: a 3 × 3 matrix whose
+  columns are the axes in the mesh's directions followed by the one it does
+  not resolve, the same everywhere, or a function of the position (an
+  `SVector`) returning one, such as [`grain_along`](@ref) and
+  [`rings_about`](@ref) give. `setup` evaluates it at every face centre and
+  refuses a frame that is not orthonormal to within `1e-8`; it needs a fixed
+  mesh (`use_ale = false`). A line takes none: its material runs along the
+  axis its mesh declares, `line_mesh(x; material_axis)`
 - `tspan`: Simulation time span (required)
 - `dt_initial=1e-4`: Initial timestep
 - `output_times=Float64[]`: Times to save output (auto-generated if empty)
+
+A problem rebuilt from the fields of another passes `regions =
+problem.regions`, `interfaces = problem.interfaces` and `orientation =
+problem.orientation` with the other fields, and `ξ_initial` only when
+`regions` is `nothing`.
 
 # Example
 ```julia
@@ -102,11 +185,37 @@ function PyrolysisProblem(;
     bc_set::BoundaryConditionSet,
     T_initial = z -> 300.0,
     ξ_initial = nothing,
+    regions::Union{Nothing,NamedTuple} = nothing,
+    interfaces::Union{Nothing,NamedTuple} = nothing,
+    orientation = nothing,
     tspan::Tuple{Real,Real},
     dt_initial::Real = 1e-4,
     output_times::Vector{<:Real} = Float64[],
 )
+    orientation === nothing ||
+        !(mesh.topology isa Meshes.MeshTopology{1}) ||
+        throw(
+            ArgumentError(
+                "a line takes no orientation: its material runs along the axis its mesh " *
+                "declares, line_mesh(x; material_axis)",
+            ),
+        )
     NC = n_components(material)
+    if regions === nothing
+        interfaces === nothing ||
+            throw(ArgumentError("interfaces lie between regions: give the regions"))
+    else
+        ξ_initial === nothing || throw(
+            ArgumentError(
+                "a problem with regions takes its initial concentrations from them: " *
+                "give no ξ_initial",
+            ),
+        )
+        ξ_initial = _region_compositions(material, regions)
+        owner = _cell_regions(mesh, regions)
+        mesh = _interface_mesh(mesh, regions, something(interfaces, (;)))
+        _check_gas_boundaries(mesh, material, regions, something(interfaces, (;)), owner)
+    end
 
     # Create default initial concentration functions if not provided
     if ξ_initial === nothing
@@ -147,6 +256,9 @@ function PyrolysisProblem(;
         (Float64(tspan[1]), Float64(tspan[2])),
         Float64(dt_initial),
         output_times_float,
+        regions,
+        interfaces,
+        orientation,
     )
 end
 
@@ -164,6 +276,11 @@ function Base.show(io::IO, prob::PyrolysisProblem)
     )
 end
 
+# What a problem's display says of its orientation.
+_orientation_summary(o::AbstractMatrix) = "the uniform frame " * sprint(show, o)
+_orientation_summary(o::Function) = "a function of the reference position"
+_orientation_summary(o) = sprint(show, o)
+
 function Base.show(io::IO, ::MIME"text/plain", prob::PyrolysisProblem)
     t_start, t_end = prob.tspan
     n_cells = Meshes.n_cells(prob.mesh.topology)
@@ -178,12 +295,16 @@ function Base.show(io::IO, ::MIME"text/plain", prob::PyrolysisProblem)
     println(io, "  Time span: [$t_start, $t_end] s")
     println(io, "  Initial dt: $(prob.dt_initial) s")
     println(io, "  Output times: $(length(prob.output_times))")
-    println(
-        io,
-        "  Thermal BCs: top=$(typeof(prob.bc_set.thermal.top)), bottom=$(typeof(prob.bc_set.thermal.bottom))",
-    )
-    println(
-        io,
-        "  Mass BCs: top=$(typeof(prob.bc_set.mass.top)), bottom=$(typeof(prob.bc_set.mass.bottom))",
-    )
+    prob.regions === nothing ||
+        println(io, "  Regions: ", join((":$r" for r in keys(prob.regions)), ", "))
+    prob.interfaces === nothing ||
+        println(io, "  Interfaces: ", join((":$r" for r in keys(prob.interfaces)), ", "))
+    prob.orientation === nothing ||
+        println(io, "  Orientation: ", _orientation_summary(prob.orientation))
+    println(io, "  Boundary conditions:")
+    for tag in Meshes.boundary_tags(prob.mesh.topology)
+        thermal = nameof(typeof(thermal_condition(prob.bc_set, tag)))
+        mass = nameof(typeof(mass_condition(prob.bc_set, tag)))
+        println(io, "    :$tag: $thermal, $mass")
+    end
 end

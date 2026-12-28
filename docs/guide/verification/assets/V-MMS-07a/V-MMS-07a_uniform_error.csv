@@ -1,0 +1,13 @@
+"series","cells a side","L² relative error of a concentration","exact"
+"first solid",8.0,3.438792071021399e-10,
+"first solid",16.0,1.8998956637418953e-10,
+"first solid",32.0,1.0135821915624505e-10,
+"first solid",64.0,5.420918092639837e-11,
+"second solid",8.0,3.4387917215622704e-10,
+"second solid",16.0,1.8998950394496424e-10,
+"second solid",32.0,1.0135818188109233e-10,
+"second solid",64.0,5.420916360134076e-11,
+"bound",8.0,1.0e-5,
+"bound",16.0,1.0e-5,
+"bound",32.0,1.0e-5,
+"bound",64.0,1.0e-5,

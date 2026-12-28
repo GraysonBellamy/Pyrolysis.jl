@@ -22,7 +22,28 @@ solid, and lumped or dusty-gas transport through a shared pore state.
 - Colored sparse automatic-differentiation Jacobian on a pattern built from
   the mesh connectivity, and a stiff Rosenbrock integrator by default
 - A conservation recorder and an audit that closes mass and energy
-- A Plots recipe extension
+- Planar and axisymmetric (r–z) two-dimensional conduction and reactions, on a
+  fixed mesh or a moving one (along the columns the mesh declares, under the
+  column closure; between slip walls, under the potential closure; or under a
+  prescribed mesh velocity), with symmetry planes and slip walls at any angle,
+  polar cross-sections (annuli and sectors), and snapshots, probes, profiles
+  and contours
+- Gas transport on meshes of two and three dimensions: the lumped or
+  dusty-gas law of the line through every face, each cell's coefficients taken
+  along the face's normal, gas exchange through any boundary tag, and a mesh
+  refused where its faces carry the gas more than 1° off the line between their
+  cell centres; on a fixed mesh, and on a mesh of two dimensions that moves
+  with the solid under the column closure, where a solve ends once the
+  two-point flux leaves out too much of a face's conductance or the rows of
+  the mesh zigzag too steeply from one column to the next
+- Conduction and gas transport along a material's axes on meshes of two
+  and three dimensions: one conductivity, permeability and gas transfer
+  coefficient per axis (`PerAxis`), mixed axis by axis, in a frame the problem
+  gives, uniform, a function of position or growth rings about a pith
+  (`grain_along`, `rings_about`); the frame stays as given on a fixed mesh and
+  is convected with the solid on a mesh of two dimensions under the column
+  closure
+- Package extensions for Plots recipes and for VTK files read by ParaView
 
 ## Installation
 

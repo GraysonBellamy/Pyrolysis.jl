@@ -1,0 +1,41 @@
+&HEAD CHID='ht3d_rectangle', TITLE='Two-dimensional cooling of a rectangular bar: HT3D against the product of two slab series' /
+
+ A bar of section 0.04 m (x) by 0.02 m (z), uniform along y, initially at
+ 200 C, cooled by convection (h = 20 W/m2/K, gas at 20 C) on its faces x = 0.04
+ and z = 0.02; the faces x = 0, z = 0 and both y faces are adiabatic. No
+ radiation. k = 0.2 W/m/K, rho = 1000 kg/m3, c = 1 kJ/kg/K: Bi_x = 4, Bi_z = 2.
+ The conduction grid is uniform at CELL_SIZE, equal to the gas cell, so each
+ wall cell lies over one solid cell. Each device is instantaneous and reads the
+ wall cell that contains its point; every in-face coordinate is an odd multiple
+ of 0.5 mm, inside a wall cell of both the 2 mm and the 1 mm mesh.
+
+&MESH IJK=30,20,20, XB=-0.01,0.05,-0.01,0.03,-0.01,0.03 /
+
+&TIME T_END=600., DT=0.5, WALL_INCREMENT=1 /
+
+&MISC SOLID_PHASE_ONLY=T, TMPA=20. /
+
+&RADI RADIATION=F /
+
+&DUMP DT_DEVC=10. /
+
+&MATL ID='SOLID', CONDUCTIVITY=0.2, SPECIFIC_HEAT=1.0, DENSITY=1000. /
+
+&SURF ID='COOLED', HT3D=T, TMP_INNER=200., HEAT_TRANSFER_COEFFICIENT=20., TMP_GAS_FRONT=20., EMISSIVITY=0., COLOR='ORANGE' /
+&SURF ID='SIDE',   HT3D=T, TMP_INNER=200., HEAT_TRANSFER_COEFFICIENT=0., EMISSIVITY=0., COLOR='GRAY' /
+
+&OBST XB=0.0,0.04,0.0,0.02,0.0,0.02, MATL_ID='SOLID', CELL_SIZE=0.002, SURF_ID6='SIDE','COOLED','SIDE','SIDE','SIDE','COOLED' /
+
+&VENT MB='XMIN', SURF_ID='OPEN' /
+&VENT MB='XMAX', SURF_ID='OPEN' /
+&VENT MB='YMIN', SURF_ID='OPEN' /
+&VENT MB='YMAX', SURF_ID='OPEN' /
+&VENT MB='ZMIN', SURF_ID='OPEN' /
+&VENT MB='ZMAX', SURF_ID='OPEN' /
+
+&DEVC ID='Tx_z055', XYZ=0.04,0.0105,0.0055, IOR=1, QUANTITY='WALL TEMPERATURE', TIME_AVERAGED=F /
+&DEVC ID='Tx_z155', XYZ=0.04,0.0105,0.0155, IOR=1, QUANTITY='WALL TEMPERATURE', TIME_AVERAGED=F /
+&DEVC ID='Tz_x095', XYZ=0.0095,0.0105,0.02, IOR=3, QUANTITY='WALL TEMPERATURE', TIME_AVERAGED=F /
+&DEVC ID='Tz_x295', XYZ=0.0295,0.0105,0.02, IOR=3, QUANTITY='WALL TEMPERATURE', TIME_AVERAGED=F /
+
+&TAIL /

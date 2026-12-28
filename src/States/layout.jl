@@ -52,8 +52,9 @@ the solid carries (`Car`, in order: `:history`, the conversion-history pair
 `G`, `M`, which the variable cross section `Chi` needs; `:deformation`, the
 `D × D` deformation gradient `F` column by column), and the closure's
 multiplier `φ` when the closure's unknowns are one multiplier per cell
-(`U = :multipliers`). The global block holds the cross-section measure `A`
-and its lateral strain rate `θ_A` (`Chi`).
+(`U = :multipliers`). The global block holds the cross-section area `A` (on a
+section of two dimensions the mesh's measure times the law's ratio) and its
+lateral strain rate `θ_A` (`Chi`).
 
 Kernels never compute an index; every access goes through the index
 functions ([`mass_index`](@ref), [`energy_index`](@ref), …). `mask` marks the
@@ -141,7 +142,7 @@ unknowns on a moving mesh: `:velocities`, `D` per node, or `:multipliers`,
 one per cell. `history` carries the conversion-history pair, which the
 variable cross section needs, and `deformation` the deformation gradient of
 a moving mesh. `radiation_rows` is the number of radiation rows per node.
-Radiation rows and the variable cross section are 1D only.
+Radiation rows are 1D only.
 """
 function StateLayout(
     NC::Int,
@@ -154,9 +155,7 @@ function StateLayout(
     deformation::Bool = false,
     unknowns::Symbol = :velocities,
 ) where {D}
-    D == 1 ||
-        !(radiation_rows > 0 || chi) ||
-        throw(ArgumentError("radiation rows and the variable cross section are 1D only"))
+    D == 1 || radiation_rows == 0 || throw(ArgumentError("radiation rows are 1D only"))
     return _layout(
         NC,
         n_cells(topo),
@@ -422,7 +421,7 @@ end
 """
 	area_index(layout), lateral_rate_index(layout)
 
-Rows of the cross-section measure `A` and its lateral strain rate `θ_A`
+Rows of the cross-section area `A` and its lateral strain rate `θ_A`
 (variable cross section).
 """
 @inline function area_index(l::StateLayout)

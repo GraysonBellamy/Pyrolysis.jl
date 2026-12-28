@@ -16,6 +16,8 @@ which is solved with `solve_kwargs` ([`solve`](@ref)) and reduced by
 - `modify`: `(problem, point) -> problem`, returning a new problem and leaving
   the base problem alone; the new problem may share the base problem's mesh,
   which a solve never changes. Required.
+- `solve_kwargs` may not hold `snapshot_file`: one path cannot hold every
+  point's snapshots.
 - `extract`: `solution -> result`. With workers, prefer a small result (a
   `NamedTuple` of the quantities wanted): a whole solution is costly to send
   back.
@@ -39,12 +41,18 @@ grid = [(A = a, E = e) for a in (1e12, 1e13), e in (1.5e5, 2.0e5)]
 	                    gas_transport = m.gas_transport)
 	return PyrolysisProblem(; mesh = problem.mesh, material, bc_set = problem.bc_set,
 	                        T_initial = problem.T_initial, ξ_initial = problem.ξ_initial,
-	                        tspan = problem.tspan, output_times = problem.output_times)
+	                        orientation = problem.orientation, tspan = problem.tspan,
+	                        output_times = problem.output_times)
 end
 @everywhere extract(sol) = (peak_T = maximum(sol.surface_T),)
 
 results = parameter_sweep(problem, grid; modify, extract)
 ```
+
+A problem with regions is rebuilt with `regions = problem.regions` and
+`interfaces = problem.interfaces` in place of `ξ_initial`: `setup` refuses a
+mesh whose interior faces carry the name of an interface the problem does
+not hold.
 """
 function parameter_sweep(
     problem::PyrolysisProblem,
@@ -54,6 +62,12 @@ function parameter_sweep(
     parallel::Bool = nworkers() > 1,
     solve_kwargs...,
 )
+    haskey(solve_kwargs, :snapshot_file) && throw(
+        ArgumentError(
+            "snapshot_file is refused by parameter_sweep: one path cannot hold the " *
+            "snapshots of every point",
+        ),
+    )
     work = point -> extract(solve(modify(problem, point); solve_kwargs...))
     points = collect(grid)
     return parallel ? pmap(work, points) : map(work, points)

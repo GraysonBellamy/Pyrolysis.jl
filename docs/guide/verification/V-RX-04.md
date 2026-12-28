@@ -8,8 +8,6 @@
 
 ## Problem statement
 
-surface equilibrium
-
 The only closed-form transient involving the T⁴ nonlinearity: a thin slab
 cooling purely by radiation, dT/dt = −K(T⁴−T∞⁴) with K = εσ/(ρcL), exact
 implicit solution t = (G(Tᵢ)−G(T))/K (exact/radiative_cooling.jl, quadrature

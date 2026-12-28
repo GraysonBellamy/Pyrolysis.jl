@@ -42,7 +42,26 @@ What the kernels return, with the derived state's element type `T`:
   along the face normal (`2 × n_faces`) [kg/(m²·s)]
 - `S_carried`: cell source of the history pair (`2 × n_cells`) [kg/s]
 - `gradient`: the cell temperature gradients of the conduction kernel
-  (`D × n_cells`) [K/m], which the thermal boundary kernel reads (`D ≥ 2`)
+  (`D × n_cells`) [K/m], which the thermal boundary kernel reads (`D ≥ 2`;
+  unwritten and unread in the two-point form, [`TwoPoint`](@ref))
+- `axis_conductivity`: the unfloored conductivity of every cell along each of
+  the three material axes (`3 × n_cells`) [W/(m·K)], which the conduction
+  kernel writes and the thermal boundary kernel reads where they hold the
+  material's frames ([`FaceFrames`](@ref), in either form, or
+  [`ConvectedFrames`](@ref)); no rows otherwise
+- `axis_transport`: the gas transport coefficients of every cell along each of
+  the three material axes (per axis the wall coefficient of every gas, the
+  molecular resistance, the Darcy mobility and the unfloored conductivity:
+  `3 (NG + 3) × n_cells`), which the gas transport kernel writes where it
+  holds the material's frames ([`transport_rows`](@ref)); no rows otherwise
+- `p_surface`: the surface partial pressure of every gas component at a boundary
+  face that exchanges gas (`NC × n_faces`) [Pa]; `surface_pressure_raw` their
+  total before the trial-state guard, which the domain test reads
+- `darcy_velocity`: the Darcy velocity along the face normal there [m/s]
+- `boundary_enthalpy`, `boundary_heat`: per unit boundary face area the outward
+  enthalpy of the gas and the heat into the material [W/m²]
+- `surface_residual`, `surface_iterations`: the residual and the iterations of
+  the face's coupled surface solve
 
 `rates`, `heats` and `species` are per-cell scratch of the reaction kernel.
 """
@@ -70,13 +89,19 @@ struct Contributions{NC,T}
     boundary_enthalpy::Vector{T}
     boundary_heat::Vector{T}
     surface_pressure_raw::Vector{T}
+    axis_conductivity::Matrix{T}
+    axis_transport::Matrix{T}
 end
 
 """
-	Contributions{T}(NC, NR, n_cells, n_faces, n_nodes, D = 1; radiation_rows = 0)
+	Contributions{T}(NC, NR, n_cells, n_faces, n_nodes, D = 1; radiation_rows = 0,
+	                 axis_rows = 0, transport_rows = 0)
 
 Zero-filled contribution buffers for a `D`-dimensional mesh with
-`radiation_rows` radiation rows per face.
+`radiation_rows` radiation rows per face, `axis_rows` rows per cell of
+conductivities along the material axes ([`axis_rows`](@ref)) and
+`transport_rows` rows per cell of gas transport coefficients along them
+([`transport_rows`](@ref)).
 """
 function Contributions{T}(
     NC::Int,
@@ -86,6 +111,8 @@ function Contributions{T}(
     n_nodes::Int,
     D::Int = 1;
     radiation_rows::Int = 0,
+    axis_rows::Int = 0,
+    transport_rows::Int = 0,
 ) where {T}
     return Contributions{NC,T}(
         zeros(T, NC, n_faces),
@@ -111,6 +138,8 @@ function Contributions{T}(
         zeros(T, n_faces),
         zeros(T, n_faces),
         zeros(T, n_faces),
+        zeros(T, axis_rows, n_cells),
+        zeros(T, transport_rows, n_cells),
     )
 end
 

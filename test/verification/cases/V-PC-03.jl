@@ -262,7 +262,7 @@ push!(
         FreeLiquid(),
         (:free,),
         (
-            cycle = (4.9e-10, "observed 1.64e-10 (temperature) and 5.96e-11 (enthalpy)"),
+            cycle = (4.9e-10, "observed 1.89e-10 (temperature) and 5.37e-11 (enthalpy)"),
             temperature = (
                 7.1e-5,
                 "observed 2.34e-5 K in both forms: the water the cycle moved still flows back",
@@ -278,7 +278,7 @@ push!(
         CAST_SPRUCE,
         (:cast, CAST_TABLE3.spruce),
         (
-            identity = (3.9e-8, "observed 1.27e-8 (temperature) and 2.37e-9 (enthalpy)"),
+            identity = (3.9e-8, "observed 1.32e-8 (temperature) and 1.75e-9 (enthalpy)"),
             excess = "the limit of the excess heat capacity; observed 0.0171 in both forms",
         ),
     ),

@@ -213,6 +213,10 @@ const _color_cases = (
 # column coloring.
 _largest_row(S) = maximum(diff(sparse(transpose(S)).colptr))
 
+# The pattern the coloring saw: the pattern itself, or with dense rows the
+# pattern those rows reduced to their diagonal.
+_colored(cj) = cj.dense === nothing ? cj.pattern : cj.dense.colored
+
 @testset "colors: $(name), $(NC) components" for name in keys(_color_cases), NC in (2, 3)
     case = _color_cases[name]
     counts = Int[]
@@ -227,7 +231,7 @@ _largest_row(S) = maximum(diff(sparse(transpose(S)).colptr))
         @test all(cj.pattern[r, r] for r in axes(cj.pattern, 1))
         # The coloring is optimal: it reaches the largest row of the colored
         # pattern.
-        @test cj.n_colors == _largest_row(cj.colored)
+        @test cj.n_colors == _largest_row(_colored(cj))
         @test cj.n_colors == _expected(
             NC,
             is_moving(layout),
@@ -302,7 +306,7 @@ end
         layout = wet.def.layout
         @test wet.jacobian.pattern == twin.jacobian.pattern
         @test wet.jacobian.n_colors == twin.jacobian.n_colors
-        @test wet.jacobian.n_colors == _largest_row(wet.jacobian.colored)
+        @test wet.jacobian.n_colors == _largest_row(_colored(wet.jacobian))
         @test wet.jacobian.n_colors ==
               _expected(4, is_moving(layout), radiation_rows(layout), false, false, false)
     end

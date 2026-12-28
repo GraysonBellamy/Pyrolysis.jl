@@ -144,6 +144,13 @@ volumetric_absorption
 radiation_transmitted
 beer_lambert
 get_radiative_flux_bc
+normal_conductivity
+_tensors
+StructuredKLUCache
+default_linear_solver()
+_symmetry_axes
+_union_matrix!
+re:(?<=\.)ties
 
 [markers]
 re:Darcy(?:–|—|-|/| )Fick
@@ -167,3 +174,19 @@ gate item
 plan §
 re:Phase [0-9]
 re:Leftover [0-9]
+re:\bQ([1-9]|[12][0-9])\b
+re:\bM4\b
+re:\bD-[A-Z]{2,4}\b
+re:V-(GAS|RED)-[0-9]
+re:\bP-[A-Z]{3,}\b
+re:\bTPF[0-9]*\b
+re:\bTPR[0-9]*\b
+re:\bM5\b
+re:\bQ[BPS]\b
+re:\bM8\b
+re:\bTP1[a-z]?\b
+re:\bTPM\b
+re:\bV-(CLO|GEO)-[0-9]
+V-MMS-2D
+re:\bD-[A-Z]{2,4}[a-z]\b
+Plan §

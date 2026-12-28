@@ -22,6 +22,7 @@ an error listing every check that failed:
 Setup additionally checks the pore-volume uncertainty margin and matrix support.
 """
 function validate_problem(problem::PyrolysisProblem)
+    problem = resolve_axis(problem)
     errors = String[]
     append!(errors, validate_mesh(problem.mesh))
     append!(errors, validate_material_for_problem(problem.material))
@@ -100,16 +101,19 @@ end
 """
 	validate_boundary_conditions(problem) -> Vector{String}
 
-Validate boundary conditions are defined for all mesh boundaries.
+Validate that the boundary conditions name boundary tags of the mesh only (a
+tag they leave unnamed is adiabatic and impermeable) and that every gas
+boundary is complete at the start of the time span.
 """
 function validate_boundary_conditions(problem)
     errors = String[]
     bc_set = problem.bc_set
     _validate_boundaries!(errors, problem.mesh, bc_set)
 
-    for bc in values(bc_set.mass)
+    t = problem.tspan[1]
+    for tag in keys(bc_set.mass), bc in mass_conditions_at(problem.mesh, bc_set, tag, t)
         try
-            validate_gas_boundary(bc, problem.material, problem.tspan[1])
+            validate_gas_boundary(bc, problem.material, t)
         catch err
             push!(errors, sprint(showerror, err))
         end
@@ -118,19 +122,28 @@ function validate_boundary_conditions(problem)
     return errors
 end
 
-# The mesh's boundary tags: `:top` (the exposed surface) and `:bottom` among
-# them, and a thermal condition for each.
+"""
+	mass_conditions_at(mesh, bc_set, tag, t)
+
+The mass condition `bc_set` gives `tag`, once; where it has
+[`AtFace`](@ref) parameters, the condition bound at each of the tag's faces,
+at its reference centre and the time `t` (none when the mesh lacks the tag).
+"""
+function mass_conditions_at(mesh, bc_set, tag::Symbol, t)
+    bc = mass_condition(bc_set, tag)
+    face_dependent(bc) || return (bc,)
+    tag in Meshes.boundary_tags(mesh.topology) || return ()
+    centers = Meshes.reference_face_centers(mesh)
+    return [bind_face(bc, centers[f], t) for f in Meshes.boundary_faces(mesh.topology, tag)]
+end
+
+# The boundary conditions name boundary tags of the mesh only.
 function _validate_boundaries!(errors, mesh, bc_set)
-    tags = Meshes.boundary_tags(mesh.topology)
-    missing = setdiff([:top, :bottom], tags)
-    isempty(missing) || push!(
-        errors,
-        "Mesh missing expected boundary tags: $(missing) (expected :top, the exposed " *
-        "surface, and :bottom)",
-    )
-    for tag in tags
-        haskey(bc_set.thermal, tag) ||
-            push!(errors, "No thermal condition for the mesh's boundary tag :$tag")
+    try
+        check_condition_tags(bc_set, Meshes.boundary_tags(mesh.topology))
+    catch err
+        err isa ArgumentError || rethrow()
+        push!(errors, err.msg)
     end
     return errors
 end
@@ -188,14 +201,18 @@ function validate_initial_condition_funcs(problem)
     return errors
 end
 
-"""Check actual initialized gas-bearing cells, independently of mobility."""
+"""Check actual initialized gas-bearing cells, independently of mobility; a
+cell whose region holds no gas has no pore state to check."""
 function validate_initial_pore_state(problem)
     errors=String[]
     material=problem.material
     has_gas(material) || return errors
     NC=n_components(material)
     length(problem.ξ_initial)==NC || return errors
+    held=held_components(problem)
+    gas=findall(is_gas, material.components)
     for (i, z) in enumerate(cell_centers(problem.mesh))
+        held===nothing || held[first(gas), i] || continue
         T=Float64(problem.T_initial(z))
         ξ=ntuple(j->Float64(problem.ξ_initial[j](z)), NC)
         φ=1-Properties.skeletal_volume_fraction(ξ, T, material)

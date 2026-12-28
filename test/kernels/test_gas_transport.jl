@@ -3,14 +3,23 @@ using ForwardDiff
 using SparseArrays
 using StaticArrays
 using Pyrolysis
-using Pyrolysis.Materials: DepletionLimiter, R_GAS, gas_component_indices
+using Pyrolysis.Materials: DepletionLimiter, R_GAS, gas_component_indices, smooth_floor
 using Pyrolysis.Meshes
 using Pyrolysis.States
-using Pyrolysis.States: StateLayout, state_length
+using Pyrolysis.States: StateLayout, state_length, CONDUCTIVITY_FLOOR
+using Pyrolysis.States: component_enthalpy_slopes
 using Pyrolysis.Physics: interface_flux
-using Pyrolysis.Properties: guarded_harmonic_mean
+using Pyrolysis.Properties: guarded_harmonic_mean, transport_coefficients, MU_FLOOR
 using Pyrolysis.Kernels: GasTransportKernel, contribute!, face_peclet
 using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel
+using Pyrolysis.Kernels:
+    FaceFrames,
+    Contributions,
+    axis_coefficients,
+    axis_conductivities,
+    transport_rows,
+    _face_pore,
+    _face_conductivity
 using Pyrolysis.Assembly
 using Pyrolysis.Assembly: residual!
 using Pyrolysis.ColoredJacobian
@@ -170,6 +179,144 @@ const _exchange=(
     end
     residual!(du, cp.u0, def, 0.0, ws)
     @test (@allocated residual!(du, cp.u0, def, 0.0, ws))==0
+end
+
+# A wood under the dusty-gas law whose pore diameter follows from its
+# permeability (no diameter given), on a graded line of eight cells.
+function _capillary_line(thermal, mass)
+    virgin = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = (0.10, 1e-4),
+        ε = 0.9,
+        κ = 1e-13,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = 0.08,
+        ε = 0.95,
+        κ = 1e-12,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    material = Material(
+        name = :wood,
+        components = (virgin, char, gas, air),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+        gas_transport = DustyGas(
+            tortuosity = 2.0,
+            D_ref = 2e-5,
+            T_ref = 300.0,
+            P_ref = 101325.0,
+        ),
+    )
+    return PyrolysisProblem(
+        mesh = stretched_mesh(0.01, 8, 1.1),
+        material = material,
+        bc_set = BoundaryConditionSet(thermal = thermal, mass = mass),
+        tspan = (0.0, 1.0),
+    )
+end
+
+_heated() =
+    RadiativeFluxBC(5e4) +
+    RadiativeBC(T_inf = 300.0) +
+    ConvectiveBC(h = 10.0, T_inf = 300.0)
+_air(P = 101325.0, T = 300.0) = GasReservoir(P = P, T = T, mole_fractions = (air = 1.0,))
+const _emptied_exchanges = (
+    film = (
+        thermal = (top = _heated(), bottom = AdiabaticBC()),
+        mass = (top = AmbientGasBC(_air()), bottom = ImpermeableBC()),
+    ),
+    resistance = (
+        thermal = (top = _heated(), bottom = AdiabaticBC()),
+        mass = (
+            top = ConvectivePressureBC(_air(); resistance = 5e7, flow = :mass),
+            bottom = NeumannPressureBC(
+                gradient = -1e5,
+                T = 320.0,
+                mole_fractions = (air = 1.0,),
+            ),
+        ),
+    ),
+    direct = (
+        thermal = (top = _heated(), bottom = ConvectiveBC(h = 5.0, T_inf = 350.0)),
+        mass = (
+            top = AmbientGasBC(
+                GasReservoir(P = 1.1e5, T = 300.0, mole_fractions = (gas = 0.3, air = 0.7));
+                film = nothing,
+            ),
+            bottom = ConvectivePressureBC(
+                GasReservoir(P = 9e4, T = 350.0, mole_fractions = (gas = 0.1, air = 0.9));
+                resistance = 1e9,
+                flow = :darcy_velocity,
+                film = MassTransferFilm(0.02),
+            ),
+        ),
+    ),
+)
+
+@testset "a dusty-gas line whose exposed cell holds no condensed matter ($energy, $exchange)" for energy in
+                                                                                                  (
+        :temperature,
+        :enthalpy,
+    ),
+    exchange in keys(_emptied_exchanges)
+
+    conditions = _emptied_exchanges[exchange]
+    cp = setup(_capillary_line(conditions.thermal, conditions.mass); energy_state = energy)
+    def, ws, cj = cp.def, cp.ws, cp.jacobian
+    L = def.layout
+    s = def.setup
+    V = s.reference.volume
+    n = n_cells(L)
+    # A reacting profile, then the exposed cell's masses minus a thousandth of
+    # it: the face below that cell has one half with no wall coefficient and no
+    # mobility beside one that conducts.
+    u = copy(cp.u0)
+    for i = 1:n
+        m = ntuple(
+            j ->
+                (
+                    450.0 * (0.4 + 0.5i / n),
+                    20.0 + 60.0i / n,
+                    0.3 + 0.2i / n,
+                    0.6 - 0.3i / n,
+                )[j] * V[i],
+            4,
+        )
+        for j = 1:4
+            u[mass_index(L, i, j)] = m[j]
+        end
+        u[energy_index(L, i)] =
+            energy_state_value(energy_state(L), s, 450.0 + 300.0i / n, m, i)
+    end
+    top = s.topology.faces[only(boundary_faces(s.topology, :top))].cells[1]
+    for j = 1:4
+        u[mass_index(L, top, j)] *= -1e-3
+    end
+    du = zero(u)
+    residual!(du, u, def, 0.0, ws)
+    @test all(isfinite, du)
+    Jd = dense_jacobian(def, ws, u, 0.0)
+    @test all(isfinite, Jd)
+    @test isempty(missing_entries(Jd, cj.pattern))
+    J = jacobian!(jac_prototype(cj), cj, u, 0.0)
+    @test compare_entries(Matrix(J), Jd; rtol = 1e-11).passed
 end
 # A two-cell column holding trace gas in one cell: the mass is a tenth of the
 # guard's width, so the guarded pressure is three percent of the true one.
@@ -360,6 +507,119 @@ end
     @test isfinite(ForwardDiff.derivative(κ, band))
 end
 
+# The transport coefficients at dual-number arguments run one compiled copy of
+# their body, and at `Float64` arguments the body inlined into the caller: the
+# copy returns the body's values and partials in every bit, on a material of
+# three components under each transport law and on the fourteen components of
+# the Douglas fir, at two widths; a dual argument reaches the copy, and a
+# `Float64` call holds the body.
+module _DouglasFirDeck
+include(joinpath(@__DIR__, "..", "..", "examples", "douglas_fir_deck.jl"))
+end
+
+function _three_components(model)
+    solid = SolidComponent(
+        :solid,
+        ρ = 500.0,
+        c = (1200.0, 2.0),
+        k = (0.15, 1e-4),
+        λ = 2e-6,
+        κ = 1e-11,
+        ρ_intrinsic = 1400.0,
+    )
+    gas = GaseousComponent(:gas, M = 0.03, c = (1000.0, 0.4), k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1006.0, k = 0.026)
+    return Material(
+        name = :three_components,
+        gas_transport = model,
+        mixing = MaterialMixing(κ = MixingSpec(PARALLEL)),
+        components = (solid, gas, air),
+        reactions = (),
+    )
+end
+
+# Dual numbers of width `W` at `x`, each with partials of its own.
+function _seeded(x::NTuple{N,Float64}, ::Val{W}) where {N,W}
+    D = ForwardDiff.Dual{Nothing,Float64,W}
+    return ntuple(
+        k -> D(x[k], ForwardDiff.Partials(ntuple(s -> sin(3k + s) * x[k], Val(W)))),
+        Val(N),
+    )
+end
+
+# Every value and partial of a result, in order; and its values alone.
+_numbers!(out, x::ForwardDiff.Dual) =
+    append!(push!(out, ForwardDiff.value(x)), Tuple(ForwardDiff.partials(x)))
+_numbers!(out, x::Real) = push!(out, x)
+_numbers!(out, x::Union{Tuple,NamedTuple}) =
+    (foreach(v -> _numbers!(out, v), values(x)); out)
+_numbers(x) = _numbers!(Float64[], x)
+_values!(out, x::Real) = push!(out, ForwardDiff.value(x))
+_values!(out, x::Union{Tuple,NamedTuple}) = (foreach(v -> _values!(out, v), values(x)); out)
+_values(x) = _values!(Float64[], x)
+
+# The body, inlined into this caller.
+_body(ξ, T, material, φ) = Pyrolysis.Properties._coefficients(ξ, T, material, φ)
+
+_callee(mi::Core.MethodInstance) = mi.def.name
+_callee(x) = _callee(x.def)
+# The functions the optimized code of `f` at the argument types `types` calls
+# by a statically resolved call.
+function _invoked(f, types)
+    code = first(only(code_typed(f, types))).code
+    return [_callee(s.args[1]) for s in code if Meta.isexpr(s, :invoke)]
+end
+
+@testset "transport coefficients at dual numbers: the compiled copy is the body ($name)" for (
+    name,
+    material,
+    state,
+) in (
+    (
+        "three components, lumped transfer",
+        _three_components(_models.lumped),
+        ((400.0, 0.2, 0.5), 650.0, 0.7),
+    ),
+    (
+        "three components, dusty gas",
+        _three_components(_models.dusty),
+        ((400.0, 0.2, 0.5), 650.0, 0.7),
+    ),
+    ("the Douglas fir, fourteen components", nothing, nothing),
+)
+    if material === nothing
+        cp = setup(_DouglasFirDeck.douglas_fir_section(4, 2; grain = true))
+        material = along_axis(cp.problem.material, 1)
+        ds = cp.ws.derived
+        state = (Tuple(ds.ξ⁺[:, 1]), 450.0, ds.φ[1])
+    end
+    ξ, T, φ = state
+    @test length(ξ) == n_components(material)
+    # At `Float64` arguments: the body, inlined.
+    plain = transport_coefficients(ξ, T, material, φ)
+    @test isequal(_numbers(plain), _numbers(_body(ξ, T, material, φ)))
+    types = Tuple{typeof(ξ),typeof(T),typeof(material),typeof(φ)}
+    @test !(:_dual_coefficients in _invoked(transport_coefficients, types))
+    @test !(:_coefficients in _invoked(transport_coefficients, types))
+    for W in (3, 19)
+        seeded = _seeded((ξ..., T, φ), Val(W))
+        ξd, Td, φd = seeded[1:(end-2)], seeded[end-1], seeded[end]
+        for (ξa, Ta, φa) in ((ξd, Td, φd), (ξ, Td, φ))
+            dual = transport_coefficients(ξa, Ta, material, φa)
+            body = _body(ξa, Ta, material, φa)
+            @test keys(dual) == keys(plain)
+            @test isequal(_numbers(dual), _numbers(body))
+            @test isequal(
+                _numbers(Pyrolysis.Properties._dual_coefficients(ξa, Ta, material, φa)),
+                _numbers(body),
+            )
+            @test isequal(_values(dual), _numbers(plain))
+            types = Tuple{typeof(ξa),typeof(Ta),typeof(material),typeof(φa)}
+            @test :_dual_coefficients in _invoked(transport_coefficients, types)
+        end
+    end
+end
+
 # A sealed, adiabatic, unreacting column of cells between `nodes`: a permeable
 # solid of conductivity `k` holding the gases `gases` at the cell temperatures
 # `T` and partial pressures `p` (one tuple per cell, in gas order).
@@ -497,7 +757,7 @@ _interior_face(cp) = only(
     :temperature,
     :enthalpy,
 )
-    # At a cell Péclet number of 45 the edge face is upwind: the gas reaches
+    # At a cell Péclet number of 38 the edge face is upwind: the gas reaches
     # the cell downstream at the plateau's enthalpy, and conduction no longer
     # reaches back across the face, so the plateau keeps its temperature and
     # only the cell downstream changes.
@@ -520,7 +780,7 @@ _interior_face(cp) = only(
         C = last(_caloric_partials(cp, downstream))
         inflow = abs(F_mass[2, f]) * (ds.h[2, upstream] - ds.h[2, downstream])
         @test rates[downstream] ≈ g.face_area[f] * inflow / C rtol = 1e-12
-        T == _HOT[1] && @test rates[3] ≈ 2.690230604 atol = 1e-9
+        T == _HOT[1] && @test rates[3] ≈ 2.291912449 atol = 1e-9
     end
     # Under a uniform pressure no gas moves and only conduction remains.
     cp = _gas_cells(_HOT[1], fill((2e5,), 3); energy)
@@ -865,7 +1125,7 @@ end
 end
 
 @testset "gas enthalpy: face Péclet number and added conductivity" begin
-    # On the hot plateau the hot/cold face has a cell Péclet number of 44.9,
+    # On the hot plateau the hot/cold face has a cell Péclet number of 38.3,
     # and the face adds max(0, F c d_up/k_f − 1) face conductivities: Pe/2 − 1
     # on equal cells. In a conducting matrix nothing is added.
     for k in (0.01, 1.0), nodes in (0.01 .* (0:3), [0.0, 0.005, 0.02, 0.03])
@@ -888,7 +1148,7 @@ end
             @test r.diffusion ≈ _added(C, d_o, d_n, k_f) / k_f rtol = 1e-12
             k == 1.0 && @test r.diffusion == 0
             if k == 0.01 && nodes isa AbstractRange && Set((o, nb)) == Set((2, 3))
-                @test r.peclet ≈ 44.9127 atol = 1e-4
+                @test r.peclet ≈ 38.2629 atol = 1e-4
                 @test r.diffusion ≈ r.peclet / 2 - 1 rtol = 1e-12
             end
         end
@@ -929,4 +1189,539 @@ end
     du = zeros(length(cp.u0))
     residual!(du, cp.u0, cp.def, 0.0, cp.ws)
     @test (@allocated residual!(du, cp.u0, cp.def, 0.0, cp.ws)) == 0
+end
+
+# ============================================================================
+# Gas transport coefficients along the face normal under the material's frames
+# ============================================================================
+
+_axes(v, r) = PerAxis(r[1] * v, r[2] * v, r[3] * v)
+
+# A wood that chars and makes a pyrolysis gas (wood, char, the gas, air in its
+# pores) under one of the three transport models: the lumped law with the gas
+# transfer coefficient alone, the lumped law with Darcy flow, the dusty-gas law
+# whose capillary diameter follows from the permeability. `per_axis` gives the
+# conductivity, the gas transfer coefficient and the permeability per material
+# axis, with ratios up to 1000 between axes and the two solids' anisotropies
+# differing.
+function _axis_wood(model; per_axis = true)
+    λ, κ, transport = if model === :lumped
+        1e-5, 0.0, LumpedTransfer()
+    elseif model === :darcy
+        1e-6, 1e-13, LumpedTransfer()
+    else
+        0.0, 1e-13, DustyGas(tortuosity = 2.0, D_ref = 2e-5, T_ref = 300.0, P_ref = 101325.0)
+    end
+    kw, kc, λw, κw, λc, κc =
+        per_axis ?
+        (
+            PerAxis((0.20, 2.5e-4), 0.15, 0.12),
+            PerAxis(0.12, 0.08, 0.07),
+            _axes(λ, (100.0, 1.0, 2.0)),
+            _axes(κ, (1e3, 1.0, 3.0)),
+            _axes(3λ, (20.0, 1.0, 1.5)),
+            _axes(10κ, (30.0, 1.0, 2.0)),
+        ) : ((0.10, 1e-4), 0.08, λ, κ, 3λ, 10κ)
+    virgin = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = kw,
+        ε = 0.9,
+        λ = λw,
+        κ = κw,
+    )
+    char = SolidComponent(
+        :char;
+        ρ_intrinsic = 1800.0,
+        ρ = 150.0,
+        c = 1100.0,
+        k = kc,
+        ε = 0.95,
+        λ = λc,
+        κ = κc,
+    )
+    gas = GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03)
+    air = GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026)
+    return Material(
+        name = :wood,
+        components = (virgin, char, gas, air),
+        reactions = (
+            Reaction(
+                :pyrolysis,
+                1 => (2, 3);
+                A = 1e10,
+                E = 1.5e5,
+                h = -3e5,
+                yields = (0.25, 0.75),
+            ),
+        ),
+        gas_transport = transport,
+    )
+end
+
+# A 2 cm × 1 cm box of 4 × 3 cells of the wood, its start graded along the
+# height: the top heated and exchanging with air through the analogy film, the
+# other sides adiabatic and impermeable. The per-axis wood under `orientation`,
+# the isotropic one without.
+function _axis_box(model; orientation = grain_along(1; radial = 2))
+    ξ = (s -> 450.0 - 1e4 * s, s -> 15.0 + 1e3 * s, s -> 0.5 + 20s, s -> 0.4)
+    return PyrolysisProblem(;
+        mesh = box_mesh(
+            collect(range(0.0, 0.02; length = 5)),
+            collect(range(0.0, 0.01; length = 4)),
+        ),
+        material = _axis_wood(model; per_axis = orientation !== nothing),
+        bc_set = BoundaryConditionSet(
+            thermal = (top = _heated(),),
+            mass = (top = AmbientGasBC(_air()),),
+        ),
+        T_initial = x -> 600.0 + 2e4 * x[2],
+        ξ_initial = [x -> f(x[2]) for f in ξ],
+        tspan = (0.0, 1.0),
+        orientation,
+    )
+end
+
+# The start of a prepared problem and the start with every unknown moved by up
+# to a tenth.
+_axis_states(@nospecialize(cp)) =
+    (start = copy(cp.u0), perturbed = cp.u0 .* (1 .+ 0.1 .* sin.(1:length(cp.u0))))
+
+# The frame of material axes turned by β about the first direction, then by θ
+# about the depth: its columns the axes in the mesh's two directions and the
+# depth, `R_z(θ) R_x(β)`.
+function _turned_frame(θ, β)
+    cθ, sθ, cβ, sβ = cos(θ), sin(θ), cos(β), sin(β)
+    return SMatrix{3,3,Float64,9}(cθ, sθ, 0.0, -sθ * cβ, cθ * cβ, sβ, sθ * sβ, -cθ * sβ, cβ)
+end
+
+# The weights `(p_a·n)²` of the three axes of that frame at a face whose normal
+# is the mesh's direction `k`: the squares of row `k` of the frame.
+function _turned_weights(θ, β, k)
+    cθ, sθ, cβ, sβ = cos(θ), sin(θ), cos(β), sin(β)
+    return k == 1 ? (cθ^2, (sθ * cβ)^2, (sθ * sβ)^2) : (sθ^2, (cθ * cβ)^2, (cθ * sβ)^2)
+end
+
+# The gas transport kernel of `cp` reading its coefficients with the frame `Q`
+# at every face, its materials along the axes those setup resolved.
+function _reframed(@nospecialize(cp), problem, Q)
+    kernel = find_kernel(GasTransportKernel, cp.def.kernels)
+    s = cp.def.setup
+    frame = SMatrix{2,3,Float64,6}(Q[SOneTo(2), :])
+    frames = FaceFrames(fill(frame, n_faces(s.topology)), kernel.frames.axes)
+    return GasTransportKernel(
+        kernel.model,
+        s.topology,
+        cp.ws.derived.geometry,
+        problem.bc_set,
+        s.material,
+        kernel.laws;
+        contact = kernel.contact,
+        sealed = kernel.sealed,
+        frames,
+    )
+end
+
+# The coefficients of cell `i` along material axis `a` of `material`, as the
+# derived state holds those of a material of one set of laws: the kernel's
+# gases' wall coefficients, the molecular resistance and the Darcy mobility over
+# the floored viscosity.
+function _along(material, a, kernel, ds, i)
+    m = along_axis(material, a)
+    T = ds.T_trial[i]
+    co = transport_coefficients(Tuple(ds.ξ⁺[:, i]), T, m, ds.φ[i])
+    return (
+        K = [co.K[j] for j in kernel.indices],
+        t = co.t,
+        mob = co.κ / smooth_floor(m.gas_viscosity(T), MU_FLOOR),
+    )
+end
+
+_relative(a, b) = b == 0 ? abs(a) : abs(a - b) / abs(b)
+
+# Under a frame turned by θ about the depth, a cell's coefficient `c` at a face
+# of normal e₁ is c₁ cos²θ + c₂ sin²θ and at a face of normal e₂
+# c₁ sin²θ + c₂ cos²θ; under a frame turned about an in-plane direction as well
+# the third axis enters, `Σ_a c_a w_a` with all three weights nonzero. Each wall
+# coefficient, the molecular resistance and the mobility, and the conductivity
+# floored after the sum, read from the buffer the residual filled and from the
+# derived state.
+function _along_normal(model)
+    worst = 0.0
+    @testset "$model" begin
+        problem = _axis_box(model)
+        material = problem.material
+        cp = setup(problem; use_ale = false)
+        topo = cp.def.setup.topology
+        @test find_kernel(GasTransportKernel, cp.def.kernels).frames isa FaceFrames
+        turns = ((0.0, 0.0), (0.3, 0.0), (π / 6, 0.0), (1.0, 0.0), (0.3, 0.7), (1.0, 0.4))
+        for (state, u) in pairs(_axis_states(cp))
+            _transport(cp, u)
+            ds, c = buffers(cp.ws, cp.def, Float64)
+            g = ds.geometry
+            direction = map(1:n_faces(topo)) do f
+                n = g.face_normal[f]
+                k = abs(n[1]) > 0.5 ? 1 : 2
+                @test n[3-k] == 0
+                k
+            end
+            for (θ, β) in turns
+                kernel = _reframed(cp, problem, _turned_frame(θ, β))
+                e = 0.0
+                for f = 1:n_faces(topo), i in topo.faces[f].cells
+                    i == 0 && continue
+                    w = _turned_weights(θ, β, direction[f])
+                    c₁, c₂, c₃ = ntuple(a -> _along(material, a, kernel, ds, i), 3)
+                    k_a = axis_conductivities(kernel.frames, ds, i)
+                    K = w[1] .* c₁.K .+ w[2] .* c₂.K .+ w[3] .* c₃.K
+                    t = w[1] * c₁.t + w[2] * c₂.t + w[3] * c₃.t
+                    mob = w[1] * c₁.mob + w[2] * c₂.mob + w[3] * c₃.mob
+                    k = smooth_floor(
+                        w[1] * k_a[1] + w[2] * k_a[2] + w[3] * k_a[3],
+                        CONDUCTIVITY_FLOOR,
+                    )
+                    for source in (c, nothing)
+                        _, co = _face_pore(kernel.frames, source, kernel, ds, f, i)
+                        k_n = _face_conductivity(kernel.frames, source, kernel, ds, f, i)
+                        e = max(
+                            e,
+                            maximum(_relative.(co.K, K)),
+                            _relative(co.t, t),
+                            _relative(co.mob, mob),
+                            _relative(k_n, k),
+                        )
+                    end
+                end
+                @test e <= 1e-14
+                worst = max(worst, e)
+            end
+        end
+    end
+    return worst
+end
+
+@testset "a coefficient along the normal is Σ_a c_a (p_a·n)² of the frame at the face" begin
+    foreach(_along_normal, (:lumped, :darcy, :dusty))
+end
+
+# The buffer's rows after a residual hold, per cell and material axis, the
+# coefficients of the material along that axis as setup resolved it, at the
+# cell's positive-part concentrations, trial temperature and porosity: the
+# gases' wall coefficients, the molecular resistance, the mobility over the
+# floored viscosity, the unfloored conductivity.
+function _rows(model)
+    entries = 0
+    @testset "$model" begin
+        cp = setup(_axis_box(model); use_ale = false)
+        topo = cp.def.setup.topology
+        kernel = find_kernel(GasTransportKernel, cp.def.kernels)
+        frames = kernel.frames
+        NG = length(kernel.indices)
+        R = NG + 3
+        @test transport_rows(cp.def.kernels) == 3R
+        for (state, u) in pairs(_axis_states(cp))
+            _transport(cp, u)
+            ds, c = buffers(cp.ws, cp.def, Float64)
+            @test size(c.axis_transport) == (3R, n_cells(topo))
+            for i = 1:n_cells(topo), a = 1:3
+                m = frames.axes[a]
+                T = ds.T_trial[i]
+                co = transport_coefficients(Tuple(ds.ξ⁺[:, i]), T, m, ds.φ[i])
+                @test c.axis_transport[(a-1)*R .+ (1:R), i] == [
+                    [co.K[j] for j in kernel.indices]
+                    co.t
+                    co.κ / smooth_floor(m.gas_viscosity(T), MU_FLOOR)
+                    axis_conductivities(frames, ds, i)[a]
+                ]
+                entries += 1
+            end
+        end
+    end
+    return entries
+end
+
+@testset "the buffer holds each cell's coefficients along the material axes" begin
+    foreach(_rows, (:lumped, :darcy, :dusty))
+end
+
+# A box of 4 × 3 cells of a wood whose gas transport laws are one along its
+# three axes and whose conductivity differs between them, so that the gas
+# transport holds the material's frames, under a pore-gas viscosity that is
+# zero at 650 K; every side adiabatic and impermeable.
+function _viscous_box()
+    wood = SolidComponent(
+        :wood;
+        ρ_intrinsic = 1500.0,
+        ρ = 500.0,
+        c = 1500.0,
+        k = PerAxis(0.2, 0.15, 0.12),
+        ε = 0.9,
+        λ = 1e-6,
+        κ = 1e-13,
+    )
+    material = Material(
+        name = :wood,
+        components = (
+            wood,
+            GaseousComponent(:gas, M = 0.06, c = 1800.0, k = 0.03),
+            GaseousComponent(:air, M = 0.029, c = 1000.0, k = 0.026),
+        ),
+        gas_transport = LumpedTransfer(),
+        gas_viscosity = T -> 1.8e-5 * ((T - 650.0) / 350.0)^2,
+    )
+    return PyrolysisProblem(;
+        mesh = box_mesh(
+            collect(range(0.0, 0.02; length = 5)),
+            collect(range(0.0, 0.01; length = 4)),
+        ),
+        material,
+        bc_set = BoundaryConditionSet(
+            thermal = (top = AdiabaticBC(),),
+            mass = (top = ImpermeableBC(),),
+        ),
+        T_initial = x -> 600.0,
+        ξ_initial = [x -> 450.0, x -> 0.5, x -> 0.4],
+        tspan = (0.0, 1.0),
+        orientation = grain_along(1; radial = 2),
+    )
+end
+
+# Cells at 650 K (a viscosity of zero), at 650.1 K (inside the floor's band),
+# at 600 K and at 700 K: along each axis the mobility is the derived state's,
+# floored as it floors it.
+function _floored_mobility()
+    @testset "a viscosity of zero at 650 K" begin
+        cp = setup(_viscous_box(); use_ale = false)
+        L = cp.def.layout
+        kernel = find_kernel(GasTransportKernel, cp.def.kernels)
+        @test kernel.frames isa FaceFrames
+        u = copy(cp.u0)
+        for i = 1:n_cells(L)
+            u[energy_index(L, i)] = (650.0, 650.1, 600.0, 700.0)[mod1(i, 4)]
+        end
+        _transport(cp, u)
+        ds, c = buffers(cp.ws, cp.def, Float64)
+        R = length(kernel.indices) + 3
+        @test ds.mob[1] ≈ 1e-13 / MU_FLOOR rtol = 1e-14
+        @test 1e-13 / (2MU_FLOOR) < ds.mob[2] < 1e-13 / MU_FLOOR
+        for i = 1:n_cells(L)
+            along = axis_coefficients(kernel.frames, kernel, ds, i)
+            for a = 1:3
+                @test along[a].mob == ds.mob[i]
+                @test c.axis_transport[(a-1)*R+R-1, i] == ds.mob[i]
+            end
+        end
+    end
+end
+
+@testset "the mobility along each axis takes the floored viscosity" begin
+    _floored_mobility()
+end
+
+# A contributions buffer built without the rows of the coefficients along the
+# axes is refused by the framed kernel, the message naming the keyword.
+function _without_rows(model)
+    @testset "$model" begin
+        cp = setup(_axis_box(model); use_ale = false)
+        L, topo = cp.def.layout, cp.def.setup.topology
+        _transport(cp)
+        kernel = find_kernel(GasTransportKernel, cp.def.kernels)
+        c = Contributions{Float64}(
+            n_components(L),
+            1,
+            n_cells(L),
+            n_faces(topo),
+            n_nodes(topo),
+            2,
+        )
+        err = try
+            contribute!(c, kernel, cp.ws.derived, topo, cp.def.setup.material, 0.0)
+            nothing
+        catch e
+            e
+        end
+        @test err isa DimensionMismatch
+        @test occursin("transport_rows", sprint(showerror, err))
+    end
+end
+
+@testset "a buffer without the rows along the axes is refused" begin
+    foreach(_without_rows, (:lumped, :darcy, :dusty))
+end
+
+# `face_peclet` on the 17 interior faces of the box against its definition from
+# the face's species fluxes, recomputed into a zeroed buffer by the kernel
+# tested: `peclet = (d_o + d_n)|C|/k_f`, `C = Σⱼ Fⱼ cⱼ(T_f)`, and
+# `diffusion = max(0, C d_o − k_f, −C d_n − k_f)/k_f` (the gases' heat
+# capacities are constant, so the enthalpy secants are the slopes), `k_f` the
+# guarded harmonic mean of each side's conductivity along the normal: the
+# derived state's for the isotropic wood; under the frame the deck defines (the
+# identity) or turned by 0.4 about the depth, `Σ_a k_a w_a` floored, `w_a` in
+# closed form.
+function _peclet_definition(model, variant)
+    worst = 0.0
+    @testset "$model, $variant" begin
+        problem = _axis_box(
+            model;
+            orientation = variant === :isotropic ? nothing : grain_along(1; radial = 2),
+        )
+        cp = setup(problem; use_ale = false)
+        topo = cp.def.setup.topology
+        θ = variant === :turned ? 0.4 : 0.0
+        kernel =
+            variant === :turned ? _reframed(cp, problem, _turned_frame(θ, 0.0)) :
+            find_kernel(GasTransportKernel, cp.def.kernels)
+        @test (kernel.frames isa FaceFrames) == (variant !== :isotropic)
+        for (state, u) in pairs(_axis_states(cp))
+            _transport(cp, u)
+            ds, c = buffers(cp.ws, cp.def, Float64)
+            fill!(c.F_mass, 0)
+            fill!(c.F_energy, 0)
+            contribute!(c, kernel, ds, topo, cp.def.setup.material, 0.0)
+            g = ds.geometry
+            faces, e = 0, 0.0
+            for f = 1:n_faces(topo)
+                o, nb = topo.faces[f].cells
+                nb == 0 && continue
+                d_o = center_to_face_distance(g, topo, f, o)
+                d_n = center_to_face_distance(g, topo, f, nb)
+                T_f = (d_n * ds.T[o] + d_o * ds.T[nb]) / (d_o + d_n)
+                slopes = component_enthalpy_slopes(kernel.laws, T_f)
+                C = sum(c.F_mass[j, f] * slopes[j] for j in kernel.indices)
+                w = _turned_weights(θ, 0.0, abs(g.face_normal[f][1]) > 0.5 ? 1 : 2)
+                along(i) =
+                    variant === :isotropic ? ds.k[i] :
+                    smooth_floor(
+                        sum(w .* axis_conductivities(kernel.frames, ds, i)),
+                        CONDUCTIVITY_FLOOR,
+                    )
+                k_f = guarded_harmonic_mean(along(o), along(nb), d_o, d_n)
+                r = face_peclet(kernel, ds, topo, f)
+                e = max(
+                    e,
+                    _relative(r.peclet, (d_o + d_n) * abs(C) / k_f),
+                    _relative(r.diffusion, _added(C, d_o, d_n, k_f) / k_f),
+                )
+                faces += 1
+            end
+            @test faces == 17
+            @test e <= 1e-12
+            worst = max(worst, e)
+        end
+    end
+    return worst
+end
+
+@testset "face_peclet on a mesh of two dimensions is its definition, with and without frames" begin
+    for model in (:lumped, :darcy, :dusty), variant in (:isotropic, :aligned, :turned)
+        _peclet_definition(model, variant)
+    end
+end
+
+# A porous solid holding one gas that moves by Darcy flow alone (no gas
+# transfer coefficient), its permeability per material axis: 1e-12 m² along the
+# second axis, 1e-15 m² along the third.
+_darcy_solid() = Material(
+    name = :porous,
+    components = (
+        SolidComponent(
+            :solid;
+            ρ_intrinsic = 1500.0,
+            ρ = 500.0,
+            c = 1500.0,
+            k = 0.15,
+            ε = 0.9,
+            λ = 0.0,
+            κ = PerAxis(1e-13, 1e-12, 1e-15),
+        ),
+        GaseousComponent(:gas, M = 0.029, c = 1000.0, k = 0.026),
+    ),
+    reactions = (),
+    gas_transport = LumpedTransfer(),
+)
+
+# The weights `(p₂·n)²`, `(p₃·n)²` of the second and third material axes at a
+# face of centre `x` and normal `n`, in extended precision: the rectangle's
+# frame puts axis 2 along the first direction and axis 3 along the second; the
+# annulus's rings about the origin put axis 2 along `x/|x|` and axis 3 along
+# the rings.
+_grain_weights(x, n) = (big(n[1])^2, big(n[2])^2)
+function _ring_weights(x, n)
+    r = big.(x) / sqrt(big(x[1])^2 + big(x[2])^2)
+    return ((r[1] * n[1] + r[2] * n[2])^2, (r[1] * n[2] - r[2] * n[1])^2)
+end
+
+# On a mesh whose faces are K-orthogonal, an isothermal state at 300 K whose
+# pressure squared `P2` is linear in position: each interior face's mass flux
+# is the one of the interface law's own two half cells, each carrying its
+# molar flux `m (P_o² − P*²)/(2RT d_o)`, `m (P*² − P_n²)/(2RT d_n)` at its mean
+# pressure, balanced for `P*²` in extended precision, with the cells' pressures
+# `ξ R T/(φ M)`, their centre-to-face distances and the normal mobility
+# `m = Σ_a κ_a (p_a·n)²/μ` of the frame the deck defines. Relative to the flux.
+function _two_point(name, mesh, orientation, tags, P2, weights)
+    worst = 0.0
+    @testset "$name" begin
+        material = _darcy_solid()
+        M, T0, φ0 = 0.029, 300.0, 1 - 500.0 / 1500.0
+        problem = PyrolysisProblem(;
+            mesh,
+            material,
+            bc_set = BoundaryConditionSet(
+                thermal = NamedTuple{tags}(map(_ -> AdiabaticBC(), tags)),
+                mass = NamedTuple{tags}(map(_ -> ImpermeableBC(), tags)),
+            ),
+            T_initial = x -> T0,
+            ξ_initial = [x -> 500.0, x -> sqrt(P2(x)) * M * φ0 / (R_GAS * T0)],
+            tspan = (0.0, 1.0),
+            orientation,
+        )
+        cp = setup(problem; use_ale = false)
+        _, F, _ = _transport(cp)
+        ds, topo = cp.ws.derived, cp.def.setup.topology
+        g = ds.geometry
+        @test all(==(T0), ds.T_trial)
+        μ = big(material.gas_viscosity(T0))
+        RT = big(R_GAS) * big(T0)
+        P(i) = big(ds.ξ[2, i]) / big(ds.φ[i]) * RT / big(M)
+        faces = 0
+        for f = 1:n_faces(topo)
+            o, nb = topo.faces[f].cells
+            nb == 0 && continue
+            w = weights(g.face_center[f], g.face_normal[f])
+            m = (big(1e-12) * w[1] + big(1e-15) * w[2]) / μ
+            d_o = big(center_to_face_distance(g, topo, f, o))
+            d_n = big(center_to_face_distance(g, topo, f, nb))
+            Ps² = (m / d_o * P(o)^2 + m / d_n * P(nb)^2) / (m / d_o + m / d_n)
+            flux = big(M) * m * (P(o)^2 - Ps²) / (2RT * d_o)
+            worst = max(worst, Float64(abs(F[2, f] - flux) / abs(flux)))
+            faces += 1
+        end
+        @test faces > 0
+        @test worst <= 1e-10
+    end
+    return worst
+end
+
+@testset "the two-point flux of the gas is exact on K-orthogonal faces" begin
+    _two_point(
+        "a rectangle under the grain",
+        box_mesh(
+            collect(range(0.0, 0.02; length = 9)),
+            collect(range(0.0, 0.01; length = 6)),
+        ),
+        grain_along(3; radial = 1),
+        (:top, :bottom, :left, :right),
+        x -> 1e10 * (1 + 40x[1] + 70x[2]),
+        _grain_weights,
+    )
+    _two_point(
+        "an annulus of rings about its centre",
+        annulus_mesh(collect(range(0.01, 0.02; length = 6)), 24),
+        rings_about((0.0, 0.0)),
+        (:inner, :outer),
+        x -> 1e10 * (1 + 40(x[1] + 0.02) + 70(x[2] + 0.02)),
+        _ring_weights,
+    )
 end

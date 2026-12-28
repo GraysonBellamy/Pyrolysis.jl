@@ -25,7 +25,8 @@
 #   conversion frees pore volume at dφ/dt = ġ/ρ_intrinsic, and the gas
 #   stored in that new volume steals (P̄M/RT)/ρ_intrinsic of the exit flux —
 #   a mesh-independent bias (~3.6e-4 at ρ_intrinsic = 2000) that would floor
-#   the convergence study; at 1e5 it is ~7e-6, below discretization error.
+#   the convergence study; at 1e5 it is ~7e-6, below the discretization error on
+#   the convergence check's ladder (40 to 160 cells).
 #   Permeability mixes on the renormalized solid basis, so κ_eff = κ exactly
 #   regardless of φ.
 #
@@ -108,7 +109,7 @@ function _verification_case_vgt02()
                 name = "P² profile error / overpressure² scale",
                 value = err_P²,
                 error = err_P²,
-                tol = 2.5e-3,  # 3× observed 7.1e-4 (n=80)
+                tol = 2.5e-3,  # observed 3.9e-5 in both forms (n=80)
                 comment = "steady gas-reservoir parabola in P²; n=80 uniform",
             ),
         )
@@ -121,7 +122,7 @@ function _verification_case_vgt02()
                 value = P_num[1],
                 exact = P_back_exact,
                 error = abs(P_num[1] - P_back_exact) / (P_back_exact - P∞),
-                tol = 2.5e-3,  # 3× observed 7.2e-4 relative to overpressure
+                tol = 2.5e-3,  # observed 7.0e-6 relative to overpressure, both forms
                 comment = "overpressure ≈ $(round(P_back_exact - P∞, digits = 0)) Pa " *
                           "(wood-pyrolysis magnitude)",
             ),
@@ -150,7 +151,7 @@ function _verification_case_vgt02()
                 name = "steadiness of exit flux",
                 value = steadiness,
                 error = steadiness,
-                tol = 1e-6,  # observed 2.6e-8
+                tol = 1e-6,  # observed 1.3e-12 (temperature) and 2.6e-12 (enthalpy)
                 comment = "fill timescale ≈ 0.07 s ≪ t_end = 1 s",
             ),
         )
@@ -182,12 +183,13 @@ function _verification_case_vgt02()
             n_cells = 80,
             budget_s = 30.0,
             convergence = ConvergenceSpec(
-                # first-order upwind advection; observed rates 0.89, 0.94
+                # the Darcy flux of each half cell at its mean pressure; observed
+                # rates 2.002, 2.003 in both forms
                 n_cells = [40, 80, 160],
                 error_fn = p2_error,
-                expected_order = 1.0,
-                min_order = 0.7,
-                min_mean_order = 0.8,
+                expected_order = 2.0,
+                min_order = 1.5,
+                min_mean_order = 1.8,
                 solve_kwargs = (abstol = 1e-10, reltol = 1e-8),
             ),
         ),

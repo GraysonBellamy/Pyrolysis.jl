@@ -103,7 +103,7 @@ const _MELT = T -> 1000.0 - 0.1 * (T - 300.0)
             ),
         ),
     )
-    @test _refusal(() -> setup(box; use_ale = true)) isa ArgumentError
+    @test _refusal(() -> setup(box; use_ale = true, closure = :potential)) isa ArgumentError
     # A fixed mesh takes the law, and a moving one the constant.
     @test (@test_logs setup(_inert(_MELT))) isa PreparedProblem
     @test (@test_logs setup(_inert(1000.0); use_ale = true)) isa PreparedProblem

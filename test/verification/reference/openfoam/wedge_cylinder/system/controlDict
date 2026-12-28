@@ -1,0 +1,91 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  dev
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      controlDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Transient conduction in the finite cylinder of the verification case
+// V-HC-08a: radius R = 0.02 m, height 2H = 0.04 m (H = 0.02 m),
+// kappa = 0.5 W/(m K), rho = 1000 kg/m3, Cv = 1000 J/(kg K); uniformly at
+// 400 K at t = 0, cooled to surroundings at 300 K through its side under
+// h = 50 W/(m2 K) and through its end under h = 100 W/(m2 K)
+// (externalTemperature, 0/T). The half above the mid-plane z = 0 is solved,
+// the mid-plane a symmetry plane, as a 5 degree wedge one cell thick about the
+// axis: its corners lie at y = +-x tan(2.5 deg) and the axis edge is collapsed
+// (blockMeshDict). 20 x 20 cells in (r, z); Crank-Nicolson in time
+// (CrankNicolson 1, fvSchemes) at 0.05 s, 3200 steps. Fields are written every
+// 40 s; the recorded outputs are the cell temperatures, centres and volumes at
+// 40, 80 and 160 s and the probes below, four interior points of the plane
+// y = 0 sampled at every step with cellPoint interpolation. The exact solution
+// is the product of the slab and cylinder series (Bi_z = 4, Bi_r = 2).
+//
+// Run with OpenFOAM-dev at commit a953bced6f120f631b70b458074850c143b98a07
+// (platform linux64GccDPInt32Opt), in a copy of this directory:
+//     blockMesh
+//     foamRun
+//     foamPostProcess -func writeCellCentres -time '40,80,160'
+//     foamPostProcess -func writeCellVolumes -time '40,80,160'
+
+solver          solid;
+
+startFrom       startTime;
+
+startTime       0;
+
+stopAt          endTime;
+
+endTime         160;
+
+deltaT          0.05;
+
+writeControl    runTime;
+
+writeInterval   40;
+
+purgeWrite      0;
+
+writeFormat     ascii;
+
+writePrecision  15;
+
+writeCompression off;
+
+timeFormat      general;
+
+timePrecision   8;
+
+runTimeModifiable false;
+
+adjustTimeStep  no;
+
+functions
+{
+    probes
+    {
+        type                probes;
+        libs                ("libsampling.so");
+        writeControl        timeStep;
+        writeInterval       1;
+        interpolationScheme cellPoint;
+        fields              (T);
+        probeLocations
+        (
+            (0.0007 0 0.0093)
+            (0.0062 0 0.0037)
+            (0.0129 0 0.0154)
+            (0.0173 0 0.0111)
+        );
+    }
+}
+
+// ************************************************************************* //

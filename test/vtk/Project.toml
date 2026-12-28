@@ -1,0 +1,17 @@
+# Isolated environment for the VTK writer, the extension on WriteVTK. Kept
+# separate from test/Project.toml so that the main tests do not load WriteVTK.
+# Pyrolysis is dev-tracked from the repo root (see this dir's Manifest.toml).
+# Run:  julia --project=test/vtk test/vtk/runtests.jl
+[deps]
+JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
+Pyrolysis = "910b54fb-7370-4696-a92c-2242b531a32e"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
+
+[sources]
+Pyrolysis = {path = "../.."}
+
+[compat]
+JET = "0.12"
+WriteVTK = "1"

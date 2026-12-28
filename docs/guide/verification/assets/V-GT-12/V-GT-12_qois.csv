@@ -1,0 +1,3 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"gas A's balance through the open tags, relative to its inflow",1.6567901963532787e-12,0.0,1.6567901963532787e-12,1.0e-9,true,"criterion; the outflow through the four sides less the inflow"
+"gas B's balance through the open tags, relative to its inflow",5.091419851778103e-13,0.0,5.091419851778103e-13,1.0e-9,true,"criterion; the outflow through the four sides less the inflow"

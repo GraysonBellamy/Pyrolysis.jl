@@ -1,0 +1,9 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"accepted steps, |section − line| relative to the line's",0.0,NaN,0.0,0.05,true
+20,"largest |T_section − T_line| over cells and output times, relative to the line's largest T",1.1683178120666456e-14,NaN,1.1683178120666456e-14,1.0e-6,true
+20,"largest |outflow_section − outflow_line| over the output times, relative to the line's largest",6.038057781840937e-14,NaN,6.038057781840937e-14,9.999999999999999e-6,true
+20,"largest |peak pressure_section − peak pressure_line| over the output times, relative to the line's largest",3.1282744723900472e-15,NaN,3.1282744723900472e-15,9.999999999999999e-6,true
+20,"largest |m_section − m_line| of the wood per copy, relative to the line's largest",6.267208974009004e-14,NaN,6.267208974009004e-14,9.999999999999999e-5,true
+20,"largest |m_section − m_line| of the char per copy, relative to the line's largest",6.382713788741375e-14,NaN,6.382713788741375e-14,9.999999999999999e-5,true
+20,"largest |m_section − m_line| of the gas per copy, relative to the line's largest",6.677937832650079e-14,NaN,6.677937832650079e-14,9.999999999999999e-5,true
+20,"largest |m_section − m_line| of the air per copy, relative to the line's largest",4.8557360874846415e-14,NaN,4.8557360874846415e-14,9.999999999999999e-5,true

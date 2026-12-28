@@ -14,15 +14,15 @@ reach of the cell rows: two faces where a kernel reads a neighbour's
 neighbour (inventory fluxes relative to the mesh, whose face states are
 reconstructed from two cells upwind, `RelativeFluxKernel`; conduction with
 its cross-diffusion part, which reads the neighbours' least-squares
-gradients), one otherwise.
+gradients; the two-point form, [`TwoPoint`](@ref), has none), one otherwise.
 
-- A cell row (a mass, the energy, the history pair) reaches the masses,
-  energy and history of the cells within the reach and, on a moving mesh,
-  the positions of their nodes: conduction reads the neighbouring cell
+- A cell row (a mass, the energy, the history pair, the deformation gradient)
+  reaches those rows' unknowns in the cells within the reach and, on a moving
+  mesh, the positions of their nodes: conduction reads the neighbouring cell
   centers, the concentrations the neighbours' volumes, the relative fluxes
   everything the corrections of the cell's nodes read; under a prescribed
   mesh velocity with relative fluxes, the velocities of its nodes. On a line
-  it reads every radiation row of its two faces and, under a variable cross
+  it reads every radiation row of its two faces; under a variable cross
   section, the area.
 - A radiation row of face `f` (a line) reaches, by the kernel's
   `radiation_reach`, its own family at `f` and at the face upstream of it in
@@ -40,38 +40,91 @@ gradients), one otherwise.
   node, the masses and energy of its cell (through the strain rate), the
   area and the lateral rate, and under a [`LayerCorrection`](@ref) what the
   corrections of its cell's two nodes read: the positions of the nodes of
-  the cells beside it. On a column of more than one dimension a lateral or pinned
-  component reaches itself, a tied component its leader's, a balance row
-  every velocity component and position of its cell's nodes and its cell's
-  masses and energy; a prescribed velocity its node's position.
+  the cells beside it. A prescribed velocity reaches its node's position.
 - A multiplier row reaches the multipliers of the cells that share a node
   with its cell, the positions of their nodes (through the velocities of its
   cell's nodes), and its cell's masses and energy.
 - A deformation-gradient row also reaches the velocities of its cell's
   nodes, or the multipliers and node positions those velocities read.
+- Under a variable cross section on a mesh of more dimensions a node-position,
+  multiplier or deformation-gradient row also reaches the area, which every
+  metric reads, and the lateral rate, which every node velocity reads.
 - Under a variable cross section the area row reaches every cell's history
   pair and the area, and the lateral-rate row everything the history rows
   reach, the history pair, the area and the lateral rate: the two dense rows
   of [`dense_rows`](@ref).
 
 Every row holds its diagonal. The pattern is fixed for a solve: dead rows
-keep their entries and take zero values. A layout with radiation rows needs a
+keep their entries and take zero values. The mass row and column of a
+component a cell does not hold ([`ComponentMask`](@ref)) keep their diagonal
+only: the state mapping reads that mass as zero and its row is an identity
+row. So do those of a node's coordinate the closure never moves
+([`held_positions`](@ref)): its row is zero at every state, so its increment is zero
+in every stage of a step and its column multiplies nothing. The residual reads that
+position, so its column of partials is not zero, and the passes leave it unseeded
+([`ColoredJacobianCache`](@ref)). A layout with radiation rows needs a
 `radiation_reach`.
 """
 function jacobian_pattern(def::ResidualDefinition)
-    relative = find_kernel(RelativeFluxKernel, def.kernels) !== nothing
-    conduction = find_kernel(ConductionKernel, def.kernels)
-    cross = conduction !== nothing && conduction.tensor !== nothing
     transfer = find_kernel(RadiativeTransferKernel, def.kernels)
-    return jacobian_pattern(
+    pattern = jacobian_pattern(
         def.layout,
         def.setup.topology;
         closure = def.closure,
-        reach = relative || cross ? 2 : 1,
-        reconstruction = relative,
+        reach = _pattern_reach(def),
+        reconstruction = find_kernel(RelativeFluxKernel, def.kernels) !== nothing,
         radiation_reach = transfer === nothing ? nothing : radiation_reach(transfer),
     )
+    masked = _masked_pattern(pattern, def.setup.mask, def.layout)
+    return _held_pattern(masked, _held_unknowns(def))
 end
+
+# The reach of the definition's cell rows: two faces under relative fluxes or
+# conduction with its cross-diffusion part, one otherwise.
+function _pattern_reach(def::ResidualDefinition)
+    relative = find_kernel(RelativeFluxKernel, def.kernels) !== nothing
+    conduction = find_kernel(ConductionKernel, def.kernels)
+    cross =
+        conduction !== nothing &&
+        !(def.setup.topology isa MeshTopology{1}) &&
+        !(conduction isa ConductionKernel{<:TwoPoint})
+    return relative || cross ? 2 : 1
+end
+
+# The pattern without the off-diagonal entries of the mass rows and columns
+# of the components the cells do not hold.
+_masked_pattern(pattern, ::Nothing, layout) = pattern
+function _masked_pattern(pattern, mask::ComponentMask, layout::StateLayout)
+    masked = fill(false, size(pattern, 1))
+    for i = 1:n_cells(layout), j = 1:n_components(layout)
+        holds(mask, j, i) || (masked[mass_index(layout, i, j)] = true)
+    end
+    return _diagonal_only(pattern, masked)
+end
+
+# The pattern without the off-diagonal entries of the rows and columns `marked`.
+function _diagonal_only(pattern::SparseMatrixCSC, marked::AbstractVector{Bool})
+    rows, cols, _ = findnz(pattern)
+    keep = [r == c || !(marked[r] || marked[c]) for (r, c) in zip(rows, cols)]
+    return sparse(rows[keep], cols[keep], trues(count(keep)), size(pattern)...)
+end
+
+# The unknowns that keep their initial values throughout a solve: the coordinates of
+# the nodes the closure never moves (one flag per unknown), `nothing` where it names
+# none. The pattern keeps their diagonal alone.
+_held_unknowns(def::ResidualDefinition) =
+    _held_unknowns(held_positions(def.closure), def.layout)
+_held_unknowns(::Nothing, layout) = nothing
+function _held_unknowns(held::AbstractVector{Bool}, layout::StateLayout)
+    marked = falses(state_length(layout))
+    D = dimension(layout)
+    for nd = 1:n_nodes(layout), k = 1:D
+        marked[position_index(layout, nd, k)] = held[D*(nd-1)+k]
+    end
+    return marked
+end
+_held_pattern(pattern, ::Nothing) = pattern
+_held_pattern(pattern, held::AbstractVector{Bool}) = _diagonal_only(pattern, held)
 
 function jacobian_pattern(
     layout::StateLayout,
@@ -99,6 +152,9 @@ function jacobian_pattern(
         for k = 1:D
             add!(r, position_index(layout, nd, k))
         end
+    # Under a variable cross section every node velocity reads the lateral rate and
+    # every metric the area.
+    add_lateral!(r) = (add!(r, area_index(layout)); add!(r, lateral_rate_index(layout)))
     for i = 1:N
         near = _within(adjacency, i, reach)
         for r in _physical_rows(layout, i)
@@ -159,6 +215,7 @@ function jacobian_pattern(
                 for m in _nodes_of(topo, around)
                     add_positions!(r, m)
                 end
+                chi && add_lateral!(r)
             else
                 for nd in topo.cells[i].nodes, k = 1:D
                     add!(r, velocity_index(layout, nd, k))
@@ -178,6 +235,7 @@ function jacobian_pattern(
                 for m in _nodes_of(topo, around)
                     add_positions!(r, m)
                 end
+                chi && add_lateral!(r)
             end
         end
         for i = 1:N
@@ -193,6 +251,7 @@ function jacobian_pattern(
                 add!(r, mass_index(layout, i, j))
             end
             add!(r, energy_index(layout, i))
+            chi && add_lateral!(r)
         end
     elseif moving
         _velocity_pattern!(add!, layout, topo, closure, correction, adjacency)
@@ -253,8 +312,8 @@ end
 _nodes_of(topo::MeshTopology, cells) =
     sort!(unique(nd for i in cells for nd in topo.cells[i].nodes))
 
-# The rows of a cell's block the kernels write: the masses, the energy state
-# and the history pair; the multiplier's row is the closure's.
+# The rows of a cell's block but the multiplier's, which is the closure's: the
+# masses, the energy state, the history pair and the deformation gradient.
 function _physical_rows(layout::StateLayout, i::Int)
     rows = cell_rows(layout, i)
     multipliers = is_moving(layout) && closure_unknowns(layout) === :multipliers
@@ -314,21 +373,6 @@ function _velocity_pattern!(
             end
         end
     end
-    correction isa PrescribedCorrection && return nothing
-    for (nd, leader) in closure.ties
-        add!(velocity_index(layout, nd, D), velocity_index(layout, leader, D))
-    end
-    for k in closure.order
-        r = velocity_index(layout, closure.row_node[k], D)
-        for m in topo.cells[k].nodes, a = 1:D
-            add!(r, velocity_index(layout, m, a))
-            add!(r, position_index(layout, m, a))
-        end
-        for j = 1:n_components(layout)
-            add!(r, mass_index(layout, k, j))
-        end
-        add!(r, energy_index(layout, k))
-    end
     return nothing
 end
 
@@ -366,7 +410,7 @@ end
 """
 	dense_rows(layout) -> Vector{Int}
 
-The rows that read the whole column — the area and lateral-rate rows of a
+The rows that read every cell of the mesh — the area and lateral-rate rows of a
 variable cross section — and are therefore kept out of the column coloring:
 one dense row would make every pair of columns conflict.
 """

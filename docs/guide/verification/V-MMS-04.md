@@ -9,6 +9,7 @@
 
 ## Problem statement
 
+V-MMS-02/03 verify GCL + moving-mesh transport under PRESCRIBED motion
 (`PrescribedCorrection`), which moves the mesh over a solid at rest and deliberately
 bypasses the balance rows' mesh velocity (the integral of θ) and the
 cell-volume change with θ ≠ 0. Here the kinetics are manufactured so the

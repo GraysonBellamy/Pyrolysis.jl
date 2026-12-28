@@ -3,12 +3,12 @@
 Every FDS comparison on the verification pages is a matched native-input run
 documented in [`../matched/README.md`](../matched/README.md), with its
 refinements and cost. The files here are outputs of FDS's own supplied
-verification decks and of two custom decks; no verification page reads them.
+verification decks and of five custom decks; no verification page reads them.
 
 These device outputs and the in-depth profile come from the official FDS
 6.11.1 Linux release bundle. The twenty supplied verification decks are the
 unmodified files under its `Examples/Heat_Transfer/` and `Examples/Pyrolysis/`
-directories. The two decks in `custom/` use the same executable.
+directories. The five decks in `custom/` use the same executable.
 Every run completed successfully. Input and output SHA-256 hashes and the
 executable identity are recorded in `provenance.json`.
 
@@ -30,6 +30,7 @@ executable identity are recorded in `provenance.json`.
 | `part_baking_soda_{420K,450K,500K}_devc.csv` | isothermal NaHCO₃ decomposition | Not read by an accuracy overlay |
 | `shrink_swell_devc.csv` | 6 shrink/swell variants, M_i/L_i/T_i | Endpoint check; comparison paths are in `../matched/` |
 | `matl_e_cons_{1..9}_devc.csv` | enthalpy conservation ledger | retained; not read by a current overlay |
+| `custom/ht3d_rectangle{,_fine,_fine_dt}_devc.csv` | two-dimensional cooling of a rectangular bar (HT3D) | The problem of V-HC-06a; not read by an accuracy overlay |
 
 Run each deck in its own output directory with:
 
@@ -50,6 +51,29 @@ I_MPI_FABRICS=shm OMP_NUM_THREADS=1 <bundle>/bin/fds <case>.fds
 - `part_baking_soda_450K_matched.fds` — the shipped case with `T_END` set to
   2.4 s ≈ 0.9·t_burnout. V-RX-02c uses the direct native-input run in
   `../matched/` instead.
+- `ht3d_rectangle.fds`, `ht3d_rectangle_fine.fds`, `ht3d_rectangle_fine_dt.fds`
+  — the problem of V-HC-06a with FDS's three-dimensional conduction (HT3D,
+  solid phase only): a bar of section 0.04 m (x) × 0.02 m (z), uniform along
+  y, initially at 200 °C, cooled by convection (h = 20 W/(m²·K), gas at 20 °C,
+  no radiation) on x = 0.04 and z = 0.02 and adiabatic elsewhere; k = 0.2
+  W/(m·K), ρ = 1000 kg/m³, c = 1 kJ/(kg·K), so Bi_x = 4 and Bi_z = 2. The
+  decks differ only in resolution: `IJK=30,20,20` with `CELL_SIZE=0.002` and
+  `DT=0.5`; `IJK=60,40,40` with `CELL_SIZE=0.001` and `DT=0.5`; and the same
+  with `DT=0.25`, which separates FDS's time error from its space error.
+  `CELL_SIZE` on the `&OBST` makes the conduction grid uniform at the gas
+  cell size; FDS prints no node table for an HT3D solid, so a `&PROF` on each
+  face, in a copy of each deck whose device output is identical to the
+  deck's, gives the node coordinates. The four wall-temperature devices are
+  instantaneous (`TIME_AVERAGED=F`), written every 10 s, at (0.04, 0.0105,
+  0.0055) and (0.04, 0.0105, 0.0155) with `IOR=1`, and (0.0095, 0.0105, 0.02)
+  and (0.0295, 0.0105, 0.02) with `IOR=3`: every in-face coordinate is an odd
+  multiple of 0.5 mm, inside a wall cell of both meshes. A device returns the
+  value of the wall cell that contains its point, so the value belongs to
+  that cell's centre (on the 2 mm mesh z = 0.005 and 0.015 m on the face
+  x = 0.04, x = 0.009 and 0.029 m on the face z = 0.02; on the 1 mm mesh the
+  device points), and is compared with the exact solution there. The
+  comparison with the exact solution and with Pyrolysis.jl on the same
+  section mesh is recorded outside the repository.
 
 V-HC-03 has no FDS comparison: its face takes a constant net flux with no
 convection or reradiation. In FDS 6.11.0's standard `MATL_ID` wall input path,

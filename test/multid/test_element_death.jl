@@ -12,6 +12,8 @@ using Pyrolysis.ColoredJacobian
 using Pyrolysis.Deactivation: element_death!
 using Pyrolysis.Integration: setup
 
+include(joinpath(@__DIR__, "..", "helpers", "containment.jl"))
+
 function _wood()
     virgin = SolidComponent(
         :wood,
@@ -43,8 +45,6 @@ function _wood()
     return Material(name = :wood, components = (virgin, char, gas), reactions = (rxn,))
 end
 
-_rot(θ) = @SMatrix [cos(θ) -sin(θ); sin(θ) cos(θ)]
-const _A = _rot(π / 6) * (@SMatrix [4.0 0.0; 0.0 1.0]) * _rot(π / 6)'
 const _slip = (:left => 1, :right => 1)
 const _names = ((:left, :right), (:bottom, :top))
 _inside(x) = SVector(x[1] + 0.001sin(π * x[1] / 0.03) * sin(2π * x[2] / 0.03), x[2])
@@ -71,7 +71,7 @@ _problem(mesh) = PyrolysisProblem(
     tspan = (0.0, 1.0),
 )
 
-_options = (use_ale = true, slip = _slip, tensor = _A)
+_options = (use_ale = true, closure = :potential, slip = _slip)
 
 # The set-up problem on `mesh`. Its solids fill 0.90 to 0.98 of each cell,
 # varying across the mesh, which `setup` warns of on a moving mesh.
@@ -160,16 +160,17 @@ function _live_rows_difference(cp, cpr, u, cells, nodes; t = 0.5)
 end
 
 # The pattern contains the dense Jacobian's nonzeros and the colored Jacobian
-# equals it per entry.
+# equals it per entry, but for the columns of the positions the closure holds.
 function _contained(cp, u; t = 0.5)
     def, ws, cj = cp.def, cp.ws, cp.jacobian
     du = zeros(length(u))
     residual!(du, u, def, t, ws)
     @test all(isfinite, du)
     Jd = dense_jacobian(def, ws, u, t)
-    @test isempty(missing_entries(Jd, cj.pattern))
     J = jacobian!(jac_prototype(cj), cj, u, t)
-    @test compare_entries(Matrix(J), Jd; rtol = 1e-12).passed
+    Jd_free = without_held_columns(Jd, cp, u, t; J)
+    @test isempty(missing_entries(Jd_free, cj.pattern))
+    @test compare_entries(Matrix(J), Jd_free; rtol = 1e-12).passed
     return Jd
 end
 

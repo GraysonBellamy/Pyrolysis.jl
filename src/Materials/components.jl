@@ -221,6 +221,7 @@ function SolidComponent(
     φ = nothing,
     validate_properties::Bool = true,
 )
+    _scalar_properties(name, (; ρ, c, ε, ρ_intrinsic))
     bulk_ρ = to_property(ρ)
     intrinsic_ρ = _resolve_intrinsic_density(bulk_ρ, ρ, ρ_intrinsic, φ, name)
     comp = SolidComponent(
@@ -253,6 +254,33 @@ end
 # `validate_properties = false` skips the check for laws built
 # programmatically from search parameters, where an unphysical value should
 # reach the objective function instead of throwing.
+
+# Only a condensed component's conductivity, permeability and gas transfer
+# coefficient take one value per material axis.
+function _scalar_properties(name::Symbol, properties::NamedTuple)
+    for (what, p) in pairs(properties)
+        p isa PerAxis && throw(
+            ArgumentError(
+                "component :$name: $what takes one value; a solid's or a liquid's " *
+                "k, κ and λ take one per material axis",
+            ),
+        )
+    end
+    return nothing
+end
+
+# A per-axis law is validated along each axis.
+_validate_property_law(p::PerAxis, name::Symbol, what::String, unit::String; options...) =
+    foreach(
+        a -> _validate_property_law(
+            p.axes[a],
+            name,
+            "$what along axis $a",
+            unit;
+            options...,
+        ),
+        1:3,
+    )
 
 """
 	_validate_property_law(p, name, what, unit; lower, upper, strict_lower)
@@ -407,6 +435,7 @@ function GaseousComponent(
             "P = Σ ξⱼRT/(Mⱼφ) but still transported — silently pressure-less.",
         ),
     )
+    _scalar_properties(name, (; c, k, ε))
     # Ideal gas density: ρ = PM/(RT), evaluated at the REFERENCE pressure.
     # Only the depleted-cell mixing fallback uses this reference-state
     # property; the pore EOS does not.
@@ -474,6 +503,7 @@ function LiquidComponent(
     φ = nothing,
     validate_properties::Bool = true,
 )
+    _scalar_properties(name, (; ρ, c, ε, ρ_intrinsic))
     bulk_ρ = to_property(ρ)
     intrinsic_ρ = _resolve_intrinsic_density(bulk_ρ, ρ, ρ_intrinsic, φ, name)
     comp = LiquidComponent(

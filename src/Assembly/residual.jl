@@ -6,9 +6,10 @@
 	residual!(du, u, def::ResidualDefinition, t, ws::ResidualWorkspace) -> nothing
 
 The right-hand side of the mass-matrix system `M du/dt = f(u, t)`: the
-state mapping, the node corrections of the mesh closure, the kernels in
-assembler order, the mesh closure (strain rates from the reaction sources,
-velocity rows), the external sources, then the row assembly. In the
+state mapping, the node corrections of the mesh closure or the node velocities
+its multipliers give, the kernels in assembler order, the mesh closure (strain
+rates from the reaction sources, then its velocity or multiplier rows), the
+external sources, then the row assembly. In the
 temperature form a pure function of `(u, t)` given `def`, `ws` holding buffers
 only; in the inventory form the caloric inversion starts from the
 temperatures of the workspace's latest plain evaluation, so the result also
@@ -94,15 +95,19 @@ face-flux part of the mass rate. An external temperature-rate source `S_T`
 adds `S_T` to the temperature row and `(Σⱼ mᵢⱼ c_p,ⱼ) S_T` to the inventory row.
 The radiation rows take the residuals of their algebraic equations.
 
-On a moving mesh the position rows are `dxₙ/dt = wₙ` and the velocity rows
-take the closure's residuals; the history rows take their sources and face
-fluxes, and under a variable cross section the area and lateral-rate rows
-the residuals of [`lateral_rows`](@ref) at the column sums of the history
-pair and its rates; the deformation-gradient rows are
+On a moving mesh the position rows are `dxₙ/dt = wₙ` and the velocity rows, or
+the rows of the cells' multipliers, take the closure's residuals; the history
+rows take their sources and face fluxes, and under a variable cross section the
+area and lateral-rate rows the residuals of [`lateral_rows`](@ref) at the sums
+over the live cells of the history pair and its rates; the deformation-gradient
+rows are
 `dFᵢ/dt = (∇vₛ)ᵢ Fᵢ`, with `(∇vₛ)ᵢ = (1/Vᵢ) Σ_f σ_f Σ_q (w − c)_q ⊗ s_{q,f}`
 the cell mean of the solid velocity's gradient over the faces' sweep
-vectors, exact for a linear velocity field. Rows the layout marks dead are
-identity rows.
+vectors, exact for a linear velocity field, and on a meridian section the
+mean over the cell's section ([`cell_velocity_gradient`](@ref)). Rows the
+layout marks dead are
+identity rows, and so are the mass rows of the components a cell does not
+hold ([`ComponentMask`](@ref)).
 """
 function assemble_rows!(
     du::AbstractVector,
@@ -155,6 +160,7 @@ function assemble_rows!(
     has_chi(layout) && _lateral_rows!(du, ds, layout, closure.lateral)
     has_deformation(layout) && _deformation_rows!(du, ds, layout, topo)
     _dead_rows!(du, u, layout)
+    _masked_rows!(du, setup.mask, layout)
     return nothing
 end
 
@@ -223,7 +229,26 @@ function _deformation_rows!(
     return nothing
 end
 
-# The area and lateral-rate rows at the column sums of the live cells'
+# On a meridian section the gradient's mean over the cell's section: the sum over the
+# faces, whose sweep vectors are weighted by the radius, holds the hoop term besides.
+function _deformation_rows!(
+    du,
+    ds::DerivedState{NC,T,<:MeshGeometry{2}},
+    layout::StateLayout,
+    topo::MeridianTopology,
+) where {NC,T}
+    solid(nd) = SVector(ds.w[2nd-1] - ds.c[2nd-1], ds.w[2nd] - ds.c[2nd])
+    @inbounds for i = 1:n_cells(layout)
+        F = SMatrix{2,2,T}(ntuple(e -> ds.F[e, i], Val(4)))
+        Ḟ = cell_velocity_gradient(ds.geometry, topo, i, solid) * F
+        for b = 1:2, a = 1:2
+            du[deformation_index(layout, i, a, b)] = Ḟ[a, b]
+        end
+    end
+    return nothing
+end
+
+# The area and lateral-rate rows at the sums over the live cells of the
 # history pair and its rates.
 function _lateral_rows!(du, ds, layout::StateLayout, lat::LateralShrinkage)
     T = eltype(du)
@@ -241,6 +266,8 @@ function _lateral_rows!(du, ds, layout::StateLayout, lat::LateralShrinkage)
     du[lateral_rate_index(layout)] = r[2]
     return nothing
 end
+_lateral_rows!(du, ds, layout::StateLayout, lat::LateralStretch) =
+    _lateral_rows!(du, ds, layout, lat.law)
 
 @inline function _energy_row(
     ::TemperatureState,
@@ -268,6 +295,16 @@ end
         E += c.S_mass[j, i] * ds.h[j, i]
     end
     return E + ds.cp_sum[i] * S_T
+end
+
+# The mass rows of the components a cell does not hold: zero derivative, an
+# identity row of the Newton matrix, so the mass stays exactly zero.
+@inline _masked_rows!(du, ::Nothing, layout::StateLayout) = nothing
+function _masked_rows!(du, mask::ComponentMask, layout::StateLayout)
+    @inbounds for i = 1:n_cells(layout), j = 1:n_components(layout)
+        holds(mask, j, i) || (du[mass_index(layout, i, j)] = zero(eltype(du)))
+    end
+    return nothing
 end
 
 # Dead rows: zero derivative on the differential rows, `u` itself on the

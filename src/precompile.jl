@@ -6,7 +6,10 @@ cached native code instead of compiling the solver.
 A solve compiles two layers. The integrator (OrdinaryDiffEq's stepper, its
 linear solve and the callbacks) compiles for the solver configuration only:
 whether the mesh moves, whether radiative transfer adds algebraic rows on a
-fixed mesh, and whether cells are deactivated. `solve` hands it
+fixed mesh, whether cells are deactivated, and the policy's linear solver,
+which by default is the mesh's (`StructuredKLU` on a line; on a mesh of two or
+three dimensions `SplitUMFPACK` where it moves under a closure's multipliers and
+`StructuredUMFPACK` otherwise). `solve` hands it
 problem-independent function and callback types (`ErasedRHS`,
 `ErasedJacobian`), so the problem's types do not enter. The kernels, the state
 mapping, the colored Jacobian and the solution's reconstruction compile for the
@@ -16,12 +19,14 @@ energy state. A workload therefore caches the integrator for every problem
 solved in its configuration, and the kernels for the problems whose types it
 shares.
 
-The workloads cover fixed and moving meshes, both radiation models (the
-heater diffuse and, once, collimated),
+The workloads are lines. They cover fixed and moving meshes, both radiation
+models (the heater diffuse and, once, collimated),
 lumped transfer with closed or open Darcy channels, deactivation, and both
 energy formulations. Multispecies dusty-gas workloads exercise an external
 mass film coupled to a thermal film. Each workload is also executed by the
-test suite. A failed precompile workload reports a warning.
+test suite. A failed precompile workload reports a warning. A mesh of two or
+three dimensions compiles its integrator, its linear solve and its kernels at
+its first solve.
 """
 
 using PrecompileTools: @setup_workload, @compile_workload

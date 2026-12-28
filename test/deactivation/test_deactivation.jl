@@ -2654,3 +2654,71 @@ end
     @test abs(audit.mass.relative) <= 1e-6
     @test abs(audit.energy.relative) <= 1e-6
 end
+
+# A heat flux that raises a transport failure at its first evaluation after the
+# deactivation it watches has recorded an event, and at no other; it watches none
+# where `watched` is `nothing`.
+mutable struct _FailingFlux <: Function
+    q::Float64
+    watched::Any
+    raised::Int
+end
+
+function (flux::_FailingFlux)(t)
+    if flux.watched !== nothing && flux.raised == 0 && !isempty(flux.watched.events)
+        flux.raised += 1
+        throw(Pyrolysis.Physics.TransportFailure(:planted, "flux at t = $t"))
+    end
+    return flux.q
+end
+
+# The first evaluation after an event is recorded is of the state the deactivation
+# leaves. On a moving mesh it is the sweep's, which solves the node velocities; a fixed
+# mesh's state has no algebraic row, and it is the one that tests the result.
+@testset "a deactivation whose resulting state raises a transport failure ends the solve: $(where)" for (
+    where,
+    options,
+) in (
+    (
+        "in the sweep of a moving mesh",
+        (
+            use_ale = true,
+            correction = EquidistributionCorrection(τ = EQUIDISTRIBUTION_TIME),
+        ),
+    ),
+    ("in the test of the result on a fixed mesh", (use_ale = false,)),
+)
+    flux = _FailingFlux(2.8e6, nothing, 0)
+    cp = setup(
+        _ablator(4; top = HeatFluxBC(flux));
+        deactivation = true,
+        abstol = 1e-8,
+        reltol = 1e-6,
+        pressure_tolerance = 1e-3,
+        options...,
+    )
+    plain = @test_logs min_level = Logging.Warn integrate(cp)
+    @test plain.retcode === :Success
+    @test plain.statistics.transport_rejections == 0
+    t1 = first(plain.events).t
+    @test 0 < t1 < plain.t[end]
+    flux.watched = cp.deactivation
+    failed = @test_logs(
+        (:warn, "solve(): the state after deactivating cell(s) at t = $t1 is inadmissible"),
+        (
+            :warn,
+            "solve(): stopped at t = $t1: a proposal after the last accepted state, " *
+            "at t = $t1, raised gas transport planted: flux at t = $t1",
+        ),
+        min_level = Logging.Warn,
+        integrate(cp),
+    )
+    @test flux.raised == 1
+    @test failed.retcode === :Failure
+    @test failed.statistics.transport_rejections == 1
+    @test failed.t[end] == t1 == only(failed.events).t
+    # Up to the event the two solves are one.
+    before = count(<(t1), plain.t)
+    @test failed.t[1:(end-1)] == plain.t[1:before]
+    @test failed.raw_solution.u[1:before] == plain.raw_solution.u[1:before]
+end

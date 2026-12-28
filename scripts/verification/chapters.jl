@@ -101,8 +101,8 @@ end
 
 """
 Leading comment banner of a case file, comment markers stripped, horizontal
-rules and the redundant `V-XX-NN — title` line removed (the chapter supplies
-its own heading).
+rules and the redundant `V-XX-NN — title` removed with the lines that continue
+it down to the next rule or blank line (the chapter supplies its own heading).
 """
 function case_banner(case_file::String)
     banner = String[]
@@ -110,9 +110,14 @@ function case_banner(case_file::String)
         startswith(line, "#") || break
         push!(banner, replace(line, r"^# ?" => ""))
     end
+    rule_or_blank(l) = occursin(r"^=+$", l) || isempty(strip(l))
+    k = findfirst(l -> !rule_or_blank(l), banner)
+    if k !== nothing && occursin(r"^V-[A-Z]+-\d+", banner[k])
+        stop = findnext(rule_or_blank, banner, k + 1)
+        deleteat!(banner, k:(stop===nothing ? length(banner) : stop-1))
+    end
     filter!(l -> !occursin(r"^=+$", l), banner)
-    while !isempty(banner) &&
-          (occursin(r"^V-[A-Z]+-\d+", banner[1]) || isempty(strip(banner[1])))
+    while !isempty(banner) && isempty(strip(banner[1]))
         popfirst!(banner)
     end
     return strip(join(banner, "\n"))
@@ -140,7 +145,9 @@ function _write_member!(io, r::CaseReportResult)
     n_finest = r.ladder_ns[end]
     qois = isempty(r.qois) ? QoIResult[] : r.qois[end]
 
-    println(io, "### Quantities of interest (n = $(n_finest))\n")
+    label = report_resolution(case)
+    n_phrase = label == "n_cells" ? "n = $(n_finest)" : "n = $(n_finest) $(label)"
+    println(io, "### Quantities of interest ($(n_phrase))\n")
     if isempty(qois)
         println(io, "_QoI evaluation unavailable at this resolution._\n")
     else
@@ -241,7 +248,7 @@ function _write_member!(io, r::CaseReportResult)
         _md_table(
             io,
             vcat(
-                ["n_cells", "h"],
+                [label, "h"],
                 r.timings_recorded ? ["wall (s)"] : String[],
                 string.(norm_names),
             ),
@@ -266,6 +273,12 @@ function _write_member!(io, r::CaseReportResult)
             expected === nothing || print(io, ", expected $(expected)")
             println(io, ".\n")
         end
+        exact = report_exact(case)
+        exact === nothing || println(
+            io,
+            "No order: the discretization reproduces the reference, and every ",
+            "error of the assert-mode ladder is at most $(exact).\n",
+        )
     end
 
     println(io, "### Solver configuration\n")
@@ -323,6 +336,12 @@ function write_chapters(
         for r in members
             if length(members) > 1 || r.case.id != base
                 println(io, "## $(r.case.id) — $(r.case.title)\n")
+            end
+            # A member defined in a file of its own states its problem there.
+            member_file = joinpath(ROOT, "test", "verification", "cases", "$(r.case.id).jl")
+            if r.case.id != base && isfile(member_file)
+                member_banner = case_banner(member_file)
+                isempty(member_banner) || println(io, member_banner, "\n")
             end
             haskey(r.case.report, :note) && println(io, "_$(r.case.report.note)_\n")
             _write_member!(io, r)

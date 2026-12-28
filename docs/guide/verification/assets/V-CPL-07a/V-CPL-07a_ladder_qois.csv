@@ -1,0 +1,17 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-6",1.7490368350081553e-5,NaN,1.7490368350081553e-5,0.001,true
+20,"largest |top − the line's| / initial thickness, reltol 1.0e-6",7.486278957857806e-10,NaN,7.486278957857806e-10,9.999999999999999e-5,true
+20,"largest spread of the temperatures across the four columns, reltol 1.0e-6",1.318767317570746e-11,NaN,1.318767317570746e-11,1.0e-10,true
+20,"largest spread of the top across the four columns, reltol 1.0e-6",3.2959746043559335e-17,NaN,3.2959746043559335e-17,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-6",0.005010615195238701,NaN,0.005010615195238701,1.0,true
+20,"largest |T_section − T_line| over cells and output times, reltol 1.0e-8",5.869904953215155e-7,NaN,5.869904953215155e-7,1.0e-5,true
+20,"largest |top − the line's| / initial thickness, reltol 1.0e-8",1.0471450095916879e-10,NaN,1.0471450095916879e-10,1.0e-6,true
+20,"largest spread of the temperatures across the four columns, reltol 1.0e-8",8.185452315956354e-12,NaN,8.185452315956354e-12,1.0e-10,true
+20,"largest spread of the top across the four columns, reltol 1.0e-8",3.469446951953614e-17,NaN,3.469446951953614e-17,1.0e-12,true
+20,"largest scaled constraint residual of the section's run, reltol 1.0e-8",0.01684421735230607,NaN,0.01684421735230607,1.0,true
+20,"fall of the temperature difference, reltol 1.0e-6 over 1.0e-8",29.79668067794089,NaN,29.79668067794089,Inf,true
+20,"fall of the top difference, reltol 1.0e-6 over 1.0e-8",7.14922851112753,NaN,7.14922851112753,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-6",115.0,113.0,2.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-6",10.0,7.0,3.0,Inf,true
+20,"accepted steps, section against line, reltol 1.0e-8",238.0,270.0,32.0,Inf,true
+20,"rejected steps, section against line, reltol 1.0e-8",23.0,25.0,2.0,Inf,true

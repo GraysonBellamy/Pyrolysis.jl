@@ -1,0 +1,6 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+20,"accepted steps, section − line",0.0,NaN,0.0,0.5,true
+20,"rejected steps, section − line",0.0,NaN,0.0,0.5,true
+20,"largest |T_section − T_line| over cells and output times",1.0231815394945443e-12,NaN,1.0231815394945443e-12,1.0e-8,true
+20,"largest |outflow_section − outflow_line| over the output times, relative to the line's largest",7.885851173889948e-14,NaN,7.885851173889948e-14,1.0e-8,true
+20,"largest |peak pressure_section − peak pressure_line| over the output times, relative to the line's largest",2.4131254744609594e-15,NaN,2.4131254744609594e-15,1.0e-8,true

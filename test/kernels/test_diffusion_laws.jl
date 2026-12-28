@@ -131,9 +131,14 @@ end
     end
 end
 
-@testset "unequal masses and total coupled flow converge to continuum" begin
-    for (case, darcy, order) in ((:molar_mass, false, 1.8), (:pressure, true, 0.8))
+# Unequal molar masses converge at second order. Under a linear pressure the
+# two halves of a face, each at its mean pressure, meet at P*² = (Pl²+Pr²)/2
+# and pass the continuum's Darcy flux at the face exactly, to round-off; that
+# round-off grows as the pressure over its change across a cell.
+@testset "unequal masses converge to continuum; Darcy flow under a linear pressure is exact" begin
+    for (case, darcy) in ((:molar_mass, false), (:pressure, true))
         errors=Float64[]
+        scale=0.0
         for n in (8, 16, 32)
             s=snapshot(case, n; darcy)
             expected=hcat(
@@ -149,6 +154,7 @@ end
             )
             numerical=s.c.F_mass[3:4, s.faces]
             push!(errors, maximum(abs, numerical-expected))
+            scale=max(scale, maximum(abs, expected))
             if case===:molar_mass
                 # Equal wall mobility yields equimolar counterdiffusion, not
                 # zero total mass flux when molar masses differ.
@@ -156,7 +162,11 @@ end
                 @test minimum(vec(sum(numerical; dims = 1)))>1e-5
             end
         end
-        @test all(>(order), log2.(errors[1:2] ./ errors[2:3]))
+        if darcy
+            @test all(<=(3e-12*scale), errors)
+        else
+            @test all(>(1.8), log2.(errors[1:2] ./ errors[2:3]))
+        end
     end
 end
 

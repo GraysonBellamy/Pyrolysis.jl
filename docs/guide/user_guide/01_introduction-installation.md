@@ -20,12 +20,17 @@ justifies the mathematics.
 
 Pyrolysis.jl solves the coupled heat-transfer, reaction-kinetics, and
 gas-transport equations governing a one-dimensional (through-thickness) slab of
-decomposing material. You describe the composition by the per-component mass
+decomposing material; on meshes of two dimensions (a planar section, the
+meridian section of an axisymmetric body, or a polar cross-section) and of
+hexahedra the same `solve` runs conduction, reactions and gas transport, on a
+fixed mesh or on one that moves with the solid (gas transport on a moving mesh
+of two dimensions whose nodes keep to its columns; §6.8). You
+describe the composition by the per-component mass
 concentrations `ξ_j` (kg/m³) and the temperature `T` (K); the integrator carries,
 per cell, the component masses and an energy state (the temperature by default,
 or the cell's enthalpy inventory), and integrates them forward in time with stiff
 solvers from the SciML ecosystem (OrdinaryDiffEq.jl). Because the masses
-themselves are the states, mass is conserved exactly.
+themselves are the states, the discretization conserves mass exactly.
 
 The model is built on a cell-centered **finite-volume** discretization (see
 Technical Reference §13) on a mesh that can move with the solid, the
@@ -69,7 +74,7 @@ When transferring an existing model, work through the checks in this order:
 | Thermal boundaries and radiation | §§5.2–5.6 | §§7.8, 8.9, 12.11 |
 | Gas transport, storage and carried energy | §§7.5–7.7 | §9.12 |
 | Deformation and burnout criteria | Chapters 6 and 10 | §§10.11, 11.9, 14.8 |
-| Numerical controls and reported observables | §§9.5, 9.7–9.8, 12.6 | §§13.11, 15.14, 16.9 |
+| Numerical controls and reported observables | §§9.5, 9.7–9.8, 12.6 | §§13.11, 15.13, 16.9 |
 
 Matching a parameter name or an initial value is only a starting point.
 Check the resulting laws over the temperature and composition range of the
@@ -79,9 +84,34 @@ run, then compare the same physical observable.
 
 To set expectations up front, the model does **not** support:
 
-- Multi-dimensional (2D/3D) solves — a problem is one-dimensional through the
-  thickness. (The mesh and residual layers also build quadrilateral and
-  hexahedral meshes, but these are building blocks, not a supported solve path.)
+- In-depth radiation and burnout in two or three dimensions. A mesh of more
+  than one dimension runs conduction, reactions and gas transport, on a fixed
+  mesh or on one that moves in one of three ways: under the column closure,
+  every node keeping to its column; under the potential closure, between slip
+  walls; or, for verification, with a prescribed velocity over a solid that does
+  not react (§6.8.4). Planar and axisymmetric (r–z) sections are verified, fixed
+  and moving; meshes of hexahedra run on the same code, their steady conduction
+  alone verified by a case (V-HC-13; §6.8). An axisymmetric solve holds a body,
+  a material and loads that are symmetric about the axis: nothing that varies
+  around it, and a material conducting or passing gas along its axes only in a
+  frame that keeps the azimuth a principal direction (§6.8.5).
+- Gas transport, conduction along a material's axes and lateral shrinkage on a
+  moving mesh of two or three dimensions, other than on two dimensions under
+  the column closure (§6.8.4); a pooling film on any such mesh that moves
+  (§5.3.3).
+- A body of two or three dimensions that shrinks freely on several sides, with
+  no wall and no held end: the potential closure without walls runs, and its
+  velocities of least norm are not the body's mechanics (§6.8.4).
+- The part of a gas flux that runs along a face of a mesh of more than one
+  dimension: a mesh whose faces at the start carry the gas more than 1° off the
+  line between the cell centres is refused, and on a moving mesh, whose rows can
+  tilt further, a solve ends where they tilt or zigzag too far, which does not
+  bound the error of one that runs on (§6.8.4).
+- A layered material whose axes change from one layer to the next on a mesh of
+  more than one dimension (§6.8.5).
+- An interface with a contact resistance or a seal on a mesh of more than one
+  dimension (§6.8.4), and so there a region that holds gas meeting one that
+  holds none (§7.1.4).
 - A full two-temperature gas phase (the pore gas shares the matrix temperature
   and stores sensible heat at it — see Technical Reference §3).
 - Multi-reactant reactions — each reaction has one reactant by construction;
@@ -105,16 +135,22 @@ To set expectations up front, the model does **not** support:
 | 1D condensed-phase heat conduction | Always on | TR §7 |
 | Multi-component materials (solid / liquid / gas) | `SolidComponent`, `LiquidComponent`, `GaseousComponent` | TR §4 |
 | Temperature-dependent properties | `LinearProperty`, `PolynomialProperty`, `TableProperty`, … | TR §4 |
+| Conductivity, permeability and transfer per material axis (one wood along or across the grain); on a fixed mesh of two or three dimensions, and on one of two dimensions that moves under the column closure, conduction and gas transport along the material's axes in a frame that may turn from face to face (growth rings about a pith) and turns with the moving solid | `PerAxis` on `k`, `κ`, `λ`; `line_mesh(...; material_axis)`; `PyrolysisProblem(...; orientation)` with `grain_along`, `rings_about`, a 3 × 3 frame or a function of position | UG 3.3.4, UG 6.8.5, TR §4.4.11, TR §7.1.3 |
 | Multi-step Arrhenius kinetics | A tuple of `Reaction`s on the `Material` | TR §6 |
 | Moisture: two-way evaporation, condensation and sorption toward equilibrium | A tuple of `PhaseChange`s on the `Material`, with `CAST_SPRUCE`, `CAST_BEECH`, `FreeLiquid` or `ActivityFunction` | UG 4.14, TR §6.7 |
 | Effective (mixture) properties, mixing rules | `MixingSpec`, `MaterialMixing` | TR §5 |
 | Surface absorption / radiative transfer in the solid | `solve(...; radiation_model = …)` + `RadiativeFluxBC`, `RadiativeBC` | TR §8 |
-| Pressure-driven gas transport | Set `κ > 0` on a solid/liquid component | TR §9 |
+| Pressure-driven gas transport, on a line, on a fixed mesh of two or three dimensions and on a mesh of two dimensions that moves under the column closure | Set `κ > 0` on a solid/liquid component | TR §9, UG 6.8.4 |
 | Volume change, swelling, intumescence | Bulk density `ρ` of the condensed components (a light product swells) | TR §10 |
-| Lateral shrinkage / variable cross-section | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | TR §10 |
+| Lateral shrinkage / variable cross-section, on a line and on a mesh of quadrilaterals under the column closure | `lateral_shrinkage_law` on the `Material` (with `use_ale = true`) | UG 7.6, TR §10 |
 | Mesh moving with the solid (surface recession) | `solve(...; use_ale = true)` | TR §11 |
-| Planar, cylindrical, or spherical geometry | `coordinates` keyword of the mesh constructors | UG 6 |
+| Planar, cylindrical, or spherical geometry on a line; planar or axisymmetric (r–z) on a mesh of two dimensions | `coordinates` and `cross_section` keywords of the mesh constructors | UG 6.4, UG 6.8 |
+| Planar and axisymmetric sections of two dimensions: conduction, reactions and gas transport, isotropic or along a material's axes under an orientation, on a fixed mesh or on one that moves under the column closure; conduction and reactions on a mesh that moves under the potential closure; polar cross-sections; symmetry planes and slip walls at any angle; gas exchange through any boundary tag | `box_mesh`, `cell_mesh` (`coordinates = Cylindrical()` for r–z), `annulus_mesh`, `sector_mesh`; `BoundaryConditionSet(...; symmetry)`; `PyrolysisProblem(...; orientation)`; `solve(...; closure, slip)` | UG 6.8, UG 5.1.1, UG 5.11.6, TR §1.2.2 |
+| Fields of a 2D solve: snapshots, probes, profiles, boundary distributions, contours, VTK files | `solve(...; snapshots, snapshot_file, probes)`; `snapshot`, `probe`, `line_profile`, `boundary_distribution`, `contour`; `write_vtk` with `WriteVTK` | UG 9.4, UG 11.6 |
 | Burnout by cell deactivation | `solve(...; deactivation = true)` | UG 10, TR §14 |
+| Layered samples: regions, contact conductance, gas seals, components held per region | `regions` and `interfaces` of `PyrolysisProblem` (`Region`, `Contact`) | UG 7.1.4, TR §12.8.4 |
+| Boundary parameters of position and time | `AtFace((x, t) -> …)` in place of a number | UG 5.9, TR §12.7.5 |
+| Any boundary tags; a line heated at both ends | `line_mesh`'s `bottom`/`top`; `solve(...; surface, back)` | UG 5.1, UG 9.2, TR §12.9.1 |
 | Temperature or enthalpy as the energy state | `solve(...; energy_state = :enthalpy)` | UG 8, TR §3 |
 | Integrator and linear solver | `solve(...; integrator_policy = …)`, the linear solver being the policy's argument | UG 11, TR §15 |
 | Mass and energy conservation audit | `callback = ConservationRecorder()`, `conservation_audit` | UG 9, TR §16 |
@@ -126,11 +162,13 @@ appear:
 
 - The radiation models you can pass to `solve` are `SURFACE_ABSORPTION`, the
   default, and `RADIATIVE_TRANSFER`. `RADIATIVE_TRANSFER` needs a planar line and
-  a radiative condition on the exposed face, and refuses some inputs that surface
-  absorption takes (§5.6; Technical Reference §8.4.4).
-- **Burnout** (`deactivation = true`) removes cells whose condensed mass falls
-  below a fraction of their initial condensed mass, in events located inside
-  the step. The state keeps its size; an event is a discrete change of the
+  a radiative condition on an end of the line, where the radiation enters, and
+  refuses some inputs that surface absorption takes (§5.6; Technical Reference
+  §8.4.4).
+- **Burnout** (`deactivation = true`, on a line) removes cells whose reactive
+  inventory, the mass of the reactions' condensed reactants, falls below a
+  fraction of what they started with, in events located inside the step.
+  The state keeps its size; an event is a discrete change of the
   state, so a derivative of an output with respect to a parameter is taken by
   finite differences of whole solves (UG 10, UG 13, Technical Reference §14 and
   §17). Its verified envelope is stated in UG 10.
@@ -146,11 +184,14 @@ binding across both guides (see Technical Reference §1 and §2 for the full
 nomenclature).
 
 - The spatial coordinate is **`z`** (axial, through-thickness), in metres.
-- **`z = 0` is the bottom / substrate** (boundary tag `:bottom`).
-- **`z = L` is the top / exposed surface** (boundary tag `:top`).
+- **`z = 0` is the bottom / substrate** (boundary tag `:bottom` by default).
+- **`z = L` is the top / exposed surface** (boundary tag `:top` by default).
 - Heat enters from the **top**; charring materials shrink **downward**.
 - Cell 1 is at `z ≈ 0` (bottom); cell `n` is at `z ≈ L` (top).
 - Positive flux means transport in the **+z** direction (bottom → top).
+- On a mesh of two dimensions a node's position is `(x, y)` in planar
+  coordinates and `(r, z)` on the meridian section of an axisymmetric mesh,
+  with `r ≥ 0` and the faces on `r = 0` tagged `:axis` (§6.8).
 
 Key state and input units:
 
@@ -168,7 +209,7 @@ Key state and input units:
 | Activation energy | `E_i` | J·mol⁻¹ |
 | Heat of reaction | `h` | J·kg⁻¹ of reactant |
 | Permeability | `κ` | m² |
-| Cross-sectional area | `A` | m² |
+| Cross-section measure | `A` | m² on a planar line; m on a cylindrical line, sr on a spherical one; on a mesh of two dimensions m (the depth) or rad (the wedge angle) (§6.4.1) |
 
 > **Sign convention for the heat of reaction.** Internally Pyrolysis.jl uses
 > **`h > 0` = endothermic** (the reaction absorbs heat and cools the material) and
@@ -342,25 +383,28 @@ Commit both files to version control for any study you want to be reproducible.
 
 ## 1.6 Optional extensions (load-on-demand)
 
-Pyrolysis.jl keeps its core lightweight by declaring its plotting recipes as a
-**package extension**. The extension is wired to a *weak dependency* and
-activates automatically the moment you `using` its trigger package alongside
-`Pyrolysis` — you never call the extension explicitly. The relevant entries from
-the package's `Project.toml` are:
+Pyrolysis.jl keeps its core lightweight by declaring its plotting recipes and its
+VTK writer as **package extensions**. Each extension is wired to a *weak
+dependency* and activates automatically the moment you `using` its trigger package
+alongside `Pyrolysis` — you never call the extension explicitly. The relevant
+entries from the package's `Project.toml` are:
 
 ```toml
 [weakdeps]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [extensions]
 PyrolysisPlotsExt = "RecipesBase"
+PyrolysisVTKExt = "WriteVTK"
 ```
 
 | Extension | Trigger package(s) | What it provides |
 |---|---|---|
 | `PyrolysisPlotsExt` | `Plots` (or `RecipesBase`) | Plot recipes for `PyrolysisSolution` (`plot(sol; kind = …)`) |
+| `PyrolysisVTKExt` | `WriteVTK` | The method of `write_vtk(sol, path)`: VTK files of the snapshots of a solve on a mesh of two or three dimensions, for ParaView |
 
-It is not required for a basic solve. Install the trigger package into the same
+Neither is required for a basic solve. Install the trigger package into the same
 environment, then load it:
 
 ```julia
@@ -372,11 +416,15 @@ using Plots                      # activates PyrolysisPlotsExt → plot(sol; kin
 ```
 
 Without `Plots` loaded there is no `plot` function to call; the recipes are
-covered in UG 9.
+covered in UG 9. Without `WriteVTK` loaded, `write_vtk` raises an error naming
+the package to load (UG 11.6).
 
-The alternative linear solver needs no extension: the default `StructuredKLU()`
-is exported, and LinearSolve's `UMFPACKFactorization()` is passed as a policy's
-argument after `Pkg.add("LinearSolve")` and `using LinearSolve` (UG 8, UG 11).
+The linear solvers need no extension: the three structured solvers,
+`StructuredKLU()` (the default on a line), `StructuredUMFPACK()` (the default on
+a fixed mesh of two or three dimensions) and `SplitUMFPACK()` (the default on
+one that moves with the solid), are exported, and a LinearSolve
+factorization such as `UMFPACKFactorization()` is passed as a policy's argument
+after `Pkg.add("LinearSolve")` and `using LinearSolve` (UG 8, UG 11).
 Sensitivity analysis needs none either: it takes finite differences of ordinary
 `solve` calls (UG 13).
 
@@ -403,10 +451,14 @@ using Pkg
 Pkg.test("Pyrolysis")
 ```
 
-The whole suite takes a while. The environment variable `PYROLYSIS_TEST_GROUP`
-runs one part of it (`jacobian`, `burnout`, `outputs`, `other`, `domains`, or
-`all`, the default), and `PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
-spot checks (the Development page of the documentation).
+The test environment needs Julia 1.12 or newer: its type analysis loads JET 0.12,
+which no earlier Julia admits. The whole suite takes a while. The environment
+variable `PYROLYSIS_TEST_GROUP` runs one part of it (`jacobian`, `multid`,
+`solves`, `moving`, `kernels`, `burnout`, `policies`, `outputs`, `other`,
+`domains`, `domains_multid`, or `all`, the default), and
+`PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
+spot checks and the module suites' longest solves (the Development page of the
+documentation).
 
 For a real end-to-end check, run the minimal example in §1.8 — completing it
 with `retcode == :Success` is the strongest confirmation that conduction,
@@ -483,30 +535,43 @@ stable, user-facing API. The top-level exports cover:
   `AdiabaticBC`), the mass conditions (`ImpermeableBC`, `MassFluxBC`,
   `AmbientGasBC`, `GasReservoir`, `MassTransferFilm`, `AnalogyFilm`), the
   pressure conditions (`NeumannPressureBC`, `ConvectivePressureBC`),
-  the container `BoundaryConditionSet`; the blowing models of `ConvectiveBC`
+  the container `BoundaryConditionSet` with `thermal_condition` and
+  `mass_condition`, which read the condition of any tag, and `AtFace`, a
+  parameter of the face position and time; the blowing models of `ConvectiveBC`
   (`AbstractBlowingModel`, `NoBlowing`, `CouetteFilm`, `PropertyRatioFilm`,
   `PoolingFilm`, `FunctionBlowing`) with the gas data and helpers they read
-  (`GasSpecies`, `NITROGEN`, `nasa7_heat_capacity`, `eucken_viscosity`,
+  (`GasSpecies`, `NITROGEN`, `AIR`, `OXYGEN`, `ARGON`, `CARBON_DIOXIDE`,
+  `WATER_VAPOUR`, `nasa7_heat_capacity`, `eucken_viscosity`,
   `fuller_diffusivity`, `BlowingFace`, `blowing_state`, `blowing_ratio`,
   `blowing_factor`); and `background_gas_concentration` for pore-air
   initialization in lumped gas transport problems.
+- **Properties per material axis:** `PerAxis` and `along_axis` (§3.3.4), and
+  the orientations of a material's axes on a mesh of two or three dimensions,
+  `grain_along` and `rings_about` (§6.8.5).
 - **Radiation models:** `RadiationModel`, `SURFACE_ABSORPTION`, `RADIATIVE_TRANSFER`; the
   heater distributions `AngularDistribution`, `Diffuse`, `Collimated`, `Cone`.
 - **The mesh:** `uniform_mesh`, `stretched_mesh`, `line_mesh`, `box_mesh`,
-  `cell_mesh`, the coordinate systems `Planar`, `Cylindrical`, `Spherical`, and
-  the mesh's parts `MeshTopology`, `MeshGeometry`.
-- **Problem and solve:** `PyrolysisProblem`, `PyrolysisSolution`,
+  `cell_mesh`, `annulus_mesh`, `sector_mesh`, the coordinate systems `Planar`,
+  `Cylindrical`, `Spherical`, and the mesh's parts `MeshTopology`,
+  `MeshGeometry`.
+- **Problem and solve:** `PyrolysisProblem`, its `Region`s and the `Contact`s
+  between them, `PyrolysisSolution`,
   `SolverStatistics`, `validate_problem`, `solve`, `setup`, `integrate`,
   `PreparedProblem` (the set-up problem `setup` returns and `integrate` runs, for
-  custom loops, UG 11), and `parameter_sweep`.
+  custom loops, UG 11), and `parameter_sweep`; the snapshots a solve on a mesh of
+  two or three dimensions keeps, `SnapshotStore`, `snapshot`, `snapshot_times` and
+  `open_snapshots` (UG 8.12, UG 9.4).
 - **The mesh correction and the integrator:** `NoCorrection`,
   `EquidistributionCorrection`, `ActivationTime`, `PrescribedCorrection` (UG 8,
   UG 10); the integrator policies `default_policy`, `rodas5p_policy`,
-  `fbdf_policy`, `kencarp4_policy`, and the linear solver `StructuredKLU` (UG 11).
+  `fbdf_policy`, `kencarp4_policy`, and the linear solvers `StructuredKLU`,
+  `StructuredUMFPACK` and `SplitUMFPACK` (UG 11).
 - **The solution's accessors and the conservation audit:** `succeeded`,
-  `completed`, `get_profile`, `interior_events`, `GasDiagnostics`,
-  `get_gas_composition`, `get_boundary_exchange`, `ConservationRecorder`,
-  `conservation_audit`, `gas_species_audit` (UG 9).
+  `completed`, `get_profile`, `interior_events`, `displaced_residue`,
+  `GasDiagnostics`, `get_gas_composition`, `get_boundary_exchange`,
+  `ConservationRecorder`, `conservation_audit`, `gas_species_audit`; on a mesh of
+  two or three dimensions `probe`, `line_profile`, `boundary_distribution`,
+  `contour`, and `write_vtk`, whose method the VTK extension supplies (UG 9).
 
 Anything not exported at the top level remains reachable in one of two ways:
 
@@ -533,11 +598,15 @@ reach it through its submodule.
 A couple of practical notes you will encounter later in the guide:
 
 - The simulation modes — a fixed or moving mesh, the radiation rows, lumped or
-  lumped gas transport, the energy state, the variable cross-section — are
+  dusty-gas transport, the energy state, the variable cross-section — are
   not types you pick. `setup` decides them from the material (a permeable
   component selects gas transport, a `lateral_shrinkage_law` the
-  cross-section rows) and from the `solve` keywords (`use_ale`,
-  `radiation_model`, `energy_state`, `deactivation`) (UG 7).
+  cross-section rows), from the problem (on a mesh of two or three dimensions
+  its `orientation`, on a fixed one whether its faces are aligned with the
+  transport, and on a moving one of two dimensions whether it declares its
+  columns, §6.8.4) and from the `solve` keywords (`use_ale`,
+  `radiation_model`, `energy_state`, `deactivation`, and on a mesh of two or
+  three dimensions `closure` and `slip`) (UG 7).
 - Symbols reached through `Internal` or a submodule are **not** part of the stable
   public API and may change between minor releases. Prefer the top-level exports
   in production code; treat `Internal` as an escape hatch.
@@ -561,7 +630,7 @@ with:
 | `examples/07_douglas_fir_cone.jl` | Douglas fir, 12 mm, at 75 kW/m²: five-step kinetics, the two-way phase change of the moisture on the CAST spruce isotherm with its vapour starting in equilibrium and a humid ambient, gas transport with background pore air, surface absorption, a moving mesh |
 | `examples/08_gas_transport.jl` | Lumped and dusty-gas transport with a finite reservoir film |
 | `examples/08_pressure_treated_wood_cone.jl` | Pressure-treated wood with multi-step Arrhenius kinetics, transcribed from ThermaKin with its one-way drying step |
-| `examples/convergence_douglas_fir.jl` | Grid-convergence study (uses `Distributed`) |
+| `examples/convergence_douglas_fir.jl` | Grid-convergence study of the Douglas fir line at 50 kW/m² (uses `Distributed`); it includes the deck `examples/douglas_fir_deck.jl`, which defines the Douglas fir material and the problems built on it (`douglas_fir_line`, the planar section `douglas_fir_section` of §5.11.6, the solve keywords `DOUGLAS_FIR_SOLVE`) and runs nothing itself |
 | `examples/export_results_csv.jl` | Writes a solution's series and profiles to CSV files |
 
 The subdirectories hold larger studies: `inverse_analysis/` (fitting white-pine

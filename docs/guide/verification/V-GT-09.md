@@ -26,10 +26,10 @@ the pore pressures guard the inventories. The friction equations also sum to
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
 | trace flux | -3.335e-07 | -3.333e-07 | 0.0008259 | 0.005 | yes |  |
-| trace exponential profile | 4.235e-16 | — | 4.235e-16 | 1e-13 | yes |  |
-| trace scaled by 1e-12 stays proportional | 5.551e-16 | — | 5.551e-16 | 1e-13 | yes |  |
+| trace exponential profile | 3.176e-16 | — | 3.176e-16 | 1e-13 | yes |  |
+| trace scaled by 1e-12 stays proportional | 4.441e-16 | — | 4.441e-16 | 1e-13 | yes |  |
 | absent species stays absent | 0 | — | 0 | 2.225e-308 | yes |  |
-| multicomponent Graham relation | -9.331e-15 | — | 9.331e-15 | 1e-12 | yes |  |
+| multicomponent Graham relation | 2.974e-14 | — | 2.974e-14 | 1e-12 | yes |  |
 | isobaric solution | 1.164e-10 | — | 1.164e-10 | 1e-09 | yes |  |
 
 ![V-GT-09 composition](assets/V-GT-09/V-GT-09_composition.png)
@@ -42,10 +42,10 @@ the pore pressures guard the inventories. The friction equations also sum to
 
 | n_cells | h | wall (s) | flux |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.4179 | 0.006633 |
-| 40 | 0.025 | 1.002 | 0.003309 |
-| 80 | 0.0125 | 2.293 | 0.001653 |
-| 160 | 0.00625 | 5.211 | 0.0008259 |
+| 20 | 0.05 | 0.4653 | 0.006633 |
+| 40 | 0.025 | 1.096 | 0.003309 |
+| 80 | 0.0125 | 2.562 | 0.001653 |
+| 160 | 0.00625 | 5.846 | 0.0008259 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 

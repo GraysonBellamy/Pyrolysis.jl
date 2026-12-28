@@ -5,7 +5,9 @@ Pyrolysis.jl solves *before* it is discretized, and the discrete unknowns that c
 it. We introduce the continuum state (temperature $T$ and component mass
 concentrations $\xi_j$), the integrated unknowns of every cell (the component masses
 $m_{j,i}$ and one energy state), and the further unknowns carried only when their
-physics is on (node positions and velocities on a moving mesh, the face fluxes of
+physics is on (node positions and velocities on a moving mesh, with one multiplier per
+cell in the velocities' place where a closure moves a mesh of more dimensions, the face
+fluxes of
 the radiation field under radiative transfer, the conversion-history pair and the
 cross-section rows under a lateral-shrinkage law), then derive each conservation law: condensed-phase mass,
 per-species transport, the energy balance and the temperature equation it implies, the
@@ -24,9 +26,9 @@ them:
 1. **Flux positivity.** A face flux is the transport of its quantity per unit face
    area along the face normal, and the normal points from the face's owner cell to its
    neighbour, out of the domain on a boundary face. On a line every interior face and
-   the top face ($z=L$, tag `:top`) have their normal along $+z$, so a positive flux
+   the top face ($z=L$, tag `:top` by default) have their normal along $+z$, so a positive flux
    moves the quantity from the bottom/substrate toward the exposed surface; the bottom
-   face ($z=0$, tag `:bottom`) has its normal along $-z$, so a positive flux there is
+   face ($z=0$, tag `:bottom` by default) has its normal along $-z$, so a positive flux there is
    an outflow through the back.
 2. **Divergence positivity.** The discrete divergence
    $(\nabla\cdot\boldsymbol F)_i = (1/V_i)\sum_{f\in\partial i} s_{if}A_f F_f$, with
@@ -55,7 +57,13 @@ exchanges heat and mass with its surroundings through two boundaries: the **top*
 physical picture is a slab in a cone calorimeter, a TGA/DSC/MCC sample idealized as a
 thin film, or a charring/intumescing solid. The transverse plane is not resolved; all
 lateral effects (lateral shrinkage, swelling of the cross-section) are folded into the
-scalar area $A(t)$ via the law of §3.6 and §10.
+scalar area $A(t)$ via the law of §3.6 and §10. A mesh of two dimensions resolves a
+second coordinate (§1.2.2), a planar section or the meridian section $(r,z)$ of a body
+of revolution (§13.2.5, §13.2.6); it exchanges heat through each of its boundary tags
+under that tag's conditions, and gas as well where it is fixed or the column closure moves
+it (§9.4, §12.7), and its
+cross-section measure, the depth or the wedge angle, is a constant of the mesh, but for a
+planar section's depth under a lateral shrinkage law (§10.6).
 
 The condensed phase is a **multi-component, multi-reaction mixture**. Each component
 $j \in \{1,\dots,N_C\}$ is one of three phases — solid, liquid, or gas — encoded at
@@ -110,7 +118,10 @@ layout from the problem and the solve keywords; §15.1):
 - **Node positions** $z_n$ [m] and **node velocities** $w_n$ [m·s⁻¹],
   $n=1,\dots,n+1$, on a moving mesh (`use_ale = true`). The positions are differential
   unknowns, $dz_n/dt = w_n$; the velocities are algebraic, each held by the volume
-  balance of one cell (§3.6.3, §11.3).
+  balance of one cell (§3.6.3, §11.3). Where a closure moves a mesh of more dimensions
+  one algebraic **multiplier** $\phi_i$ per cell stands in the velocities' place, and on
+  request every cell carries its **deformation gradient** $\mathbf F_i$, differential
+  (§11.3.5).
 - **Face fluxes of the radiation field** [W·m⁻²] under `RADIATIVE_TRANSFER`: the two
   hemispherical fluxes $I^-_f$, $I^+_f$ of every face and one beam $I_{h,f}$ per
   direction of a collimated or cone heater, algebraic unknowns that satisfy the exact
@@ -607,10 +618,12 @@ closes exactly in both, to round-off in the inventory form and at the integrator
 order in the temperature form (§16.5.2). On a gasifying PMMA column (5 mm, 20 cells,
 a 50 kW·m⁻² heat flux with re-radiation, 120 s, `abstol = 1e-8`, `reltol = 1e-6`),
 audited with `ConservationRecorder` and `conservation_audit`, the relative energy
-defect is $5.1\times10^{-5}$ in the temperature form and $1.6\times10^{-6}$ in the
-inventory form, and the final surface temperatures differ by $4\times10^{-4}$ K; both
-defects include the recorder's quadrature of the rates on the step interpolant
-(§16.5.3), which is why the inventory form's is not at round-off.
+defect of the temperature form is $5.1\times10^{-5}$, which includes the recorder's
+quadrature of the rates on the step interpolant (§16.5.3), and the final surface
+temperatures of the two forms differ by $4\times10^{-4}$ K. In the inventory form the
+recorder integrates the rates by the integrator's own quadrature over each step's
+stages, and the energy defect is the residual of the stage solves, round-off under the
+default Rodas5P (§16.5.3).
 
 The absolute tolerances follow the unknown: a temperature row takes `abstol` [K]; an
 enthalpy row takes $\varepsilon_m\,m^s_i(0)\,c_{p,\mathrm{ref}}\,$`abstol` [J], so that a
@@ -635,7 +648,11 @@ $\phi=1-\sum_{S\cup L}\xi_j/\rho_{i,j}(T)$ and
 $p_j=\xi_jRT/(M_j\phi)$ define the intrinsic pore state. The gas EOS is
 algebraic; gas storage remains in the evolved species inventories. It is
 evaluated even with impermeable boundaries and zero transport coefficients.
-For lumped transfer, $J_j^D=-\Lambda M_j\nabla p_j/(RT)$.
+For lumped transfer, $J_j^D=-\Lambda M_j\nabla p_j/(RT)$. With the gas transfer
+coefficient given per material axis (§4.4.11), on a mesh of more dimensions under the
+material's frame $\hat{\mathbf e}_a$, the flux is
+$\mathbf J_j^D=-\frac{M_j}{RT}\sum_a\lambda_a\,\hat{\mathbf e}_a(\hat{\mathbf e}_a\cdot\nabla p_j)$,
+$\lambda_a$ the coefficient along axis $a$ (§9.2.1).
 
 ### 3.4.2 Physical and trial pore states
 
@@ -650,9 +667,12 @@ pressure-aware controller and current gas guard scale are described in §9.10.
 
 ## 3.5 Gas-phase momentum: Darcy's law
 
-Both gas models include $v_D=-\kappa\nabla P/\mu$ and transport each species
-with its donor intrinsic density $\rho_j^g=\xi_j/\phi$. The donor's own
-porosity and temperature define this density. $\kappa=0$ closes this mechanism;
+Both gas models include $v_D=-\kappa\nabla P/\mu$, under a permeability given per
+material axis on a mesh of more dimensions
+$\mathbf v_D=-\frac1\mu\sum_a\kappa_a\,\hat{\mathbf e}_a(\hat{\mathbf e}_a\cdot\nabla P)$
+(§9.2), and transport each species
+with its intrinsic density $\rho_j^g=\xi_j/\phi$. Each half cell carries the donor's
+composition and temperature at the half's mean pressure (§9.7.2). $\kappa=0$ closes this mechanism;
 wall transfer can still conduct. Material interfaces match total species flux
 through an interface pressure state, including legal wall-only/Darcy-only
 layer pairs. The common interface thermal state also supplies carried
@@ -817,10 +837,11 @@ clamped into $[-10^{-3}, 1+10^{-3}]$ (the identity on every physical conversion)
 $\sum_i m_{\mathrm{dry},i}$ is smoothly floored at $10^{-8}$ of its initial value. The
 law must be positive and finite on that interval and equal one at zero conversion,
 which `LateralShrinkage` checks when the problem is set up; a lateral-shrinkage law
-needs a moving mesh (`use_ale = true`) and planar coordinates. The two rows read every
+needs a moving mesh (`use_ale = true`): a line in planar coordinates, or a mesh of
+quadrilaterals under the column closure (§10.6). The two rows read every
 cell's history pair (the second also their rates): they are the system's only dense
 rows, and their Jacobian rows are assembled from six column sums after the colored pass
-(§15.9). The lateral-shrinkage law, its identity/linear-shrink/swell variants, and the
+(§15.8). The lateral-shrinkage law, its identity/linear-shrink/swell variants, and the
 first-principles-vs-empirical discussion are in §10.
 
 > **Implementation notes.** The cross section is `LateralShrinkage`, its rows
@@ -834,8 +855,9 @@ first-principles-vs-empirical discussion are in §10.
 ## 3.7 Closure inventory: which constitutive law closes each equation
 
 The PDE system of §3.1.3 is incomplete until every flux and source is expressed in terms
-of the state — the masses and the energy state, and the node positions and velocities,
-radiative face fluxes, history pair and cross-section unknowns where they are carried. The
+of the state — the masses and the energy state, and the node positions and velocities (or
+the closure's multipliers), radiative face fluxes, history pair and cross-section
+unknowns where they are carried. The
 table below inventories the closures and points to the chapter where each is derived.
 This is the contract that makes the residual a *pure function* of the state.
 
@@ -853,13 +875,13 @@ This is the contract that makes the residual a *pure function* of the state.
 | Radiation source $Q_{\mathrm{rad}}$ | radiation model | surface balance / gray two-stream face fluxes with exact cell integration | §8 |
 | Gas enthalpy flux | conservative face flux | interior face-temperature closure; outward surface enthalpy and specified incoming reservoir enthalpy | §7, §12 |
 | Wall and molecular gas flux | lumped transfer or dusty-gas friction | partial-pressure driving force, one consistent face pressure, total-flux interface matching | §9 |
-| Gas advective flux | donor pore density × Darcy velocity | $p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
+| Gas advective flux | donor composition at the half cell's mean pressure × Darcy velocity | $\frac{P_{up}+\max(P_{down},0)}{2P_{up}}\,p_{j,up}M_jv/(RT_{up})$ in each half-cell | §9 |
 | Pressure $P$ | ideal gas in pores | $N(\xi,T)/\varphi$ | §9 |
 | Porosity $\varphi$ | intrinsic density | $1-\sum_{S/L}\xi_j/\rho_{i,j}$, smoothly floored at $10^{-12}$ where divided by | §5 |
-| Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$, interface pressure from total species-flux continuity | §9 |
+| Gas velocity $v_g$ | Darcy | $-(\kappa/\mu)\nabla P$, half-cell mobility $\kappa/\mu$ along the face normal, interface pressure from total species-flux continuity | §9 |
 | Effective $k_{\mathrm{eff}},\lambda_{\mathrm{eff}},\kappa_{\mathrm{eff}},\varepsilon_{\mathrm{eff}},a_{\mathrm{eff}},\alpha_{\mathrm{eff}}$ | mixing rules | parallel/series/weighted/Bruggeman/Carman–Kozeny | §5 |
 | Volume-change rate $\theta$ | condensed-volume continuity | $\sum_{S\cup L}\omega_j/\rho_j$, constant $\rho_j$, reaction and phase-change sources only | §10 |
-| Node velocity $w$ | balance rows | $0=A_{i+1}(w-c)_{i+1}-A_i(w-c)_i-(\theta_i-\theta_A)V_i$, $0 = w_1$ | §11.3.2, (11.9)–(11.10) |
+| Node velocity $w$ | balance rows on a line; one multiplier per cell on a mesh of more dimensions | $0=A_{i+1}(w-c)_{i+1}-A_i(w-c)_i-(\theta_i-\theta_A)V_i$, $0 = w_1$; on more dimensions the velocities of least lumped-volume norm that satisfy every live cell's volume balance, along the columns (column closure) or in every direction left free (potential closure) | §11.3.2, (11.9)–(11.10); §11.3.5 |
 | Node correction $c$ | equidistribution | installed by `setup`'s rule, or given | §11.7 |
 | Cross-section $A$, $\theta_A$ | algebraic rows | $A=A_0\,\mathrm{law}(\bar\chi_c)$, $\theta_A = \frac{d}{dt}\log\mathrm{law}(\bar\chi_c)$ | §10, §11.3.3 |
 | Boundary fluxes $q_{\mathrm{BC}}, J_{j,s}, v_{g,s}$ | thermal/mass/pressure BCs | surface Newton balance, film resistance, outward Darcy velocity | §12 |
@@ -998,14 +1020,21 @@ regimes. The most important, with the section that quantifies or discusses each:
   ThermaKin, is not implemented: a `Reaction` holds one reactant, one order and an
   implicit unit mass stoichiometry (§6). There is also no temperature-dependent $A$ or pressure
   dependence, and no distributed-activation-energy tooling.
-- **Scalar lateral shrinkage.** Radial deformation is captured only through the single
-  scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4); there is no resolved transverse
-  coordinate, so genuinely 2D/axisymmetric effects (ThermaKin's cylindrical Laplacian
-  applied to a shrinking sample) are not represented. The functional form of
+- **Scalar lateral shrinkage.** Lateral deformation is captured only through the single
+  scalar $A(t)=A_0\,\mathrm{law}(\bar\chi)$ (§3.6.4): the area of a line, and on a mesh of
+  two dimensions under the column closure the uniform stretch $\lambda_A=(A/A_0)^{1/2}$
+  across the columns, taken by a planar section's depth too (§10.6, §11.3.3). A meridian
+  section resolves the radial coordinate of conduction, the cylindrical operator
+  $(1/r)\,\partial_r(r\,k_r\,\partial_rT)+\partial_z(k_z\,\partial_zT)$ included
+  ($k_r=k_z=k$ for an isotropic material; distinct for a material conducting per axis
+  under an orientation whose axes lie along $r$ and $z$, §7.1.3), and that of gas
+  transport, on a fixed mesh or on one that moves under the column closure; under the
+  potential closure or a prescribed mesh velocity it moves with isotropic conduction and
+  no gas transport (§11.3.5, §13.2.6). A shrinking axisymmetric sample with deactivation
+  is not represented, deactivation being a line's (§1.2.2). The functional form of
   $\mathrm{law}(\chi)$ is user-supplied and largely empirical; a first-principles
   closure (e.g. percolation-based) is an open question (§10). Cross-section collapse is
   excluded only by requiring the law to be positive on $[-10^{-3}, 1+10^{-3}]$.
-
-These limitations are inherited by every downstream chapter; where a later chapter
-relaxes or quantifies one of them (e.g. §16 for the mass and energy ledgers, §18 for
-regime-validity checks), the cross-reference is given there.
+- **Two-point gas flux on more dimensions.** The gas crosses a face by the two-point flux
+  between the cell centres; the part that runs along the face is left out, and grows
+  with the tilt of the rows of a mesh that moves (§13.6.1).

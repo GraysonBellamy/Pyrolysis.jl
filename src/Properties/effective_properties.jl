@@ -251,6 +251,9 @@ This is solved iteratively using Newton-Raphson.
 - `tol`: Convergence tolerance (default: 1e-10)
 - `maxiter`: Maximum iterations (default: 100)
 
+Either tuple may hold numbers of more than one type (a dual number beside a
+constant): each is promoted to one type first.
+
 # Returns
 - `k_eff`: Effective property value
 
@@ -373,6 +376,15 @@ k_eff = bruggeman_effective_property(v, k)  # ≈ 2.261 (between series = 1.370 
 
     return max(k_eff, zero(W))
 end
+
+# Fractions or properties of more than one number type, as a derivative pass
+# gives where one component's law depends on temperature and another's is a
+# constant (a dual number beside a `Float64`): promoted to one type each.
+@inline bruggeman_effective_property(
+    v::Tuple{Vararg{Real,NC}},
+    k::Tuple{Vararg{Real,NC}};
+    kwargs...,
+) where {NC} = bruggeman_effective_property(promote(v...), promote(k...); kwargs...)
 
 # Helper to extract conductivities as tuple for Bruggeman
 @generated function _conductivity_tuple(T, comps::Tuple, ::Val{NC}) where {NC}

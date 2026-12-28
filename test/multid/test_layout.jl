@@ -109,25 +109,43 @@ end
     mesh = D == 2 ? box_mesh(0:0.5:1.0, 0:0.25:1.0) : box_mesh(0:0.5:1.0, 0:1.0, 0:0.5:1.0)
     topo = mesh.topology
     NC = 2
-    for moving in (false, true)
-        l = StateLayout(NC, topo, EnthalpyState(); moving, unknowns)
+    # In more than one dimension a variable cross section is that of a mesh of
+    # quadrilaterals its closure moves by multipliers.
+    lateral = D == 2 && unknowns === :multipliers
+    for (moving, chi) in ((false, false), (true, false), (true, true))
+        chi && !lateral && continue
+        l = StateLayout(NC, topo, EnthalpyState(); moving, unknowns, chi)
         @test dimension(l) == D
+        @test has_chi(l) == has_history(l) == chi
         @test n_nodes(l) == n_nodes(topo)
         rows = Int[]
         for i = 1:n_cells(topo)
             append!(rows, (mass_index(l, i, j) for j = 1:NC))
             push!(rows, energy_index(l, i))
+            chi && append!(rows, (history_index(l, i, 1), history_index(l, i, 2)))
             moving && unknowns === :multipliers && push!(rows, multiplier_index(l, i))
         end
         for nd = 1:n_nodes(topo), k = 1:D
             moving && push!(rows, position_index(l, nd, k))
             moving && unknowns === :velocities && push!(rows, velocity_index(l, nd, k))
         end
+        chi && push!(rows, area_index(l), lateral_rate_index(l))
         @test sort(rows) == collect(1:state_length(l))
         d = is_differential(l)
         algebraic =
             moving ? (unknowns === :velocities ? D * n_nodes(topo) : n_cells(topo)) : 0
-        @test count(!, d) == algebraic
+        @test count(!, d) == algebraic + 2chi
+        if chi
+            # The area and the lateral rate follow the last block: two coordinates a
+            # node; the masses, the energy, the history pair and the multiplier a cell.
+            blocks = 2 * n_nodes(topo) + (NC + 1 + 2 + 1) * n_cells(topo)
+            @test (area_index(l), lateral_rate_index(l)) == (blocks + 1, blocks + 2)
+            @test !d[area_index(l)] && !d[lateral_rate_index(l)]
+            @test all(
+                i -> d[history_index(l, i, 1)] && d[history_index(l, i, 2)],
+                1:n_cells(topo),
+            )
+        end
         # A cell's block follows the blocks of its nodes.
         for i = 1:n_cells(topo), nd in topo.cells[i].nodes
             moving && @test position_index(l, nd, D) < mass_index(l, i, 1)

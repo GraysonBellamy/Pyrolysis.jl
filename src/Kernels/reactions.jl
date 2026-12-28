@@ -26,20 +26,49 @@ what it started as; it is zero for a first-order reaction, which does not read
 it, and for any other where the cell holds none of the lineage, which leaves its
 rate and heat zero there. `C` is whether any reaction has such an order; if none
 does, no cell reads its references.
+
+`eligible` says in which cells each reaction may run (reactions × cells): a
+reaction contributes nothing in a cell that does not hold its reactant
+([`ComponentMask`](@ref)), whatever its rate at zero reactant. `nothing` when
+every cell holds every component.
 """
-struct ReactionKernel{C} <: Kernel
+struct ReactionKernel{C,E<:Union{Nothing,Matrix{Bool}}} <: Kernel
     limiter::DepletionLimiter
     reference::Matrix{Float64}
+    eligible::E
 end
 
 """
-	ReactionKernel(material, reference)
+	ReactionKernel(material, reference, mask = nothing)
 
-The reaction kernel with the material's depletion limiter and the references
-of its reactions.
+The reaction kernel with the material's depletion limiter, the references of
+its reactions, and the cells in which each may run under the
+[`ComponentMask`](@ref) `mask`.
 """
-ReactionKernel(material::Material, reference::Matrix{Float64}) =
-    ReactionKernel{needs_lineage(material)}(material.depletion_limiter, reference)
+ReactionKernel(material::Material, reference::Matrix{Float64}, mask::ComponentMask) =
+    ReactionKernel{needs_lineage(material),Matrix{Bool}}(
+        material.depletion_limiter,
+        reference,
+        [
+            holds(mask, rxn.reactant, i) for
+            rxn in material.reactions, i in axes(mask.held, 2)
+        ],
+    )
+ReactionKernel(material::Material, reference::Matrix{Float64}, ::Nothing = nothing) =
+    ReactionKernel{needs_lineage(material),Nothing}(
+        material.depletion_limiter,
+        reference,
+        nothing,
+    )
+
+# The rates of the reactions that may not run in cell `i` set to zero.
+@inline _ineligible!(rates, ::Nothing, i) = nothing
+@inline function _ineligible!(rates, eligible::Matrix{Bool}, i)
+    @inbounds for r in axes(eligible, 1)
+        eligible[r, i] || (rates[r] = zero(eltype(rates)))
+    end
+    return nothing
+end
 
 # The reference concentrations of the reactions in cell `i` of volume `V`.
 @inline _references(::ReactionKernel{false}, i, V, ::Val{NR}) where {NR} =
@@ -71,6 +100,7 @@ function contribute!(
         ξ_ref = _references(kernel, i, V, Val(NR))
         evaluate_reactions!(c.rates, c.heats, ξ, T, material, kernel.limiter, ξ_ref)
         apply_vapour_limits!(c.rates, material.reactions, ξ, T, ds.φ[i])
+        _ineligible!(c.rates, kernel.eligible, i)
         species_source_terms!(c.species, c.rates, material)
         for j = 1:NC
             c.S_mass[j, i] += c.species[j] * V

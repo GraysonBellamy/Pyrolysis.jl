@@ -486,13 +486,35 @@ mass_density(r::Run) = isempty(r.mass) ? r.rho : r.mass[1] / 1000 / (1 + r.mc) /
 deck(species::AbstractString) = TOML.parsefile(joinpath(DECKS, species * ".toml"))
 
 """
-The deck of a run: the species' deck, along the grain with the entries of its
-`[along]` table in place of the top level's (the density, the permeability,
-the transfer coefficient `lambda` and the conductivity table `k_T_C`, `k`,
-`rho_k`).
+    deck(d, grain)
+    deck(r::Run)
+
+The deck of a grain direction: the species deck `d` across the grain, and
+along it with the entries of its `[along]` table in place of the top level's
+(the density, the permeability, the transfer coefficient `lambda` and the
+conductivity table `k_T_C`, `k`, `rho_k`). `deck(r)` is the deck of the run's
+grain direction.
 """
-deck(r::Run) =
-    r.grain === :along ? merge(deck(r.species), deck(r.species)["along"]) : deck(r.species)
+deck(d::AbstractDict, grain::Symbol) = grain === :along ? merge(d, d["along"]) : d
+deck(r::Run) = deck(deck(r.species), r.grain)
+
+"""
+The factors on the incident flux and on the conductivity fitted to the dry runs
+of the species, `(along, across)`, each a table of `flux_factor` and
+`k_factor`: calibration.toml's `<species>_along` along the grain and
+`<species>` across it, or 1 in a direction without dry runs.
+"""
+function calibration(species::AbstractString)
+    c = TOML.parsefile(CALIBRATION)
+    none = Dict("flux_factor" => 1.0, "k_factor" => 1.0)
+    return (along = get(c, species * "_along", none), across = get(c, species, none))
+end
+
+"""
+A property along the grain, material axis 1, and across it, axes 2 and 3
+([`PerAxis`](@ref)).
+"""
+grain_axes(along, across) = PerAxis(along, across, across)
 
 # Piecewise linear, held constant outside the table.
 function interp(xs::AbstractVector, ys::AbstractVector, x::Real)
@@ -606,54 +628,82 @@ const ONE_WAY = (λ = 5e-7, ambient_rh = 0.0)
 const IWOOD, IWATER, IVAPOUR, IAIR = 1, 2, 3, 4
 
 """
-    material(d; law, κ, λ = 1.5e-6, sorption = 1.0, k_rule = PARALLEL,
-             A_scale = 1.0, k_scale = 1.0, exchange_rate = 1e3,
-             tortuosity = nothing)
+    material(d, grain; ρ, law, κ = nothing, κ_scale = 1.0, λ = nothing,
+             k_scale = 1.0, k_factor = (along = 1.0, across = 1.0),
+             sorption = 1.0, k_rule = PARALLEL, A_scale = 1.0,
+             exchange_rate = 1e3, tortuosity = nothing)
 
-The deck's wood. `law = :dry` gives the dry wood alone (thermal model only);
-otherwise dry wood, bound water, water vapour and pore air. Under a law of
-`PHASE_CHANGE_LAWS` the water and its vapour exchange two ways toward
-equilibrium at the rate `exchange_rate` [1/s], with the wood the sorbing
-solid; under a law of `LAWS` the water desorbs one way by that rate law.
-The dry wood conducts by [`k_across`](@ref), or by [`k_along`](@ref) when the
-deck holds the along-grain table (`deck(r)` of an along-grain run).
+The wood of the species deck `d` at the dry density `ρ` [kg/m³], for a run
+with the grain `grain` (`:across` or `:along`) the heat flux. `law = :dry`
+gives the dry wood alone (thermal model only); otherwise dry wood, bound
+water, water vapour and pore air. Under a law of `PHASE_CHANGE_LAWS` the water
+and its vapour exchange two ways toward equilibrium at the rate
+`exchange_rate` [1/s], with the wood the sorbing solid; under a law of `LAWS`
+the water desorbs one way by that rate law.
+The dry wood's conductivity, Darcy permeability [m²] and lumped vapour
+transfer coefficient [m²/s] take one value per material axis
+([`grain_axes`](@ref)), each from the deck of its grain direction
+(`deck(d, :along)`, `deck(d, :across)`): the wood conducts by
+[`k_along`](@ref) along the grain and by [`k_across`](@ref) across it, both at
+`ρ` and each multiplied by its direction's `k_factor`; the permeability is the
+deck's `permeability` and the transfer coefficient its `lambda`, or `LAMBDA`
+without one. Along the run's grain, `κ` and `λ` replace the deck's, `κ_scale`
+multiplies the permeability and `k_scale` the conductivity.
 The dry wood's volume share is one at its dry density; the water holds its
 own volume at 1000 kg/m³, and under `k_rule = PARALLEL` adds to the
 conductivity by that share at 0.6 W/(m K), which gives the +8 to +26 % that
 Flity et al. 2024 (Table 6) measured at about 10 % moisture across the grain;
-`SERIES` removes the effect. `κ` [m²] and `λ` [m²/s] are the dry wood's Darcy
-permeability and lumped vapour transfer coefficient; the water blocks neither
-and carries no gas. A `tortuosity` replaces the lumped transfer by the
-dusty-gas closure, the vapour diffusing through the pore air at
+`SERIES` removes the effect. The water blocks neither the permeability nor
+the transfer and carries no gas. A `tortuosity` replaces the lumped transfer
+by the dusty-gas closure, the vapour diffusing through the pore air at
 `D_VAPOUR_AIR` (scaled by T^1.75/P) reduced by φ/tortuosity. `A_scale`
 multiplies a one-way law's pre-exponential factor and `sorption` the sorption
-part of its heat; `k_scale` multiplies the dry wood's conductivity.
+part of its heat.
 """
 function material(
-    d;
+    d,
+    grain::Symbol;
+    ρ::Real,
     law::Symbol,
-    κ::Real = 1e-15,
-    λ::Real = 1.5e-6,
+    κ::Union{Nothing,Real} = nothing,
+    κ_scale::Real = 1.0,
+    λ::Union{Nothing,Real} = nothing,
+    k_scale::Real = 1.0,
+    k_factor::NamedTuple{(:along, :across)} = (along = 1.0, across = 1.0),
     sorption::Real = 1.0,
     k_rule = PARALLEL,
     A_scale::Real = 1.0,
-    k_scale::Real = 1.0,
     exchange_rate::Real = 1e3,
     tortuosity::Union{Nothing,Real} = nothing,
 )
-    ρ = Float64(d["rho_dry"])
     Tε = Float64.(d["emissivity_T_C"]) .+ 273.15
     ε_tab = Float64.(d["emissivity"])
     εlaw = CallableProperty(T -> interp(Tε, ε_tab, T))
-    k_dry = haskey(d, "k_T_C") ? (T -> k_along(d, ρ, T)) : (T -> k_across(ρ, T))
+    decks = (along = deck(d, :along), across = deck(d, :across))
+    # The permeability, transfer coefficient and conductivity factor of the
+    # grain direction `g`: its deck's, and along the run's grain the keywords'.
+    function entries(g)
+        κ_g = Float64(get(decks[g], "permeability", 1e-15))
+        λ_g = Float64(get(decks[g], "lambda", LAMBDA))
+        g === grain || return (κ = κ_g, λ = λ_g, k_scale = k_factor[g])
+        return (
+            κ = κ_scale * something(κ, κ_g),
+            λ = something(λ, λ_g),
+            k_scale = k_scale * k_factor[g],
+        )
+    end
+    along, across = entries(:along), entries(:across)
     wood = SolidComponent(
         :WOOD;
         ρ = ρ,
         c = CallableProperty(c_wood),
-        k = CallableProperty(T -> k_scale * k_dry(T)),
+        k = grain_axes(
+            CallableProperty(T -> along.k_scale * k_along(decks.along, ρ, T)),
+            CallableProperty(T -> across.k_scale * k_across(ρ, T)),
+        ),
         ε = εlaw,
-        λ = λ,
-        κ = κ,
+        λ = grain_axes(along.λ, across.λ),
+        κ = grain_axes(along.κ, across.κ),
         ρ_intrinsic = 1500.0,       # cell-wall substance (Siau)
     )
     law == :dry &&
@@ -757,14 +807,17 @@ relative humidity `ambient_rh`, its vapour mole fraction
 `ambient_rh p_sat(T_a)/P` with `WATER_SATURATION`. The initial temperature is
 the run's first row, interpolated in depth (uniform at `T_amb` without
 thermocouples); under a phase change the pore vapour starts in equilibrium
-with the water and the air makes up the ambient pressure. The deck is the
-run's (`deck(r)`); `rho` replaces its dry density, the conductivity scaling
-with it. `κ` defaults to the deck's `permeability`, scaled by `κ_scale`, and
-`λ` to the deck's `lambda` (along the grain) or `LAMBDA`; the other keywords
-are those of [`material`](@ref) or override the deck. With `calibrated`, the
-incident flux and the conductivity take the factors fitted to the dry runs of
-the species in the run's grain direction (calibration.toml, `<species>` and
-`<species>_along`; without dry runs the deck stays).
+with the water and the air makes up the ambient pressure. The line runs
+along the material axis of the run's grain (1 along it, 2 across it;
+[`grain_axes`](@ref)), and the wood of [`material`](@ref) takes its entries
+along that axis. The deck is the run's (`deck(r)`); `rho` replaces its dry
+density, the conductivity of both grain directions scaling with it. `κ`
+defaults to the deck's `permeability`, scaled by `κ_scale`, and `λ` to the
+deck's `lambda` (along the grain) or `LAMBDA`; the other keywords are those of
+[`material`](@ref) or override the deck. With `calibrated`, the incident flux
+takes the factor fitted to the dry runs of the species in the run's grain
+direction and the conductivity of each grain direction its own
+([`calibration`](@ref); without dry runs the deck stays).
 """
 function problem(
     r::Run;
@@ -791,28 +844,26 @@ function problem(
     save_every::Real = 10.0,
 )
     d = deck(r)
-    rho === nothing || (d = merge(d, Dict("rho_dry" => Float64(rho))))
-    ρ = Float64(d["rho_dry"])
+    ρ = Float64(something(rho, d["rho_dry"]))
+    k_factor = (along = 1.0, across = 1.0)
     if calibrated
-        c = get(
-            TOML.parsefile(CALIBRATION),
-            r.grain === :along ? r.species * "_along" : r.species,
-            Dict("flux_factor" => 1.0, "k_factor" => 1.0),
-        )
-        flux *= c["flux_factor"]
-        k_scale *= c["k_factor"]
+        c = calibration(r.species)
+        flux *= c[r.grain]["flux_factor"]
+        k_factor = map(f -> f["k_factor"], c)
     end
-    κ = κ_scale * something(κ, Float64(get(d, "permeability", 1e-15)))
-    λ = something(λ, Float64(get(d, "lambda", LAMBDA)))
     mat = material(
-        d;
+        deck(r.species),
+        r.grain;
+        ρ,
         law = r.mc == 0 ? :dry : law,
         κ,
+        κ_scale,
         λ,
+        k_scale,
+        k_factor,
         sorption,
         k_rule,
         A_scale,
-        k_scale,
         exchange_rate,
         tortuosity,
     )
@@ -834,7 +885,7 @@ function problem(
     rear_radiation && (bottom = bottom + RadiativeBC(ε = εs, T_inf = Ta))
 
     nodes = collect(range(0.0, THICKNESS, length = cells + 1))
-    mesh = line_mesh(nodes)
+    mesh = line_mesh(nodes; material_axis = r.grain === :along ? 1 : 2)
     order = sortperm(r.depths)
     dep, T0 = r.depths[order], r.T0[order]
     Tinit = isempty(dep) ? (z -> Ta) : (z -> interp(dep, T0, THICKNESS - z))

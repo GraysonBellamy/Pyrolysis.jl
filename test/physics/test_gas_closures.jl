@@ -8,12 +8,18 @@ Pointwise gas closures of the shared layer.
   Carman–Kozeny closure of the pore fraction with its free-flow cap.
 - The Chapman–Enskog binary diffusivity and its Neufeld collision integral.
 - Partial-pressure fluxes are covered by the constitutive and interface suites.
-- The Bruggeman effective medium.
+- The Bruggeman effective medium, with properties of more than one number type
+  (a law of temperature beside a constant) in its value, its derivatives and a
+  column's colored Jacobian.
 """
 
 using Test
 using ForwardDiff
 using Pyrolysis
+using Pyrolysis.Assembly: residual!
+using Pyrolysis.ColoredJacobian:
+    jac_prototype, jacobian!, dense_jacobian, missing_entries, compare_entries
+using Pyrolysis.Integration: setup
 using Pyrolysis.Materials: R_GAS
 using Pyrolysis.Properties:
     skeletal_volume_fraction,
@@ -424,6 +430,66 @@ _κ(ξ, T, material) =
                 mixing = MaterialMixing(λ = MixingSpec(BRUGGEMAN)),
             )
 
+        end
+
+        @testset "properties of more than one number type: the two-phase root and its derivatives" begin
+            # Two phases: 2k² − βk − ab = 0, β = v(2a − b) + (1 − v)(2b − a).
+            function root(v, a, b)
+                β = v * (2a - b) + (1 - v) * (2b - a)
+                return (β + sqrt(β^2 + 8a * b)) / 4
+            end
+            x = 0.7
+            second(h) = ForwardDiff.derivative(y -> ForwardDiff.derivative(h, y), x)
+            # The first phase's property a law of the fraction, the second a
+            # constant of each number type.
+            for fixed in (1, 1.25f0, 1.25)
+                f = y -> bruggeman_effective_property((y, 1 - y), (2y + 0.1, fixed))
+                g = y -> root(y, 2y + 0.1, fixed)
+                @test f(x) ≈ g(x) atol = 1e-14
+                df = ForwardDiff.derivative(f, x) - ForwardDiff.derivative(g, x)
+                @test abs(df) ≤ 1e-14
+                @test second(f) ≈ second(g) atol = 1e-14
+            end
+        end
+
+        @testset "two solids, a law of temperature beside a constant: the colored Jacobian is the dense one" begin
+            two_laws = Material(
+                name = :two_laws,
+                components = (
+                    SolidComponent(
+                        :wood,
+                        ρ = 500.0,
+                        c = 1500.0,
+                        k = (0.20, 2.5e-4),
+                        ε = 0.9,
+                    ),
+                    SolidComponent(:char, ρ = 150.0, c = 1100.0, k = 0.10, ε = 0.95),
+                ),
+                reactions = (),
+                mixing = MaterialMixing(k = BRUGGEMAN),
+            )
+            problem = PyrolysisProblem(
+                mesh = uniform_mesh(0.01, 8),
+                material = two_laws,
+                bc_set = BoundaryConditionSet(
+                    thermal = (top = HeatFluxBC(5e4), bottom = AdiabaticBC()),
+                ),
+                T_initial = z -> 600.0 + 1e4 * z,
+                ξ_initial = [z -> 450.0 - 1e4 * z, z -> 15.0 + 1e4 * z],
+                tspan = (0.0, 1.0),
+            )
+            @testset "$(energy) form" for energy in (:temperature, :enthalpy)
+                cp = setup(problem; energy_state = energy)
+                u = copy(cp.u0)
+                du = similar(u)
+                residual!(du, u, cp.def, 1.0, cp.ws)
+                @test all(isfinite, du)
+                Jd = dense_jacobian(cp.def, cp.ws, u, 1.0)
+                @test all(isfinite, Jd)
+                @test isempty(missing_entries(Jd, cp.jacobian.pattern))
+                J = jacobian!(jac_prototype(cp.jacobian), cp.jacobian, u, 1.0)
+                @test compare_entries(Matrix(J), Jd).passed
+            end
         end
     end
 end

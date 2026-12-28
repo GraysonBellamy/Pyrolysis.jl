@@ -56,6 +56,18 @@ report_expected_order(case::VerificationCase) =
     haskey(case.report, :expected_order) ? Float64(case.report.expected_order) :
     case.ci.convergence === nothing ? nothing : case.ci.convergence.expected_order
 
+"The bound of a case whose discretization reproduces its reference, or `nothing`."
+report_exact(case::VerificationCase) =
+    case.ci.convergence === nothing ? nothing : case.ci.convergence.exact
+
+"What the ladder's `n` counts: the report key `resolution`, `n_cells` by default."
+report_resolution(case::VerificationCase) = String(get(case.report, :resolution, "n_cells"))
+
+"The abscissa of the convergence figure, `h ∝ 1/n` with what `n` counts."
+resolution_axis(case::VerificationCase) =
+    report_resolution(case) == "n_cells" ? "h ∝ 1/n_cells" :
+    "h ∝ 1/n, n $(report_resolution(case))"
+
 # --- per-case execution -------------------------------------------------------
 
 """
@@ -100,17 +112,6 @@ function run_case_report(
     skw = report_solve_kwargs(case)
     normfn = report_error_norms_fn(case)
 
-    # Warm-up solve, discarded: the first solve of a case pays Julia JIT
-    # compilation for its concrete problem types, which would otherwise be
-    # billed to the coarsest rung's wall time (and dwarf the solve-time
-    # comparison). Errors are ignored here — the timed loop re-raises them.
-    if timings
-        try
-            _case_solve(case, case.build(ns[1]); skw...)
-        catch
-        end
-    end
-
     walls = Float64[]
     qois_per_n = Vector{QoIResult}[]
     norms_per_n = NamedTuple[]
@@ -118,6 +119,17 @@ function run_case_report(
     for n in ns
         local sol
         wall = if timings
+            # Warm-up solve, discarded: a rung's first solve pays Julia JIT
+            # compilation for its concrete problem types, which would otherwise
+            # be billed to its wall time (and dwarf the solve-time comparison).
+            # On a mesh of more than one dimension the types can change with
+            # the resolution (the Jacobian's chunk width follows the mesh's
+            # coloring), so every rung is warmed. Errors are ignored here: the
+            # timed solves re-raise them.
+            try
+                _case_solve(case, case.build(n); skw...)
+            catch
+            end
             # Median of repeated construction-and-solve times, each after a
             # full collection: five when a solve takes under 1 s, three under
             # 10 s, otherwise one (scripts/timing/README.md).
@@ -223,14 +235,20 @@ function run_case_report(
         hs = 1.0 ./ ns
         first_norm = keys(norms_per_n[1])[1]
         errs = Float64[getproperty(nt, first_norm) for nt in norms_per_n]
-        if count(>(0), errs) >= 2
+        # The errors of a case its discretization reproduces are round-off,
+        # which has no order.
+        if report_exact(case) === nothing && count(>(0), errs) >= 2
             keep = errs .> 0
             observed = fit_order(hs[keep], errs[keep])
         end
         norm_names = collect(keys(norms_per_n[1]))
         write_csv(
             apath("ladder.csv"),
-            vcat(["n_cells", "h"], timings ? ["wall_s"] : String[], string.(norm_names)),
+            vcat(
+                [report_resolution(case), "h"],
+                timings ? ["wall_s"] : String[],
+                string.(norm_names),
+            ),
             [
                 vcat(
                     Any[ns[i], hs[i]],
@@ -245,7 +263,8 @@ function run_case_report(
                 hs,
                 norms_per_n,
                 report_expected_order(case),
-                apath("convergence.png"),
+                apath("convergence.png");
+                xlabel = resolution_axis(case),
             )
             p === nothing || push!(figures, :convergence => _relfig(outdir, p))
         end

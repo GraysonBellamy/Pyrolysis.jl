@@ -313,6 +313,49 @@ Perform linear interpolation in a sorted table, holding the end values outside i
 end
 
 """
+	PerAxis(a₁, a₂, a₃)
+
+A component property with one value per material axis, in the material's axis
+order (wood: longitudinal, radial, tangential), each entry anything a scalar
+property accepts: a number, a `(a, b)` linear law, a function of temperature or
+a property function. A solid's or a liquid's thermal conductivity `k`,
+permeability `κ` and gas transfer coefficient `λ` may be given per axis. A line
+declares the material axis it runs along (`line_mesh(x; material_axis)`), and
+its problem is solved with each per-axis property replaced by its entry along
+that axis ([`along_axis`](@ref)), so one material serves a line along each
+axis. On a fixed mesh of two or three dimensions the problem's `orientation`
+gives the axes at every face, and the conductivity, the permeability and the
+transfer coefficient are each mixed along each axis separately: the
+conduction reads the tensor `Σ_a k_a p_a p_aᵀ` at a face, and the gas
+transport the coefficient `Σ_a c_a (p_a·n)²` along its normal `n`, of the
+values `k_a`, `c_a` along the axes `p_a`. A per-axis property is not evaluated
+as it is: calling it throws.
+
+```julia
+wood = SolidComponent(:wood; ρ = 450.0, c = 1500.0, k = PerAxis(0.35, 0.15, 0.13),
+                      κ = PerAxis(1e-13, 1e-16, 1e-16), λ = 1.5e-6)
+```
+"""
+struct PerAxis{A<:NTuple{3,AbstractPropertyFunction}} <: AbstractPropertyFunction
+    axes::A
+    function PerAxis(axes::A) where {A<:NTuple{3,AbstractPropertyFunction}}
+        any(a -> a isa PerAxis, axes) &&
+            throw(ArgumentError("the entries of a PerAxis property are scalar properties"))
+        return new{A}(axes)
+    end
+end
+PerAxis(a₁, a₂, a₃) = PerAxis((to_property(a₁), to_property(a₂), to_property(a₃)))
+
+(::PerAxis)(T) = throw(
+    ArgumentError(
+        "a property with one value per material axis is evaluated along an axis: a " *
+        "line declares the axis it runs along, line_mesh(x; material_axis = 1, 2 or 3), " *
+        "and on a mesh of two or three dimensions the problem's orientation gives the axes",
+    ),
+)
+identically_zero(p::PerAxis) = all(identically_zero, p.axes)
+
+"""
 	to_property(x)
 
 Convert various inputs to a property function.

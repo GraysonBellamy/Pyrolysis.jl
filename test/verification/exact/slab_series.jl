@@ -47,6 +47,28 @@ function slab_convective_theta(x̃::Real, Fo::Real, λs::Vector{Float64})
 end
 
 """
+    slab_convective_theta_mean(Fo, λs)
+
+The mean over the slab, `x̃ ∈ [0, 1]`, of [`slab_convective_theta`](@ref):
+
+    ⟨θ/θᵢ⟩ = Σₙ Cₙ exp(−λₙ² Fo) sin(λₙ)/λₙ
+
+the mean of `cos(λₙ x̃)` over `[0, 1]` being `sin(λₙ)/λₙ`. On a rectangle
+whose temperature is the product of two slab series, a side's mean
+temperature is the one factor at the side times the other factor's mean.
+"""
+function slab_convective_theta_mean(Fo::Real, λs::Vector{Float64})
+    Fo <= 0 && return 1.0
+    acc = 0.0
+    for λ in λs
+        term = 4 * sin(λ) / (2 * λ + sin(2 * λ)) * exp(-λ^2 * Fo) * sin(λ) / λ
+        acc += term
+        abs(term) < 1e-17 * max(1.0, abs(acc)) && break
+    end
+    return acc
+end
+
+"""
     slab_constflux_phi(x̃, Fo; max_terms = 5000)
 
 Dimensionless temperature rise `φ = (T − T₀)·k/(q″L)` for a slab insulated at

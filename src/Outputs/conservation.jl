@@ -75,13 +75,20 @@ _extension(def::ResidualDefinition) = CaloricExtension(
 
 A read-only observer to pass as `solve`'s `callback` (alone, or in a tuple
 with other callbacks): over each accepted step it integrates the live
-region's mass outflow and enthalpy rate ([`ledger_rates`](@ref)) by
-three-point Gauss–Legendre quadrature on the step's interpolant, up to the
-time where an event ends the step early, and it records the live inventories
-([`live_inventories`](@ref)) at the start and after every step.
-[`conservation_audit`](@ref) closes them against each other. A step it
-cannot account for (one a callback of the caller's ends early) leaves its
-integrals `NaN`.
+region's mass outflow and enthalpy rate ([`ledger_rates`](@ref)), and each
+gas species' production, escape and ingress, up to the time where an event
+ends the step early, and it records the live inventories
+([`live_inventories`](@ref)) at the start and after every step. In the
+inventory form under KenCarp4 and Rodas5P it integrates the rates by the
+method's own quadrature over the step's stages, the one by which the method
+changes the inventories, so the ledgers close to the stage solves'
+residuals; in the temperature form, or under any other method, by
+three-point Gauss–Legendre quadrature on the step's interpolant.
+[`conservation_audit`](@ref) closes them against each other. A
+step it cannot account for (one a callback of the caller's ends early, or
+one where the residual raises a transport failure at a state the
+integrals read, with a warning the first time) leaves its integrals `NaN`,
+and the ledger is unknown from that step on.
 
 Fields: `mass_outflow` [kg], `energy_inflow` [J], `initial` and `final`
 (each `(energy, mass)`, [J] and [kg]), `steps`.
@@ -109,6 +116,8 @@ mutable struct ConservationRecorder
     species_final::Vector{Float64}
     step_species::Vector{Float64}
     cut_species::Vector{Float64}
+    # Whether a transport failure has left a step's integrals unknown.
+    failed::Bool
 end
 
 ConservationRecorder() = ConservationRecorder(
@@ -126,6 +135,7 @@ ConservationRecorder() = ConservationRecorder(
     NaN,
     Symbol[],
     (Float64[] for _ = 1:7)...,
+    false,
 )
 
 """
@@ -142,6 +152,14 @@ and `|lost|`. With the [`ConservationRecorder`](@ref) that observed the solve,
 from its start to its end over the accepted steps; without one, from the
 first to the last saved state by the trapezoid over the saved states, whose
 error is the saving interval's. `method` names which.
+
+The closures are the model's: reactions and phase changes keep the total
+mass, and the rates book what crosses the faces and the heat and formation
+terms of the live cells. An external source given to the solve
+([`VolumetricSources`](@ref)) is booked only through the enthalpy its mass
+brings: its mass, and its temperature rate, appear in `defect`.
+[`gas_species_audit`](@ref) books a mass source of a gas as that gas's
+production.
 """
 function conservation_audit(
     sol::PyrolysisSolution,

@@ -1,0 +1,7 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-temperature error at 5 s",0.0010645836822430522,0.0,0.0010645836822430522,0.15693000000000001,true,"3× the larger; observed 0.05231 and 0.05231 K (n = 8, temperature and enthalpy forms)"
+"L∞ cell-temperature error at 5 s",0.00836549460450442,0.0,0.00836549460450442,0.8115000000000001,true,"3× the larger; observed 0.2705 and 0.2705 K (n = 8, temperature and enthalpy forms)"
+"L² relative error of the first solid's concentration",2.488373190704787e-6,0.0,2.488373190704787e-6,0.000468,true,"3× the larger; observed 0.000156 and 0.000156 (n = 8, temperature and enthalpy forms)"
+"L∞ relative error of the first solid's concentration",7.150156028146171e-6,0.0,7.150156028146171e-6,0.0012537,true,"3× the larger; observed 0.0004179 and 0.0004179 (n = 8, temperature and enthalpy forms)"
+"L² relative error of the second solid's concentration",1.8119115161220886e-6,0.0,1.8119115161220886e-6,0.000333,true,"3× the larger; observed 0.000111 and 0.000111 (n = 8, temperature and enthalpy forms)"
+"L∞ relative error of the second solid's concentration",5.448923966810959e-6,0.0,5.448923966810959e-6,0.0009450000000000001,true,"3× the larger; observed 0.000315 and 0.000315 (n = 8, temperature and enthalpy forms)"

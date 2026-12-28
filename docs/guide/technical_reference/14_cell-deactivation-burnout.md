@@ -17,8 +17,8 @@ and trust the code.
 Conventions used in this chapter (binding, from §2, Nomenclature):
 
 - The spatial coordinate is $z$ (axial, through-thickness). **$z=0$ is the
-  bottom/substrate** (tag `:bottom`); **$z=L$ is the top/exposed surface** (tag
-  `:top`). Heat enters from the top. On a line, cell
+  bottom/substrate** (tag `:bottom` by default); **$z=L$ is the top/exposed
+  surface** (tag `:top` by default). Heat enters from the top. On a line, cell
   $i$ lies between nodes $i$ and $i+1$, which are also its faces; the pinned
   node of a moving mesh is node 1, the back face.
 - $i$ is a cell index, $j$ a component index, $n$ a node index. The receiver of
@@ -208,10 +208,12 @@ derived in §11.
 ### 14.2.3 The band
 
 The band defaults to $\max(\varepsilon_m,\,0.1)$ (`CORRECTION_BAND` $=0.1$) when
-the bound correction moves some layer, and to $\varepsilon_m$ otherwise, in
+the bound correction moves some layer and on a fixed mesh, and to $\varepsilon_m$
+otherwise, in
 which case only the cells below the threshold go. A given `band` must satisfy
 $\varepsilon_m\le\varepsilon_{\rm band}<1$, or `setup` throws an
-`ArgumentError`. The band is read on a moving mesh only.
+`ArgumentError`. On a fixed mesh the band is read for the spent cells above a
+crossing alone (§14.4).
 
 The band should exceed what the slowest cell of a layer still holds when the
 first reaches $\varepsilon_m$. A narrower band (or none) stops the run at a cell
@@ -271,6 +273,17 @@ than one, what the threshold reads there (§14.3.2). `integrate` resets it at th
 start of every integration (`reset_cells!`: every row live, every cell in its
 initial slot with the tables as set up, no events, outcome `:none`), so repeated
 integrations of one set-up problem are bit-identical.
+
+Cells leave a line at its last face: the live cells are always the slots
+$1,\dots,\texttt{top}$, and the condition of the line's last face applies at the face of
+the outermost live cell (§13.1.2). `setup` therefore refuses, with deactivation, a
+radiative-transfer column whose radiation enters at the line's first face (§8.4.4).
+It also refuses deactivation with an interface of finite contact conductance or a seal
+and with regions that hold different components (§12.8.4): a merge moves a dead
+cell's inventories into its receiver and the live cells between slots, which would carry
+a component into a cell that does not hold it or move cells across such a face. Regions
+that hold every component and meet in perfect, open contact change nothing in the
+burnout path.
 
 Every table a solve reads by cell, node, face or row is held in two forms
 (`SlotTables`, `src/Deactivation/slots.jl`): its copy as set up, indexed by the
@@ -711,20 +724,21 @@ event.
 ### 14.3.6 The Jacobian through deactivation
 
 The sparsity pattern is built once, from the connectivity, for every row
-(§15.11); deactivation masks rows without changing it. A dead differential row
+(§15.10); deactivation masks rows without changing it. A dead differential row
 of the Jacobian is zero, a dead algebraic row is the unit row $e_r^{\mathsf T}$,
 and the entries coupling live rows to dead unknowns are zero because the
 kernels read no dead cell. The coloring, the prepared differentiation and the
 linear solver's structure therefore stay valid through every event. After
 `deactivate!` the pattern contains the dense reference Jacobian and the colored
-Jacobian equals it per entry to $10^{-12}$ (§15.12, §15.13).
+Jacobian equals it per entry to $10^{-12}$ (§15.11, §15.12).
 
 ---
 
 ## 14.4 Fixed-mesh deactivation: venting and the interior void
 
-On a fixed mesh only the outermost live cell goes (§14.3.4): it merges into the
-cell beneath it, which keeps its volume, takes the condensed inventories and
+On a fixed mesh cells leave from the exposed face alone (§14.3.4): the outermost
+live cell merges into the cell beneath it, which keeps its volume, takes the condensed
+inventories and
 none of the dead cell's gas, and becomes the surface. The vent keeps the
 receiver's pore gas where its own transport left it: in the test that pins
 this, the receiver would hold three times its gas without the vent, and with it
@@ -780,18 +794,18 @@ neighbouring column, so it leaves by **element death** instead
   with a live one stays live and moves with it;
 - a face between a live cell and a dead one becomes a boundary face of the live
   cell, its normal turned out of it, carrying the condition of the exposed tag
-  (the thermal boundary kernel's `exposed` condition);
-- the mesh closure balances the live cells alone; the potential closure's rank
+  (the thermal boundary kernel's `exposed` condition, that of `:top` where the mesh
+  has the tag; without it, as on a polar mesh, such a face is insulated);
+- the mesh closure balances the live cells alone, and its rank
   check takes the live cells (`rank_check(…; active)`);
 - no node moves and no inventory is transferred: the dead cells' inventories
   leave the system;
 - the state length and the Jacobian's pattern never change.
 
-Element death is a residual-level building block. `setup` refuses
+Element death is a building block of the residual. `setup` refuses
 `deactivation = true` on a mesh of more than one dimension (deactivation, like
-gas transport, in-depth radiation, the variable cross section and the
-equidistribution correction, is a line's), so `solve` never calls it, and full
-solves on such meshes are not a supported path. The test applies it to a
+in-depth radiation and the equidistribution correction,
+is a line's), so `solve` never calls it on such meshes. The test applies it to a
 3 × 3 mesh, a corner cell and then an edge cell sharing its nodes, in both
 energy forms: the live rows equal those of the mesh without the dead cells to
 $10^{-12}$, with the faces it exposes under the exposed condition, and the unchanged
@@ -842,16 +856,54 @@ A solve ends in one of these ways:
 |---|---|---|---|
 | the time span reached | `:Success` | `:none` | `true` |
 | the last live cell went (§14.3.4, step 3) | `:Terminated` | `:burned_out` | `true` |
-| the live thickness fell below `min_thickness` (moving mesh) | `:Terminated` | `:min_thickness` | `true` |
+| on a moving mesh, the thickness fell to `min_thickness`: a line's live thickness; on more dimensions the length of the shortest line of nodes along the columns the mesh declares, or the smallest extent of a live cell where it declares none | `:Terminated` | `:min_thickness` | `true` |
+| on a moving mesh of more dimensions, a live cell is about to fold, its corner fraction $\varsigma_i$ having fallen to `CORNER_FRACTION_LIMIT` $=0.05$ (§11.8) | `:Terminated` | `:invalid_cell` | `false` |
+| on a moving mesh of more dimensions, the domain test was rejecting a cell that is not valid, or on a meridian section a node at negative radius beyond its tolerance, when the integrator stopped (§11.8) | the integrator's, as a rule `:DtLessThanMin` | `:invalid_cell` | `false` |
 | a cell below the threshold beneath live cells it cannot leave through, a cavity (§14.3.4) | `:Terminated` | `:interior` | `false` |
 | a cell reached the end of its transport domain (§9.3.3) | `:Terminated` | `:matrix_exhausted`, `:unsupported_endpoint_occupancy` | `false` |
+| on a fixed mesh of more dimensions, the K-orthogonality defect of the gas transport, where its direction changes with the state, exceeded 1° at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
+| on a moving mesh of two dimensions with gas transport, the largest dropped share $\eta_{\text{dr}}$ of a face exceeded `DROPPED_CONDUCTANCE_LIMIT` $=0.3$, or the alternation of the rows from one column to the next `ROW_ALTERNATION_LIMIT` $=0.2$, at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
-`completed(sol)` is the strict test, `:Success` only. The thickness stop is a
-continuous callback on the distance from the first node to the outermost live
+The two ends with outcome `:invalid_cell` are told apart by the return code. The stop at the
+corner fraction is an event, located inside the step where the smallest fraction crosses its
+limit, and the state it leaves is valid; it warns "solve(): the solve ends at t = …, where
+cell … is about to fold: the Jacobian of its map at a corner is … of its mean over the
+corners (:invalid_cell)". The domain test's outcome is that of a solve whose integrator
+stopped while proposals with a cell that is not valid, or a node at negative radius, were
+being rejected (§15.5.4). The ends with outcome `:misaligned` are told apart by their
+warnings: on a fixed mesh that of §13.6.1, on a moving one "solve(): the solve ends at t = …,
+where the two-point flux leaves out … of the gas conductance along the grain at the face …
+(its row tilted by …°): :misaligned" or "solve(): the solve ends at t = …, where the mesh's
+rows alternate from one column to the next by a slope of … at the face … (at most 0.2 is
+accepted): :misaligned", the first where an accepted state passes both limits. The end at
+the transport domain is the same on a fixed and on a moving mesh.
+
+`completed(sol)` is the strict test, `:Success` only. On a line the thickness stop
+is a continuous callback on the distance from the first node to the outermost live
 one, $z_{\rm top\,live}-z_1-h_{\min}$ with $h_{\min}=$ `min_thickness` (default
-$10^{-6}$ m), so it ends the solve at the located crossing.
+$10^{-6}$ m), so it ends the solve at the located crossing. On a mesh of more
+dimensions that declares its columns (§13.9.6) its margin is the length of the
+shortest line of nodes along them less $h_{\min}$,
+$$
+\min_{\text{lines}}\;(\mathbf x_b-\mathbf x_a)\cdot\frac{\mathbf x_b(0)-\mathbf x_a(0)}
+{\lvert\mathbf x_b(0)-\mathbf x_a(0)\rvert}\;-\;h_{\min},
+$$
+with $\mathbf x_a$ and $\mathbf x_b$ the positions of the line's two end nodes. On a mesh
+that declares none it is the smallest extent of a live cell less $h_{\min}$,
+$\min_i\min_k e_{i,k}-h_{\min}$ with $e_{i,k}$ the cell's mean chord along axis $k$
+at the current positions (§15.5.6), on a meridian section the chord of its section,
+not weighted by the radius. Either is read at the steps' ends only, the event
+fires at its first root from above, a warning names the line by its end nodes and their
+tags or the cell (`thinnest_cell`, the
+lowest index among the cells within an ulp of the least extent), "solve(): the solve
+ends at t = …, where the line of nodes from node … (:bottom) to node … (:top) is … m
+long, at min_thickness = … m (:min_thickness)", and `integrate`
+refuses a start whose margin is not positive, so the stop is always a crossing from
+above. A margin that dips below zero inside a step and recovers by its end is not a
+stop on such a mesh. The stop at the corner fraction (§11.8) is located in the same way
+on its own margin. The conservation recorders read both margins (§16.5.3).
 
 **Example.** A 1 mm slab of a solid that gasifies completely ($\rho=1190$
 kg m⁻³, $c_p=1420$ J kg⁻¹ K⁻¹, $k=0.21$ W m⁻¹ K⁻¹, one first-order reaction
@@ -906,8 +958,8 @@ leaves no residue) with the band 0.1, and the whole layer goes in one
 invocation at $t=25.12$ s: cells 20 to 2 merge into cell 1, the survivor, their
 `fraction` rising from 0.0100 for the crossing cell 20 to 0.0483 for cell 2.
 The survivor burns on until the live thickness reaches `min_thickness`. On the
-fixed mesh the band is the threshold, the cells go one per invocation from the
-top, and the last one goes with no receiver.
+fixed mesh every cell crosses as the outermost live one, so the cells go one per
+invocation from the top, and the last one goes with no receiver.
 
 ---
 

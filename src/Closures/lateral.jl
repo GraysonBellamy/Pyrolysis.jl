@@ -2,7 +2,7 @@
 # Variable cross section
 # ============================================================================
 
-# Half-width of the band outside [0, 1] into which the column conversion is
+# Width of the band on each side of [0, 1] into which the conversion is
 # clamped before the lateral law: the clamp is the identity on every physical
 # conversion and bounds the law's argument on trial states.
 const LATERAL_CLAMP_WIDTH = 1e-3
@@ -23,7 +23,14 @@ the second the logarithmic rate of the first along `(Σ Ġ, Σ Ṁ)`, so the are
 row's own rate is exactly `θ_A A`. `χ̄_c` is `χ̄` smoothly clamped into
 `[−w, 1 + w]` (`w = LATERAL_CLAMP_WIDTH`), the identity on `[0, 1]`, and `Σ M`
 is smoothly floored at `M_floor`. Both rows read every cell's history pair,
-the lateral one also its rates: they are the system's two dense rows.
+the lateral one also its rates: they are the system's two dense rows. On a mesh
+of two dimensions the sums run over every cell of the mesh and `A₀` is the
+mesh's cross-section measure, the depth `Θ₀` of a planar section or the wedge
+angle of a meridian section, so that `A/A₀` is the law's ratio on every mesh
+and its square root the section's uniform lateral stretch
+([`LateralStretch`](@ref)): the depth in force is then `Θ₀ √(A/A₀)`
+([`LateralMeasure`](@ref Pyrolysis.Meshes.LateralMeasure)), and a meridian
+section keeps its wedge angle, its radii taking the stretch.
 
 `dry_gas` flags the dry pyrolysis gases, the gases the solids give off
 through the reaction graph ([`dry_gas_flags`](@ref)).
@@ -38,11 +45,13 @@ end
 """
 	LateralShrinkage(material, A₀, M₀)
 
-The cross section of initial area `A₀` [m²] of a column holding the initial
-dry solid mass `M₀` [kg]. The material's law must be positive and finite on
-`[−w, 1 + w]` and equal one at zero conversion, and the column must hold dry
-solid. The dry gases are those of [`dry_gas_flags`](@ref), which throws when a
-gas descends from the solids and from another reactant as well.
+The cross section of a mesh of initial cross-section measure `A₀` (a line's
+area [m²], a planar section's depth [m], a meridian section's wedge angle
+[rad]) whose cells together hold the initial dry solid mass `M₀` [kg]. The
+material's law must be positive and finite on `[−w, 1 + w]` and equal one at
+zero conversion, and the cells must hold dry solid. The dry gases are those of
+[`dry_gas_flags`](@ref), which throws when a gas descends from the solids and
+from another reactant as well.
 """
 function LateralShrinkage(material::Material{NC}, A₀::Real, M₀::Real) where {NC}
     law = material.lateral_shrinkage_law
@@ -131,4 +140,117 @@ function _history_sources!(
         c.S_carried[2, i] = zero(S)
     end
     return nothing
+end
+
+"""
+	LateralStretch{L}
+
+The lateral shrinkage law of a mesh of two dimensions under the column closure: the
+material's [`LateralShrinkage`](@ref) `law`, the coordinate axis `axis` the columns
+do not run along, the plane `origin` of that axis the section shrinks towards, and
+the share `unresolved` of the lateral rate `θ_A` the section does not resolve,
+`(3 − g)/2` with `g` the mesh's geometric dimension: one half on a planar section,
+whose depth takes it, and none on a meridian section, whose radii and hoop take it
+all. Every node's velocity along `axis` is the uniform stretch `(x − origin) θ_A/2`,
+whose sweep is `(g − 1) θ_A V/2` in a cell of volume `V`, so that with `θ_⊥ =
+unresolved θ_A` each balance holds the whole of `θ_A V`, as a line's.
+"""
+struct LateralStretch{L<:LateralShrinkage}
+    law::L
+    axis::Int
+    origin::Float64
+    unresolved::Float64
+end
+
+# The law's two rows, its consistent area and rate and its history sources are a
+# line's.
+@inline lateral_rows(lat::LateralStretch, s::SVector{6}) = lateral_rows(lat.law, s)
+consistent_lateral(lat::LateralStretch, ΣG, ΣM, ΣĠ, ΣṀ) =
+    consistent_lateral(lat.law, ΣG, ΣM, ΣĠ, ΣṀ)
+@inline _history_sources!(c::Contributions, lat::LateralStretch, topo::MeshTopology) =
+    _history_sources!(c, lat.law, topo)
+
+const LateralClosure{X} = PotentialClosure{BitVector,X,<:LateralStretch}
+
+# The node velocities under a lateral law: along the columns the potential's, along
+# the lateral axis the law's at every node.
+function _potential_velocities!(
+    w,
+    cl::LateralClosure,
+    ds::DerivedState{NC,T,<:MeshGeometry{D}},
+) where {NC,T,D}
+    g = ds.geometry
+    (; axis, origin) = cl.lateral
+    rate = ds.θ_A[] / 2
+    @inbounds for nd in eachindex(cl.corners)
+        W = _node_weight(cl, g, ds.active, nd)
+        G = _node_gradient(cl, g, ds.active, ds.multiplier, nd)
+        for k = 1:D
+            j = D * (nd - 1) + k
+            w[j] =
+                k == axis ? (ds.x[j] - origin) * rate :
+                cl.free[j] && W > 0 ? G[k] / W : zero(eltype(w))
+        end
+    end
+    return w
+end
+
+function closure_rows!(
+    c::Contributions{NC},
+    cl::LateralClosure,
+    ds::DerivedState{NC},
+    topo::MeshTopology,
+    material::Material{NC},
+    t,
+) where {NC}
+    @inbounds for i = 1:n_cells(topo)
+        V = ds.V_eval[i]
+        dξ = ntuple(j -> c.S_mass[j, i] / V, Val(NC))
+        c.θ[i] = volume_change_rate(dξ, material)
+    end
+    _history_sources!(c, cl.lateral, topo)
+    multiplier_rows!(c, cl, ds, topo)
+    return nothing
+end
+
+# The balances under a lateral law, less the share of the lateral rate the section
+# does not resolve.
+function multiplier_rows!(
+    c::Contributions,
+    cl::LateralClosure,
+    ds::DerivedState,
+    topo::MeshTopology,
+)
+    g = ds.geometry
+    θ_out = cl.lateral.unresolved * ds.θ_A[]
+    @inbounds for i = 1:n_cells(topo)
+        c.r_multiplier[i] = _sweep_rate(g, topo, i, ds.w) - (c.θ[i] - θ_out) * ds.V_eval[i]
+    end
+    return nothing
+end
+
+# The volume rates the multipliers' velocities sweep under a lateral law: the cells'
+# rates less the unresolved share and less the sweep of the law's velocities.
+function _balance_rates(cl::LateralClosure, c, ds, topo::MeshTopology{D}, live) where {D}
+    (; axis, origin, unresolved) = cl.lateral
+    rate = ds.θ_A[] / 2
+    u = zeros(D * n_nodes(topo))
+    for nd = 1:n_nodes(topo)
+        j = D * (nd - 1) + axis
+        u[j] = (ds.x[j] - origin) * rate
+    end
+    θ_out = unresolved * ds.θ_A[]
+    g = ds.geometry
+    return [(c.θ[i] - θ_out) * ds.V_eval[i] - _sweep_rate(g, topo, i, u) for i in live]
+end
+
+# The coordinates no velocity moves: the held components, but for the lateral ones,
+# which the law moves at every node.
+function held_positions(cl::LateralClosure)
+    held = .!cl.free
+    D = length(cl.free) ÷ length(cl.corners)
+    for nd in eachindex(cl.corners)
+        held[D*(nd-1)+cl.lateral.axis] = false
+    end
+    return held
 end

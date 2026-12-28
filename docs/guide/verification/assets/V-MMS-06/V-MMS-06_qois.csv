@@ -1,0 +1,5 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-temperature error at 1000 s",0.012213725191206434,0.0,0.012213725191206434,0.1444,true,"3× observed 4.810e-2 K (n = 32, both energy forms)"
+"L∞ cell-temperature error at 1000 s",0.03903851994107299,0.0,0.03903851994107299,0.4524,true,"3× observed 0.1508 K (n = 32, both energy forms)"
+"steadiness ‖T(1000 s) − T_ss‖ / ‖T_ss − T_exact‖",2.99001595798917e-12,0.0,2.99001595798917e-12,0.001,true,"criterion; observed 1.4e-12 and 7.8e-13 (n = 32, temperature and enthalpy forms)"
+"steady state's energy-row residual / largest source row",5.605394289176637e-13,0.0,5.605394289176637e-13,1.0e-8,true,"criterion; observed 1.4e-13 and 1.6e-13 (n = 32, temperature and enthalpy forms)"

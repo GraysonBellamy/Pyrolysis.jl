@@ -15,14 +15,15 @@ using SparseMatrixColorings: NaturalOrder, LargestFirst, SmallestLast, Incidence
 using SparseMatrixColorings: ColoringProblem, coloring, ncolors
 using ..Meshes
 using ..States
-using ..Kernels: find_kernel, RelativeFluxKernel, ConductionKernel
+using ..Kernels: find_kernel, RelativeFluxKernel, ConductionKernel, TwoPoint
 using ..Kernels: RadiativeTransferKernel, radiation_reach
 using ..Closures: BalanceRowClosure, lateral_rows
-using ..Closures: NoCorrection, PrescribedCorrection, LayerCorrection
+using ..Closures: NoCorrection, PrescribedCorrection, LayerCorrection, held_positions
 using ..Assembly
 
 include("pattern.jl")
 include("oracle.jl")
+include("tiling.jl")
 include("colored.jl")
 
 export jacobian_pattern, dense_rows

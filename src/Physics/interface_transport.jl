@@ -12,23 +12,50 @@ end
 @inline function _lumped_forward(pl, pr, Tl, Tr, Ts, dl, dr, λl, λr, ml, mr)
     Pl, Pr=sum(pl), sum(pr)
     Δ=_pressure_difference(pl, pr)
-    # Below vacuum, on a trial state, the wall term stays linear and a negative
-    # pressure moves no gas viscously: the upstream half when its own total is
-    # negative, the downstream half when the left flux at P*=0 cannot fill the
-    # interface against the right wall flux, so that P*<0.
+    # Below vacuum (a trial state, or a signed inventory below zero) the wall
+    # term stays linear and a negative pressure moves no gas viscously: the
+    # upstream half when its own total is negative, the downstream half when the
+    # left flux at P*=0 cannot fill the interface against the right wall flux,
+    # so that P*<0.
     if primal(Pl)<0
         ml=zero(ml)
     end
     A=(λl/Tl+ml*Pl/Tl)/dl
-    if primal(Pr)<0 && primal(A*Pl+λr/(Tr*dr)*Pr)<0
+    # Each half carries its gas at its mean pressure, a downstream end below
+    # vacuum taken at zero: the left half's viscous flux is k(Pl+P*)(Pl-P*),
+    # k=ml/(2Tl dl), and the left flux at P*=0 is A0*Pl.
+    k=ml/(2Tl*dl)
+    A0=A-k*Pl
+    below=primal(Pr)<0 && primal(A0*Pl+λr/(Tr*dr)*Pr)<0
+    if below
         mr=zero(mr)
     end
     B=(λr/Tr+mr*Pr/Ts)/dr
     C=mr/(Ts*dr)
-    # δ=P*-Pr is the nonnegative root Cδ²+(A+B)δ-AΔ=0.
-    # Scaling and the conjugate root avoid overflow and cancellation.
-    scale=max(primal(A), primal(B), primal(C*Δ))
-    if primal(A)==0 && primal(B)<=0
+    # A mobility zero in its value alone still carries the flux's derivative in
+    # it, so a face is without a viscous coefficient only where both are zero
+    # with every derivative.
+    viscous=!(iszero(ml) && iszero(mr))
+    Pd=max(Pr, zero(Pr))
+    # δ=P*-Pr is the root in [0,Δ] of Cv δ²+(Av+Bv)δ-Av Δ=0, the balance of the
+    # two halves' fluxes: without a viscous coefficient each half's wall term
+    # alone, with one the left half's k(Pl+P*)(Pl-P*) and the right half's
+    # mr(P*+Pd)(P*-Pr)/(2Ts dr), the left linear where P*<0.
+    if !viscous
+        Av, Bv, Cv=A, B, C
+    elseif below
+        Av, Bv, Cv=A0, B, zero(C)
+    else
+        Av=A-k*Δ
+        Bv=B+mr*(Pd-Pr)/(2Ts*dr)-k*Δ
+        Cv=C/2+k
+    end
+    # Scaling and the conjugate root avoid overflow and cancellation. A left
+    # half that carries nothing at its upstream end (A=0) passes nothing; above
+    # vacuum A carries nothing only where it is zero with every derivative.
+    scale=max(primal(Av), primal(Bv), primal(Cv*Δ))
+    if primal(Av)==0 && primal(Bv)<=0 ||
+       viscous && (primal(Pl)>0 ? iszero(A) : primal(A)==0)
         return (
             n = zero(pl+pr),
             p = pl+(dl/(dl+dr))*(pr-pl),
@@ -36,18 +63,43 @@ end
             residual = 0.0,
         )
     end
-    a, b, c=A/scale, B/scale, C/scale
-    denom=a+b+sqrt((a+b)^2+4c*a*Δ)
+    a, b, c=Av/scale, Bv/scale, Cv/scale
+    D=(a+b)^2+4c*a*Δ
+    if viscous
+        D=max(D, zero(D))
+    end
+    denom=a+b+sqrt(D)
     δ=primal(denom)==0 ? zero(Δ) : 2a*Δ/denom
-    drop=Δ*(b+c*δ)/(a+b+c*δ)
+    if viscous && !below
+        if 2primal(δ)<=primal(Δ) || primal(A)<=0
+            drop=Δ-δ
+        else
+            # Most of the drop lies across the right half: the left half's drop
+            # d from its flux, k d²-A d+F=0, F the right half's flux at δ. It
+            # avoids the cancellation of b+cδ where Bv<0, and a right half that
+            # conducts nothing passes an exact zero.
+            F=δ*(λr/(Tr*dr)+mr*(Pr+δ+Pd)/(2Ts*dr))
+            drop=2F/(A+sqrt(max(A^2-4k*F, zero(F))))
+        end
+    else
+        drop=Δ*(b+c*δ)/(a+b+c*δ)
+    end
     vl=ml*drop/dl
     vr=mr*δ/dr
     al=λl/(Tl*dl)
     ar=λr/(Tr*dr)
     ul=vl/Tl
     ur=vr/Ts
+    if viscous
+        # The advected density at each half's mean pressure, with its donor's
+        # composition: (Pl+max(P*,0))/2 on the left, (P*+Pd)/2 on the right.
+        Ps=Pr+δ
+        primal(Pl)>0 && (ul*=(Pl+max(Ps, zero(Ps)))/(2Pl))
+        primal(Ps)>0 && (ur*=(Ps+Pd)/(2Ps))
+    end
     if primal(λl)==0 && primal(λr)==0
-        q=A*drop/R_GAS
+        # The left half's flux; its wall term is zero but for its derivative.
+        q=viscous ? (al*drop+ul*Pl)/R_GAS : A*drop/R_GAS
         return (n = q .* (pl/Pl), p = (Pr+δ) .* (pl/Pl), iterations = 0, residual = 0.0)
     end
     den=al+ar+ur
@@ -113,9 +165,11 @@ end
 @inline _residual_norm(r, scale) = maximum(abs, r ./ scale)
 
 """
-    bounded_transport_root(f, x0; tolerance=5e-13, maxiters=60, scale=nothing)
+    bounded_transport_root(f, x0; tolerance=5e-13, maxiters=60, lower=zero(x0),
+                           admissible=x->true, scale=nothing)
 
-Newton solve of a local residual on the nonnegative orthant. The residual,
+Newton solve of a local residual at or above `lower` (by default on the
+nonnegative orthant), at the trials `admissible` accepts. The residual,
 divided by `scale` when one is given, is dimensionless.
 A merit-function line search and a relative trust bound keep trials in the
 physical root domain. A converged residual and nonsingular local Jacobian
@@ -210,6 +264,85 @@ function bounded_transport_root(
     )
 end
 
+"""
+    bracketed_transport_start(f, x0, k, ends; lower, admissible, tolerance)
+
+A start for [`bounded_transport_root`](@ref) where equation `k` of `f` rises
+through its root in unknown `k`: that unknown is held, the others are solved
+at it from `x0`, and equation `k` alone is bracketed and reduced to
+`tolerance` by a regula falsi whose bracket halves at least every third
+iteration. The bracket is `ends`, in either order; where the root lies below
+them its lower end is `lower[k]`, and where it lies above them the upper end
+is doubled until it holds the root. The start carries no qualification of its
+own. A solve of the other unknowns that fails raises its `TransportFailure`,
+and so does a function whose equation `k` changes sign nowhere on the
+extended bracket (`:unbracketed_interface`).
+"""
+function bracketed_transport_start(
+    f::F,
+    x0::S,
+    k::Int,
+    ends;
+    lower,
+    admissible::A,
+    tolerance,
+) where {F,S<:StaticVector,A}
+    rest=deleteat(lower, k)
+    # The other unknowns at the held one `p`, from the start `w`, and equation
+    # `k` there. It assigns no variable of the body below: a name assigned in
+    # both would be one boxed variable, and the start would lose its type.
+    function held(p, w)
+        root=bounded_transport_root(
+            y->deleteat(f(insert(y, k, p)), k),
+            w;
+            lower = rest,
+            admissible = y->admissible(insert(y, k, p)),
+            tolerance,
+        )
+        z=insert(root.x, k, p)
+        return z, f(z)[k]
+    end
+    a, b=minmax(ends...)
+    xa, ra=held(a, deleteat(x0, k))
+    if ra>0
+        b, xb, rb=a, xa, ra
+        a=lower[k]
+        xa, ra=held(a, deleteat(xb, k))
+    else
+        xb, rb=held(b, deleteat(xa, k))
+        for _ = 1:60
+            rb<0 || break
+            a, xa, ra=b, xb, rb
+            b*=2
+            xb, rb=held(b, deleteat(xb, k))
+        end
+    end
+    ra<=0<=rb || throw(
+        TransportFailure(:unbracketed_interface, "no bracket of the held unknown's root"),
+    )
+    abs(ra)<=tolerance && return xa
+    abs(rb)<=tolerance && return xb
+    x=xb
+    side=0
+    for iter = 1:200
+        c=iter%3==0 ? (a+b)/2 : (a*rb-b*ra)/(rb-ra)
+        a<c<b || (c=(a+b)/2)
+        a<c<b || break
+        x, r=held(c, deleteat(x, k))
+        abs(r)<=tolerance && break
+        if r>0
+            b, rb=c, r
+            side==1 && (ra/=2)
+            side=1
+        else
+            a, ra=c, r
+            side==-1 && (rb/=2)
+            side=-1
+        end
+    end
+    return x
+end
+
 # Differentiate the converged equations, never the stopping criterion or the
 # sequence of damped iterates. This also handles an exact initial root.
 @inline function implicit_transport_root(f::F, root::Q) where {F,Q}
@@ -251,6 +384,9 @@ end
     )
     return left, right
 end
+
+# Whether a half cell with coefficients `c` passes no species at all.
+@inline _conducts_no_gas(c) = primal(c.mob)==0 && all(K->primal(K)==0, c.K)
 
 @inline _blocked_species(cl, cr, j) =
     primal(cl.K[j])==0 && primal(cr.K[j])==0 && primal(cl.mob)==0 && primal(cr.mob)==0
@@ -298,9 +434,16 @@ end
 
 Match total molar species flux through two half cells. Coefficients contain
 `K` (gas species only), `t` and Darcy `mob`. The common interface temperature
-is `(dr*Tl+dl*Tr)/(dl+dr)`. The lumped and pure-gas cases have an analytic
-positive quadratic root. Other cases use a scaled, nonnegative local solve
-and the implicit-function derivative; failures are explicit.
+is `(dr*Tl+dl*Tr)/(dl+dr)`. Each half's Darcy flux carries its donor's
+composition at the half's mean pressure, a downstream end below vacuum taken
+at zero: the isothermal viscous flux of an ideal gas through the half,
+`mob (P_up² − P_down²)/(2 R T d)`. The lumped and pure-gas cases have an
+analytic positive quadratic root. Where exactly one half conducts no gas (every wall
+coefficient and the mobility zero), the face passes none: the flux is the
+closed half's from the open cell's state, zero with the derivatives of its
+coefficients, and the interface pressure is the open cell's. Other cases use
+a scaled, nonnegative local solve and the implicit-function derivative;
+failures are explicit.
 """
 function interface_flux(
     pl::StaticVector{N},
@@ -341,6 +484,17 @@ function interface_flux(
             pr,
         )
         return (n = n, p = p, iterations = 0, residual = 0.0)
+    end
+    # A closed half beside an open one: the open half carries no flux, so the
+    # interface stands at the open cell's state, and the closed half's flux
+    # from there is zero with the derivatives of its coefficients.
+    closedl, closedr=_conducts_no_gas(cl), _conducts_no_gas(cr)
+    if closedl!=closedr
+        half =
+            closedr ? pore_half_flux(pl, pr, Ts, Tr, Tr, dr, cr.K, cr.t, cr.mob) :
+            pore_half_flux(pl, pr, Tl, Ts, Tl, dl, cl.K, cl.t, cl.mob)
+        p=convert(typeof(half.n), closedr ? pl : pr)
+        return (n = half.n, p = p, iterations = 0, residual = 0.0)
     end
     l, r=map(primal, pl), map(primal, pr)
     tl, tr, dL, dR=primal(Tl), primal(Tr), primal(dl), primal(dr)

@@ -52,6 +52,7 @@ export CaloricExtension, regularization, extended_energy, extended_capacity
 export invert_caloric, merged_temperature
 export GasTransport, NoGasTransport
 export CellReference, StateSetup, DerivedState, derive!, energy_state_value
+export ComponentMask, holds, holds_gas
 export abstol_vector
 export CarriedField, CONVERSION_HISTORY, material_axes, physical_tensor
 

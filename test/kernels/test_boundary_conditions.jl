@@ -10,6 +10,7 @@ using Pyrolysis.Meshes: boundary_faces
 using Pyrolysis.States
 using Pyrolysis.Kernels: ThermalBoundaryKernel, find_kernel
 using Pyrolysis.Kernels: RadiativeTransferKernel, MirrorBack, OpenBack, incoming_radiation
+using Pyrolysis.Kernels: entry_face
 using Pyrolysis.Assembly: residual!, buffers
 using Pyrolysis.Integration
 using Pyrolysis.Integration: setup
@@ -338,10 +339,10 @@ end
     rt(problem) = setup(problem; radiation_model = RADIATIVE_TRANSFER)
     sa(problem) = setup(problem; radiation_model = SURFACE_ABSORPTION)
     thermal(top, bottom = AdiabaticBC()) = BoundaryConditionSet(thermal = (; top, bottom))
-    # The exposed face needs a radiative member.
+    # An end of the line needs a radiative member.
     for top in (convective, HeatFluxBC(1e4), AdiabaticBC())
         p = _bc_problem(thermal(top); α = 200.0)
-        @test_throws r"needs a RadiativeBC or a RadiativeFluxBC on :top" rt(p)
+        @test_throws r"needs a RadiativeBC or a RadiativeFluxBC on an end of the line" rt(p)
         @test !has_radiation(sa(p).def.layout)
     end
     # The interface's transmissivity is the cell's emissivity, both ways, and
@@ -404,22 +405,29 @@ end
         tspan = (0.0, 1.0),
     )
     @test_throws r"component :s sets its own absorptivity" rt(with_diffuse)
-    # Beams enter through :top only.
-    p = _bc_problem(
-        thermal(
-            RadiativeBC(T_inf = 300.0),
-            RadiativeFluxBC(5e3; distribution = Collimated()),
-        );
-        α = 200.0,
+    # Beams enter through one end, which is then the entry; with deactivation
+    # the entry is the line's last face.
+    beam = RadiativeFluxBC(5e3; distribution = Collimated())
+    p = _bc_problem(thermal(beam, beam); α = 200.0)
+    @test_throws r"beams through one end of the line" rt(p)
+    p = _bc_problem(thermal(RadiativeBC(T_inf = 300.0), beam); α = 200.0)
+    kernel = find_kernel(RadiativeTransferKernel, rt(p).def.kernels)
+    @test entry_face(kernel) == 1
+    @test kernel.back isa OpenBack
+    @test radiation_rows(rt(p).def.layout) == 3
+    @test_throws r"enter the line at its last face" setup(
+        p;
+        radiation_model = RADIATIVE_TRANSFER,
+        deactivation = true,
     )
-    @test_throws r"beams through :top only" rt(p)
     sa(p)
     # A cone lies between the normal and the face, its edges in order.
     for (θ₁, θ₂) in ((0.5, 0.5), (0.6, 0.5), (-0.1, 0.5), (0.1, π / 2 + 0.01))
         @test_throws ArgumentError Cone(θ₁, θ₂)
     end
     @test_throws ArgumentError Cone(0.1, 0.5; directions = 0)
-    # Radiative members on :top and :bottom only.
+    # Two ends radiating diffusely: the entry is the last face, whatever the
+    # tags.
     renamed = PyrolysisProblem(
         mesh = line_mesh(collect(range(0.0, 0.01; length = 7)); bottom = :back),
         material = _bc_material(α = 200.0),
@@ -428,7 +436,9 @@ end
         ),
         tspan = (0.0, 1.0),
     )
-    @test_throws r"through :top and :bottom only" rt(renamed)
+    kernel = find_kernel(RadiativeTransferKernel, rt(renamed).def.kernels)
+    @test entry_face(kernel) == 7
+    @test kernel.back isa OpenBack
     # The back: a mirror without a radiative member, open with one, a diffuse
     # incident flux included.
     for (bottom, kind) in (

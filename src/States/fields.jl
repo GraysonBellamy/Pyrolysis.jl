@@ -45,9 +45,18 @@ const CONVERSION_HISTORY = (
 The physical directions of a material's principal axes after the deformation
 `F`, for a reference frame whose columns are the axes in priority order
 (wood: grain, radial, tangential). The first axis convects exactly as
-`F a₁`; the second is `F a₂` projected orthogonal to it; the third completes a
-right-handed frame. An orthogonal frame cannot keep two convected directions,
-so the priority decides which one is kept.
+`F a₁`; the second is `F a₂` less its part along the first; the third
+completes a right-handed frame. An orthogonal frame cannot keep two convected
+directions, so the priority decides which one is kept. In two dimensions the
+two axes come back, the frame of the plane taken with the direction out of it
+unstretched.
+
+On static 3 × 3 matrices the frame is formed without allocation; this is the
+rule the kernels convect the material's frames at the faces of a moving mesh
+with. An axis that `F` takes to a squared length below `2 AXIS_FLOOR` is
+divided by the square root of the smooth floor of that squared length
+([`AXIS_FLOOR`](@ref)) and not by its own length, so that the frame stays
+finite, and its derivatives too, where a trial state collapses the mesh.
 """
 function material_axes(F::AbstractMatrix, reference::AbstractMatrix)
     d = size(F, 1)
@@ -56,20 +65,43 @@ function material_axes(F::AbstractMatrix, reference::AbstractMatrix)
     if d == 1
         return reshape([one(eltype(F))], 1, 1)
     elseif d == 2
-        a1 = F * reference[:, 1]
-        a1 /= norm(a1)
-        a2 = [-a1[2], a1[1]]
-        return hcat(a1, a2)
+        o = zero(eltype(F))
+        embedded = SMatrix{3,3}(F[1, 1], F[2, 1], o, F[1, 2], F[2, 2], o, o, o, one(o))
+        r = zero(eltype(reference))
+        frame = SMatrix{3,3}(
+            reference[1, 1],
+            reference[2, 1],
+            r,
+            reference[1, 2],
+            reference[2, 2],
+            r,
+            r,
+            r,
+            one(r),
+        )
+        return Matrix(material_axes(embedded, frame)[SOneTo(2), SOneTo(2)])
     elseif d == 3
-        a1 = F * reference[:, 1]
-        a1 /= norm(a1)
-        a2 = F * reference[:, 2]
-        a2 -= dot(a2, a1) * a1
-        a2 /= norm(a2)
-        return hcat(a1, a2, cross(a1, a2))
+        return Matrix(material_axes(SMatrix{3,3}(F), SMatrix{3,3}(reference)))
     end
     throw(ArgumentError("material frames are defined in one to three dimensions"))
 end
+function material_axes(F::SMatrix{3,3}, reference::SMatrix{3,3})
+    a1 = _unit_axis(F * reference[:, 1])
+    a2 = F * reference[:, 2]
+    a2 = _unit_axis(a2 - dot(a2, a1) * a1)
+    return hcat(a1, a2, cross(a1, a2))
+end
+
+"""
+	AXIS_FLOOR
+
+The floor (`1e-16`) of a convected axis's squared length: `material_axes`
+divides an axis by the square root of the smooth floor of its squared length
+at this value, which is the axis's own length from twice the floor on.
+"""
+const AXIS_FLOOR = 1e-16
+
+@inline _unit_axis(a) = a / sqrt(smooth_floor(dot(a, a), AXIS_FLOOR))
 
 """
 	physical_tensor(principal, axes) -> SMatrix

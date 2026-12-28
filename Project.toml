@@ -24,9 +24,11 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [weakdeps]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [extensions]
 PyrolysisPlotsExt = "RecipesBase"
+PyrolysisVTKExt = "WriteVTK"
 
 [compat]
 ADTypes = "1.21.0"
@@ -47,4 +49,5 @@ SciMLBase = "3"
 SparseArrays = "1"
 SparseMatrixColorings = "0.4.28"
 StaticArrays = "1"
+WriteVTK = "1"
 julia = "1.10"

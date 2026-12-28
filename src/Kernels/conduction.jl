@@ -8,13 +8,16 @@ const DISTANCE_FLOOR_FRACTION = 1e-8
 
 # The Tikhonov term of a cell's least-squares gradient where its neighbours'
 # images do not span every direction (a column one cell wide, a cell beside
-# dead ones, neighbour tensors that make the images collinear): the
+# dead ones, neighbours' conductivities at the faces that make the images
+# collinear): the
 # unresolved component of the gradient is then zero instead of undetermined.
 # Its strength is GRADIENT_REGULARIZATION times the trace of the normal matrix
 # M times a cubic smooth step of the normalized determinant
 # x = det M / (tr M / D)^D, full at and below GRADIENT_SPAN and zero at and
 # above GRADIENT_SUPPORT, so the gradient is continuous in the
-# conductivities.
+# conductivities. Over the same window of its own normalized determinant the
+# quadratic fit of a cell beside a held face gives way to the linear fit
+# (`_held_fit`).
 const GRADIENT_REGULARIZATION = 1e-8
 const GRADIENT_SPAN = 1e-6
 const GRADIENT_SUPPORT = 1e-4
@@ -25,20 +28,26 @@ const GRADIENT_SUPPORT = 1e-4
 const INSULATING_NEIGHBOUR = 1e-12
 
 """
-	ConductionKernel{A,F} <: Kernel
+	ConductionKernel{A,F,C} <: Kernel
 
 Fourier conduction across the interior faces between live cells, with `d_o`,
 `d_n` the distances of the owner's and the neighbour's centers from the face
 along its normal and `δ = d_o + d_n`. On a line the face conductivity `k_f` is
-the distance-weighted harmonic mean of the cell conductivities with the smooth
-face-mean guard and `q_f = −k_f (T_nb − T_o) / δ`.
+the distance-weighted harmonic mean of the cells' unfloored conductivities with
+the smooth face-mean guard and `q_f = −k_f (T_nb − T_o) / δ`, which vanishes
+with either cell's conductivity.
 
-On a mesh of more than one dimension every cell has the complete tensor
-`K_i = k_i A_i`, `A_i` its dimensionless conductivity tensor (`tensor`, one
-`SMatrix{D,D}` per cell) and `k_i` its unfloored effective conductivity. The
-flux is the transmission flux of the face, which carries a common temperature
-trace and a common normal flux across it: with `a_i = n·K_i n`,
-`b_i = P K_i n`, `P = I − n nᵀ` and `d` the vector between the cell centers,
+On a mesh of more than one dimension every cell has a conductivity tensor
+`K_i`: `k_i I`, `k_i` its unfloored effective conductivity, where `frames` is
+`nothing`; where `frames` holds the material's frames at the faces
+([`FaceFrames`](@ref) on a fixed mesh, [`ConvectedFrames`](@ref) on a moving
+one, attached by [`with_frames`](@ref)), the cell's tensor
+at face `f` is the in-plane block `Σ_a k_{i,a} p_a p_aᵀ` of the frame there,
+`k_{i,a}` its conductivities along the material axes, and both cells of a
+face form theirs in that face's frame. The flux is the
+transmission flux of the face, which carries a common temperature trace and a
+common normal flux across it: with `a_i = n·K_i n`, `b_i = P K_i n`,
+`P = I − n nᵀ` and `d` the vector between the cell centers,
 
 	q_f = −a_f (T_nb − T_o) / δ − (b_f − a_f P d / δ)·∇T_f,
 	a_f = δ a_o a_n / (d_o a_n + d_n a_o + η δ),
@@ -70,60 +79,119 @@ those cells). The flux goes to zero as either side's normal conductivity
 vanishes. Every part is evaluated in every residual, so the Jacobian carries
 the gradients and their images.
 
-`d_floor` holds the per-face floors of the two center-to-face distances. `F`
+On a line the two forms are one: `n = ±1`, `a_i = k_i`, and there is no
+tangential part. On a fixed mesh whose every face that carries heat is
+K-orthogonal, `K_i n` along the line between the cell centres whatever the
+state, the tangential part is zero identically: the kernel's two-point form
+([`TwoPoint`](@ref)) takes such a mesh, drops it and fits no gradient.
+
+`d_floor` holds the per-face floors of the two center-to-face distances;
+`frames` the material's frames at the faces, `nothing` where each cell has one
+conductivity. `F`
 is whether the mesh has more than one dimension and every node pinned: its
 metrics then do not depend on the state, and the kernel reads their plain
-values under every derivative pass.
+values under every derivative pass. `contact` holds, on a line with an
+interface of finite contact conductance `h`, each face's contact resistance
+`1/h` (zero on the other faces), the face conductivity `a_f` there being
+[`face_conductivity`](@ref)'s; `nothing` otherwise. `mirror` flags the
+boundary faces across which the solution is even (the faces of a symmetry
+tag; see [`with_mirror`](@ref)), `nothing` where there are none.
+
+A cell with a flagged face takes its mirror neighbour's datum in its fit: the
+mirror image of the cell across the face, at `x_i + 2 d n` (`d` the
+centre-to-face distance) with the cell's temperature, has `d′ = 2 d n` and a
+zero right-hand side, and its weighted dyad `d′ d′ᵀ/|d′|²` is `n nᵀ`. That is
+the zero-flux row `(K_i n)·∇T = 0` at unit weight wherever `n` is a principal
+direction of `K_i`, which `setup` requires of every flagged face: under frames,
+of the frame there for every group of axes that share a conductivity law, and
+of the tensor at the start, both to `MIRROR_PRINCIPAL_TOLERANCE`.
 """
-struct ConductionKernel{A,F} <: Kernel
+struct ConductionKernel{A,F,C,M} <: Kernel
     d_floor::Vector{Float64}
-    tensor::A
+    frames::A
+    contact::C
+    mirror::M
+end
+
+# The kernel with no face taking the mirror datum.
+ConductionKernel{A,F,C}(d_floor, frames, contact) where {A,F,C} =
+    ConductionKernel{A,F,C,Nothing}(d_floor, frames, contact, nothing)
+
+"""
+	with_mirror(kernel::ConductionKernel, mirror) -> ConductionKernel
+
+`kernel` with the boundary faces flagged in `mirror` (one `Bool` per face)
+taking the mirror datum in their cells' gradient fits; `kernel` itself where
+`mirror` is `nothing`.
+"""
+with_mirror(kernel::ConductionKernel, ::Nothing) = kernel
+with_mirror(k::ConductionKernel{A,F,C}, mirror::Vector{Bool}) where {A,F,C} =
+    ConductionKernel{A,F,C,Vector{Bool}}(k.d_floor, k.frames, k.contact, mirror)
+
+"""
+	face_conductivity(contact, f, k_o, k_n, d_o, d_n)
+
+The conductivity of face `f` between cells of conductivities `k_o`, `k_n` at
+distances `d_o`, `d_n` from it: the guarded harmonic mean
+`(d_o + d_n) k_o k_n / (d_o k_n + d_n k_o + η (d_o + d_n))`, and where the
+face has a contact resistance `R = contact[f] > 0`, the series conductivity
+`(d_o + d_n) k_o k_n / (d_o k_n + d_n k_o + η (d_o + d_n) + R k_o k_n)`, so
+that the flux is `−(T_n − T_o)/(d_o/k_o + d_n/k_n + R)` (`η` the guard of
+`guarded_harmonic_mean`).
+"""
+@inline face_conductivity(::Nothing, f, k_o, k_n, d_o, d_n) =
+    guarded_harmonic_mean(k_o, k_n, d_o, d_n)
+@inline function face_conductivity(contact::Vector{Float64}, f, k_o, k_n, d_o, d_n)
+    R = @inbounds contact[f]
+    R == 0 && return guarded_harmonic_mean(k_o, k_n, d_o, d_n)
+    d = d_o + d_n
+    return d * k_o * k_n / (d_o * k_n + d_n * k_o + FACE_MEAN_GUARD * d + R * k_o * k_n)
 end
 
 """
-	ConductionKernel(topology, geometry; tensor = nothing)
+	ConductionKernel(topology, geometry; contact = nothing)
 
 The conduction kernel with distance floors taken from the reference
-geometry; `tensor` gives each cell's dimensionless conductivity tensor on a
-mesh of more than one dimension (the identity by default).
+geometry, each cell's conductivity one scalar ([`with_frames`](@ref) attaches
+the material's frames); `contact` the faces' contact resistances on a line
+(refused on more dimensions, where the gradient fits would have to treat such
+a face as a boundary).
 """
 function ConductionKernel(
     topo::MeshTopology{D},
     g::MeshGeometry;
-    tensor = nothing,
+    contact::Union{Nothing,Vector{Float64}} = nothing,
 ) where {D}
     d = zeros(n_faces(topo))
     for f = 1:n_faces(topo)
         o = topo.faces[f].cells[1]
         d[f] = DISTANCE_FLOOR_FRACTION * center_to_face_distance(g, topo, f, o)
     end
-    D == 1 && tensor === nothing && return ConductionKernel{Nothing,false}(d, nothing)
-    D == 1 && throw(ArgumentError("a line's conductivity is the scalar of its cells"))
-    K = tensor === nothing ? fill(SMatrix{D,D,Float64}(I), n_cells(topo)) : tensor
-    length(K) == n_cells(topo) || throw(DimensionMismatch("one tensor per cell"))
-    for (i, Ki) in enumerate(K)
-        Ki isa SMatrix{D,D} && issymmetric(Ki) && isposdef(Matrix(Ki)) || throw(
-            ArgumentError(
-                "the tensor of cell $i must be a symmetric positive-definite SMatrix",
-            ),
-        )
+    if D == 1
+        return _line_kernel(d, contact)
     end
-    A = Vector{SMatrix{D,D,Float64,D * D}}(K)
-    return ConductionKernel{typeof(A),is_fixed(topo)}(d, A)
+    contact === nothing || throw(
+        ArgumentError(
+            "a finite contact conductance is supported on a line only: on more " *
+            "dimensions the gradient fits would have to treat the face as a boundary",
+        ),
+    )
+    return ConductionKernel{Nothing,is_fixed(topo),Nothing}(d, nothing, nothing)
 end
+
+# The kernel of a line, the type of its contact table a parameter of its own.
+_line_kernel(d, contact::C) where {C} =
+    ConductionKernel{Nothing,false,C}(d, nothing, contact)
 
 # A metric of the mesh as the kernel reads it: its plain value where it does
 # not depend on the state.
 @inline _metric(::ConductionKernel{A,true}, x) where {A} = primal.(x)
 @inline _metric(::ConductionKernel, x) = x
 
-# Normal component n·K·n of a conductivity tensor at a face.
-@inline normal_conductivity(K::SMatrix{D,D}, n::SVector{D}) where {D} = dot(n, K * n)
-
-# The complete conductivity tensor of cell `i`, and its product with the face
-# normal `n`.
-@inline cell_tensor(A::AbstractVector, ds, i) = ds.k_physical[i] * A[i]
-@inline _flux_direction(A, ds, i, n) = ds.k_physical[i] * (A[i] * n)
+# The conductivity tensor of cell `i` without frames, the identity times its
+# unfloored conductivity, and its product with the face normal `n`.
+@inline cell_tensor(::Nothing, ds, i) = ds.k_physical[i] * I
+@inline _flux_direction(::Nothing, ds, i, n) = ds.k_physical[i] * n
 
 """
 	cell_gradient(c, Val(D), i) -> SVector{D}
@@ -150,55 +218,37 @@ function contribute!(
         floor = kernel.d_floor[f]
         d_o = smooth_floor(_metric(kernel, center_to_face_distance(g, topo, f, o)), floor)
         d_n = smooth_floor(_metric(kernel, center_to_face_distance(g, topo, f, nb)), floor)
-        c.F_energy[f] += _face_flux(kernel, kernel.tensor, c, ds, g, f, o, nb, d_o, d_n)
+        c.F_energy[f] += _face_flux(kernel, c, ds, g, Val(D), f, o, nb, d_o, d_n)
     end
     return c
 end
 
-# The two-point flux of the harmonic face conductivity on a line.
-@inline function _face_flux(kernel, ::Nothing, c, ds, g, f, o, nb, d_o, d_n)
-    n = g.face_normal[f]
-    k_f = guarded_harmonic_mean(ds.k[o], ds.k[nb], d_o, d_n)
-    return -(k_f * n[1] * n[1] * (ds.T[nb] - ds.T[o]) / (d_o + d_n))
-end
-
-# The transmission flux of the complete tensors on either side of the face.
-@inline function _face_flux(
-    kernel,
-    A::AbstractVector{<:SMatrix{D,D}},
-    c,
-    ds,
-    g,
-    f,
-    o,
-    nb,
-    d_o,
-    d_n,
-) where {D}
+# The transmission flux of the complete tensors on either side of the face:
+# its normal part, and on more than one dimension its tangential part.
+@inline function _face_flux(kernel, c, ds, g, ::Val{D}, f, o, nb, d_o, d_n) where {D}
+    A = kernel.frames
     n = _metric(kernel, g.face_normal[f])
     Kn_o, Kn_n = _flux_direction(A, ds, o, n), _flux_direction(A, ds, nb, n)
     a_o, a_n = dot(n, Kn_o), dot(n, Kn_n)
-    b_o, b_n = Kn_o - a_o * n, Kn_n - a_n * n
     δ = d_o + d_n
-    a_f = guarded_harmonic_mean(a_o, a_n, d_o, d_n)
+    a_f = face_conductivity(kernel.contact, f, a_o, a_n, d_o, d_n)
+    q = -a_f * (ds.T[nb] - ds.T[o]) / δ
+    D == 1 && return q
+    b_o, b_n = Kn_o - a_o * n, Kn_n - a_n * n
     b_f =
         (d_o * a_n * b_o + d_n * a_o * b_n) / (d_o * a_n + d_n * a_o + FACE_MEAN_GUARD * δ)
     d = _metric(kernel, g.cell_center[nb]) - _metric(kernel, g.cell_center[o])
     r = d - dot(n, d) * n
     ∇T = (d_n * cell_gradient(c, Val(D), o) + d_o * cell_gradient(c, Val(D), nb)) / δ
-    return -a_f * (ds.T[nb] - ds.T[o]) / δ - dot(b_f - a_f * r / δ, ∇T)
+    return q - dot(b_f - a_f * r / δ, ∇T)
 end
 
 # The least-squares gradient of every live cell over its live face
 # neighbours' transmission images: (Σ w d′ d′ᵀ + R) ∇T = Σ w (T_j − T_i) d′,
-# w = 1/|d′|², R the Tikhonov term.
-@inline _gradients!(c, ::ConductionKernel{Nothing}, ds, topo) = nothing
-function _gradients!(
-    c,
-    kernel::ConductionKernel{<:AbstractVector},
-    ds,
-    topo::MeshTopology{D},
-) where {D}
+# w = 1/|d′|², R the Tikhonov term. A line has no tangential direction and
+# fits none.
+@inline _gradients!(c, ::ConductionKernel, ds, ::MeshTopology{1}) = nothing
+function _gradients!(c, kernel::ConductionKernel, ds, topo::MeshTopology{D}) where {D}
     T = eltype(c.gradient)
     @inbounds for i = 1:n_cells(topo)
         M = zero(SMatrix{D,D,T})
@@ -236,12 +286,41 @@ end
     return M, b
 end
 
+# The normal matrix and right-hand side of live cell `i`'s fit where faces
+# take the mirror datum: a flagged boundary face adds its mirror neighbour's
+# `n nᵀ`, with no right-hand side.
+@inline function _normal_equations(
+    kernel::ConductionKernel{A,F,C,Vector{Bool}},
+    ds,
+    topo::MeshTopology{D},
+    i,
+    ::Type{T},
+) where {A,F,C,D,T}
+    M = zero(SMatrix{D,D,T})
+    b = zero(SVector{D,T})
+    for f in topo.cells[i].faces
+        o, nb = topo.faces[f].cells
+        j = o == i ? nb : o
+        if j == 0
+            kernel.mirror[f] || continue
+            n = _metric(kernel, ds.geometry.face_normal[f])
+            M += n * n'
+            continue
+        end
+        ds.active[j] || continue
+        Mj, bj = _datum(kernel, ds, f, i, j)
+        M += Mj
+        b += bj
+    end
+    return M, b
+end
+
 # The term of face neighbour `j` across face `f` in cell `i`'s fit: its
 # transmission image, or the insulated-face row where it does not conduct
 # normal to the face (none if neither cell does), the branch chosen on the
 # plain values so that every derivative pass differentiates the plain one.
 @inline function _datum(kernel, ds, f, i, j)
-    g, A = ds.geometry, kernel.tensor
+    g, A = ds.geometry, kernel.frames
     n = _metric(kernel, g.face_normal[f])
     Kn_i, Kn_j = _flux_direction(A, ds, i, n), _flux_direction(A, ds, j, n)
     a_j = dot(n, Kn_j)
@@ -283,15 +362,14 @@ exact for piecewise-affine fields: `cells` counts those whose normal matrix
 has a normalized determinant `det M / (tr M / D)^D` below `GRADIENT_SUPPORT`,
 where the Tikhonov term starts, and `worst` is the smallest normalized
 determinant over the live cells (`NaN` on a line or without live cells),
-at the plain derived state `ds`.
+at the plain derived state `ds`. The fit counted is the linear one; under
+frames a cell beside a face held at a prescribed temperature is fitted to
+second order where its data determine a quadratic field ([`FaceFrames`](@ref)).
+The two-point form ([`TwoPoint`](@ref)) fits no gradient: no cell, and
+`worst` is `NaN`.
 """
-gradient_support(::ConductionKernel{Nothing}, ds, topo::MeshTopology) =
-    (cells = 0, worst = NaN)
-function gradient_support(
-    kernel::ConductionKernel{<:AbstractVector},
-    ds,
-    topo::MeshTopology,
-)
+gradient_support(::ConductionKernel, ds, ::MeshTopology{1}) = (cells = 0, worst = NaN)
+function gradient_support(kernel::ConductionKernel, ds, topo::MeshTopology)
     cells, worst = 0, NaN
     for i = 1:n_cells(topo)
         ds.active[i] || continue

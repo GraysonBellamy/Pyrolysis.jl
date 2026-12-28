@@ -45,39 +45,71 @@ function _require_supported(
     deactivation::Bool;
     closure::Symbol,
     slip,
-    tensor,
     history::Bool,
     deformation::Bool,
+    moves::Bool,
 ) where {D}
     material = problem.material
     coordinates = problem.mesh.topology.coordinates
     if D == 1
         closure === :balance ||
             throw(ArgumentError("a line's mesh moves by its balance rows: give no closure"))
-        for (name, given) in (
-            :slip => !isempty(slip),
-            :tensor => tensor !== nothing,
-            :history => history,
-            :deformation => deformation,
-        )
+        for (name, given) in
+            (:slip => !isempty(slip), :history => history, :deformation => deformation)
             given &&
                 throw(ArgumentError("`$name` applies to meshes of two or three dimensions"))
         end
     else
-        closure in (:potential, :balance) ||
-            throw(ArgumentError("closure must be :potential or :balance, got :$closure"))
+        closure in (:column, :potential) ||
+            throw(ArgumentError("closure must be :column or :potential, got :$closure"))
         line = (
             "in-depth radiation" => radiation_model !== SURFACE_ABSORPTION,
-            "gas transport" => gas_can_move(problem),
-            "the variable cross section" => material.lateral_shrinkage_law !== nothing,
+            "gas transport under a prescribed mesh velocity" =>
+                use_ale && moves && correction isa PrescribedCorrection,
             "deactivation" => deactivation,
             "the equidistribution correction" =>
                 !(correction isa Union{NoCorrection,PrescribedCorrection}),
-            "a reaction order other than one" => needs_lineage(material),
         )
         for (what, needed) in line
             needed && throw(ArgumentError("$what is a line's: the mesh has $D dimensions"))
         end
+        if use_ale && moves
+            D == 2 || throw(
+                ArgumentError(
+                    "gas transport on a moving mesh needs a line or a mesh of two " *
+                    "dimensions: the mesh has $D dimensions",
+                ),
+            )
+            closure === :column || throw(
+                ArgumentError(
+                    "gas transport on a moving mesh is supported under the column " *
+                    "closure alone (closure = :column, on a mesh that declares its " *
+                    "columns)",
+                ),
+            )
+        end
+        _require_axis_free(problem.bc_set, problem.mesh.topology)
+    end
+    if problem.orientation !== nothing && use_ale
+        correction isa PrescribedCorrection && throw(
+            ArgumentError(
+                "an orientation needs a mesh that moves with the solid: a prescribed " *
+                "mesh velocity moves the mesh through a solid at rest, whose frame the " *
+                "mesh's motion does not turn",
+            ),
+        )
+        D == 2 || throw(
+            ArgumentError(
+                "an orientation on a moving mesh needs two dimensions: the frame at a " *
+                "face is convected along the face's edge",
+            ),
+        )
+        closure === :column || throw(
+            ArgumentError(
+                "an orientation on a moving mesh is supported under the column closure " *
+                "alone (closure = :column, on a mesh that declares its columns)",
+            ),
+        )
     end
     if radiation_model !== SURFACE_ABSORPTION && !(coordinates isa Planar)
         # The radiation rows carry fluxes per unit face area and the cell
@@ -108,8 +140,12 @@ function _require_supported(
                 "moving mesh: solve with use_ale = true",
             ),
         )
-        coordinates isa Planar ||
-            throw(ArgumentError("a lateral shrinkage law needs planar coordinates"))
+        if D == 1
+            coordinates isa Planar ||
+                throw(ArgumentError("a lateral shrinkage law needs planar coordinates"))
+        else
+            _require_lateral(problem.mesh.topology, closure, correction)
+        end
     end
     if correction isa PrescribedCorrection
         use_ale || throw(ArgumentError("a prescribed mesh velocity needs use_ale = true"))
@@ -243,11 +279,11 @@ function _check_vapour_reservoirs(problem)
     t = first(problem.tspan)
     for (tag, bc) in pairs(problem.bc_set.mass)
         bc isa Union{AmbientGasBC,ConvectivePressureBC} || continue
-        x = bc.reservoir.mole_fractions
-        named = keys(x isa Function ? x(t) : x)
+        faces = mass_conditions_at(problem.mesh, problem.bc_set, tag, t)
         for pc in material.phase_changes
             vapour = material.components[pc.vapour].name
-            vapour in named && continue
+            all(b -> vapour in keys(_fractions(b.reservoir.mole_fractions, t)), faces) &&
+                continue
             @warn "setup(): the reservoir of the :$tag mass condition does not name " *
                   ":$vapour, the vapour of phase change :$(pc.name), so the face is a " *
                   "perfectly dry sink for it. Give its mole fraction, RH p_sat(T∞)/P " *
@@ -313,6 +349,9 @@ function _motion(
         use_ale ? topo.pinned : collect(1:nn),
         lag,
         topo.cross_section,
+        topo.reference_length,
+        topo.material_axis,
+        topo.columns,
     )
 end
 
@@ -555,11 +594,128 @@ function gas_can_move(problem::PyrolysisProblem)
     return !closed_transport_channel(mat)
 end
 
+# Interior faces carry the names of the problem's interfaces only: a mesh
+# tagged for interfaces the problem does not hold, as in a problem rebuilt from
+# the fields of another without them, would lose their contact and seals.
+function _check_interface_tags(problem)
+    named = problem.interfaces === nothing ? () : keys(problem.interfaces)
+    stray = setdiff(interior_tags(problem.mesh.topology), named)
+    isempty(stray) || throw(
+        ArgumentError(
+            "the mesh tags interior faces :$(first(stray)), which is no interface of " *
+            "the problem: a problem rebuilt from the fields of another passes " *
+            "regions = problem.regions and interfaces = problem.interfaces",
+        ),
+    )
+    return nothing
+end
+
+# The interfaces of `problem` that are not in perfect contact and open.
+_material_interfaces(problem) =
+    problem.interfaces === nothing ? () :
+    Tuple(name for (name, c) in pairs(problem.interfaces) if !trivial_contact(c))
+
+# The Lagrangian nodes of a solve: `lagrangian`, and under a correction the
+# nodes of every interface with a finite contact conductance or a seal and of
+# every face between cells that hold different components (`mask`), which
+# must move with the solid so that no inventory crosses them relative to the
+# mesh (refused when `given` lists the Lagrangian nodes without them). Such
+# interfaces and masks are refused with deactivation and under a prescribed
+# mesh velocity, which moves every node over the solid.
+function _interface_lagrangian(problem, mask, correction, deactivation, lagrangian, given)
+    names = _material_interfaces(problem)
+    isempty(names) && mask === nothing && return lagrangian
+    what =
+        isempty(names) ? "the regions hold different components" :
+        "the interface :$(first(names)) has a finite contact conductance or a seal"
+    deactivation && throw(ArgumentError("$what, which deactivation does not support"))
+    correction isa PrescribedCorrection && throw(
+        ArgumentError("$what, which a prescribed mesh velocity would move over the solid"),
+    )
+    correction isa NoCorrection && return lagrangian
+    topo = problem.mesh.topology
+    nodes = Int[]
+    for name in names, f in interior_faces(topo, name)
+        append!(nodes, topo.faces[f].nodes)
+    end
+    if mask !== nothing
+        for face in topo.faces
+            o, nb = face.cells
+            nb == 0 ||
+                view(mask.held, :, o) == view(mask.held, :, nb) ||
+                append!(nodes, face.nodes)
+        end
+    end
+    sort!(unique!(nodes))
+    if given
+        missing = setdiff(nodes, lagrangian)
+        isempty(missing) || throw(
+            ArgumentError(
+                "under a correction the nodes of the interfaces with a finite contact " *
+                "conductance or a seal, and between regions that hold different " *
+                "components, move with the solid: lagrangian lacks $missing",
+            ),
+        )
+        return lagrangian
+    end
+    return sort!(unique!(vcat(lagrangian, nodes)))
+end
+
+# The contact resistance `1/h` of every face (zero off the interfaces of
+# finite conductance `h`) and whether each face is closed to gas, sealed or
+# beside a cell that holds no gas (`mask`); `nothing` for either where no
+# face needs it.
+function _interface_tables(problem, topo::MeshTopology{D}, mask) where {D}
+    names = _material_interfaces(problem)
+    gasfree = mask !== nothing && has_gas(problem.material) && !all(mask.gas)
+    isempty(names) && !gasfree && return nothing, nothing
+    isempty(names) ||
+        D == 1 ||
+        throw(
+            ArgumentError(
+                "an interface with a finite contact conductance or a seal is supported on a line only",
+            ),
+        )
+    interfaces = problem.interfaces
+    finite = any(name -> isfinite(interfaces[name].conductance), names)
+    sealed = gasfree || any(name -> interfaces[name].gas === :sealed, names)
+    R = finite ? zeros(n_faces(topo)) : nothing
+    S = sealed ? fill(false, n_faces(topo)) : nothing
+    for name in names, f in interior_faces(topo, name)
+        c = interfaces[name]
+        R === nothing || (R[f] = isfinite(c.conductance) ? 1 / c.conductance : 0.0)
+        S === nothing || (S[f] = c.gas === :sealed)
+    end
+    if gasfree && S !== nothing
+        for (f, face) in enumerate(topo.faces)
+            o, nb = face.cells
+            nb == 0 || (mask.gas[o] && mask.gas[nb]) || (S[f] = true)
+        end
+    end
+    return R, S
+end
+
+# The boundary faces whose cell holds no gas (`mask`), which exchange none;
+# `nothing` where every cell holds gas or the material has none.
+function _closed_faces(topo, mask, material)
+    (mask === nothing || !has_gas(material) || all(mask.gas)) && return nothing
+    return [face.cells[2] == 0 && !mask.gas[face.cells[1]] for face in topo.faces]
+end
+
 # The kernels in assembler order: reactions, phase changes, gas transport
-# (whose boundary mass fluxes the surface balance reads), in-depth radiation, conduction, the
+# (the interior faces; the thermal boundary writes the boundary faces' mass
+# fluxes), in-depth radiation, conduction (whose cell gradients and
+# conductivities along the material axes the thermal boundary reads), the
 # thermal boundary, and under a correction the inventory fluxes relative to
-# the mesh. `tensors` holds every cell's dimensionless conductivity tensor on
-# more than one dimension, `nothing` on a line.
+# the mesh. `frames` holds the material's frames at the faces where its
+# conductivity differs between its axes (`FaceFrames`; `ConvectedFrames` on a
+# moving mesh), `nothing` otherwise (and on a line); `gas_frames` the frames
+# the gas transport and the gas boundaries read their coefficients along the
+# face normal with (in the same two forms), `nothing` where each cell has one
+# set; `aligned` is whether every face of the fixed mesh is K-orthogonal
+# (`_aligned`), which gives the conduction and the thermal boundary their
+# two-point form; `moves` is whether gas moves, which builds the gas transport
+# kernel.
 function _kernels(
     problem,
     topo,
@@ -568,16 +724,34 @@ function _kernels(
     gas::GasTransport,
     radiation_model,
     relative::Tuple,
-    tensors,
+    frames,
+    gas_frames,
+    aligned::Bool,
+    moves::Bool,
     pressure_tolerance,
     references::Matrix{Float64},
+    mask,
 )
     material = problem.material
-    reactions = n_reactions(material) > 0 ? (ReactionKernel(material, references),) : ()
-    phase = n_phase_changes(material) > 0 ? (PhaseChangeKernel(),) : ()
+    contact, sealed = _interface_tables(problem, topo, mask)
+    reactions =
+        n_reactions(material) > 0 ? (ReactionKernel(material, references, mask),) : ()
+    phase = n_phase_changes(material) > 0 ? (PhaseChangeKernel(material, mask),) : ()
     transport =
-        !gas_can_move(problem) ? () :
-        (GasTransportKernel(gas, topo, g0, problem.bc_set, material, laws),)
+        !moves ? () :
+        (
+            GasTransportKernel(
+                gas,
+                topo,
+                g0,
+                problem.bc_set,
+                material,
+                laws;
+                contact,
+                sealed,
+                frames = gas_frames,
+            ),
+        )
     radiation =
         radiation_model === RADIATIVE_TRANSFER ?
         (RadiativeTransferKernel(topo, g0, problem.bc_set, material),) : ()
@@ -587,39 +761,612 @@ function _kernels(
         problem.bc_set;
         radiation_model,
         laws = gas isa NoGasTransport ? nothing : laws,
-        tensor = tensors,
+        frames = aligned ? TwoPoint(frames) : frames,
         material,
         pressure_tolerance,
+        closed = _closed_faces(topo, mask, material),
+        gas_frames,
+    )
+    conduction = _conduction_form(
+        with_frames(ConductionKernel(topo, g0; contact), frames),
+        aligned,
+        problem.bc_set,
+        topo,
     )
     return (
         reactions...,
         phase...,
         transport...,
         radiation...,
-        ConductionKernel(topo, g0; tensor = tensors),
+        conduction,
         boundary,
         relative...,
     )
 end
 
+# The conduction kernel in the form the mesh takes: two-point where every face
+# is K-orthogonal (`aligned`, a fixed mesh of more than one dimension), with the
+# table of its symmetry faces otherwise. The form is chosen by the kernel's
+# type, so that a line's kernel, which may hold contact resistances, never
+# meets the two-point form.
+_conduction_form(
+    kernel::ConductionKernel{A,true,Nothing,Nothing},
+    aligned::Bool,
+    bc_set,
+    topo,
+) where {A} =
+    aligned ? with_two_point(kernel) : with_mirror(kernel, _mirror_faces(bc_set, topo))
+_conduction_form(kernel::ConductionKernel, aligned::Bool, bc_set, topo) =
+    with_mirror(kernel, _mirror_faces(bc_set, topo))
+
+# The largest K-orthogonality defect a problem with gas transport may have at
+# its start [rad]: what the two-point flux drops on a face is at most the
+# tangent of the defect times the flux a tangential gradient of the same size
+# would drive along the normal, 1.7 % at one degree.
+const GAS_ORTHOGONALITY_TOLERANCE = deg2rad(1.0)
+
+# The K-orthogonality of the gas transport at the start: reported where it is
+# above round-off, refused above the tolerance, with the angle and the face. The
+# test is made once, on the mesh as built, whether or not it moves (`moving`): a
+# moving mesh's refusal says what start carries gas.
+_check_gas_orthogonality(::Nothing, boundary, ds, topo, moving::Bool) = nothing
+_check_gas_orthogonality(
+    ::GasTransportKernel,
+    boundary,
+    ds,
+    ::MeshTopology{1},
+    moving::Bool,
+) = nothing
+function _check_gas_orthogonality(
+    kernel::GasTransportKernel,
+    boundary,
+    ds,
+    topo::MeshTopology,
+    moving::Bool,
+)
+    r = gas_orthogonality(kernel, ds, topo; exchanging = exchanging_faces(boundary, topo))
+    r.largest <= GAS_ORTHOGONALITY_TOLERANCE || throw(
+        ArgumentError(
+            "the mesh is not aligned with the gas transport: at the face $(r.face) of " *
+            ":$(topo.faces[r.face].tag) the flux direction K n lies " *
+            "$(round(rad2deg(r.largest); sigdigits = 4))° off the line the two-point " *
+            "flux is taken along (at most 1° is accepted; mean " *
+            "$(round(rad2deg(r.mean); sigdigits = 4))° over $(r.faces) faces)" *
+            (
+                moving ?
+                "; a moving mesh carries gas from a start that meets this, its rows " *
+                "normal to its columns and the grain along either" : ""
+            ),
+        ),
+    )
+    r.largest > 1e-8 && @info "setup(): the gas transport is K-orthogonal to within " *
+          "$(round(rad2deg(r.largest); sigdigits = 4))° (face $(r.face); mean " *
+          "$(round(rad2deg(r.mean); sigdigits = 4))° over $(r.faces) faces)"
+    return nothing
+end
+
+# A pooling film is the model of the flow over an apparatus's upward sample
+# face: on a mesh of more than one dimension it applies on a tag whose faces
+# all look along the mesh's last coordinate direction. The faces are read at the
+# start alone, so the film is a fixed mesh's there: a face of a moving mesh
+# turns with its nodes.
+_check_pooling_faces(bc_set, ::MeshTopology{1}, g0) = nothing
+function _check_pooling_faces(bc_set, topo::MeshTopology{D}, g0) where {D}
+    for tag in boundary_tags(topo)
+        Kernels._pooling_member(thermal_condition(bc_set, tag)) === nothing && continue
+        is_fixed(topo) || throw(
+            ArgumentError(
+                "a pooling film on a moving mesh is a line's: the mesh has $D " *
+                "dimensions, and the film of :$tag is the model of a face that keeps " *
+                "looking along the last coordinate direction",
+            ),
+        )
+        for f in boundary_faces(topo, tag)
+            g0.face_normal[f][D] >= 1 - MIRROR_PRINCIPAL_TOLERANCE || throw(
+                ArgumentError(
+                    "the pooling film of :$tag is the model of an apparatus's upward " *
+                    "sample face: on a mesh of $D dimensions it applies on a flat tag " *
+                    "that looks along the last coordinate direction, and the face $f " *
+                    "does not",
+                ),
+            )
+        end
+    end
+    return nothing
+end
+
+# The boundary faces whose cells take the mirror datum in their gradient fits:
+# the faces of the set's symmetry tags and the mesh's axis faces, flagged; none
+# on a line (which fits no gradient: a symmetry tag there is an adiabatic,
+# impermeable tag like any other) or where the mesh has no such face.
+function _mirror_faces(bc_set, topo::MeshTopology{D}) where {D}
+    D == 1 && return nothing
+    faces = vcat(
+        Int[f for tag in bc_set.symmetry for f in boundary_faces(topo, tag)],
+        axis_faces(topo),
+    )
+    isempty(faces) && return nothing
+    mirror = fill(false, n_faces(topo))
+    mirror[faces] .= true
+    return mirror
+end
+
+# How far the normal of a face that takes the mirror datum may be from a
+# principal direction: of each group's projector, absolutely; of the tensor at
+# the start, relative to `|K n|`. The same bound holds the azimuth of a
+# meridian section principal.
+const MIRROR_PRINCIPAL_TOLERANCE = 1e-8
+
+# Every face of a symmetry tag or an axis (`mirror`, by face; `nothing` for
+# none) has a normal that is a principal direction of its cell's conductivity
+# tensor and, where gas moves, of its gas transport coefficients' tensors, so
+# that the mirror image of the cell has the cell's own tensors, whichever form
+# the conduction takes: such a plane is a symmetry of the problem only where it
+# is one of the material. `frames` is the conduction's table of frames and
+# `gas_frames` the gas transport's (each `nothing` where its laws are one per
+# cell: every direction is principal); `T0` and `ξ0` are the initial
+# temperatures and concentrations.
+function _check_mirror_principal(frames, gas_frames, mirror, topo, g0, T0, ξ0)
+    mirror === nothing && return nothing
+    _check_mirror_conduction(frames, mirror, topo, g0, T0, ξ0)
+    if gas_frames !== nothing
+        groups = transport_groups(gas_frames.axes)
+        for f in eachindex(mirror)
+            mirror[f] || continue
+            _check_mirror_face(
+                gas_frames,
+                groups,
+                f,
+                topo,
+                g0,
+                " for the gas transport coefficients",
+            )
+        end
+    end
+    return nothing
+end
+
+# The normal of face `f` is a principal direction of each group of axes in
+# `groups`: of the in-plane block `B = Σ_a p_a p_aᵀ` of the group's projector,
+# whatever the state. `what` ends the refusal's message.
+function _check_mirror_face(frames::FaceFrames, groups, f, topo, g0, what)
+    P = frames.frame[f]
+    n = g0.face_normal[f]
+    for g in groups
+        v = sum(P[:, a] * dot(P[:, a], n) for a in g)
+        norm(v - dot(n, v) * n) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
+            ArgumentError(
+                "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but its " *
+                "normal is not a principal direction of the material's frame there$what",
+            ),
+        )
+    end
+    return nothing
+end
+
+# Under the material's frames the tensor at a face that takes the mirror datum
+# changes with the state, so the face normal is a principal direction of each
+# group of axes that share a conductivity law. And at the start, with the
+# conductivities of the face's cell at the initial temperature and
+# concentrations, the flux through the face is along its normal:
+# `K n = P (k ⊙ (Pᵀ n))` has no tangential part beyond the tolerance of `|K n|`.
+_check_mirror_conduction(::Nothing, mirror, topo, g0, T0, ξ0) = nothing
+function _check_mirror_conduction(frames::FaceFrames, mirror, topo, g0, T0, ξ0)
+    groups = conductivity_groups(frames.axes)
+    for f in eachindex(mirror)
+        mirror[f] || continue
+        _check_mirror_face(frames, groups, f, topo, g0, "")
+        P = frames.frame[f]
+        n = g0.face_normal[f]
+        i = topo.faces[f].cells[1]
+        k = axis_conductivities(
+            frames,
+            _cell_concentrations(ξ0, i, first(frames.axes)),
+            T0[i],
+        )
+        Kn = P * (k .* (P' * n))
+        off = norm(Kn - dot(n, Kn) * n)
+        off <= MIRROR_PRINCIPAL_TOLERANCE * norm(Kn) || throw(
+            ArgumentError(
+                "the face $f of :$(topo.faces[f].tag) takes the mirror datum, but at the " *
+                "start the material's conductivities turn the flux through it off its " *
+                "normal: the tangential part is $(off / norm(Kn)) of the flux, above " *
+                "$MIRROR_PRINCIPAL_TOLERANCE",
+            ),
+        )
+    end
+    return nothing
+end
+
+# The material axes whose coefficients enter a flux: with a table of frames,
+# each axis that has a part in the mesh's directions at some face (an axis
+# normal to the plane everywhere carries a weight of zero at every face, and
+# its coefficients enter no flux); without one, all three.
+_flux_axes(::Nothing) = (1, 2, 3)
+_flux_axes(frames::FaceFrames) =
+    Tuple(a for a = 1:3 if any(P -> norm(P[:, a]) > ALIGNED_TOLERANCE, frames.frame))
+# Convected frames keep an axis normal to the section normal to it at every
+# state (the map is the section's own beside the stretch of the depth or the
+# hoop): the axes of the reference frames.
+_flux_axes(frames::ConvectedFrames{D}) where {D} = Tuple(
+    a for a = 1:3 if any(Q -> norm(Q[SOneTo(D), a]) > ALIGNED_TOLERANCE, frames.reference)
+)
+
+# The transport-support check on a mesh of more than one dimension under an
+# orientation, on the material as the kernels mix it: with a table of frames,
+# along each material axis whose coefficients enter a flux (`_flux_axes`), the
+# message naming the axis; without one (every law the same along the three
+# axes) on `material`.
+_validate_transport_support_axes(::Nothing, material, ξ0; kw...) =
+    validate_transport_support(material, ξ0; kw...)
+function _validate_transport_support_axes(frames::FaceFrames, material, ξ0; kw...)
+    for a in _flux_axes(frames)
+        try
+            validate_transport_support(frames.axes[a], ξ0; kw...)
+        catch e
+            e isa ArgumentError || rethrow()
+            throw(ArgumentError(string(e.msg, " (along material axis ", a, ")")))
+        end
+    end
+    return nothing
+end
+
+# A gas-bearing cell starts inside its transport domain along each material
+# axis whose coefficients enter a flux under the gas transport's frames
+# (`_flux_axes`) and whose transport-matrix membership differs from the
+# set-up material's (`domain_materials`), as the problem's validation holds it
+# along the set-up material; `held` the components each cell holds
+# (`nothing`: every one).
+function _check_domain_axes(given::Material, material::Material, ξ0, T0, held, frames)
+    has_gas(material) || return nothing
+    gas = findfirst(is_gas, material.components)
+    members(m) = map(participates_in_transport, m.components)
+    for a in _flux_axes(frames)
+        along = along_axis(given, a)
+        members(along) == members(material) && continue
+        for i in axes(ξ0, 2)
+            held === nothing || held[gas, i] || continue
+            domain = transport_domain(_cell_concentrations(ξ0, i, material), T0[i], along)
+            domain.admissible || throw(
+                ArgumentError(
+                    "cell $i: $(domain.outcome) along material axis $a, matrix occupancy " *
+                    "$(domain.q), skeletal occupancy $(domain.skeletal); supply " *
+                    "applicable endpoint data or stay in the declared matrix domain",
+                ),
+            )
+        end
+    end
+    return nothing
+end
+
+# The concentrations of cell `i` in `ξ` (`NC × n`), as a tuple.
+_cell_concentrations(ξ, i, ::Material{NC}) where {NC} = ntuple(j -> ξ[j, i], Val(NC))
+
+# The tags of the axis faces take no declaration: no condition (their faces
+# have no area) and no symmetry (the axis is a symmetry line already).
+function _require_axis_free(bc_set, topo)
+    for tag in unique(topo.faces[f].tag for f in axis_faces(topo))
+        (haskey(bc_set.thermal, tag) || haskey(bc_set.mass, tag)) && throw(
+            ArgumentError(
+                "the axis :$tag takes no boundary condition: its faces have no area",
+            ),
+        )
+        tag in bc_set.symmetry && throw(
+            ArgumentError(
+                "the axis :$tag is a symmetry line of the mesh: it is not declared one",
+            ),
+        )
+    end
+    return nothing
+end
+
+# A lateral shrinkage law on a mesh of more than one dimension: a mesh of
+# quadrilaterals under the column closure, its columns along a coordinate axis, on a
+# meridian section along the axis of revolution.
+function _require_lateral(topo::MeshTopology{D}, closure::Symbol, correction) where {D}
+    law = "a lateral shrinkage law"
+    D == 2 || throw(ArgumentError("$law moves a mesh of quadrilaterals, not of hexahedra"))
+    correction isa PrescribedCorrection &&
+        throw(ArgumentError("$law takes no prescribed mesh velocity"))
+    closure === :column || throw(
+        ArgumentError(
+            "$law needs the column closure (closure = :column): under :$closure the " *
+            "lateral velocities are the norm's, not the law's",
+        ),
+    )
+    topo.columns isa Integer || throw(
+        ArgumentError(
+            "$law needs columns along a coordinate axis; the mesh declares " *
+            (topo.columns === nothing ? "none" : "them node by node"),
+        ),
+    )
+    topo isa MeridianTopology &&
+        topo.columns == 1 &&
+        throw(
+            ArgumentError(
+                "$law on a meridian section needs its columns along the axis: along the " *
+                "radius the lateral direction is the axis of revolution",
+            ),
+        )
+    return nothing
+end
+
+# The lateral law of a mesh of quadrilaterals under the column closure: its axis the
+# coordinate axis the columns do not run along. A meridian section shrinks towards
+# its axis of revolution, whether or not the mesh reaches it. A planar section
+# shrinks towards the one plane across the lateral axis that holds it, a symmetry
+# plane (`held`) or a slip wall, else towards the middle of its lateral extent at the
+# start. Between two such planes the section cannot shrink, and a tag held across
+# the axis whose nodes do not share one coordinate of it is no plane: the law would
+# move its nodes along the axis the tag holds.
+function _lateral_stretch(
+    law::LateralShrinkage,
+    topo::MeshTopology{D},
+    positions,
+    slip,
+    held,
+) where {D}
+    axis = only(k for k = 1:D if k != topo.columns)
+    lo, hi = extrema(p -> p[axis], positions)
+    at(x, y) = abs(x - y) <= 1e-12 * (hi - lo)
+    planes = Tuple{Symbol,Float64}[]
+    for holds in (slip, held), (tag, k) in holds
+        k isa Integer || throw(
+            ArgumentError(
+                "a lateral shrinkage law needs every wall and symmetry plane normal to a " *
+                "coordinate axis; :$tag is not",
+            ),
+        )
+        k == axis || continue
+        faces = boundary_faces(topo, tag)
+        x = positions[first(topo.faces[first(faces)].nodes)][axis]
+        all(f -> all(nd -> at(positions[nd][axis], x), topo.faces[f].nodes), faces) ||
+            throw(
+                ArgumentError(
+                    "a lateral shrinkage law needs every wall and symmetry plane across " *
+                    "axis $axis to lie in one plane of it; the nodes of :$tag do not",
+                ),
+            )
+        push!(planes, (tag, x))
+    end
+    if topo isa MeridianTopology
+        for (tag, x) in planes
+            at(x, 0.0) || throw(
+                ArgumentError(
+                    "a lateral shrinkage law shrinks a meridian section towards its " *
+                    "axis of revolution; :$tag holds it at the radius $x",
+                ),
+            )
+        end
+        return LateralStretch(law, axis, 0.0, (3 - geometric_dimension(topo)) / 2)
+    end
+    for (tag, x) in planes, (other, y) in planes
+        at(x, y) || throw(
+            ArgumentError(
+                "a lateral shrinkage law shrinks the section towards one plane across " *
+                "axis $axis; :$tag and :$other hold it at two",
+            ),
+        )
+    end
+    origin = isempty(planes) ? (lo + hi) / 2 : planes[1][2]
+    return LateralStretch(law, axis, origin, (3 - geometric_dimension(topo)) / 2)
+end
+
+# The axis of a meridian section as a held direction, `tag => 1`: the radial
+# position of a node on the axis does not change. None on every other mesh.
+function _axis_hold(topo)
+    faces = axis_faces(topo)
+    return isempty(faces) ? Pair{Symbol,Int}[] : [topo.faces[first(faces)].tag => 1]
+end
+
+# The relative-flux kernel of `topo`: on a mesh of quadrilaterals with a
+# revolved direction its face areas floored in the relative velocity,
+# elsewhere `kernel` itself (a line's areas are its coordinate system's, which
+# its own kernel reads).
+_floored_areas(kernel, ::MeshTopology{1}, g0) = kernel
+_floored_areas(kernel, topo::MeshTopology{D}, g0) where {D} =
+    geometric_dimension(topo) > D ? with_area_floors(kernel, g0) : kernel
+
+# The direction each symmetry tag of a moving mesh is normal to, whose velocity
+# component the tag's nodes hold at zero, so the plane stays in place: the
+# coordinate axis `k` (`tag => k`) where every face of the tag has
+# `|n_k| ≥ 1 − 10⁻¹²` at the reference positions, else the unit normal its faces
+# share to the same bound; a tag whose faces share none is refused. None on a
+# line.
+function _symmetry_normals(bc_set, topo::MeshTopology{D}, g0) where {D}
+    held = Pair{Symbol,Union{Int,SVector{D,Float64}}}[]
+    D == 1 && return held
+    for tag in bc_set.symmetry
+        normal = _plane_normal(topo, g0, tag)
+        normal === nothing && throw(
+            ArgumentError(
+                "the symmetry tag :$tag is not a plane: a symmetry face of a moving " *
+                "mesh must be",
+            ),
+        )
+        push!(held, tag => normal)
+    end
+    return held
+end
+
+# The normal the faces of boundary tag `tag` share at the reference geometry `g0`: the
+# coordinate axis `k` where every face has `|n_k| ≥ 1 − 10⁻¹²`, else the unit normal of
+# its first face where every face's lies along it to the same bound; `nothing` where
+# the faces share none.
+function _plane_normal(topo::MeshTopology{D}, g0, tag) where {D}
+    normals = [g0.face_normal[f] for f in boundary_faces(topo, tag)]
+    k = findfirst(k -> all(n -> abs(n[k]) >= 1 - 1e-12, normals), 1:D)
+    k === nothing || return k
+    plane = first(normals)
+    return all(n -> abs(dot(n, plane)) >= 1 - 1e-12, normals) ? plane : nothing
+end
+
+# The holds of `slip` as the closure takes them: `tag => k` as given, and
+# `tag => :normal` the normal the tag's faces share (`_plane_normal`: the component
+# `k` where that normal is the coordinate axis `k`, so that a wall normal to an axis is
+# held alike however it is written), refused by name where they share none. A vector
+# is no hold: the faces' own normal is the one direction a plane wall holds.
+_slip_holds(slip, topo::MeshTopology, g0) =
+    map(((tag, held),) -> tag => _slip_hold(tag, held, topo, g0), slip)
+_slip_hold(tag, held::Integer, topo::MeshTopology, g0) = held
+_slip_hold(tag, held, topo::MeshTopology, g0) = throw(
+    ArgumentError(
+        "the slip wall :$tag holds `$(repr(held))`: a slip wall holds a component `k` " *
+        "or `:normal`, the normal every face of the tag shares, and no vector written out",
+    ),
+)
+function _slip_hold(tag, held::Symbol, topo::MeshTopology, g0)
+    held === :normal || throw(
+        ArgumentError(
+            "the slip wall :$tag holds `$(repr(held))`: a slip wall holds a component " *
+            "`k` or `:normal`",
+        ),
+    )
+    normal = _plane_normal(topo, g0, tag)
+    normal === nothing && throw(
+        ArgumentError(
+            "the slip wall :$tag is not a plane: `:$tag => :normal` holds the normal every " *
+            "face of the tag shares",
+        ),
+    )
+    return normal
+end
+
+# The closure a solve that names none gets: a line's balance rows; on a mesh of two
+# dimensions that declares its columns the column closure; the potential closure on
+# every other mesh.
+_default_closure(::MeshTopology{1}) = :balance
+_default_closure(topo::MeshTopology{2}) = topo.columns === nothing ? :potential : :column
+_default_closure(::MeshTopology) = :potential
+
+# `closure` and `slip` say how a closure moves a mesh's nodes: on a fixed mesh and
+# under a prescribed mesh velocity no closure does, and naming one is refused.
+function _require_moving_closure(use_ale::Bool, correction, closure, slip)
+    mesh =
+        !use_ale ? "on a fixed mesh (use_ale = false)" :
+        correction isa PrescribedCorrection ?
+        "under a prescribed mesh velocity, which gives every node's velocity" : nothing
+    mesh === nothing && return nothing
+    for (name, given) in (:closure => closure !== nothing, :slip => !isempty(slip))
+        given && throw(ArgumentError("`$name` moves no node $mesh: remove it"))
+    end
+    return nothing
+end
+
+# The weight of each cell in the column closure's norm: on a mesh with a revolved
+# direction whose columns are declared as the axis of revolution, the inverse square
+# of the mean radius of the cell's nodes over the section's outer radius, so that the
+# freedom of a level of cells does not grow towards the axis; none elsewhere, where the
+# cells of a level count alike. The radius is the first coordinate and the axis the
+# last. The outer radius makes the weight a number of the order of one at the outer
+# surface: the multipliers keep the units, and there the size, their tolerance is
+# stated in.
+function _cell_weights(topo::MeshTopology{D}, positions) where {D}
+    geometric_dimension(topo) > D && topo.columns === D || return nothing
+    r = [
+        sum(nd -> positions[nd][1], cell.nodes) / length(cell.nodes) for cell in topo.cells
+    ]
+    return (maximum(first, positions) ./ r) .^ 2
+end
+
+# The column closure needs one node at rest on every line of nodes along the columns,
+# at one of its ends: with none the line floats, and one held inside it, or both its
+# ends, take the freedom the cells' balances leave their level. A refusal names the
+# line and, where it holds too much, the tags that do.
+function _require_held_lines(cl::PotentialClosure, topo::MeshTopology, positions)
+    rest = nodes_at_rest(cl, topo)
+    (; lines, tags) = node_lines(topo, positions; at_rest = rest)
+    for (line, ends) in zip(lines, tags)
+        count(nd -> rest[nd], line) == 1 && rest[line[1]] && continue
+        name = _line_name(line, ends)
+        any(nd -> rest[nd], line) || throw(
+            ArgumentError(
+                "$name has no node at rest: under the column closure one end of every " *
+                "line is held, by a pinned tag, a symmetry plane or the axis",
+            ),
+        )
+        beyond = [nd for nd in line[2:end] if rest[nd]]
+        holding = sort!(
+            unique(
+                topo.faces[f].tag for fs in values(topo.boundary_tags) for
+                f in fs if any(in(beyond), topo.faces[f].nodes) &&
+                    all(nd -> rest[nd], topo.faces[f].nodes)
+            ),
+        )
+        throw(
+            ArgumentError(
+                "$name has $(count(nd -> rest[nd], line)) nodes at rest" *
+                (isempty(holding) ? "" : ", held by $(join(repr.(holding), ", "))") *
+                ": under the column closure every line has one, at one of its ends",
+            ),
+        )
+    end
+    return nothing
+end
+
+# A line of nodes along a mesh's columns, by its two ends and their boundary tags.
+_line_name(line, ends) =
+    "the line of nodes from node $(line[1]) ($(repr(ends[1]))) to node $(line[end]) " *
+    "($(repr(ends[2])))"
+
+# The (node, component) pairs the symmetry tags and the axis `held` hold at
+# zero under a prescribed mesh velocity, which holds coordinate components
+# alone. None on a line.
+function _held_by_node(held, topo::MeshTopology)
+    bound = Tuple{Int,Int}[]
+    for (tag, k) in held
+        k isa Int || throw(
+            ArgumentError(
+                "the symmetry tag :$tag is not normal to a coordinate axis: under a " *
+                "prescribed mesh velocity a symmetry face must be",
+            ),
+        )
+        nodes = unique(nd for f in boundary_faces(topo, tag) for nd in topo.faces[f].nodes)
+        append!(bound, ((nd, k) for nd in nodes))
+    end
+    return unique!(sort!(bound))
+end
+
 # The radiation rows per face of a radiation model.
-_radiation_rows(model::RadiationModel, bc_set) =
-    model === RADIATIVE_TRANSFER ? radiative_transfer_rows(bc_set) : 0
+_radiation_rows(model::RadiationModel, bc_set, topo) =
+    model === RADIATIVE_TRANSFER ? radiative_transfer_rows(bc_set, topo) : 0
+
+# Cells leave a line from its last slots, at its last face, and the transfer
+# column takes every cell past its first live one as live: under deactivation
+# the radiation must enter there.
+function _check_transfer_entry(kernels::Tuple, topo, deactivation::Bool)
+    kernel = find_kernel(RadiativeTransferKernel, kernels)
+    (kernel === nothing || !deactivation) && return nothing
+    f = entry_face(kernel)
+    f == n_faces(topo) || throw(
+        ArgumentError(
+            "with deactivation the radiation must enter the line at its last face, " *
+            "where cells leave it; it enters at :$(topo.faces[f].tag), the face at " *
+            "the first node",
+        ),
+    )
+    return nothing
+end
 
 # The scale of the radiation rows' tolerances [W/m²], at least 1: under
 # radiative transfer the larger of the largest radiation arriving at either
 # face over the solve window (diffuse members, the surroundings' F σ T∞⁴ and
-# the beams), sampled at 101 times, and the emissive power of the hottest
-# initial cell. The window is read whole, so a later end can raise the scale.
-function _transfer_scale(kernels::Tuple, ds, tspan)
+# the beams), sampled at 101 times at the faces' initial centres, and the
+# emissive power of the hottest initial cell. The window is read whole, so a
+# later end can raise the scale.
+function _transfer_scale(kernels::Tuple, ds, g0, tspan)
     kernel = find_kernel(RadiativeTransferKernel, kernels)
     kernel === nothing && return 1.0
     times = range(Float64(tspan[1]), Float64(tspan[2]); length = 101)
+    back = kernel.down[last(kernel.order)]
     conditions =
-        kernel.back isa OpenBack ? (kernel.top, kernel.back.condition) : (kernel.top,)
+        kernel.back isa OpenBack ?
+        ((kernel.entry, entry_face(kernel)), (kernel.back.condition, back)) :
+        ((kernel.entry, entry_face(kernel)),)
     arriving = 0.0
-    for t in times, bc in conditions
-        arriving = max(arriving, abs(arriving_radiation(bc, t)))
+    for t in times, (bc, f) in conditions
+        bound = bind_face(bc, g0.face_center[f][1], t)
+        arriving = max(arriving, abs(arriving_radiation(bound, t)))
     end
     return max(1.0, arriving, STEFAN_BOLTZMANN * maximum(ds.T)^4)
 end
@@ -665,7 +1412,7 @@ function _consistent_algebraic!(u, def::ResidualDefinition, ws::ResidualWorkspac
     return _consistent_unknowns!(u, du, cl, def, ws, t)
 end
 
-# The node velocities by the closure's sweep.
+# The node velocities by the balance rows' sweep, or as prescribed.
 function _consistent_unknowns!(u, du, cl::BalanceRowClosure, def, ws, t)
     layout = def.layout
     ds, c = ws.derived, ws.contributions
@@ -679,7 +1426,8 @@ function _consistent_unknowns!(u, du, cl::BalanceRowClosure, def, ws, t)
 end
 
 # The first velocity row left above round-off at the consistent velocities, and
-# its scale: on a line the terms of its balance, on a column the largest.
+# its scale: on a line the terms of its balance; on a mesh of more dimensions,
+# whose node velocities are prescribed, the largest terms over the mesh.
 function _left_velocity(
     du,
     layout::StateLayout{NC,E,Mov,Rad,Chi,1},
@@ -827,8 +1575,8 @@ end
 	      threshold = nothing, pressure_tolerance = 1.0, use_ale = false,
 	      radiation_model = SURFACE_ABSORPTION, correction = nothing, lagrangian = nothing,
 	      deactivation = false, band = nothing, closure = nothing, slip = (),
-	      tensor = nothing, history = false, deformation = false,
-	      time_scale = problem.dt_initial, sources = NoSources()) -> PreparedProblem
+	      history = false, deformation = false, time_scale = problem.dt_initial,
+	      sources = NoSources()) -> PreparedProblem
 
 Set up `problem`, whose mesh is a `Mesh{D}` ([`uniform_mesh`](@ref)
 and its siblings on a line, [`box_mesh`](@ref) and [`cell_mesh`](@ref) in two
@@ -837,16 +1585,30 @@ and three dimensions): the initial inventories
 ([`initial_fields`](@ref)), the gas transport the material and the mass
 conditions need, the kernels, the radiation rows consistent with the rest of
 the state, the tolerance vector and the colored Jacobian. The coordinate system and the cross-section measure are the mesh's;
-the thermal and mass conditions are keyed by its boundary tags.
+the thermal and mass conditions are keyed by its boundary tags. A material with
+properties per material axis ([`PerAxis`](@ref)) is set up along the axis its
+line declares ([`along_axis`](@ref)), and on a mesh of two or three dimensions
+under the problem's `orientation`, evaluated at every face centre: there each
+cell's conductivity is mixed along each material axis and the flux through a
+face is formed in the frame at that face. On a fixed mesh of two or three
+dimensions whose every face that carries heat or gas is K-orthogonal whatever
+the state (for each group of material axes that share their conductivity or,
+where gas moves, their transport laws, the in-plane block of the group's
+projector applied to the face normal lies along the line between the two cell
+centres, or the cell centre and the face centre of a boundary face; adiabatic
+impermeable faces and faces of no area are not read), the conduction takes its
+two-point form ([`Kernels.TwoPoint`](@ref)): no cell fits a temperature
+gradient, no face carries a cross part, and the Jacobian's cell rows reach the
+face neighbours alone. The prepared problem keeps `problem`.
 
 `radiation_model` is `SURFACE_ABSORPTION` (the incident flux enters the surface
 balance at the exposed cell's absorptivity, or the condition's own) or
 `RADIATIVE_TRANSFER` (every cell absorbs and
 emits, through the face fluxes of [`RadiativeTransferKernel`](@ref); the
-`RadiativeBC` and `RadiativeFluxBC` members of the `:top` and `:bottom`
-conditions are the radiation arriving from outside, and leave the surface
-balance; a `RadiativeFluxBC` on `:top` arrives diffuse or as the beams of its
-`distribution`).
+`RadiativeBC` and `RadiativeFluxBC` members of the conditions of the line's two
+ends are the radiation arriving from outside, and leave the surface balance;
+a `RadiativeFluxBC` arrives diffuse or, at the column's entry, as the beams of
+its `distribution`; with deactivation the entry is the line's last face).
 
 `use_ale` moves the mesh with the solid: the mesh's pinned nodes (on a line
 the back node) stay at rest and every other node follows the cells' reaction
@@ -871,9 +1633,9 @@ holding the liquid lies farther than 1 % of the equilibrium concentration
 from it
 ([`equilibrium_vapour_concentration`](@ref Pyrolysis.Physics.equilibrium_vapour_concentration)
 gives the start in equilibrium). On a line the closure is the
-balance rows of [`BalanceRowClosure`](@ref), and a material with a lateral
-shrinkage law also carries the conversion-history pair and its cross
-section's area and lateral rate. `correction` moves a line's mesh relative
+balance rows of [`BalanceRowClosure`](@ref). On a line and on a section a
+material with a lateral shrinkage law also carries the conversion-history pair
+and its cross section's area and lateral rate. `correction` moves a line's mesh relative
 to the solid ([`EquidistributionCorrection`](@ref); [`NoCorrection`](@ref)
 keeps it with the solid), the balance rows then holding the solid velocity
 `w − c`, and the inventories cross the faces at the relative velocity `−c`
@@ -888,14 +1650,16 @@ mesh's own; under an equidistribution correction every interior node between
 cells that start with different condensed components must be among them, and
 by default they are those nodes. A [`PrescribedCorrection`](@ref) prescribes the
 velocity of every node instead, moving the mesh over a solid at rest
-(verification; the material must not react), the inventories crossing the faces
-at `−w`. `time_scale` [s] scales the velocity tolerances (the first step).
+(verification; the material must neither react nor change phase), the
+inventories crossing the faces at `−w`. `time_scale` [s], the first step, scales
+the tolerances of the node velocities, or of the closure's multipliers, and of
+the lateral rate.
 
 A reaction of order other than one is evaluated on the conversion of its
 reactant against its lineage inventory, a constant of each cell
 ([`lineage_references`](@ref)): the cells keep their material. Such a reaction
-is refused on a mesh of more than one dimension and with a correction, which
-would mix material at different conversions.
+is refused with a correction, which would mix material at different
+conversions.
 
 `deactivation` deactivates, during the solve, every cell whose reactive
 inventory, the mass of every reaction's condensed reactant, falls below the
@@ -913,26 +1677,88 @@ below the fraction `band` (`ε_band`, in `[threshold, 1)`; by default the larger
 of the threshold and [`CORRECTION_BAND`](@ref) when the bound equidistribution
 correction moves some layer, otherwise the threshold, so that only the cells
 below it go), the live cells above moving down into their slots; on a fixed mesh
-a run leaves from the exposed `:top` side only, the spent cells above a crossing,
+a run leaves from the line's last face only, the spent cells above a crossing,
 each below `band` (by default [`CORRECTION_BAND`](@ref) there), going with it
 ([`deactivate!`](@ref)).
-`threshold` also scales the mass tolerances; `sources` is the external-source
-hook.
+`threshold` also scales the mass and enthalpy tolerances, and those of the node
+positions and velocities where the velocities are unknowns; `sources` is the
+external-source hook.
 
-On a mesh of quadrilaterals or hexahedra the closure is `:potential` (the
-default), one multiplier per cell with the node velocities of minimum
-lumped-volume norm that satisfy every cell's volume balance
-([`PotentialClosure`](@ref)), the pinned nodes at rest and on each `tag => k`
-of `slip` the component `k` zero; or `:balance`, the balance rows of a single
-column of cells. `tensor` is each cell's dimensionless conductivity tensor,
-an `SMatrix{D,D}` for every cell or a function of the centroid returning one
-(the identity by default): the conductivity is `k` times it. `history`
+On a mesh of quadrilaterals or hexahedra both closures hold one multiplier per
+cell, with the node velocities of minimum lumped-volume norm that satisfy every
+cell's volume balance ([`PotentialClosure`](@ref)), the pinned nodes at rest and
+on the faces of each pair of `slip` a velocity component zero: the component `k`
+(`tag => k`), or the component along the normal every face of the tag shares
+(`tag => :normal`, a plane wall at any angle; refused where the faces share none).
+Under `:column` every node
+keeps to the direction of its column, which the mesh declares, so all of a
+cell's volume change goes along the columns, and every line of nodes along them is
+held at one end, by a pinned tag, a symmetry plane or the axis; under `:potential` a
+node moves in every direction no wall holds, which is meant for a slab between
+slip walls with one free surface, not for a body shrinking freely on several
+sides. A problem that names no closure gets `:column` on a mesh of quadrilaterals
+that declares its columns and `:potential` on every other mesh of more than one
+dimension. `closure` and `slip` are refused on a fixed mesh and under a prescribed
+mesh velocity, where no closure moves the nodes. `history`
 carries the conversion-history pair (`G = 0`, `M` the cell's initial solid
-mass) and `deformation` the deformation gradient (the identity at the
-start) on a moving mesh. Gas transport, in-depth radiation, the variable
-cross section, the equidistribution correction and deactivation are a
-line's, and `closure`, `slip`, `tensor`, `history` and `deformation` are the
-other meshes': a problem that names one where it does not apply is refused.
+mass), whose `G` a lateral shrinkage law alone gives a source: without one the
+pair is carried with the solid as it starts, on a fixed mesh too. `deformation`
+carries the deformation gradient (the identity at the start) and needs a moving
+mesh. A material with a lateral shrinkage law moves a mesh of
+quadrilaterals under `:column` alone, its columns along a coordinate axis (on a
+meridian section along the axis of revolution): its depth, or on a meridian
+section its radii, follow the law, every node moving along the other axis by the
+uniform stretch: on a meridian section towards the axis of revolution, whether
+or not the mesh reaches it; on a planar one towards the symmetry plane or the
+slip wall across that axis, or else the middle of the section at the start. Two
+such planes at different places are refused, and so is a tag held across that
+axis whose nodes do not lie in one plane of it. A pinned node is held along its
+column alone.
+In-depth radiation, the equidistribution correction and deactivation are a
+line's, and `slip`, `history` and `deformation` are the other meshes', as is every
+`closure` but a line's own balance rows: a problem that names one on the other
+kind of mesh is refused. Gas transport and
+an orientation on a moving mesh are a mesh's of two dimensions under
+`closure = :column` (gas transport a moving line's too): there the cells are the
+solid's, and the
+material's frame at a face is the frame of the start convected by the gradient
+of the mesh map at that face, formed from the face's edge and the line between
+its two cells' centres, with the stretch of the direction the section does not
+resolve beside it (the radius on a meridian section, the depth under a lateral
+shrinkage law). The first material axis follows the material line it starts
+on, and the second is kept normal to it ([`Kernels.ConvectedFrames`](@ref)).
+On a moving mesh of two or three dimensions gas transport and an orientation are
+each refused under `closure = :potential`, under a prescribed mesh velocity and in
+three dimensions, and a solve with gas transport on a moving mesh of two
+dimensions ends where the two-point flux leaves out too much of a face's gas
+conductance or the mesh's rows alternate too far from one column to the next
+([`solve`](@ref)).
+On a mesh of two or three dimensions gas
+transport is refused where the flux direction at a face that carries gas
+lies more than 1° off the line its two-point flux is taken along at the start
+([`Kernels.gas_orthogonality`](@ref); a defect above round-off is reported), so
+that a moving mesh carries gas from a start with its rows normal to its columns
+and the grain along either,
+and where the orientation turns by more than 50° between the two cells of an
+interior face. Under an orientation there the gas transport reads each
+cell's coefficients along the face normal in the material's frame, and a
+mixing rule's transport support is checked along each material axis that
+lies in the mesh's directions at some face; a pooling film applies on a tag
+of a fixed mesh whose every face looks along the mesh's last coordinate
+direction, and is refused on a moving mesh of more than one dimension.
+On a meridian section (a `Cylindrical` mesh of quadrilaterals) the radial
+component of every node on the axis is held at zero under each closure, the
+cells on the axis take the mirror datum in their gradient fits where the
+conduction fits gradients, the axis takes no boundary condition, and
+`deformation` carries the gradient in the section, the circumferential stretch
+following from the positions ([`hoop_stretch`](@ref Pyrolysis.Meshes.hoop_stretch));
+under `:column` on a section whose columns are declared as
+its axial coordinate each cell counts in the norm by the inverse square of its mean
+radius at the start, so that the motion near the axis does not grow with the mesh
+(columns given node by node count every cell alike). Under an orientation the normal
+of every face of a
+symmetry tag or the axis is a principal direction of the material's frame
+there, in either form of the conduction, or the problem is refused.
 """
 function setup(
     problem::PyrolysisProblem{<:Mesh{D}};
@@ -949,34 +1775,57 @@ function setup(
     band::Union{Nothing,Real} = nothing,
     closure::Union{Nothing,Symbol} = nothing,
     slip = (),
-    tensor = nothing,
     history::Bool = false,
     deformation::Bool = false,
     time_scale::Real = problem.dt_initial,
     sources = NoSources(),
 ) where {D}
+    given = problem
+    problem = Problem.resolve_axis(problem)
     material = problem.material
     NC = n_components(material)
     mesh = problem.mesh
     threshold = something(threshold, _default_threshold(material, deactivation))
     T0, ξ0 = initial_fields(problem)
+    _check_interface_tags(problem)
+    held = Problem.held_components(problem)
+    mask = held === nothing ? nothing : ComponentMask(held, material)
+    mask === nothing ||
+        !_external_mass(sources) ||
+        throw(
+            ArgumentError(
+                "the regions hold different components, and external mass sources " *
+                "would add mass to components a cell does not hold",
+            ),
+        )
     isfinite(pressure_tolerance) && pressure_tolerance>0 ||
         throw(ArgumentError("pressure_tolerance must be finite and positive"))
     errors=Problem.validate_initial_pore_state(problem)
     isempty(errors) || throw(ArgumentError(join(errors, "\n")))
-    for bc in values(problem.bc_set.mass)
+    for tag in keys(problem.bc_set.mass),
+        bc in mass_conditions_at(problem.mesh, problem.bc_set, tag, problem.tspan[1])
+
         validate_gas_boundary(bc, material, problem.tspan[1])
     end
     correction = something(
         correction,
         _installed_correction(material, ξ0, use_ale, deactivation, threshold),
     )
-    validate_transport_support(
+    # Under an orientation on a mesh of more than one dimension the transport
+    # support is checked along the material axes once the frames are built.
+    oriented = D > 1 && given.orientation !== nothing
+    oriented || validate_transport_support(
         material,
         ξ0;
         moving_support = !(correction isa NoCorrection),
+        held,
     )
-    closure = something(closure, D == 1 ? :balance : :potential)
+    _require_moving_closure(use_ale, correction, closure, slip)
+    closure = something(closure, _default_closure(mesh.topology))
+    # Whether gas moves: on a line, along the line's own axis; on a mesh of
+    # more dimensions on the material as given (resolved along one axis, a
+    # channel closed along that axis alone would read as closed).
+    moves = gas_can_move(D == 1 ? problem : given)
     _require_supported(
         problem,
         use_ale,
@@ -985,23 +1834,41 @@ function setup(
         deactivation;
         closure,
         slip,
-        tensor,
         history,
         deformation,
+        moves,
     )
     _check_condensed_volume(material, T0, ξ0, use_ale, sources)
     _check_vapour_reservoirs(problem)
     _check_phase_change_start(material, T0, ξ0)
-    lagrangian = something(
-        lagrangian,
-        correction isa EquidistributionCorrection ?
-        _composition_interfaces(ξ0, material) : Int[],
+    lagrangian = _interface_lagrangian(
+        problem,
+        mask,
+        correction,
+        deactivation,
+        something(
+            lagrangian,
+            correction isa EquidistributionCorrection ?
+            _composition_interfaces(ξ0, material) : Int[],
+        ),
+        lagrangian !== nothing,
     )
     topo = _motion(mesh.topology, use_ale, lagrangian)
     n = n_cells(topo)
     x = reduce(vcat, mesh.positions)
     g0 = MeshGeometry{Float64}(topo)
     geometry!(g0, x, topo.cross_section, topo)
+    frames, gas_frames, aligned =
+        _face_frames(problem.orientation, given.material, given.bc_set, topo, g0, moves)
+    oriented && _validate_transport_support_axes(
+        something(gas_frames, frames, Some(nothing)),
+        material,
+        ξ0;
+        moving_support = !(correction isa NoCorrection),
+        held,
+    )
+    oriented && _check_domain_axes(given.material, material, ξ0, T0, held, gas_frames)
+    _check_pooling_faces(problem.bc_set, topo, g0)
     m0 = [ξ0[j, i] * g0.cell_volume[i] for j = 1:NC, i = 1:n]
     _require_layers(correction, m0, material, topo.lagrangian)
     condensed0 = [
@@ -1024,16 +1891,29 @@ function setup(
         CaloricExtension(laws, reference.mass_scale, reference.capacity_floor) : nothing
     gas = _gas_transport(problem)
     references = _reaction_references(material, m0, condensed0, sources)
-    state_setup = StateSetup(topo, material, laws, reference, caloric, gas)
     chi = material.lateral_shrinkage_law !== nothing
+    convected, gas_convected =
+        use_ale ?
+        _convected_frames(frames, gas_frames, problem.orientation, topo, g0, chi) :
+        (nothing, nothing)
+    state_setup = StateSetup(
+        topo,
+        material,
+        laws,
+        reference,
+        caloric,
+        gas,
+        mask,
+        something(convected, gas_convected, Some(nothing)),
+    )
     history = history || chi
-    potential = use_ale && closure === :potential && !(correction isa PrescribedCorrection)
+    potential = use_ale && D > 1 && !(correction isa PrescribedCorrection)
     layout = StateLayout(
         NC,
         topo,
         energy;
         moving = use_ale,
-        radiation_rows = _radiation_rows(radiation_model, problem.bc_set),
+        radiation_rows = _radiation_rows(radiation_model, problem.bc_set, topo),
         chi,
         history,
         deformation,
@@ -1045,36 +1925,59 @@ function setup(
         i = 1:n
     ]
     lateral = chi ? LateralShrinkage(material, topo.cross_section, sum(M0)) : nothing
+    held =
+        use_ale ? vcat(_symmetry_normals(problem.bc_set, topo, g0), _axis_hold(topo)) :
+        Pair{Symbol,Int}[]
+    walls = _slip_holds(slip, topo, g0)
     cl =
         !use_ale ? nothing :
-        potential ? PotentialClosure(topo; slip) :
-        BalanceRowClosure(
+        potential ?
+        PotentialClosure(
             topo;
-            correction = bind_correction(
-                correction,
-                topo,
-                reference,
-                m0,
-                material,
-                threshold,
+            slip = (walls..., held...),
+            columns = closure === :column,
+            cell_weight = closure === :column ? _cell_weights(topo, mesh.positions) :
+                          nothing,
+            lateral = lateral === nothing ? nothing :
+                      _lateral_stretch(lateral, topo, mesh.positions, walls, held),
+        ) :
+        hold_components(
+            BalanceRowClosure(
+                topo;
+                correction = bind_correction(
+                    correction,
+                    topo,
+                    reference,
+                    m0,
+                    material,
+                    threshold,
+                ),
+                lateral,
             ),
-            lateral,
+            _held_by_node(held, topo),
         )
+    potential &&
+        closure === :column &&
+        _require_held_lines(cl::PotentialClosure, topo, mesh.positions)
     cl === nothing ||
         rank_check(cl, topo, g0) ||
         throw(ArgumentError("the closure's rows do not determine the mesh's motion"))
     relative =
         correction isa NoCorrection ? () :
         (
-            RelativeFluxKernel(
+            _floored_areas(
+                RelativeFluxKernel(
+                    topo,
+                    g0,
+                    material,
+                    laws,
+                    reference;
+                    history,
+                    temperature_scale = Float64(abstol),
+                    history_scale = Float64(reltol * threshold),
+                ),
                 topo,
                 g0,
-                material,
-                laws,
-                reference;
-                history,
-                temperature_scale = Float64(abstol),
-                history_scale = Float64(reltol * threshold),
             ),
         )
     band = something(
@@ -1099,7 +2002,6 @@ function setup(
             lineage = references,
             pore_ratio = _pore_ratios(material, m0, T0, reference.volume),
         ) : nothing
-    tensors = D == 1 ? nothing : _tensors(tensor, g0, n, Val(D))
     kernels = _kernels(
         problem,
         topo,
@@ -1108,9 +2010,23 @@ function setup(
         gas,
         radiation_model,
         relative,
-        tensors,
+        something(convected, frames, Some(nothing)),
+        something(gas_convected, gas_frames, Some(nothing)),
+        aligned,
+        moves,
         pressure_tolerance,
         references,
+        mask,
+    )
+    _check_transfer_entry(kernels, topo, deactivation)
+    _check_mirror_principal(
+        frames,
+        gas_frames,
+        _mirror_faces(problem.bc_set, topo),
+        topo,
+        g0,
+        T0,
+        ξ0,
     )
     def = ResidualDefinition(layout, state_setup, kernels, cl, sources)
     ws = ResidualWorkspace(def, T0)
@@ -1145,7 +2061,7 @@ function setup(
         reltol = Float64(reltol),
         abstol = Float64(abstol),
         threshold = Float64(threshold),
-        radiation_scale = _transfer_scale(kernels, ws.derived, problem.tspan),
+        radiation_scale = _transfer_scale(kernels, ws.derived, g0, problem.tspan),
         time_scale = Float64(time_scale),
     )
     cells === nothing || _register_tables!(
@@ -1158,9 +2074,16 @@ function setup(
         time_scale = Float64(time_scale),
     )
     cj = ColoredJacobianCache(def, ws)
-    cp=PreparedProblem(problem, def, ws, u0, Float64(reltol), tol, cj, T0, m0, cells)
+    cp=PreparedProblem(given, def, ws, u0, Float64(reltol), tol, cj, T0, m0, cells)
     derive!(ws.derived, u0, layout, state_setup)
     _report_support(find_kernel(ConductionKernel, kernels), ws.derived, topo)
+    _check_gas_orthogonality(
+        find_kernel(GasTransportKernel, kernels),
+        find_kernel(ThermalBoundaryKernel, kernels),
+        ws.derived,
+        topo,
+        use_ale,
+    )
     check=DomainCheck(cp)
     _porosity_out(check, ws.derived, gas) && throw(ArgumentError(check.monitor.message))
     margin, cell = transport_margin(check, ws.derived, gas)
@@ -1179,10 +2102,191 @@ function _report_support(conduction::ConductionKernel, ds, topo)
     return nothing
 end
 
-# Every cell's dimensionless conductivity tensor.
-_tensors(::Nothing, g0, n, ::Val{D}) where {D} = fill(SMatrix{D,D,Float64}(I), n)
-_tensors(A::SMatrix, g0, n, ::Val{D}) where {D} = fill(SMatrix{D,D,Float64}(A), n)
-_tensors(A::AbstractVector, g0, n, ::Val{D}) where {D} =
-    [SMatrix{D,D,Float64}(a) for a in A]
-_tensors(A::Function, g0, n, ::Val{D}) where {D} =
-    [SMatrix{D,D,Float64}(A(g0.cell_center[i])) for i = 1:n]
+# The material's frames at the faces and whether the mesh is aligned,
+# `(frames, gas_frames, aligned)`: the problem's orientation evaluated at every
+# face centre of the reference geometry, its form checked there
+# (`Problem.material_frame`; a refusal names the face and its tag beside the
+# position). Both tables `nothing` without an orientation, and where `material`
+# (the problem's, before it is resolved along an axis) has one conductivity
+# law along every axis in every component and, where gas moves (`moves`), one
+# permeability and one gas transfer coefficient law. Otherwise `frames` is the
+# conduction's table, built where the conductivity differs between axes: the
+# frames' in-plane rows, the material along each axis and, off the aligned
+# path, the faces `bc_set` holds at a prescribed temperature; and
+# `gas_frames`, built wherever gas moves, the same frames and materials without
+# held faces, which the gas transport and the gas boundaries read their
+# coefficients along the face normal with (the gas transport's upwinding switch
+# reads the conductivity along the normal too). `aligned` is `_aligned` for the
+# groups of axes of the conductivity and, where gas moves, of the transport
+# laws, the faces that carry neither heat nor gas skipped (`_idle_faces`). On
+# a mesh with a revolved direction the azimuth is a principal direction of
+# every group of axes that share a conductivity law or, where gas moves, a gas
+# transport law, or the material is not symmetric about the axis; where gas
+# moves the frame does not jump across a face (`_check_frame_turn`).
+_face_frames(::Nothing, ::Material, bc_set, topo::MeshTopology, g0::MeshGeometry, moves) = (
+    nothing,
+    nothing,
+    _aligned(topo, g0, nothing, ([[1, 2, 3]],), _idle_faces(bc_set, topo)),
+)
+function _face_frames(
+    orientation,
+    material::Material,
+    bc_set,
+    topo::MeshTopology{D},
+    g0::MeshGeometry,
+    moves,
+) where {D}
+    Q = map(1:n_faces(topo)) do f
+        try
+            Problem.material_frame(orientation, g0.face_center[f])
+        catch e
+            e isa ArgumentError || rethrow()
+            throw(ArgumentError("face $f, tagged :$(topo.faces[f].tag): $(e.msg)"))
+        end
+    end
+    axes = ntuple(a -> along_axis(material, a), 3)
+    conduction = conductivity_groups(axes)
+    transport = moves ? transport_groups(axes) : [[1, 2, 3]]
+    sets = moves ? (conduction, transport) : (conduction,)
+    aligned = _aligned(topo, g0, Q, sets, _idle_faces(bc_set, topo))
+    length(conduction) == 1 && length(transport) == 1 && return nothing, nothing, aligned
+    moves && _check_frame_turn(orientation, topo, g0, sets)
+    if geometric_dimension(topo) > D
+        for f in eachindex(Q), groups in sets, g in groups
+            length(groups) == 1 && continue
+            u = sum(Q[f][SOneTo(D), a] * Q[f][3, a] for a in g)
+            norm(u) <= MIRROR_PRINCIPAL_TOLERANCE || throw(
+                ArgumentError(
+                    "the material is not symmetric about the axis at the face $f of " *
+                    ":$(topo.faces[f].tag): a meridian section holds a material whose " *
+                    "frame has the azimuth as a principal direction (a body with the " *
+                    "grain across its axis is a planar section)",
+                ),
+            )
+        end
+    end
+    frame = [SMatrix{D,3,Float64,3 * D}(q[SOneTo(D), :]) for q in Q]
+    held = aligned ? nothing : held_faces(bc_set, topo)
+    return (
+        length(conduction) == 1 ? nothing : FaceFrames(frame, axes, held),
+        moves ? FaceFrames(frame, axes) : nothing,
+        aligned,
+    )
+end
+
+# The material's frames convected with a moving mesh of two dimensions whose
+# cells are the solid's (`ConvectedFrames`), `(conduction, gas)` from the
+# conduction's table `frames` and the gas transport's `gas_frames` at the
+# reference mesh, each `nothing` without its table: the orientation at every
+# reference face centre, the reference geometry `g0` and the stretch of the
+# direction the section does not resolve (the radius on a meridian section, the
+# depth on a planar one under a lateral law, `chi`), shared by both, with the
+# materials along the axes and the held faces of each table. The two tables
+# hold the same frames, so the frames the residual forms at a state serve both.
+_convected_frames(::Nothing, ::Nothing, orientation, topo::MeshTopology, g0, chi) =
+    (nothing, nothing)
+function _convected_frames(
+    frames,
+    gas_frames,
+    orientation,
+    topo::MeshTopology{D},
+    g0,
+    chi,
+) where {D}
+    reference =
+        [Problem.material_frame(orientation, g0.face_center[f]) for f = 1:n_faces(topo)]
+    stretch =
+        geometric_dimension(topo) > D ? HoopStretch([x[1] for x in g0.face_center]) :
+        chi ? DepthStretch(topo.cross_section) : nothing
+    table = something(frames, gas_frames)
+    convected = ConvectedFrames(reference, topo, g0, table.axes, table.held, stretch)
+    return _convected_table(convected, frames), _convected_table(convected, gas_frames)
+end
+
+# The convected frames `c` with the materials along the axes and the held faces
+# of the table `table`; `nothing` without one.
+_convected_table(c::ConvectedFrames, ::Nothing) = nothing
+_convected_table(c::ConvectedFrames, table::FaceFrames) =
+    ConvectedFrames(c.reference, c.inverse, table.axes, table.held, c.stretch)
+
+# Whether every face of the fixed mesh is K-orthogonal to round-off at every
+# state, for the conductivity and, where gas moves, for the gas transport
+# coefficients: for each group of material axes that share their laws
+# (`groups`, one set per property; `Q` the frames at the faces, `nothing`
+# without an orientation, where every tensor is a multiple of the identity),
+# the in-plane block `Σ_{a∈g} p_a (p_a·n)` of the group's projector applied to
+# the face normal is zero or lies along the line between the two cell centres
+# of an interior face, and between the cell centre and the face centre of a
+# boundary face, to `ALIGNED_TOLERANCE` in the sine of the angle. Then `K n`
+# lies along that line whatever the state, the coefficients along the axes
+# being non-negative. A face that carries no flux is not read: one of no area
+# (the axis of a meridian section) and a boundary face flagged in `idle`.
+function _aligned(topo::MeshTopology{D}, g0, Q, groups, idle) where {D}
+    (D > 1 && is_fixed(topo)) || return false
+    for f = 1:n_faces(topo)
+        g0.face_area[f] > 0 || continue
+        idle[f] && continue
+        o, nb = topo.faces[f].cells
+        n = g0.face_normal[f]
+        d =
+            nb == 0 ? g0.face_center[f] - g0.cell_center[o] :
+            g0.cell_center[nb] - g0.cell_center[o]
+        e = d / norm(d)
+        for set in groups, g in set
+            v = if Q === nothing || length(set) == 1
+                n
+            else
+                P = Q[f][SOneTo(D), :]
+                sum(P[:, a] * dot(P[:, a], n) for a in g)
+            end
+            norm(v) <= ALIGNED_TOLERANCE && continue
+            norm(v - dot(v, e) * e) <= ALIGNED_TOLERANCE * norm(v) || return false
+        end
+    end
+    return true
+end
+
+# The boundary faces that carry neither heat nor gas whatever the state: those
+# of the tags under an adiabatic thermal condition (a symmetry tag among them)
+# and an impermeable mass condition.
+function _idle_faces(bc_set, topo)
+    flags = fill(false, n_faces(topo))
+    for tag in boundary_tags(topo)
+        thermal_condition(bc_set, tag) isa AdiabaticBC || continue
+        mass_condition(bc_set, tag) isa ImpermeableBC || continue
+        flags[boundary_faces(topo, tag)] .= true
+    end
+    return flags
+end
+
+# How far the frames at the two cell centres of an interior face may differ
+# where gas moves, as the sine of the angle a group of axes turns between
+# them: a ring field on eight cells about its pith turns 45°, and two layers
+# whose axes differ, which one frame per face cannot hold, turn 90°.
+const FRAME_TURN = sind(50)
+
+# The frame field does not jump across a face: for every group of axes of the
+# conductivity and the transport laws (`sets`), the projector of the group at
+# the two cell centres of each interior face differs by at most
+# `√2 FRAME_TURN` in the Frobenius norm, which a group turned by 50° reaches.
+function _check_frame_turn(orientation, topo, g0, sets)
+    for (f, face) in enumerate(topo.faces)
+        o, nb = face.cells
+        nb == 0 && continue
+        Qo = Problem.material_frame(orientation, g0.cell_center[o])
+        Qn = Problem.material_frame(orientation, g0.cell_center[nb])
+        for groups in sets, g in groups
+            length(groups) == 1 && continue
+            Po = sum(Qo[:, a] * Qo[:, a]' for a in g)
+            Pn = sum(Qn[:, a] * Qn[:, a]' for a in g)
+            norm(Po - Pn) <= sqrt(2) * FRAME_TURN || throw(
+                ArgumentError(
+                    "the orientation turns by more than 50° between the two cells of " *
+                    "the face $f: a frame is shared by the two cells of a face, so two " *
+                    "layers whose axes differ cannot meet at one",
+                ),
+            )
+        end
+    end
+    return nothing
+end

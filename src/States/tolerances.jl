@@ -15,13 +15,14 @@ const VOLUME_FLOOR_FRACTION = 1e-8
 end
 
 """
-	CellReference(mesh, m0, material; reltol, threshold)
+	CellReference(mesh, m0, material; reltol, threshold, pressure_tolerance = 1.0)
 
 The per-cell reference data of a mesh whose cells hold the initial component
 masses `m0` (`NC × n`): initial volumes, the initial condensed mass, the
 positive-part scale `δᵢ = reltol · threshold · mˢᵢ(0)` (the cell's mass
 absolute tolerance), the volume floor, the heat-capacity floor
-`RHO_CP_FLOOR · Vᵢ(0)` and the initial sizes.
+`RHO_CP_FLOOR · Vᵢ(0)` and the initial sizes. `pressure_tolerance` [Pa] is kept
+as given.
 """
 function CellReference(
     mesh::Mesh,
@@ -51,17 +52,30 @@ function CellReference(
         VOLUME_FLOOR_FRACTION .* V0,
         RHO_CP_FLOOR .* V0,
         x,
-        _sizes(topo, x, V0),
+        _sizes(topo, x),
         topo.cross_section,
         pressure_tolerance,
     )
 end
 
-# The initial size of every cell: on a line the distance between its nodes,
-# in more dimensions its volume's D-th root.
-_sizes(topo::MeshTopology{1}, x, V0) =
-    [x[topo.cells[i].nodes[2]] - x[topo.cells[i].nodes[1]] for i = 1:n_cells(topo)]
-_sizes(topo::MeshTopology{D}, x, V0) where {D} = V0 .^ (1 / D)
+# The initial size of every cell: its smallest extent, on a line the distance
+# between its nodes.
+_sizes(topo::MeshTopology, x) =
+    [minimum(cell_extents(cell_corners(x, topo, i))) for i = 1:n_cells(topo)]
+
+# The initial length over which the lateral rate of a variable cross section becomes
+# a velocity, from the flat node positions `x`: a line's thickness; a planar section's
+# whole extent along its lateral axis, the one its columns do not run along, which
+# bounds every node's distance from the plane the section shrinks towards, a plane the
+# tolerances do not know; a meridian section's largest radius, since it shrinks
+# towards its axis. A section under a variable cross section declares its columns
+# along a coordinate axis.
+_lateral_length(x, ::MeshTopology{1}) = x[end] - x[1]
+function _lateral_length(x, topo::MeshTopology{2})
+    lo, hi = extrema(view(x, (3-topo.columns::Int):2:length(x)))
+    return hi - lo
+end
+_lateral_length(x, ::MeridianTopology) = maximum(view(x, 1:2:length(x)))
 
 """
 	abstol_vector(layout, setup, m0, T0; reltol, abstol, threshold,
@@ -78,15 +92,25 @@ deactivation threshold resolves its temperature to `abstol` as the
 temperature form does; radiation rows `reltol · radiation_scale`, the
 scale of the radiative fluxes [W/m²].
 
-On a moving mesh: node positions `reltol · threshold · hₙ`, with `hₙ` the
-smallest initial size of the cells around node `n`, so a position error moves
-a cell's concentrations by the relative amount its mass tolerance allows;
-node velocities that over `time_scale` [s], the first step; the closure's
-multipliers, a velocity times a length, the velocity tolerance of a node
-times the cell's size, `reltol · threshold · hᵢ² / time_scale`; the history
-pair the mass tolerance of its cell; the deformation gradient `reltol`; the
-cross-section measure `reltol · A₀`; and its lateral rate the velocity
-tolerance spread over the initial thickness.
+On a moving line: the position of node `n` `reltol · threshold · h_n`, with
+`h_n` the length of the shorter of the cells around it, so a position error
+moves a cell's concentrations by the relative amount its mass tolerance
+allows; the node velocities that over `time_scale` [s], the first step. On a
+moving mesh of more dimensions `h_{n,k}` is the smallest initial extent along
+axis `k` of the cells around node `n`
+([`cell_extents`](@ref Pyrolysis.Meshes.cell_extents)). Where a closure's
+multipliers move it: coordinate `k` of the node's position `reltol · h_{n,k}`,
+so a position error moves a cell's concentrations by the relative amount a
+component's `reltol · m` allows, as the masses held in quantity are held; the
+multipliers, a velocity times a length, `reltol · hᵢ² / time_scale`, `hᵢ` the
+cell's smallest initial extent. Where the node velocities are unknowns (a
+prescribed mesh velocity): the position `reltol · threshold · h_{n,k}` and the
+velocity that over `time_scale`, as on a line. On either: the history pair the mass
+tolerance of its cell; the deformation gradient `reltol`; the cross-section
+area `reltol · A₀`; and its lateral rate the smallest `reltol · threshold ·
+h_{n,k} / time_scale` of the mesh, whichever unknowns move it, over the initial
+length the rate stretches: a line's thickness, a planar section's lateral extent,
+a meridian section's largest radius.
 """
 function abstol_vector(
     layout::StateLayout{NC},
@@ -107,27 +131,31 @@ function abstol_vector(
     if is_moving(layout)
         x = ref.positions
         D = dimension(layout)
-        h = fill(Inf, n_nodes(layout))
-        for i = 1:n_cells(layout), nd in setup.topology.cells[i].nodes
-            h[nd] = min(h[nd], ref.thickness[i])
+        topo = setup.topology
+        h = fill(Inf, D, n_nodes(layout))
+        for i = 1:n_cells(layout)
+            e = cell_extents(cell_corners(x, topo, i))
+            for nd in topo.cells[i].nodes, k = 1:D
+                h[k, nd] = min(h[k, nd], e[k])
+            end
         end
         w_min = Inf
+        τ = reltol * _mesh_threshold(layout, threshold)
         for nd = 1:n_nodes(layout), k = 1:D
-            tol[position_index(layout, nd, k)] = reltol * threshold * h[nd]
-            w_tol = reltol * threshold * h[nd] / time_scale
+            tol[position_index(layout, nd, k)] = τ * h[k, nd]
+            w_tol = reltol * threshold * h[k, nd] / time_scale
             closure_unknowns(layout) === :velocities &&
                 (tol[velocity_index(layout, nd, k)] = w_tol)
             w_min = min(w_min, w_tol)
         end
         if closure_unknowns(layout) === :multipliers
             for i = 1:n_cells(layout)
-                tol[multiplier_index(layout, i)] =
-                    reltol * threshold * ref.thickness[i]^2 / time_scale
+                tol[multiplier_index(layout, i)] = τ * ref.thickness[i]^2 / time_scale
             end
         end
         if has_chi(layout)
             tol[area_index(layout)] = reltol * ref.cross_section
-            tol[lateral_rate_index(layout)] = w_min / (x[end] - x[1])
+            tol[lateral_rate_index(layout)] = w_min / _lateral_length(x, topo)
         end
     end
     for i = 1:n_cells(layout)
@@ -167,6 +195,16 @@ function abstol_vector(
     end
     return tol
 end
+
+# The factor of `reltol` in the tolerances of a moving mesh's positions and
+# multipliers: the mass tolerance's `threshold` where the node velocities are
+# unknowns (a line, a prescribed mesh velocity); none where a closure's
+# multipliers move the mesh, since there the positions and the multipliers, `D`
+# coordinates per node and one multiplier per cell, would otherwise set the
+# step, held tighter by that factor than the masses present in quantity whose
+# concentrations they carry.
+@inline _mesh_threshold(layout::StateLayout, threshold) =
+    closure_unknowns(layout) === :multipliers ? 1.0 : threshold
 
 @inline _energy_tolerance(::TemperatureState, laws, ref, m0, T0, i, abstol, threshold) =
     abstol

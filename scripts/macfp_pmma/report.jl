@@ -1191,8 +1191,9 @@ conductivity already carries its own radiation.
 
 The score is MaCFP's: the mean of the runs of the repeats, against the mean of the
 measured repeats over the shortest repeat, as NRMS = RMS/(max − min) of the measured
-mean; lower is better. For an in-depth deck, the range is that of the diffuse and
-collimated heaters, which bound the cone.
+mean; lower is better. For an in-depth deck, the range in parentheses is the deck's
+scores under the diffuse and collimated heaters, which bound the cone's deposition; a
+score is a distance from the measurement, so the cone's need not lie between them.
 """,
     )
     appdecks = filter(

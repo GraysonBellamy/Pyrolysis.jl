@@ -48,17 +48,6 @@ function PressureErrorNorm(cp)
     )
 end
 
-# The norm reads only the cell volumes. On a line each is one expression of its
-# two nodes, so it skips the faces and quadrature of the full geometry; in more
-# dimensions the volumes rest on the face sweeps.
-@inline _proposed_geometry!(g::MeshGeometry{1}, x, A, topo) = g
-@inline _proposed_geometry!(g, x, A, topo) = geometry!(g, x, A, topo)
-@inline function _proposed_volume(::MeshGeometry{1}, x, A, topo, i)
-    n0, n1=topo.cells[i].nodes
-    return shell_volume(topo.coordinates, x[n0], x[n1], A)
-end
-@inline _proposed_volume(g, x, A, topo, i) = g.cell_volume[i]
-
 # The volume the condensed components hold, by recursion over the tuple, whose
 # entries differ in type.
 @inline _condensed_volume(::Tuple{}, m, T, j, V) = V
@@ -136,13 +125,19 @@ end
 const PORE_VOLUME_ROUNDOFF = 16
 
 # The share of the pore volume `W` of cell `i` that round-off leaves unresolved:
-# zero where no node moves, on a line a share of what the cell's faces sweep.
-@inline _pore_roundoff(moving::Bool, x, A, topo, i, W) = 0.0
-@inline function _pore_roundoff(moving::Bool, x, A, topo::MeshTopology{1}, i, W)
+# zero where no node moves; on a moving mesh what the cell's largest face
+# sweeps when its nodes move by the spacing of the numbers at their largest
+# coordinate, `g` the geometry of the proposed positions.
+@inline function _pore_roundoff(moving::Bool, g, topo, i, W)
     moving || return 0.0
-    n0, n1=topo.cells[i].nodes
-    r=max(abs(ForwardDiff.value(x[n0])), abs(ForwardDiff.value(x[n1])))
-    area=face_area(topo.coordinates, r, ForwardDiff.value(A))
+    r=0.0
+    for nd in topo.cells[i].nodes, x in g.node_position[nd]
+        r=max(r, abs(ForwardDiff.value(x)))
+    end
+    area=0.0
+    for f in topo.cells[i].faces
+        area=max(area, ForwardDiff.value(g.face_area[f]))
+    end
     return PORE_VOLUME_ROUNDOFF*eps(r)*area/W
 end
 
@@ -154,8 +149,9 @@ thermal state. The error direction reconstructs the stepper's unscaled error;
 forward sensitivities propagate through geometry and the selected caloric map.
 The absolute budget is divided among gas species; their absolute pressure
 errors also share one total budget, and neither budget lies below the pressure
-the round-off of the cell's pore volume leaves unresolved. This controls a local
-estimate, not accumulated global solution error.
+the round-off of the cell's pore volume leaves unresolved. A cell that holds
+no gas has no pressure and is skipped. This controls a local estimate, not
+accumulated global solution error.
 """
 function pressure_error(norm::PressureErrorNorm, u, uprev, scaled_error, abstol, reltol)
     cp=norm.cp
@@ -172,17 +168,22 @@ function pressure_error(norm::PressureErrorNorm, u, uprev, scaled_error, abstol,
         e=scaled_error[j]*(abstol[j]+reltol*max(abs(u[j]), abs(uprev[j])))
         ud[j]=ForwardDiff.Dual{PressureErrorTag}(u[j], e)
     end
-    D=dimension(layout)
-    @inbounds for nd = 1:n_nodes(layout), k = 1:D
-        j=D*(nd-1)+k
-        norm.positions[j]=is_moving(layout) ? ud[position_index(layout, nd, k)] :
-                          PressureErrorDual(ref.positions[j])
+    # The volumes of the proposed state: the reference's where no node moves,
+    # otherwise those of the proposed node positions.
+    moving=is_moving(layout)
+    if moving
+        D=dimension(layout)
+        @inbounds for nd = 1:n_nodes(layout), k = 1:D
+            norm.positions[D*(nd-1)+k]=ud[position_index(layout, nd, k)]
+        end
+        A=has_chi(layout) ? lateral_measure(setup.topology, ud[area_index(layout)]) :
+          PressureErrorDual(ref.cross_section)
+        geometry!(norm.geometry, norm.positions, A, setup.topology)
     end
-    A=has_chi(layout) ? ud[area_index(layout)] : PressureErrorDual(ref.cross_section)
-    _proposed_geometry!(norm.geometry, norm.positions, A, setup.topology)
     worst=0.0
     @inbounds for i = 1:n_cells(layout)
         layout.mask[energy_index(layout, i)] || continue
+        holds_gas(setup.mask, i) || continue
         m=ntuple(j->ud[mass_index(layout, i, j)], Val(NC))
         T=if energy_state(layout) isa TemperatureState
             ud[energy_index(layout, i)]
@@ -198,15 +199,14 @@ function pressure_error(norm::PressureErrorNorm, u, uprev, scaled_error, abstol,
                 ),
             )
         end
-        V=_proposed_volume(norm.geometry, norm.positions, A, setup.topology, i)
+        V=moving ? norm.geometry.cell_volume[i] : PressureErrorDual(ref.volume[i])
         W=V-_condensed_volume(mat.components, m, T, 1, zero(T))
         ForwardDiff.value(W)>0 && ForwardDiff.value(T)>0 || return Inf
         sumerror=0.0
         P=0.0
         unresolved=_pore_roundoff(
-            is_moving(layout),
-            norm.positions,
-            A,
+            moving,
+            norm.geometry,
             setup.topology,
             i,
             ForwardDiff.value(W),

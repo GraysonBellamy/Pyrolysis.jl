@@ -32,7 +32,8 @@ The saved pressure accessor uses the central pore-state definition.
   conversion frees pore volume at dφ/dt = ġ/ρ_intrinsic, and the gas
   stored in that new volume steals (P̄M/RT)/ρ_intrinsic of the exit flux —
   a mesh-independent bias (~3.6e-4 at ρ_intrinsic = 2000) that would floor
-  the convergence study; at 1e5 it is ~7e-6, below discretization error.
+  the convergence study; at 1e5 it is ~7e-6, below the discretization error on
+  the convergence check's ladder (40 to 160 cells).
   Permeability mixes on the renormalized solid basis, so κ_eff = κ exactly
   regardless of φ.
 
@@ -44,10 +45,10 @@ Timescales: pressure equilibrates in ≪ 0.1 s (gas inventory / production
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
 | isothermal invariant | 0 | — | 0 | 1e-08 | yes |  |
-| P² profile error / overpressure² scale | 9.845e-05 | — | 9.845e-05 | 0.0025 | yes | steady gas-reservoir parabola in P²; n=80 uniform |
-| back-face pressure | 1.107e+05 | 1.107e+05 | 9.663e-05 | 0.0025 | yes | overpressure ≈ 9351.0 Pa (wood-pyrolysis magnitude) |
+| P² profile error / overpressure² scale | 4.911e-06 | — | 4.911e-06 | 0.0025 | yes | steady gas-reservoir parabola in P²; n=80 uniform |
+| back-face pressure | 1.107e+05 | 1.107e+05 | 7.041e-06 | 0.0025 | yes | overpressure ≈ 9351.0 Pa (wood-pyrolysis magnitude) |
 | exit mass flux vs ġL | 0.05 | 0.05 | 7.248e-06 | 5e-05 | yes | parameter-free exact steady outflow |
-| steadiness of exit flux | 4.763e-13 | — | 4.763e-13 | 1e-06 | yes | fill timescale ≈ 0.07 s ≪ t_end = 1 s |
+| steadiness of exit flux | 0 | — | 0 | 1e-06 | yes | fill timescale ≈ 0.07 s ≪ t_end = 1 s |
 
 ![V-GT-02 P2_profile](assets/V-GT-02/V-GT-02_P2_profile.png)
 
@@ -63,15 +64,15 @@ Timescales: pressure equilibrates in ≪ 0.1 s (gas inventory / production
 
 | n_cells | h | wall (s) | L2 | Linf |
 | --- | --- | --- | --- | --- |
-| 20 | 0.05 | 0.002199 | 0.0006625 | 0.0008762 |
-| 40 | 0.025 | 0.003714 | 0.0004662 | 0.0005986 |
-| 80 | 0.0125 | 0.006248 | 0.0002714 | 0.0003422 |
-| 160 | 0.00625 | 0.01169 | 0.0001474 | 0.0001846 |
-| 320 | 0.003125 | 0.02223 | 7.868e-05 | 9.845e-05 |
+| 20 | 0.05 | 0.002429 | 0.0006201 | 0.0006246 |
+| 40 | 0.025 | 0.004014 | 0.0001514 | 0.0001561 |
+| 80 | 0.0125 | 0.00681 | 3.424e-05 | 3.897e-05 |
+| 160 | 0.00625 | 0.01286 | 5.35e-06 | 9.72e-06 |
+| 320 | 0.003125 | 0.02474 | 3.288e-06 | 4.911e-06 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.7808 (L2), expected 1.0.
+Observed order 1.994 (L2), expected 2.0.
 
 ### Solver configuration
 

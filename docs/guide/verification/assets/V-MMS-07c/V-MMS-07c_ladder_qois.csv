@@ -1,0 +1,25 @@
+"n_cells","qoi","value","exact","error","tol","within_tol"
+8,"L² cell-temperature error at 5 s",0.05230719414333533,0.0,0.05230719414333533,0.15693000000000001,true
+8,"L∞ cell-temperature error at 5 s",0.270487275685241,0.0,0.270487275685241,0.8115000000000001,true
+8,"L² relative error of the first solid's concentration",0.00015596024548740546,0.0,0.00015596024548740546,0.000468,true
+8,"L∞ relative error of the first solid's concentration",0.0004178919388011515,0.0,0.0004178919388011515,0.0012537,true
+8,"L² relative error of the second solid's concentration",0.00011100377673280077,0.0,0.00011100377673280077,0.000333,true
+8,"L∞ relative error of the second solid's concentration",0.00031495659189095804,0.0,0.00031495659189095804,0.0009450000000000001,true
+16,"L² cell-temperature error at 5 s",0.015643107215161253,0.0,0.015643107215161253,0.15693000000000001,true
+16,"L∞ cell-temperature error at 5 s",0.1044327280116022,0.0,0.1044327280116022,0.8115000000000001,true
+16,"L² relative error of the first solid's concentration",3.971172792565167e-5,0.0,3.971172792565167e-5,0.000468,true
+16,"L∞ relative error of the first solid's concentration",0.0001123657686232793,0.0,0.0001123657686232793,0.0012537,true
+16,"L² relative error of the second solid's concentration",2.8667236970966628e-5,0.0,2.8667236970966628e-5,0.000333,true
+16,"L∞ relative error of the second solid's concentration",8.456725497640871e-5,0.0,8.456725497640871e-5,0.0009450000000000001,true
+32,"L² cell-temperature error at 5 s",0.004165429389555376,0.0,0.004165429389555376,0.15693000000000001,true
+32,"L∞ cell-temperature error at 5 s",0.031103800477126242,0.0,0.031103800477126242,0.8115000000000001,true
+32,"L² relative error of the first solid's concentration",9.955458489616616e-6,0.0,9.955458489616616e-6,0.000468,true
+32,"L∞ relative error of the first solid's concentration",2.847651652748695e-5,0.0,2.847651652748695e-5,0.0012537,true
+32,"L² relative error of the second solid's concentration",7.229516376010973e-6,0.0,7.229516376010973e-6,0.000333,true
+32,"L∞ relative error of the second solid's concentration",2.155106316892308e-5,0.0,2.155106316892308e-5,0.0009450000000000001,true
+64,"L² cell-temperature error at 5 s",0.0010645836822430522,0.0,0.0010645836822430522,0.15693000000000001,true
+64,"L∞ cell-temperature error at 5 s",0.00836549460450442,0.0,0.00836549460450442,0.8115000000000001,true
+64,"L² relative error of the first solid's concentration",2.488373190704787e-6,0.0,2.488373190704787e-6,0.000468,true
+64,"L∞ relative error of the first solid's concentration",7.150156028146171e-6,0.0,7.150156028146171e-6,0.0012537,true
+64,"L² relative error of the second solid's concentration",1.8119115161220886e-6,0.0,1.8119115161220886e-6,0.000333,true
+64,"L∞ relative error of the second solid's concentration",5.448923966810959e-6,0.0,5.448923966810959e-6,0.0009450000000000001,true

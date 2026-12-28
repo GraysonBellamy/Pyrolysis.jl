@@ -6,7 +6,9 @@ itself an unknown. This chapter develops the Arbitrary Lagrangian–Eulerian (AL
 formulation that Pyrolysis.jl uses to track that motion without solving a
 moving-boundary PDE. The node positions of the mesh are differential unknowns of the
 state, $dz_i/dt = w_i$, and the node velocities are algebraic unknowns fixed by one
-row per cell. The mesh velocity is the velocity of the solid plus a correction,
+row per cell, or, where a closure moves a mesh of more dimensions, functions of one
+algebraic multiplier per cell (§11.3.5). The mesh velocity is the velocity of the solid
+plus a correction,
 
 $$
 \mathbf w = \mathbf v_s + \mathbf c ,
@@ -32,8 +34,9 @@ section), `src/Kernels/relative_flux.jl` (the relative fluxes),
 metrics) and `src/Assembly/residual.jl` (the residual).
 
 The coordinate convention is fixed by the nomenclature (Chapter 2): $z$ is the
-through-thickness axial coordinate, $z=0$ is the back/substrate (tag `:bottom`),
-$z=L$ is the exposed surface (tag `:top`), heat enters from the top, and the
+through-thickness axial coordinate, $z=0$ is the back/substrate (tag `:bottom` by
+default), $z=L$ is the exposed surface (tag `:top` by default), heat enters from the
+top, and the
 material shrinks downward. Cell index $i$ increases from bottom to top; on a line
 cell $i$ lies between nodes $i$ and $i+1$, and face $f$ sits at node $f$, so the
 *left* node and face of a cell are at lower $z$, the *right* at higher $z$. The flux
@@ -455,9 +458,43 @@ floored at $10^{-8}$ of the initial dry solid mass, so both rows stay finite wit
 finite derivatives on any trial state. Both rows read every cell's history pair, the
 lateral one also its rates: they are the system's two dense rows. `setup` refuses a
 law that is not positive and finite on the clamp band or does not equal one at zero
-conversion, and a lateral shrinkage law needs `use_ale = true` and planar
-coordinates. In (11.9) $\theta_A$ enters as the scalar subtracted from every cell's
-strain rate; the law itself and the history pair are developed in Chapter 10.
+conversion (§10.5.1). In (11.9) $\theta_A$ enters as the scalar subtracted from every
+cell's strain rate. A lateral shrinkage law needs `use_ale = true`, on a planar line or
+on a mesh of quadrilaterals under the column closure (§11.3.5) whose columns run along a
+coordinate axis, on a meridian section the axis of revolution.
+
+On such a mesh both rows are the line's, the sums taken over every cell, and the law
+gives the velocity of every node $n$ along the lateral axis $k$, the coordinate axis the
+columns do not run along:
+$$
+(\mathbf w_n)_k = (x_{n,k} - x_0)\,\frac{\theta_A}{2} ,
+$$
+so the distance of every node from the plane $x_k=x_0$ is $\lambda_A=(A/A_0)^{1/2}$ times
+that of the start. The multipliers move the nodes along the columns alone, and the cells'
+balances take $\theta_\perp$ in the place of $\theta_A$ (§10.6.2); at the consistent start
+`consistent_multipliers` solves them with the sweep of the law's velocities on the
+right-hand side. A pinned node is held along its column alone, so the pinned end of the
+body narrows with the rest of the section.
+
+On a planar section $x_0$ is the common coordinate of the symmetry planes and slip walls
+across the lateral axis, a lone slip wall among them, and the nodes there stay at rest;
+where there is none it is the middle of the section's lateral extent at the start. A
+meridian section shrinks towards its axis of revolution, $x_0=0$, whether or not the mesh
+reaches it: the velocity is $r\,\theta_A/2$, and the inner and the outer radius of a tube
+are both $\lambda_A$ times those of the start. A tube of radii 4 and 14 mm and 10 mm high
+on $4\times8$ cells, at 650 K at the start and heated on its outer side by 80 kW/m²
+while that side reradiates to 300 K, has after 20 s $\lambda_A=0.884469$ and the radii
+3.537875 and 12.382564 mm, each its start times $\lambda_A$ to the last digit printed
+(`test/multid/test_reduction.jl`).
+
+`setup` refuses the law by name on hexahedra; under a prescribed mesh velocity; under the
+potential closure, whose lateral velocities are the norm's and not the law's; on columns
+given node by node, as a sector's rays are, and on a mesh that declares none; and on the
+radial columns of a meridian section, whose lateral direction is the axis of revolution.
+Every slip wall and symmetry plane must be normal to a coordinate axis, and one across the
+lateral axis must lie in one plane of it. Two such planes at different coordinates of a
+planar section, between which it cannot shrink, are refused, and so is one on a meridian
+section anywhere but on the axis of revolution.
 
 ### 11.3.4 Masses as states: the dilation is implicit
 
@@ -477,32 +514,228 @@ concentrated by a shrinking cell and diluted by an expanding one without a term 
 could drift from the volume change, and the mass of each component is conserved to
 round-off whatever the mesh does.
 
-### 11.3.5 Meshes of more than one dimension (residual level)
+### 11.3.5 Meshes of more than one dimension
 
-The mesh closure is defined on meshes of quadrilaterals and hexahedra as well; these
-are building blocks at the residual level, not a supported path for full solves
-(`setup` refuses gas transport, in-depth radiation, the variable cross section, the
-equidistribution correction and deactivation on them). Two closures exist there:
+The mesh closure is defined on meshes of quadrilaterals and hexahedra as well, and
+`solve` reaches it through `use_ale`, `closure` and `slip` (§1.2.2). On a moving mesh of
+two dimensions under the column closure, gas transport runs by the two-point flux of a
+fixed mesh on the faces as they stand (§13.6.1), an orientation runs with the material's
+frame at each face convected with the solid (§7.1.3), and a lateral shrinkage law stretches
+the section across its columns (§10.6, §11.3.3). Under the potential closure, under a
+prescribed mesh velocity (§11.7.7) and on hexahedra that move, `setup` refuses each of the
+three by name; a material whose gas cannot move (every mass condition impermeable or a zero
+flux, and both transport channels closed, §9.1.2) keeps its pore gas in its cells and runs
+under each. On every mesh of more dimensions `setup` refuses in-depth radiation, the
+equidistribution correction and deactivation, which are a line's.
 
-- **`PotentialClosure`**, one multiplier $\phi_i$ per cell: the node velocities of
-  minimum discrete norm $\sum_n W_n|\mathbf w_n|^2$, with $W_n$ the node's lumped
-  volume over the live cells, that satisfy every live cell's volume balance
-  $\sum_f s_{i,f}\sum_q \mathbf s_{q,f}\cdot\mathbf w_q = (\theta_i - \theta_A)V_i$, with
-  $\mathbf s_{q,f}$ the sweep vectors of the face's nodes (Chapter 13). Stationarity
-  gives $\mathbf w = W^{-1}D^{\mathsf T}\phi$, a local function of the multipliers of
-  the cells around each node, written before the kernels run; each cell's balance is
-  the algebraic row of its multiplier. The global system $D\,W^{-1}D^{\mathsf T}\phi =
-  (\theta - \theta_A)V$ is solved, by one sparse Cholesky factorization, only for the
-  consistent initial state (`consistent_multipliers`). Pinned nodes are at rest, and a
-  `slip` wall fixes one velocity component on the faces of a tag.
-- **`BalanceRowClosure` in column mode**: a single column of cells along the last
-  axis, the lateral components and the pinned nodes at rest, cell $k$'s balance on
-  the axial velocity of one node of the face it adds and that face's other nodes tied
-  to it, so the column's levels stay level and the rows are the line's.
+A mesh that moves with the solid takes a `PotentialClosure`
+(`src/Closures/potential.jl`), one multiplier $\phi_i$ per cell: the node velocities of
+minimum discrete norm $\sum_n W_n|\mathbf w_n|^2$, with $W_n$ the node's lumped volume over
+the live cells, that satisfy every live cell's volume balance
+$\sum_f s_{i,f}\sum_q \mathbf s_{q,f}\cdot\mathbf w_q = (\theta_i - \theta_\perp)V_i$, with
+$\mathbf s_{q,f}$ the sweep vectors of the face's nodes (Chapter 13) and $\theta_\perp$ the
+strain rate normal to the section under a lateral shrinkage law (§11.3.3), zero without
+one. It takes one of two forms, which differ in the directions they leave a node:
 
-On such meshes the cells can also carry the deformation gradient
-$\mathbf F$, with rows $d\mathbf F_i/dt = (\nabla\mathbf v_s)_i\,\mathbf F_i$ and the
-cell-mean solid velocity gradient from the faces' sweep vectors, and the relative
+- **the column closure** (`closure = :column`): every node keeps to the unit direction
+  $\hat{\mathbf d}_n$ of its column, which the mesh declares (§13.9.6), so all of a cell's
+  volume change goes along the columns but for what a lateral shrinkage law takes across
+  them;
+- **the potential closure** (`closure = :potential`): a node moves in every direction no
+  wall holds.
+
+**The velocities.** The stationarity condition of the norm is taken on the directions left
+free alone. With $D$ the sweep operator and $\boldsymbol\Pi_n$ the orthogonal projection on
+the directions node $n$ may move in, it gives
+$$
+\mathbf w_n = \frac{\boldsymbol\Pi_n\,(D^{\mathsf T}\phi)_n}{W_n},
+\qquad
+(D^{\mathsf T}\phi)_n = \sum_{i\ni n}\phi_i\sum_{f\in\partial i}s_{i,f}\,\mathbf s_{q(n),f} ,
+$$
+the outer sum over the live cells around the node. Under the potential closure
+$\boldsymbol\Pi_n$ is the unit matrix at a node nothing holds; under the column closure it
+is $\hat{\mathbf d}_n\hat{\mathbf d}_n^{\mathsf T}$, so that
+$$
+\mathbf w_n = \hat{\mathbf d}_n\,\frac{\hat{\mathbf d}_n\cdot(D^{\mathsf T}\phi)_n}{W_n} ;
+$$
+at a node at rest it is zero. Where every column and every held direction is a coordinate
+axis the closure keeps one flag per velocity component in the place of
+$\boldsymbol\Pi_n$. Each velocity is a local function of the multipliers of the live cells
+around its node, written before the kernels run, and each cell's balance is the algebraic
+row of its multiplier. Over the free components
+alone the rows imply the global system
+$D\,W^{-1}D^{\mathsf T}\phi = (\theta - \theta_\perp)V$, which is solved, by one sparse
+Cholesky factorization, only for the consistent initial state (`consistent_multipliers`,
+§15.4). The live cells' balances determine the multipliers where $D$ over the free
+components has full row rank, so that $D\,W^{-1}D^{\mathsf T}$ is symmetric positive
+definite; `setup` checks it under either closure (`rank_check`) by the rank of a sparse
+rank-revealing QR of $D^{\mathsf T}$ (SuiteSparse's SPQR), which takes as dependent a column
+whose remaining norm is at most $20(m+n)\varepsilon$ times the largest column norm of the
+$m\times n$ matrix $D^{\mathsf T}$. Both factorizations run with the process's BLAS on one
+thread (§15.9).
+
+**The default and the scope of each.** A problem that names no closure gets the column
+closure on a mesh of quadrilaterals that declares its columns, as `box_mesh` and
+`sector_mesh` do (§13.9.6, §13.9.7), and the potential closure on every other mesh of more
+than one dimension, hexahedra included. The balance rows of §11.3.2 (`closure = :balance`)
+are a line's alone, and `setup` refuses `closure` and `slip` where no closure moves the
+nodes, on a fixed mesh and under a prescribed mesh velocity. The column closure models a
+body whose nodes move along its columns, each line of them held at one end. The potential
+closure models a slab between slip walls with one free surface: with the back pinned and
+the sides' normal components held by `slip`, a laterally uniform slab moves as its line
+does. Without walls it runs, but the velocities of least norm spread each cell's volume
+change over every free direction, which no mechanics of the body decides, so it is not a
+model of a body shrinking freely on several sides; a body with no wall and no held end on
+several sides has no model under either closure. The potential closure carries no gas
+transport and no orientation on a moving mesh, and a moving mesh of hexahedra, whose default
+it is, carries neither under either closure.
+
+**The holds.** Pinned nodes are at rest, but along the lateral axis under a lateral shrinkage
+law, where a pinned node moves by the law as every other node does (§11.3.3). A `slip` wall holds at zero, on the nodes of its
+tag, the velocity component $k$ (`tag => k`) or the component along the normal the tag's
+faces share (`tag => :normal`), and a symmetry tag of the condition set (§12.7.6) holds the
+component along its normal in the same way, so that the plane stays in place. Such a plane
+may lie at any angle, but under a lateral shrinkage law (§11.3.3) and under a prescribed
+mesh velocity (§11.7.7), which need it normal to a coordinate axis. Its normal is read at
+the reference positions (`_plane_normal`): the coordinate axis $k$ where every face of the
+tag has $\lvert\hat n_k\rvert\ge1-10^{-12}$, else the unit normal of its first face where
+every face's lies along it to the same bound; a tag whose faces share none is refused ("the
+symmetry tag … is not a plane: a symmetry face of a moving mesh must be"). On a meridian
+section (§13.2.6) the sweep vectors and the lumped volumes $W_n$ are those of the body of
+revolution, weighted by $r$, and the radial position of a node on the axis does not change:
+`setup` holds the radial component of every axis node at zero under either closure, as under
+a prescribed mesh velocity, whose rows stand in the place of either closure's (§11.7.7).
+
+Under the column closure a wall or a symmetry plane either contains the columns of its
+nodes, which stay free to move along it, or is normal to them and holds their end at rest;
+one that crosses a column obliquely, $(\hat{\mathbf n}\cdot\hat{\mathbf d}_n)^2$ farther
+than $10^{-12}$ from both zero and one, is refused. Every line of nodes along the columns
+has exactly one node at rest, at one of its ends, held by a pinned tag, by a symmetry plane
+or a slip wall normal to the columns, or by the axis: a line with none would float, and one
+with more would lose the freedom the balances leave its levels. `setup` refuses both,
+naming the line by its two ends and their tags.
+
+A slip wall enters the mesh's motion and not the conduction. One that is a plane of symmetry
+of the problem is declared a symmetry tag too, so that the gradient fits beside it take the
+mirror datum (§12.7.6). Under a lateral shrinkage law, half of a slab 2 cm wide beside a
+slip wall in the place of its middle, heated by a flux that varies by 30 % about its mean
+across the width, 20 rows of cells, differs over 60 s from that half of the whole slab by
+up to 0.98 K with two columns in the half and 0.044 K with four; with the wall of the two
+columns declared a symmetry tag as well, by up to $1.5\times10^{-5}$ K at a relative
+tolerance of $10^{-6}$.
+
+**The weight at the axis.** Under the column closure on a meridian section whose columns are
+declared along the axis of revolution, each cell counts in the norm by the weight
+$$
+\varpi_i = \Bigl(\frac{\bar r_i}{R}\Bigr)^{-2},
+$$
+$\bar r_i$ the mean radius of its nodes at the start and $R$ the largest node radius: its
+parts of $(D^{\mathsf T}\phi)_n$ and of $W_n$ both carry $\varpi_i$, so a motion that is
+uniform under equal weights is uniform under these, and only the ratio of neighbouring
+weights tells. Every cell counts alike on radial columns, on columns given node by node, on
+a planar section and under the potential closure. Under equal weights the freedom a level of
+cells keeps grows towards the axis: a cylinder of wood 2 cm in radius and 1 cm high that
+loses 40 % of its volume as it chars, heated evenly on its end by 80 kW/m² and cooled by
+convection on its side (15 W/(m² K)), folds a cell at the axis, and the solve ends with
+outcome `:invalid_cell` between 164 and 166 s of 240 with 20, 21, 40, 41 and 60 cells across
+the radius, running through with 80. With the weight it runs to 240 s with 20, 40 and 80
+cells, the least corner fraction of a cell (§11.8) 0.63, 0.69 and 0.80; up to 150 s the
+shares of the solid the two solutions at 20 cells have lost agree within $4\times10^{-5}$,
+and the rates at which they generate gas within $3\times10^{-4}$ of themselves. The weight
+has a price beside a sharp edge of the heating, where it leaves to the outer side the part
+of the rows that alternates from one column to the next: with the cylinder heated over the
+inner half of its radius alone, its side adiabatic, the largest amplitude of that part over
+the 240 s, a sixteenth of the fourth difference of the top row's heights over the row's
+largest recession, is 0.68, 0.29 and 0.12 with 20, 40 and 80 cells, where a planar slab of
+the same wood heated over half its width has 0.34, 0.18 and 0.08.
+
+**What the least norm adds to the rows.** On a mesh of quadrilaterals the balances fix a
+level of cells up to one freedom, a motion that alternates from one column to the next and
+changes no cell's volume, and the least norm chooses its amplitude. On level rows the choice
+keeps a uniform strain exactly: every node's velocity is that strain's within $10^{-14}$ of
+the strain rate times the columns' height. On rows that tilt, and wherever neighbouring
+columns shrink by different amounts, it adds an alternating part, whose height falls as the
+mesh is refined. Its slope from one column to the next, which the second stop of the gas
+transport reads (§13.6.1), is that height over a column's width, so it falls more slowly,
+and need not fall at all where the shrinkage steps from one column to the next: on slabs of
+wood heated over half of their top its largest value was 2.0, 1.8 and 2.1 with 20, 40 and 80
+columns (User Guide §15.1.1). On a section 2 cm wide and 1 cm high, half as many cells high as wide, whose top
+falls evenly by a quarter across the width, the largest departure from a uniform strain,
+over the same scale, falls from $3.7\times10^{-4}$ with 8 columns to $5.8\times10^{-6}$ with
+64 on a slab, at second order, and from $1.7\times10^{-2}$ to $2.0\times10^{-3}$ on a
+meridian section from the axis with its cells weighted, at first order; where the top steps
+down by a quarter at mid-width it falls from $2.0\times10^{-2}$ to $2.6\times10^{-3}$ on the
+slab, at first order. The nodes of a manufactured solution on a meridian section with axial
+columns converge at first order likewise, its fields at second (V-MMS-07e).
+
+In a solve the part shows as lines of nodes that are longer and shorter in turn. A slab
+2 cm wide and 1 cm high of $20\times10$ cells, started at 450 K and heated by 80 kW/m² over
+the left half of its top, has after 60 s lines 9.53, 9.27, 9.54 and 9.28 mm long side by
+side under the heated half and lines of 9.90 and 10.10 mm in turn under the other, its rows
+tilted by up to 19°. A slab of the same size and of a wood that loses 40 % of its volume,
+heated evenly from 300 K by the same flux and cooled by convection on both sides, on
+$80\times40$ cells, keeps that amplitude within 0.05 % of its recession from 15 to 170 s;
+while the front reaches the base it rises to 1.2 % (47 µm, at 181 s), of which the
+alternating part itself is at most 0.7 %, the rest being the columns converting one after
+another.
+
+**The reductions to a line.** A section on which nothing varies across the columns moves as
+its line does. V-CPL-07a to c hold a planar box of four columns, a meridian section with
+axial columns and one with radial columns, each shrinking as it chars for 60 s, to the
+moving line on the same nodes: at relative tolerances of $10^{-6}$ and $10^{-8}$ the
+temperatures agree within $1.8\times10^{-5}$ and $1.5\times10^{-6}$ K, and the heated face
+within $7.5\times10^{-10}$ and $1.2\times10^{-10}$ of the initial thickness. V-CPL-07d and e
+do so under a lateral shrinkage law (§10.6). V-CPL-08 holds a board of Douglas fir of four
+columns by 20 cells to its line over 600 s, its gas moving and its thickness falling by
+40 %, the wood passing gas alike in every direction or with its grain across the columns: at
+a relative tolerance of $10^{-8}$ the largest mass-loss rate agrees within
+$3.8\times10^{-9}$ of itself, the back's temperature within $2.0\times10^{-6}$ K and the
+thickness within $4.7\times10^{-10}$ of the initial 12 mm.
+
+On a moving mesh of more dimensions `setup`'s `deformation = true` lets the cells also carry
+the deformation gradient $\mathbf F_i$, a $D\times D$ matrix that starts as the identity,
+with rows $d\mathbf F_i/dt = (\nabla\mathbf v_s)_i\,\mathbf F_i$; `solve` does not take the
+keyword, so a solve that carries it is
+`integrate(setup(problem; use_ale = true, deformation = true))`. On a planar mesh and on
+hexahedra $(\nabla\mathbf v_s)_i$ is the cell mean from the faces' sweep vectors,
+$\tilde V_i^{-1}\sum_f s_{i,f}\sum_q\mathbf v_{s,q}\otimes\mathbf s_{q,f}$ with
+$\mathbf v_{s,q}=\mathbf w_q-\mathbf c_q$. The sweep vectors of a meridian section carry the
+radius and sum to $\Theta\,\lvert\Omega_i\rvert\,\mathbf e_r$ over a cell (§13.2.6), so that
+mean would give a rigid axial translation a gradient. There the rows take the mean over the
+cell's section, not weighted by the radius, which on a straight-sided quadrilateral is the
+gradient of the cell's shape functions at its centre (`cell_velocity_gradient`),
+$$
+(\nabla\mathbf v_s)_i=\dot{\mathbf X}_i\,\mathbf X_i^{-1},
+$$
+with $\mathbf X_i$ the Jacobian matrix of the cell's bilinear map at its centre, a linear
+function of its corners' positions, and $\dot{\mathbf X}_i$ the same function of their
+velocities $\mathbf v_{s,q}$. It is exactly zero for a rigid axial translation, exact for a
+linear velocity (within $3.4\times10^{-15}$ of it, relative, on distorted cells) and second
+order for a smooth one on smoothly distorted cells (observed orders 1.93, 1.99 and 1.99 from
+8 to 64 cells a side). The strain around the axis is not carried: the circumferential
+stretch is the radius $r_i^c$ of the cell's centre over its radius at the start, a function
+of the positions (`hoop_stretch` of `Pyrolysis.Meshes`), and no series of a solution
+reports it.
+
+On a mesh of two dimensions that moves with its solid ($\mathbf c=0$) the carried gradient
+is the mesh map's own, $\mathbf F_i(t)=\mathbf X_i(t)\,\mathbf X_i(0)^{-1}$. Its determinant
+is the ratio of the cell's section area to its area at the start, so that
+$$
+\frac{V_i}{V_i(0)}=\det\mathbf F_i\;\frac{r_i^c}{r_i^c(0)}
+$$
+on a meridian section, and $V_i/V_i(0)=\det\mathbf F_i$ on a planar one of constant depth.
+The first identity is a linear relation between the gradient and the positions, which every
+step of the integrator keeps, and the split linear solve takes the gradients with the
+mesh's unknowns, whose rows it solves exactly (§15.9); both therefore hold along a solve
+to round-off at every tolerance. Over 24 reacting solves under the default policy, in which
+the cell that shrinks most keeps 0.50 to 0.55 of its volume (axial and radial columns, a
+planar section, and a meridian section with a free side under the potential closure, at
+`reltol` from $10^{-4}$ to $10^{-8}$, in both energy forms), the gradient and the volume
+ratio are kept within $1.7\times10^{-13}$ at every accepted state
+(`test/multid/test_motion.jl`). The carried gradient then holds
+nothing the positions do not. Under a prescribed mesh velocity the solid is at rest and
+$\mathbf F_i$ stays the identity, while $r_i^c/r_i^c(0)$ is a stretch of the mesh and not
+of the solid. The relative
 fluxes are first-order upwind (§11.6.5).
 
 ---
@@ -546,7 +779,14 @@ cylinder, the solid angle of a sphere), under a variable cross section the area
 unknown of (11.11). Face areas follow the same coordinate system (Chapter 13). The
 volume is signed: an inverted trial mesh gives a non-positive volume, which the state
 mapping floors smoothly for evaluation and the admissibility check reads unfloored
-(§11.8). The metrics carry the element type of the positions, so automatic
+(§11.8). On a mesh of more dimensions the volumes follow from the divergence identity over
+the faces' sweep vectors, $V_i=(1/d)\sum_f s_{i,f}\sum_q\mathbf x_q\cdot\mathbf s_{q,f}$,
+$d$ the dimension of the body the mesh describes (`geometric_dimension`: 2 for a planar mesh
+of quadrilaterals, 3 for hexahedra and for a meridian section), and the cross-section measure
+is the depth, which a lateral shrinkage law moves (§11.3.3), or the wedge angle, a constant of
+the mesh (§13.2.5, §13.2.6); the guards of a
+trial state extend there to a collapsing face's area vector and a collapsing cell's centre
+(§13.2.4). The metrics carry the element type of the positions, so automatic
 differentiation propagates through the geometry; the residual is a pure function of
 the state that never mutates the mesh, whose stored positions are only the reference
 positions at which the initial conditions are evaluated.
@@ -579,7 +819,15 @@ $$
 \frac{dV_i}{dt} = A_{i+1}\,w_{i+1} - A_i\,w_i
 \tag{11.14}
 $$
-at a constant cross-section measure. Why this matters: a GCL violation acts as a
+at a constant cross-section measure. On a mesh of more dimensions a face sweeps volume at
+$\sum_q\mathbf s_{q,f}\cdot\mathbf w_q$ over its nodes, $\mathbf s_{q,f}=\int_f N_q\hat{\mathbf n}\,dA$
+the sweep vector of node $q$ on face $f$ (§13.2.5), so
+$$
+\frac{dV_i}{dt} = \sum_{f\in\partial i} s_{i,f}\sum_q\mathbf s_{q,f}\cdot\mathbf w_q ,
+\tag{11.14a}
+$$
+which is (11.14) on a line, where a face has one node and its sweep vector is its area
+vector. Why this matters: a GCL violation acts as a
 *spurious source* in every concentration the properties are evaluated at. If the
 discrete volume does not change by exactly the swept volume, a uniform field is no
 longer uniform on the moving mesh, and the error accumulates over thousands of steps.
@@ -595,14 +843,27 @@ $$
 \frac{\partial V_i}{\partial z_i} = -A_i ,
 $$
 which the mesh tests assert against automatic differentiation for planar,
-cylindrical and spherical lines. Differentiating along the semi-discrete trajectory,
+cylindrical and spherical lines. On a mesh of more dimensions the divergence identity gives
+$\partial V_i/\partial\mathbf x_q=\sum_f s_{i,f}\mathbf s_{q,f}$, the operator of (11.14a),
+exactly: on a planar mesh the faces are straight edges or bilinear surfaces whose sweep
+vectors are exact integrals, and on a meridian section the rate of change of a volume of
+revolution is $\Theta\oint\mathbf w\cdot\hat{\mathbf n}\,r\,ds$ over the section's boundary,
+with $\mathbf w$ linear along each straight edge, which the sweep vectors
+$\Theta(r_1/3+r_2/6)\mathbf E$ and $\Theta(r_1/6+r_2/3)\mathbf E$ integrate exactly
+(§13.2.6). The mesh tests assert it against automatic differentiation on planar meshes and
+on generic, skewed and axis cells of meridian sections (`test/multid/test_meshes.jl`), so
+the semi-discrete GCL is an identity on every mesh. Differentiating along a line's
+semi-discrete trajectory,
 with $dz_i/dt = w_i$ and, under a variable cross section, $dA/dt = \theta_A A$ from
 (11.11) and $\partial V_i/\partial A = V_i/A$,
 $$
 \frac{dV_i}{dt} = A_{i+1}\,w_{i+1} - A_i\,w_i + \theta_A V_i ,
 $$
 which is (11.14) plus the lateral area change at constant length: the GCL for a
-time-varying cross section holds by construction, with no separate correction. With
+time-varying cross section holds by construction, with no separate correction. On a planar
+section the depth goes as $A^{1/2}$, so $\partial V_i/\partial A=V_i/(2A)$ and its part is
+$\theta_A V_i/2$; on a meridian section the measure does not change, and in both the nodes'
+lateral velocities sweep the rest (§11.3.3). With
 the balance rows (11.9),
 $$
 \boxed{\;
@@ -629,7 +890,13 @@ V-MMS-02 is the suite's case). In cylindrical and spherical coordinates the volu
 quadratic or cubic in the radii, and with a variable cross section $V = A\,\Delta z$
 is not jointly linear in the state; there the free-stream error is the integrator's
 truncation error, which the same tests assert to converge at better than order 3.5 in
-the step. Carrying $V_i$ as a state would make free stream exact there at the price of
+the step. So it is on a mesh of more dimensions, where a cell's volume is quadratic in its
+corners' positions (cubic on a meridian section, where it carries $r$): a uniform solid at
+rest under a prescribed node velocity keeps its uniform state to an error that falls at
+better than order 3.5 in the step under a uniform stretch of a planar mesh, and at order 4.5
+or better under a time-varying velocity on a distorted meridian section with axis cells,
+whose axis nodes end exactly on the axis (`test/multid/test_motion.jl`, `Rodas5P` at fixed
+steps). Carrying $V_i$ as a state would make free stream exact there at the price of
 a drift between $V_i$ and the positions, and is not done.
 
 **What verifies it.** The induced-motion manufactured solution V-MMS-04, whose mesh
@@ -640,7 +907,12 @@ and a mean of at least 1.9 over 16, 32 and 64 cells), and its surface-position e
 is $1.6\times10^{-5}$ of the exact recession at 32 cells. The prescribed-motion cases
 V-MMS-02 and V-MMS-03 move the mesh over a solid at rest, so they check the geometric
 path and the relative fluxes (a uniform field stays uniform, smooth fields converge at
-the design order) rather than the balance rows (Chapter 18).
+the design order) rather than the balance rows (Chapter 18). On a moving meridian section
+V-MMS-07 does both: a uniform field stays uniform to the integrator's tolerance under a
+prescribed motion and to $1.5\times10^{-11}$ K over a reacting solid that the column closure
+moves to half its volume, and smooth fields converge at the design order under each. V-CPL-07
+and V-CPL-08 hold planar and meridian sections that shrink under the column closure to their
+moving lines (§18.2.4).
 
 ---
 
@@ -770,12 +1042,19 @@ where $\mathbf c \ne 0$.
 
 ### 11.6.5 More dimensions
 
-On a mesh of quadrilaterals or hexahedra (residual level, §11.3.5) the relative fluxes
-are first-order upwind: through each face every inventory moves at the solid's
+On a mesh of quadrilaterals or hexahedra (§11.3.5), where the only correction is a
+prescribed mesh velocity (§11.7.7), the relative fluxes are first-order upwind: through each face every inventory moves at the solid's
 velocity relative to the face, $v_{\text{rel},f}A_f = -\sum_q\mathbf s_{q,f}\cdot\mathbf
 c_q$ over the face's nodes, carrying the upwind cell's positive-part concentrations,
 their enthalpy at its temperature and its per-solid-mass history values; a boundary
-face carries its own cell's whichever way the mesh crosses it.
+face carries its own cell's whichever way the mesh crosses it. On a planar mesh the face
+area $A_f$ is the guarded area of the geometry, never below its floor (§13.2.4). On a
+meridian section the area vanishes with the radius however long the edge, so the kernel
+built for a mesh with a revolved direction (`with_area_floors`) divides the sweep
+$-\sum_q\mathbf s_{q,f}\cdot\mathbf c_q$ by `smooth_floor(A_f, A_floor)`, the area floored at
+$10^{-8}$ of the face's reference area (`AREA_FLOOR_FRACTION`): the plain quotient above the
+floor, bounded below it, where the sweep vanishes with the face. A face of no reference area,
+on the axis, carries nothing.
 
 ---
 
@@ -857,7 +1136,15 @@ The Lagrangian nodes are those of the mesh plus the solve's `lagrangian` keyword
 Under an equidistribution correction every interior node between cells that start
 with different condensed components must be among them, or the correction would mix
 the layers' compositions: `setup` refuses a correction that would move such a node,
-and by default (`lagrangian = nothing`) takes exactly those nodes.
+and by default (`lagrangian = nothing`) takes exactly those nodes. The interfaces of a
+problem's regions add theirs (`_interface_lagrangian`, §12.8.4): under any correction
+the nodes of an interface with a finite contact conductance or a seal, and of every face
+between cells that hold different components, move with the solid, so that no
+inventory crosses them relative to the mesh: the contact and the seal stay on their
+faces, and no cell receives a component it does not hold. They are added to the
+default list; an explicit `lagrangian` list without them is refused (`lagrangian lacks
+[…]`). Without a correction the mesh moves with the solid already and nothing is
+added.
 
 With `layers = :vanishing` (the default) only the layers that deactivation can remove
 move; the others keep their mesh with the solid. A layer can vanish when some of its
@@ -1015,39 +1302,127 @@ accepted steps.
 
 For verification by manufactured solutions `correction = PrescribedCorrection(w)`, a
 function `w(x, t)`, prescribes the velocity of every node: every velocity row is
-$0 = w_i - w(z_i, t)$ and the correction is the node velocity itself,
+$0 = w_i - w(z_i, t)$, on a mesh of more dimensions every component of
+$\mathbf w_n - \mathbf w(\mathbf x_n, t)$ (`w(x::SVector, t)` returning an `SVector`;
+$\mathbf x_n=(r,z)$ on a meridian section), and the correction is the node velocity itself,
 $\mathbf c = \mathbf w$, so the mesh moves over a solid at rest, $\mathbf v_s = 0$.
 Every inventory then crosses every face, the boundary faces included, at $-\mathbf w$
-through the relative fluxes. The material must not react (a reacting solid would
-move), cells are not deactivated, and the correction needs `use_ale = true`. V-MMS-02
-and V-MMS-03 use it (§11.5.2).
+through the relative fluxes. The material must neither react nor change phase (its
+solid would move), cells are not deactivated, and the correction needs
+`use_ale = true`. It takes neither `closure` nor `slip`, which move no node under it. It is
+refused with an interface of finite contact conductance or a seal and with regions
+that hold different components (§12.8.4), whose faces it would move over the solid,
+and with `solve`'s `probes` (User Guide §9.1), whose cells would not follow the material.
+On a mesh of two or three dimensions it is also refused with gas transport where gas can
+move ("gas transport under a prescribed mesh velocity is a line's: the mesh has 2
+dimensions"), with an orientation, whose frame the motion of a mesh over a solid at rest
+does not turn, and with a lateral shrinkage law. There the components a symmetry tag holds
+(the component along its normal, of each of its nodes) and, on a meridian section, the
+radial component of every node on the axis are zero whatever `w` returns there, at every
+time, in the rows and in the consistent initial velocities alike (the closure's held list,
+`hold_components`). The list holds coordinate components alone, so a symmetry tag must be
+normal to a coordinate axis: a plane at another angle, which either closure of §11.3.5
+holds, is refused ("the symmetry tag … is not normal to a coordinate axis: under a
+prescribed mesh velocity a symmetry face must be"). V-MMS-02 and V-MMS-03 use it on a line
+(§11.5.2), V-MMS-07a to d and g on a meridian section.
 
 ---
 
 ## 11.8 Mesh safety
 
 ALE motion can in principle tangle the mesh ($V_i\le 0$) if a node overtakes its
-neighbour, for instance under an aggressive step near complete burnout. Four
+neighbour, for instance under an aggressive step near complete burnout. Five
 mechanisms keep a solve inside the physical domain:
 
 - **Smooth guards on trial states.** Newton iterates leave the physical domain before
   any step can be rejected, so every quantity the residual evaluates is finite with a
   finite derivative at any real state: the volume used for $m/V$ is smoothly floored at
   $10^{-8}$ of the initial volume, every centre-to-face distance at $10^{-8}$ of its
-  reference value, and the activation's thickness likewise (Chapter 13).
-- **The domain test.** A proposal is inadmissible when a live cell's nodes have
-  crossed (a non-positive volume), when the cross-section area is non-positive, when a
-  live component mass is more negative than its tolerance, or when a live cell is at or
-  below absolute zero, all read from the raw state without a guard; the integrator's
-  domain test rejects such a step (`DomainCheck`, Chapter 15).
-- **Deactivation.** A cell whose condensed mass falls below $\varepsilon_m$ of its
-  initial condensed mass is deactivated before it collapses, its inventories and its
+  reference value, and the activation's thickness likewise (Chapter 13). On a mesh of more
+  dimensions the geometry is guarded as well (§13.2.4): a face's area vector is floored in
+  length at $10^{-8}L_{\text{ref}}$ (to the power $D-1$; $L_{\text{ref}}$ the mesh's reference
+  length, its shortest edge at its built positions), so the face's normal shrinks smoothly
+  to zero and its centre moves to the mean of its nodes as it collapses; a cell whose
+  volume nears zero takes a centre that tends to its corners' mean; and on a meridian
+  section the relative fluxes floor each face's area at $10^{-8}$ of its reference area
+  (§11.6.5).
+- **The domain test.** A proposal is inadmissible when a live cell is not valid, when
+  the cross-section area is non-positive, when a live component mass is more negative
+  than its tolerance, or when a live cell is at or below absolute zero, all read from the
+  raw state without a guard; the integrator's domain test rejects such a step
+  (`DomainCheck`, Chapter 15). A cell is valid when the Jacobian determinant of its
+  multilinear map is positive at each of its $2^D$ corners (`corner_jacobians`,
+  `invalid_corner`): on a line the single value $x_1-x_0$, so the test is the nodes'
+  order; on a quadrilateral the determinant is affine in each reference coordinate, so the
+  four corners decide its sign over the whole cell and the test is exact; on a hexahedron
+  it is necessary, not sufficient, since a trilinear cell can fold inside with every
+  corner positive. `box_mesh` and `cell_mesh` refuse a cell that fails it. On a moving
+  meridian section a node whose radius lies below minus its radial position tolerance
+  makes the state inadmissible as well: the generators refuse a node at negative radius,
+  and in a solve the row of an axis node holds it at $r=0$, where a linear solve may leave
+  it a rounding below, which the tolerance admits; a hollow body's inner surface can cross
+  the axis without folding a cell, which this test catches. On a mesh of
+  more dimensions the domain monitor records the first live cell that fails and its
+  corner node, or on a meridian section where no live cell fails the first node beyond its
+  radial tolerance and its radius, and a solve that stops on such rejections ends with
+  outcome `:invalid_cell` (§14.6).
+- **The stop before a cell folds.** On a moving mesh of more dimensions a solve ends before
+  a cell's map is singular. The corner fraction of cell $i$ is the smallest Jacobian
+  determinant of its map at a corner over their mean (`corner_fraction`),
+  $$
+  \varsigma_i=\frac{\min_c J_{i,c}}{\overline{J_i}},\qquad
+  \overline{J_i}=2^{-D}\sum_{c=1}^{2^D}J_{i,c},
+  $$
+  with $J_{i,c}$ the determinant at corner $c$: one on a parallelogram, zero where the map is
+  singular at a corner, $2L_1/(L_1+L_2)$ on a quadrilateral whose two sides along parallel
+  columns are $L_1\le L_2$ long, and unchanged by a shrinkage that is alike throughout the
+  cell. A continuous callback reads the smallest fraction of the live cells at the ends of
+  each step and, where it has fallen below `CORNER_FRACTION_LIMIT` $=0.05$, ends the solve at
+  the root inside the step, with return code `:Terminated`, outcome `:invalid_cell` and a
+  warning naming the cell ("solve(): the solve ends at t = …, where cell … is about to fold:
+  the Jacobian of its map at a corner is … of its mean over the corners (:invalid_cell)").
+  Between parallel columns the limit is a cell with $L_1=0.026\,L_2$. `integrate` refuses a
+  start with a live cell at or below the limit, whichever moves the mesh, the column closure,
+  the potential closure or a prescribed mesh velocity ("cell … starts about to fold: the
+  Jacobian of its map at a corner is … of its mean over the corners, not more than 0.05").
+  Under error control every state a solve on quadrilaterals accepts then holds a valid mesh;
+  on hexahedra positive corners stay necessary and not sufficient. A cell turned inside out
+  at every corner has a fraction of one or more; the domain test tells it from a valid cell.
+  A line's cell has one determinant and a fraction of one, so a line has no such stop.
+
+  The end depends little on the limit. In three solves of a section 2 cm wide and 1 cm high on
+  20 × 10 cells, of a wood under 80 kW/m² from 300 K (a slab that loses 90 % of its volume,
+  heated over half its top, and two cylinders that lose 40 %, heated over the inner half of
+  the end and over all of it, their cells counted alike in the norm of §11.3.5), a limit
+  between 0.2 and 0.01 moves the end by at most 0.35 s of 13 to 164 s, always through
+  accepted steps, where without the stop the step shrinks to a few $10^{-12}$ s and the solve
+  ends with `:DtLessThanMin`. The stop is no early warning: in the same solves the fraction falls
+  from 0.5 to 0.05 within 7 to 34 accepted steps, 0.13 to 1.8 s, and one step takes it from
+  above 0.2 to below 0.1. Reading it costs 1.7 to 3.2 % of one residual evaluation per accepted
+  step (80 × 40 cells). Beside a sharp edge of the heating a slab reaches the limit only near
+  full conversion: the slab that loses 90 % ends at 13.0 s on 20 × 10 cells and at 11.0 s on
+  40 × 20, where the cell that folds has lost 90 % of its volume.
+
+  The corner fraction does not see a tilt: a sheared parallelogram has a fraction of one. The
+  same slab, of a wood that loses 40 % of its volume, runs to 240 s, where its rows are tilted
+  by up to 72°, 75° and 80° on 20 × 10, 40 × 20 and 80 × 40 cells, and its smallest fraction
+  over the solve is 0.52, 0.58 and 0.61. The rows' tilt is reported in `extras.row_tilt`
+  (§12.9.1); where gas moves, a solve also ends where the two-point flux leaves out too much
+  of a face's conductance on tilted rows (§13.6.1).
+- **Deactivation.** On a line a cell whose reactive inventory falls below $\varepsilon_m$ of
+  its reference (§14.3.2) is deactivated before it collapses, its inventories and its
   volume going to the live cell beneath (Chapter 14); the correction of §11.7 keeps the
   cells of a vanishing layer from thinning one at a time.
 - **The thickness stop.** The `min_thickness` keyword of `solve` (default
   $10^{-6}$ m) ends the solve with return code `:Terminated` and outcome
-  `:min_thickness` through a continuous callback when the distance from the first node
-  to the outermost live one falls below it.
+  `:min_thickness` through a continuous callback: on a line when the distance from the
+  first node to the outermost live one falls below it; on a mesh of more dimensions that
+  declares its columns (§13.9.6) when the shortest line of nodes along them reaches it, its
+  length the distance from its first node to its last along the column's direction at the
+  start; and on one that declares none when the smallest extent of a live cell,
+  $\min_i\min_k e_{i,k}$ (§15.5.6; on a meridian section a length of the section), reaches
+  it, with a warning naming the line or the cell (§14.6). On a mesh with columns the
+  thickness is that of the body and does not depend on the size of its cells.
 
 ---
 
@@ -1105,7 +1480,8 @@ FDS's solid-phase deformation description is checked against the
 Our coupled geometry and relative-flux assembly are in `src/Closures/balance.jl`
 and `src/Kernels/relative_flux.jl` (§§11.5–11.6).
 
-The moving-mesh manufactured solutions V-MMS-02–04 test specified Pyrolysis.jl
+The moving-mesh manufactured solutions V-MMS-02–04 and, on a meridian section,
+V-MMS-07 test specified Pyrolysis.jl
 geometric and transport balances (§18.2). They do not compare the reference
 codes' remapping errors. User Guide §9.7 explains how to compare profiles
 using their current coordinates rather than initial node positions.
@@ -1116,17 +1492,33 @@ using their current coordinates rather than initial node positions.
 
 The principal limitations and open issues are:
 
-1. **Dimensionality.** Full solves run on a line. The mesh, the state layout, the
-   closures (`PotentialClosure`, the column mode of `BalanceRowClosure`), the
-   first-order relative fluxes and the deformation-gradient rows exist on meshes of
-   quadrilaterals and hexahedra at the residual level (§11.3.5), but gas transport,
-   in-depth radiation, the variable cross section, the equidistribution correction and
-   deactivation are a line's, and `setup` refuses them elsewhere.
+1. **Dimensionality.** On meshes of quadrilaterals and hexahedra, planar or meridian, the
+   mesh moves in three ways only: with every node keeping to the direction of its column
+   (the column closure, the default on a mesh of quadrilaterals that declares its
+   columns), under the potential closure, meant for a slab between slip walls, and with
+   a prescribed mesh velocity, with first-order relative fluxes (§11.3.5, §11.6.5).
+   Neither closure is a model of free shrinkage on several sides. Where neighbouring
+   columns shrink unequally the least norm adds an alternating part to the rows, whose
+   height falls as the mesh is refined and whose slope need not, and a uniform strain is
+   kept exactly on level rows only
+   (§11.3.5). A moving mesh is checked at its cells' corners, which on hexahedra is
+   necessary and not sufficient, and a cell's corner fraction does not see the tilt of a
+   row (§11.8). In-depth radiation, the equidistribution correction and deactivation are a
+   line's: `setup` refuses them on every mesh of more dimensions. Gas transport, an
+   orientation and a lateral shrinkage law run on a moving mesh of two dimensions under
+   the column closure alone; `setup` refuses each under the potential closure, under a
+   prescribed mesh velocity and on moving hexahedra (§7.1.3, §10.6, §13.6.1), and a
+   pooling film on every moving mesh of more dimensions (§9.4.2). A full ring declares no
+   columns and takes the potential closure, so it moves without them (§13.9.7).
 
 2. **Separation of axial and lateral motion.** A variable cross section is a
    column-global area following an empirical law of the column's conversion, closed by
    two algebraic rows (11.11) that read every cell: the system's two dense rows. A
-   resolved lateral deformation is not modelled, and the law needs planar coordinates.
+   resolved lateral deformation is not modelled: on a mesh of two dimensions the law
+   stretches the whole section uniformly across its columns. On a line the law needs
+   planar coordinates, and on a section quadrilaterals under the column closure, their
+   columns along a coordinate axis, on a meridian section the axis of revolution
+   (§11.3.3).
 
 3. **Constant densities in the strain rate.** The strain rate (11.7) takes each
    condensed bulk density as a constant, and a moving mesh refuses a density given as
@@ -1136,8 +1528,8 @@ The principal limitations and open issues are:
 
 4. **Free stream beyond the planar line.** The uniform-field property holds to
    round-off only on a planar line with a constant cross section; in cylindrical and
-   spherical coordinates and under a variable cross section it holds to the
-   integrator's order (§11.5.2).
+   spherical coordinates, under a variable cross section and on every mesh of more
+   dimensions, planar or meridian, it holds to the integrator's order (§11.5.2).
 
 5. **The correction is a numerical device with a verified envelope.** The
    equidistribution time is set from two estimates per layer, the activation

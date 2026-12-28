@@ -40,7 +40,7 @@ and the vapour at the end against the state the mass and the enthalpy fix.
 | --- | --- | --- | --- | --- | --- | --- |
 | temperature at five times [K] | 5.131e-10 | — | 5.131e-10 | 1.6e-09 | yes | observed 5.13e-10 K (temperature) and 1.18e-10 K (enthalpy) |
 | vapour at five times / reference | 1.774e-09 | — | 1.774e-09 | 5.4e-09 | yes | observed 1.77e-9 (temperature) and 4.10e-10 (enthalpy) |
-| energy ledger closure (relative) | 2.51e-09 | — | 2.51e-09 | 7.6e-09 | yes | observed 2.51e-9 (temperature) and 1.04e-9 (enthalpy) |
+| energy ledger closure (relative) | 2.51e-09 | — | 2.51e-09 | 7.6e-09 | yes | observed 2.51e-9 (temperature) and 1.37e-13 (enthalpy) |
 
 ![V-PC-02a temperature](assets/V-PC-02a/V-PC-02a_temperature.png)
 
@@ -62,7 +62,7 @@ and the vapour at the end against the state the mass and the enthalpy fix.
 | --- | --- | --- | --- | --- | --- | --- |
 | temperature at five times [K] | 5.355e-10 | — | 5.355e-10 | 1.7e-09 | yes | observed 5.35e-10 K (temperature) and 3.38e-10 K (enthalpy) |
 | vapour at five times / reference | 1.896e-09 | — | 1.896e-09 | 6.6e-09 | yes | observed 1.90e-9 (temperature) and 2.17e-9 (enthalpy) |
-| energy ledger closure (relative) | 2.507e-09 | — | 2.507e-09 | 7.6e-09 | yes | observed 2.51e-9 (temperature) and 1.09e-9 (enthalpy) |
+| energy ledger closure (relative) | 2.507e-09 | — | 2.507e-09 | 7.6e-09 | yes | observed 2.51e-9 (temperature) and 6.75e-14 (enthalpy) |
 
 ![V-PC-02b temperature](assets/V-PC-02b/V-PC-02b_temperature.png)
 
@@ -84,7 +84,7 @@ and the vapour at the end against the state the mass and the enthalpy fix.
 | --- | --- | --- | --- | --- | --- | --- |
 | temperature at five times [K] | 5.134e-10 | — | 5.134e-10 | 1.6e-09 | yes | observed 5.13e-10 K (temperature) and 1.81e-10 K (enthalpy) |
 | vapour at five times / reference | 9.727e-10 | — | 9.727e-10 | 3e-09 | yes | observed 9.73e-10 (temperature) and 4.18e-10 (enthalpy) |
-| energy ledger closure (relative) | 2.031e-09 | — | 2.031e-09 | 6.1e-09 | yes | observed 2.03e-9 (temperature) and 9.11e-10 (enthalpy) |
+| energy ledger closure (relative) | 2.031e-09 | — | 2.031e-09 | 6.1e-09 | yes | observed 2.03e-9 (temperature) and 4.44e-14 (enthalpy) |
 | temperature at the end / mass and enthalpy [K] | 349.5 | 349.5 | 5.855e-12 | 3.3e-11 | yes | observed 5.9e-12 K (temperature) and 1.1e-11 K (enthalpy) |
 | vapour at the end / mass and enthalpy | 0.1752 | 0.1752 | 2.272e-13 | 1.3e-12 | yes | observed 2.3e-13 (temperature) and 4.2e-13 (enthalpy) |
 

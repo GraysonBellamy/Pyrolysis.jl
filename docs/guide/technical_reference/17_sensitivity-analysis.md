@@ -26,7 +26,8 @@ Conventions used in this chapter (binding, from §2, Nomenclature):
   mass-matrix system $M\,\dot{\mathbf u}=\mathbf f(\mathbf u,t)$ the integrator
   advances (§15): per cell the component masses and the energy state (the
   temperature, or the sensible-enthalpy inventory); on a moving mesh the node
-  positions and node velocities, the velocities algebraic rows; under
+  positions and node velocities, the velocities algebraic rows, or in their place the
+  cells' multipliers, algebraic too, where a closure moves a mesh of more dimensions; under
   `RADIATIVE_TRANSFER` the radiative face fluxes, algebraic rows; under a lateral
   shrinkage law the conversion-history pair of every cell and the
   cross-section rows. $M$ is diagonal, with zeros on the algebraic rows.
@@ -279,8 +280,8 @@ output is not:
    dual-number twins for the state's derivative only. The right-hand side and
    the Jacobian reach the integrator behind fixed-signature wrappers for
    `Vector{Float64}` states and `Float64` matrices (`ErasedRHS`,
-   `ErasedJacobian`), so that the integrator compiles once for every problem
-   (§15); `PyrolysisSolution` stores its traces as `Float64` arrays.
+   `ErasedJacobian`), so that the integrator compiles once per solver
+   configuration, the policy's linear solver among it (§15.5.7); `PyrolysisSolution` stores its traces as `Float64` arrays.
 3. **No parameter vector.** The `ODEProblem` that `integrate` builds carries no
    parameter vector (`p = NullParameters()`); $\boldsymbol{\theta}$ enters only
    through the set-up problem, where an adjoint sensitivity algorithm cannot see

@@ -10,8 +10,6 @@
 
 ## Problem statement
 
-heat over a closed cycle
-
 A slab 2 mm thick of ten cells of wood, 400 kg/m³ oven-dry with a skeletal
 density of 1500 kg/m³, holding water at a moisture content of 0.10 at
 300 K, its pore vapour in equilibrium with the water and air making up
@@ -56,7 +54,7 @@ which the excess heat capacity that the model leaves out bounds at 5 %.
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| \|∫q dt − ΔH\| / peak rise of H, five times and the end | 1.639e-10 | — | 1.639e-10 | 4.9e-10 | yes | observed 1.64e-10 (temperature) and 5.96e-11 (enthalpy) |
+| \|∫q dt − ΔH\| / peak rise of H, five times and the end | 1.887e-10 | — | 1.887e-10 | 4.9e-10 | yes | observed 1.89e-10 (temperature) and 5.37e-11 (enthalpy) |
 | temperature back at the start [K] | 2.34e-05 | — | 2.34e-05 | 7.1e-05 | yes | observed 2.34e-5 K in both forms: the water the cycle moved still flows back |
 | vapour back at the start (relative) | 2.213e-06 | — | 2.213e-06 | 6.7e-06 | yes | observed 2.21e-6 in both forms, as the temperature |
 
@@ -76,7 +74,7 @@ which the excess heat capacity that the model leaves out bounds at 5 %.
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| \|∫q dt − ΔH − ∫Q_s ω V dt\| / peak rise of H, five times and the end | 1.269e-08 | — | 1.269e-08 | 3.9e-08 | yes | observed 1.27e-8 (temperature) and 2.37e-9 (enthalpy) |
+| \|∫q dt − ΔH − ∫Q_s ω V dt\| / peak rise of H, five times and the end | 1.318e-08 | — | 1.318e-08 | 3.9e-08 | yes | observed 1.32e-8 (temperature) and 1.75e-9 (enthalpy) |
 | cycle residual / heat of sorption exchanged | 0.01711 | — | 0.01711 | 0.05 | yes | the limit of the excess heat capacity; observed 0.0171 in both forms |
 
 ![V-PC-03b ledger](assets/V-PC-03b/V-PC-03b_ledger.png)

@@ -30,12 +30,12 @@ _The steady mass-balance plot shows the saved samples at 0.5 and 1 s. Markers sh
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| linear P² profile / pressure-squared rise | 0.0008129 | — | 0.0008129 | 0.0025 | yes | Gpyro Eq. (4.5), μRT/M in place of α; n=80 observed 8.13e-4, ~3× margin |
+| linear P² profile / pressure-squared rise | 1.386e-15 | — | 1.386e-15 | 0.0025 | yes | Gpyro Eq. (4.5), μRT/M in place of α; n=80 observed 1.1e-15 to 1.7e-15 in both forms: the scheme reproduces the profile |
 | prescribed signed inlet flux | -10 | -10 | 0 | 1e-12 | yes |  |
-| outlet flux vs imposed inflow | 10 | 10 | 1.799e-14 | 1e-08 | yes | independent steady mass balance after pressure relaxation |
-| steady signed boundary balance | 1.794e-13 | — | 1.794e-14 | 1e-08 | yes |  |
-| gas inventory steadiness | 0 | — | 0 | 1e-08 | yes | relative inventory change between 0.5 and 1 s |
-| isothermal invariant | 2.842e-13 | — | 2.842e-13 | 1e-08 | yes |  |
+| outlet flux vs imposed inflow | 10 | 10 | 6.839e-14 | 1e-08 | yes | independent steady mass balance after pressure relaxation |
+| steady signed boundary balance | -6.839e-13 | — | 6.839e-14 | 1e-08 | yes |  |
+| gas inventory steadiness | 1.721e-16 | — | 1.721e-16 | 1e-08 | yes | relative inventory change between 0.5 and 1 s |
+| isothermal invariant | 2.274e-13 | — | 2.274e-13 | 1e-08 | yes |  |
 
 ![V-GT-08a pressure](assets/V-GT-08a/V-GT-08a_pressure.png)
 
@@ -91,13 +91,13 @@ For each external mesh and step: the external code's cheapest run at least as ac
 
 | External run | Mesh, step | External error | External time (s) | Cheapest external at this accuracy (s) | Our cells, tolerance | Our time (s) | Cheapest external/our time |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Gpyro V2 | h, Δt | 43.45 | 0.009489 | 0.005602 | 40, 1000× tol | 0.004261 | 1.31 |
-| Gpyro V2 | h, 2Δt | 43.45 | 0.006626 | 0.005602 | 40, 1000× tol | 0.004261 | 1.31 |
-| Gpyro V2 | h, 4Δt | 43.45 | 0.005602 | 0.005602 | 40, 1000× tol | 0.004261 | 1.31 |
-| Gpyro V2 | h, Δt/2 | 43.45 | 0.01428 | 0.005602 | 40, 1000× tol | 0.004261 | 1.31 |
-| Gpyro V2 | h, Δt/4 | 43.45 | 0.02496 | 0.005602 | 40, 1000× tol | 0.004261 | 1.31 |
-| Gpyro V2 | h/2, Δt/4 | 21.69 | 0.04079 | 0.02311 | 80, 1000× tol | 0.008389 | 2.75 |
-| Gpyro V2 | h/2, Δt/2 | 21.69 | 0.02311 | 0.02311 | 80, 1000× tol | 0.008389 | 2.75 |
+| Gpyro V2 | h, Δt | 43.45 | 0.009489 | 0.005602 | 20, 1000× tol | 0.00273 | ≥ 2.05 |
+| Gpyro V2 | h, 2Δt | 43.45 | 0.006626 | 0.005602 | 20, 1000× tol | 0.00273 | ≥ 2.05 |
+| Gpyro V2 | h, 4Δt | 43.45 | 0.005602 | 0.005602 | 20, 1000× tol | 0.00273 | ≥ 2.05 |
+| Gpyro V2 | h, Δt/2 | 43.45 | 0.01428 | 0.005602 | 20, 1000× tol | 0.00273 | ≥ 2.05 |
+| Gpyro V2 | h, Δt/4 | 43.45 | 0.02496 | 0.005602 | 20, 1000× tol | 0.00273 | ≥ 2.05 |
+| Gpyro V2 | h/2, Δt/4 | 21.69 | 0.04079 | 0.02311 | 20, 1000× tol | 0.00273 | ≥ 8.47 |
+| Gpyro V2 | h/2, Δt/2 | 21.69 | 0.02311 | 0.02311 | 20, 1000× tol | 0.00273 | ≥ 8.47 |
 
 Solution overlays including the other codes' points: [pressure_vs_codes](assets/V-GT-08a/V-GT-08a_pressure_vs_codes.png), [boundary_flux_vs_codes](assets/V-GT-08a/V-GT-08a_boundary_flux_vs_codes.png).
 
@@ -105,13 +105,13 @@ Solution overlays including the other codes' points: [pressure_vs_codes](assets/
 
 | n_cells | h | wall (s) | P2 |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.00514 | 0.00319 |
-| 40 | 0.025 | 0.008976 | 0.001616 |
-| 80 | 0.0125 | 0.01798 | 0.0008129 |
+| 20 | 0.05 | 0.005527 | 1.109e-15 |
+| 40 | 0.025 | 0.01038 | 1.386e-15 |
+| 80 | 0.0125 | 0.0206 | 1.386e-15 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.9861 (P2), expected 1.0.
+No order: the discretization reproduces the reference, and every error of the assert-mode ladder is at most 1.0e-13.
 
 ### Solver configuration
 
@@ -130,12 +130,12 @@ _The steady mass-balance plot shows the saved samples at 0.5 and 1 s. Markers sh
 
 | QoI | value | exact | error | tolerance | within tol | provenance |
 | --- | --- | --- | --- | --- | --- | --- |
-| linear P² profile / pressure-squared rise | 0.0008129 | — | 0.0008129 | 0.0025 | yes | Gpyro Eq. (4.5), μRT/M in place of α; n=80 observed 8.13e-4, ~3× margin |
+| linear P² profile / pressure-squared rise | 1.109e-15 | — | 1.109e-15 | 0.0025 | yes | Gpyro Eq. (4.5), μRT/M in place of α; n=80 observed 1.1e-15 to 1.7e-15 in both forms: the scheme reproduces the profile |
 | prescribed signed inlet flux | -10 | -10 | 0 | 1e-12 | yes |  |
-| outlet flux vs imposed inflow | 10 | 10 | 1.843e-14 | 1e-08 | yes | independent steady mass balance after pressure relaxation |
-| steady signed boundary balance | 1.847e-13 | — | 1.847e-14 | 1e-08 | yes |  |
-| gas inventory steadiness | 1.721e-16 | — | 1.721e-16 | 1e-08 | yes | relative inventory change between 0.5 and 1 s |
-| isothermal invariant | 2.274e-13 | — | 2.274e-13 | 1e-08 | yes |  |
+| outlet flux vs imposed inflow | 10 | 10 | 6.717e-14 | 1e-08 | yes | independent steady mass balance after pressure relaxation |
+| steady signed boundary balance | -6.715e-13 | — | 6.715e-14 | 1e-08 | yes |  |
+| gas inventory steadiness | 0 | — | 0 | 1e-08 | yes | relative inventory change between 0.5 and 1 s |
+| isothermal invariant | 3.411e-13 | — | 3.411e-13 | 1e-08 | yes |  |
 
 ![V-GT-08b pressure](assets/V-GT-08b/V-GT-08b_pressure.png)
 
@@ -191,13 +191,13 @@ For each external mesh and step: the external code's cheapest run at least as ac
 
 | External run | Mesh, step | External error | External time (s) | Cheapest external at this accuracy (s) | Our cells, tolerance | Our time (s) | Cheapest external/our time |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Gpyro V2 | h, Δt | 43.21 | 0.009623 | 0.005453 | 40, 1000× tol | 0.004057 | 1.34 |
-| Gpyro V2 | h, 2Δt | 43.21 | 0.007086 | 0.005453 | 40, 1000× tol | 0.004057 | 1.34 |
-| Gpyro V2 | h, 4Δt | 43.21 | 0.005453 | 0.005453 | 40, 1000× tol | 0.004057 | 1.34 |
-| Gpyro V2 | h, Δt/2 | 43.21 | 0.01465 | 0.005453 | 40, 1000× tol | 0.004057 | 1.34 |
-| Gpyro V2 | h, Δt/4 | 43.21 | 0.02475 | 0.005453 | 40, 1000× tol | 0.004057 | 1.34 |
-| Gpyro V2 | h/2, Δt/4 | 21.63 | 0.03976 | 0.02287 | 80, 1000× tol | 0.008018 | 2.85 |
-| Gpyro V2 | h/2, Δt/2 | 21.63 | 0.02287 | 0.02287 | 80, 1000× tol | 0.008018 | 2.85 |
+| Gpyro V2 | h, Δt | 43.21 | 0.009623 | 0.005453 | 20, 1000× tol | 0.002764 | ≥ 1.97 |
+| Gpyro V2 | h, 2Δt | 43.21 | 0.007086 | 0.005453 | 20, 1000× tol | 0.002764 | ≥ 1.97 |
+| Gpyro V2 | h, 4Δt | 43.21 | 0.005453 | 0.005453 | 20, 1000× tol | 0.002764 | ≥ 1.97 |
+| Gpyro V2 | h, Δt/2 | 43.21 | 0.01465 | 0.005453 | 20, 1000× tol | 0.002764 | ≥ 1.97 |
+| Gpyro V2 | h, Δt/4 | 43.21 | 0.02475 | 0.005453 | 20, 1000× tol | 0.002764 | ≥ 1.97 |
+| Gpyro V2 | h/2, Δt/4 | 21.63 | 0.03976 | 0.02287 | 20, 1000× tol | 0.002764 | ≥ 8.28 |
+| Gpyro V2 | h/2, Δt/2 | 21.63 | 0.02287 | 0.02287 | 20, 1000× tol | 0.002764 | ≥ 8.28 |
 
 Solution overlays including the other codes' points: [pressure_vs_codes](assets/V-GT-08b/V-GT-08b_pressure_vs_codes.png), [boundary_flux_vs_codes](assets/V-GT-08b/V-GT-08b_boundary_flux_vs_codes.png).
 
@@ -205,13 +205,13 @@ Solution overlays including the other codes' points: [pressure_vs_codes](assets/
 
 | n_cells | h | wall (s) | P2 |
 | --- | --- | --- | --- |
-| 20 | 0.05 | 0.004796 | 0.00319 |
-| 40 | 0.025 | 0.008986 | 0.001616 |
-| 80 | 0.0125 | 0.01833 | 0.0008129 |
+| 20 | 0.05 | 0.005623 | 1.663e-15 |
+| 40 | 0.025 | 0.01063 | 1.663e-15 |
+| 80 | 0.0125 | 0.02117 | 1.109e-15 |
 
 Wall time: median of up to five warm runs of problem construction and solve on one pinned core, after a discarded compiling run.
 
-Observed order 0.9861 (P2), expected 1.0.
+No order: the discretization reproduces the reference, and every error of the assert-mode ladder is at most 1.0e-13.
 
 ### Solver configuration
 

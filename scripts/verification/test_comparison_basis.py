@@ -24,7 +24,7 @@ class ComparisonBasisTest(unittest.TestCase):
         for path in (ROOT / "test/verification/cases").glob("*.jl"):
             text = path.read_text()
             self.assertNotIn("crosscode = true", text, str(path))
-            self.assertIsNone(re.search(r'"(?:gpyro|fds)/', text), str(path))
+            self.assertIsNone(re.search(r'"(?:gpyro|fds|openfoam)/', text), str(path))
 
     def test_gpyro_templates_independent_controls(self):
         for case in runner.GPYRO_TEMPLATED:

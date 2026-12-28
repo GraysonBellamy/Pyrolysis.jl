@@ -81,10 +81,10 @@ const _Ξ_RECORDED = [
         bc_set = BoundaryConditionSet(thermal = (top = HeatFluxBC(5e4),)),
         tspan = (0.0, 10.0),
     )
-    @test partial.bc_set.thermal.top isa HeatFluxBC
-    @test partial.bc_set.thermal.bottom isa AdiabaticBC
-    @test partial.bc_set.mass.top isa ImpermeableBC
-    @test partial.bc_set.mass.bottom isa ImpermeableBC
+    @test thermal_condition(partial.bc_set, :top) isa HeatFluxBC
+    @test thermal_condition(partial.bc_set, :bottom) isa AdiabaticBC
+    @test mass_condition(partial.bc_set, :top) isa ImpermeableBC
+    @test mass_condition(partial.bc_set, :bottom) isa ImpermeableBC
     @test validate_problem(partial)
 
     # Without output times, times from the start to the end of the span.
@@ -184,7 +184,7 @@ end
     nan[3] = SVector(NaN)
     @test_throws ErrorException validate_problem(_problem(Mesh(mesh.topology, nan)))
 
-    # The boundary tags: `:top` and `:bottom`, each with a thermal condition.
+    # The boundary conditions name tags of the mesh only.
     x = collect(range(0.0, 0.01; length = 5))
     err = try
         validate_problem(_problem(line_mesh(x; top = :surface)))
@@ -192,7 +192,7 @@ end
     catch e
         sprint(showerror, e)
     end
-    @test occursin("[:top]", err)
+    @test occursin("name :top", err)
     @test occursin(":surface", err)
 
     # A reservoir containing an untracked gas is not a complete tracked state.

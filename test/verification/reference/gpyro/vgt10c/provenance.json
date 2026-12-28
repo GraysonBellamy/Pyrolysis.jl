@@ -1,0 +1,174 @@
+{
+  "code": "Gpyro V2",
+  "repository": "https://github.com/Gedeben/GPYRO-V2",
+  "revision": "bff0126c68f2a35c084ef04490ae327185f281a3",
+  "executable_sha256": "65d6891bd87ec5f9eeee08dbe7e6ef21ef43970bdbc6fa570bb13ccd665b1fd0",
+  "executable_as_in": "../matched/gpyro_provenance.json",
+  "threads": 1,
+  "command": "OMP_NUM_THREADS=1 gpyro <deck>",
+  "machine": {
+    "cpu_model": "Intel(R) Core(TM) Ultra 7 155H",
+    "kernel": "Linux 7.3.9-1-cachyos"
+  },
+  "case": "V-GT-10c",
+  "generator": {
+    "script": "vgt10c_gpyro.py",
+    "sha256": "1c7be463b35d373123866d4975ce3944176f6c62d85e012cfeb40282d7589ca4"
+  },
+  "parameters": {
+    "W_m": 0.02,
+    "H_m": 0.01,
+    "kappa_x_m2": 1e-11,
+    "kappa_z_m2": 1e-12,
+    "mu_Pa_s": 2e-05,
+    "M_kg_per_mol": 0.029,
+    "T_K": 300.0,
+    "porosity": 0.5,
+    "p0_Pa": 100000.0,
+    "R_J_per_mol_K": 8.31446261815324,
+    "S_kg_per_m3_s": 1.1801725096940718,
+    "gpyro_c_m2_Pa_per_s": 1.7202336451351536,
+    "gpyro_gas": {
+      "M_g_per_mol": 29.0,
+      "SIGMA": 3.965473809316032,
+      "EPSOK": 100.0
+    },
+    "source_reaction": {
+      "Z_per_s": 0.0023603450193881437,
+      "R0_A": 1000.0,
+      "RS0_A": 2000.0,
+      "R0_B": 500.0,
+      "RS0_B": 1000.0,
+      "E": 0,
+      "ORDER": 0,
+      "rule": "S = Z R0(A) (1 - R0(B)/R0(A))"
+    }
+  },
+  "time_marching": {
+    "rule": "D_x dt/dx^2 = 2, D_x = kappa_x p0/(porosity mu) = 0.1 m2/s",
+    "tstop_s": 0.01,
+    "slowest_decay_rate_per_s": 2714.1412102995737,
+    "dump_interval_s": 0.000999999,
+    "PTOL": 1e-09,
+    "NTDMA_ITERATIONS": 3000
+  },
+  "extraction": "one 'x' PRESSURE profile per row of nodes (P - P0, E16.9); the last row of each file is the last dump; p_Pa = 100000 + that value, written as the exact decimal; z = H - z_gpyro; rows x fastest, z from the sealed bottom upward",
+  "runs": [
+    {
+      "deck": "vgt10c_16x8.data",
+      "samples": "vgt10c_16x8_samples.csv",
+      "intervals": [
+        16,
+        8
+      ],
+      "nodes": [
+        17,
+        9
+      ],
+      "dt_s": 3.125e-05,
+      "tstop_s": 0.01,
+      "steps": 320,
+      "wall_s": 0,
+      "gpyro_cpu_s": 0.22,
+      "peak_memory_MB": 12,
+      "memory_cap": "2G",
+      "oom_kill": 0,
+      "exit_status": 0,
+      "last_line": "End of simulation reached successfully. Shutting down.",
+      "failed_or_not_converged_lines": 0,
+      "max_pressure_sweeps_per_step": 81,
+      "last_dump_s": 0.01,
+      "previous_dump_s": 0.009,
+      "steady_check_max_abs_dP_Pa": 8e-07,
+      "deck_sha256": "d76e03963c5e62869ea66f7bbc98a3b3bdc0dff74135a79a9d643cba3f7ea52c",
+      "samples_sha256": "b9a2192da1c3e6e9df088d4694a61f5b7bdc4b8ef609d4a47e5d38416a68be5f"
+    },
+    {
+      "deck": "vgt10c_32x16.data",
+      "samples": "vgt10c_32x16_samples.csv",
+      "intervals": [
+        32,
+        16
+      ],
+      "nodes": [
+        33,
+        17
+      ],
+      "dt_s": 7.8125e-06,
+      "tstop_s": 0.01,
+      "steps": 1280,
+      "wall_s": 2,
+      "gpyro_cpu_s": 2.17,
+      "peak_memory_MB": 4,
+      "memory_cap": "2G",
+      "oom_kill": 0,
+      "exit_status": 0,
+      "last_line": "End of simulation reached successfully. Shutting down.",
+      "failed_or_not_converged_lines": 0,
+      "max_pressure_sweeps_per_step": 87,
+      "last_dump_s": 0.01,
+      "previous_dump_s": 0.009,
+      "steady_check_max_abs_dP_Pa": 1.9e-06,
+      "deck_sha256": "1a49a40ff75f1b2fbeb7e94f1d2a241177d48838df1d8480952a69269d1e46d5",
+      "samples_sha256": "b9a80a329336f1307a9634e2a25e43c005952ba72036717d3196e0453d2f9e18"
+    },
+    {
+      "deck": "vgt10c_64x32.data",
+      "samples": "vgt10c_64x32_samples.csv",
+      "intervals": [
+        64,
+        32
+      ],
+      "nodes": [
+        65,
+        33
+      ],
+      "dt_s": 1.953125e-06,
+      "tstop_s": 0.01,
+      "steps": 5120,
+      "wall_s": 27,
+      "gpyro_cpu_s": 27.2,
+      "peak_memory_MB": 8,
+      "memory_cap": "2G",
+      "oom_kill": 0,
+      "exit_status": 0,
+      "last_line": "End of simulation reached successfully. Shutting down.",
+      "failed_or_not_converged_lines": 0,
+      "max_pressure_sweeps_per_step": 88,
+      "last_dump_s": 0.01,
+      "previous_dump_s": 0.009,
+      "steady_check_max_abs_dP_Pa": 5.6e-06,
+      "deck_sha256": "235c40810447d55ca2ded124c29f346bc25a4f7dbbf5c76d42a296305bf52d53",
+      "samples_sha256": "e55164e612c196b5dac9f3d4c54f1096ef6f65aed64b54a6b9c9d375ee82363d"
+    },
+    {
+      "deck": "vgt10c_128x64.data",
+      "samples": "vgt10c_128x64_samples.csv",
+      "intervals": [
+        128,
+        64
+      ],
+      "nodes": [
+        129,
+        65
+      ],
+      "dt_s": 4.8828125e-07,
+      "tstop_s": 0.01,
+      "steps": 20480,
+      "wall_s": 363,
+      "gpyro_cpu_s": 362.69,
+      "peak_memory_MB": 22,
+      "memory_cap": "2G",
+      "oom_kill": 0,
+      "exit_status": 0,
+      "last_line": "End of simulation reached successfully. Shutting down.",
+      "failed_or_not_converged_lines": 0,
+      "max_pressure_sweeps_per_step": 92,
+      "last_dump_s": 0.01,
+      "previous_dump_s": 0.009,
+      "steady_check_max_abs_dP_Pa": 1.65e-05,
+      "deck_sha256": "f932848564e6275bbc4321b53bc6bd832d5a3ab1b6ffb8fb95c43d341c61fc5d",
+      "samples_sha256": "a095216b3a456b512958c0ea9ae2f674084e5560ae75bcb8bd81400be89c4fd1"
+    }
+  ]
+}

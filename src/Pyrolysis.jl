@@ -105,17 +105,21 @@ include("Integration/Integration.jl")
 include("Internal.jl")
 
 using .Meshes: uniform_mesh, stretched_mesh, line_mesh, box_mesh, cell_mesh
+using .Meshes: annulus_mesh, sector_mesh
 using .Meshes: Planar, Cylindrical, Spherical, MeshTopology, MeshGeometry
 using .Closures: NoCorrection, EquidistributionCorrection, ActivationTime
 using .Closures: PrescribedCorrection
 using .Outputs: PyrolysisSolution, SolverStatistics
+using .Outputs: SnapshotStore, snapshot, snapshot_times, open_snapshots
+using .Outputs: probe, line_profile, boundary_distribution, contour
 using .Outputs: GasDiagnostics, get_gas_composition, get_boundary_exchange
 using .Outputs:
     gas_species_audit, succeeded, completed, get_profile, interior_events, displaced_residue
 using .Outputs: ConservationRecorder, conservation_audit
+using .Outputs: write_vtk
 using .Integration: solve, setup, integrate, PreparedProblem, parameter_sweep
 using .Integration: default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy
-using .Integration: StructuredKLU
+using .Integration: StructuredKLU, StructuredUMFPACK, SplitUMFPACK
 
 # ============================================================================
 # Public API surface.
@@ -135,6 +139,7 @@ export MixingSpec, MaterialMixing
 # Property functions
 export ConstantProperty, LinearProperty, PolynomialProperty, SutherlandProperty
 export ArrheniusProperty, TableProperty, CallableProperty, StateDependentProperty
+export PerAxis, along_axis
 
 # Phase change of a liquid: the declaration, activity laws, the saturation
 # pressure of water and the start state in equilibrium
@@ -167,7 +172,7 @@ export GasSpecies,
     fuller_diffusivity
 export BlowingFace, blowing_state, blowing_ratio, blowing_factor
 export NeumannPressureBC, ConvectivePressureBC
-export BoundaryConditionSet
+export BoundaryConditionSet, thermal_condition, mass_condition, AtFace
 # Background pore-air initialization for gas-bearing problems
 export background_gas_concentration
 
@@ -176,11 +181,15 @@ export RadiationModel, SURFACE_ABSORPTION, RADIATIVE_TRANSFER
 
 # The mesh
 export uniform_mesh, stretched_mesh, line_mesh, box_mesh, cell_mesh
+export annulus_mesh, sector_mesh
 export Planar, Cylindrical, Spherical
 export MeshTopology, MeshGeometry
 
 # Problem & solve
-export PyrolysisProblem, PyrolysisSolution, SolverStatistics
+export PyrolysisProblem, PyrolysisSolution, SolverStatistics, Region, Contact
+export grain_along, rings_about
+export SnapshotStore, snapshot, snapshot_times, open_snapshots
+export probe, line_profile, boundary_distribution, contour
 export validate_problem
 export solve, setup, integrate, PreparedProblem
 export parameter_sweep
@@ -188,12 +197,13 @@ export parameter_sweep
 # The mesh correction and the integrator
 export NoCorrection, EquidistributionCorrection, ActivationTime, PrescribedCorrection
 export default_policy, rodas5p_policy, fbdf_policy, kencarp4_policy
-export StructuredKLU
+export StructuredKLU, StructuredUMFPACK, SplitUMFPACK
 
 # The solution's accessors and the conservation audit
 export GasDiagnostics, get_gas_composition, get_boundary_exchange, gas_species_audit
 export succeeded, completed, get_profile, interior_events, displaced_residue
 export ConservationRecorder, conservation_audit
+export write_vtk
 
 # ============================================================================
 # Precompile workload — solves the canonical configurations so that a

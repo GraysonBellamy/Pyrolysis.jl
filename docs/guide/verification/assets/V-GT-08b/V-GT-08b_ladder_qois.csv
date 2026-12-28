@@ -1,19 +1,19 @@
 "n_cells","qoi","value","exact","error","tol","within_tol"
-20,"linear P² profile / pressure-squared rise",0.0031895574016197335,NaN,0.0031895574016197335,0.0025,false
+20,"linear P² profile / pressure-squared rise",1.6631595116801527e-15,NaN,1.6631595116801527e-15,0.0025,true
 20,"prescribed signed inlet flux",-10.0,-10.0,0.0,1.0e-12,true
-20,"outlet flux vs imposed inflow",9.999999999999886,10.0,1.1324274851176597e-14,1.0e-8,true
-20,"steady signed boundary balance",-1.1368683772161603e-13,NaN,1.1368683772161604e-14,1.0e-8,true
-20,"gas inventory steadiness",0.0,NaN,0.0,1.0e-8,true
-20,"isothermal invariant",5.684341886080802e-14,NaN,5.684341886080802e-14,1.0e-8,true
-40,"linear P² profile / pressure-squared rise",0.001615508746158909,NaN,0.001615508746158909,0.0025,true
+20,"outlet flux vs imposed inflow",9.999999999999853,10.0,1.4765966227514582e-14,1.0e-8,true
+20,"steady signed boundary balance",-1.474376176702208e-13,NaN,1.474376176702208e-14,1.0e-8,true
+20,"gas inventory steadiness",1.7207527086466925e-16,NaN,1.7207527086466925e-16,1.0e-8,true
+20,"isothermal invariant",2.2737367544323206e-13,NaN,2.2737367544323206e-13,1.0e-8,true
+40,"linear P² profile / pressure-squared rise",1.6631595116801527e-15,NaN,1.6631595116801527e-15,0.0025,true
 40,"prescribed signed inlet flux",-10.0,-10.0,0.0,1.0e-12,true
-40,"outlet flux vs imposed inflow",10.000000000000716,10.0,7.149836278586008e-14,1.0e-8,true
-40,"steady signed boundary balance",7.158718062783009e-13,NaN,7.158718062783009e-14,1.0e-8,true
-40,"gas inventory steadiness",0.0,NaN,0.0,1.0e-8,true
-40,"isothermal invariant",3.410605131648481e-13,NaN,3.410605131648481e-13,1.0e-8,true
-80,"linear P² profile / pressure-squared rise",0.0008129388415215489,NaN,0.0008129388415215489,0.0025,true
+40,"outlet flux vs imposed inflow",9.999999999999849,10.0,1.509903313490213e-14,1.0e-8,true
+40,"steady signed boundary balance",-1.509903313490213e-13,NaN,1.509903313490213e-14,1.0e-8,true
+40,"gas inventory steadiness",1.7207619223796397e-16,NaN,1.7207619223796397e-16,1.0e-8,true
+40,"isothermal invariant",2.8421709430404007e-13,NaN,2.8421709430404007e-13,1.0e-8,true
+80,"linear P² profile / pressure-squared rise",1.1087730077867686e-15,NaN,1.1087730077867686e-15,0.0025,true
 80,"prescribed signed inlet flux",-10.0,-10.0,0.0,1.0e-12,true
-80,"outlet flux vs imposed inflow",10.000000000000185,10.0,1.84297022087776e-14,1.0e-8,true
-80,"steady signed boundary balance",1.8474111129762605e-13,NaN,1.8474111129762605e-14,1.0e-8,true
-80,"gas inventory steadiness",1.7209540933467315e-16,NaN,1.7209540933467315e-16,1.0e-8,true
-80,"isothermal invariant",2.2737367544323206e-13,NaN,2.2737367544323206e-13,1.0e-8,true
+80,"outlet flux vs imposed inflow",9.999999999999329,10.0,6.716849298982197e-14,1.0e-8,true
+80,"steady signed boundary balance",-6.714628852932947e-13,NaN,6.714628852932946e-14,1.0e-8,true
+80,"gas inventory steadiness",0.0,NaN,0.0,1.0e-8,true
+80,"isothermal invariant",3.410605131648481e-13,NaN,3.410605131648481e-13,1.0e-8,true

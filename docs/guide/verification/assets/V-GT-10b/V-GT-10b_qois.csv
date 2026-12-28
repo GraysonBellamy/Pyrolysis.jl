@@ -1,0 +1,8 @@
+"qoi","value","exact","error","tol","within_tol","comment"
+"L² cell-pressure error of the steady state",0.007900450389488103,0.0,0.007900450389488103,0.378,true,"Pa; 3× observed 0.126 Pa (n = 16, both energy forms)"
+"L∞ cell-pressure error of the steady state",0.01028916152426973,0.0,0.01028916152426973,0.48360000000000003,true,"Pa; 3× observed 0.1612 Pa (n = 16, both energy forms)"
+"gas outflow through the side :left, signed relative error",-5.682242979758451e-13,0.0,5.682242979758451e-13,1.0e-9,true,"criterion; exact by symmetry, observed at most 1.7e-12 (n = 8 to 64)"
+"gas outflow through the side :right, signed relative error",1.6954659578857377e-13,0.0,1.6954659578857377e-13,1.0e-9,true,"criterion; exact by symmetry, observed at most 1.7e-12 (n = 8 to 64)"
+"gas outflow through the side :top, signed relative error",3.5160072733204146e-13,0.0,3.5160072733204146e-13,1.0e-9,true,"criterion; exact by symmetry, observed at most 1.7e-12 (n = 8 to 64)"
+"gas outflow summed over the open tags",0.0012482483831943124,0.0012482483831942174,7.608750917560986e-14,1.0e-9,true,"kg/s against the source's rate; criterion"
+"lowest pressure's deficit below p_0, share of the rise",-0.0007719882129376031,NaN,0.0,1.0e-8,true,"negative where every cell is above p₀; criterion"

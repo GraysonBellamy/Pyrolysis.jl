@@ -344,7 +344,8 @@ end
 Log–log convergence plot: one scatterline per norm in `norm_names` (columns of
 `norms`, a Vector of NamedTuples, one per rung), fitted observed order in the
 legend, and a dashed expected-order reference anchored at the finest rung of
-the first norm. `hs` is the mesh-size proxy (1/n, or Δt for temporal sweeps).
+the first norm. `hs` is the mesh-size proxy (1/n, or Δt for temporal sweeps)
+and `xlabel` names it.
 Nonpositive errors (e.g. nodally exact cases) are dropped with a warning.
 Returns the saved path, or `nothing` if nothing was plottable.
 """
@@ -354,7 +355,7 @@ function render_convergence(
     norms::Vector{<:NamedTuple},
     expected_order::Union{Nothing,Float64},
     path::String;
-    xlabel::String = "h ∝ 1/n_cells",
+    xlabel::String,
 )
     isempty(norms) && return nothing
     norm_names = collect(keys(norms[1]))

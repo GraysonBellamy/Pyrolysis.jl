@@ -32,8 +32,8 @@ they govern how every boundary condition and result is interpreted.
 **Coordinate axis.** The single spatial coordinate is `z`, running through the
 thickness of the sample:
 
-- `z = 0` is the **bottom / substrate** (boundary tag `:bottom`).
-- `z = L` is the **top / exposed surface** (boundary tag `:top`).
+- `z = 0` is the **bottom / substrate** (boundary tag `:bottom` by default).
+- `z = L` is the **top / exposed surface** (boundary tag `:top` by default).
 
 Heat enters from the top; the material recedes toward the bottom as it
 decomposes. Positive flux is in the `+z` direction (bottom → top). See
@@ -312,9 +312,9 @@ resistance closures also require complete species and thermodynamic data (§5.5)
 
 ### 2.3.3 Collect into a `BoundaryConditionSet`
 
-The set is tag-keyed: a `NamedTuple` for `thermal` and one for `mass`, each with
-`top` and `bottom` entries. Any face you omit defaults to `AdiabaticBC()`
-(thermal) or `ImpermeableBC()` (mass).
+The set is tag-keyed: a `NamedTuple` for `thermal` and one for `mass`, each
+keyed by the mesh's boundary tags, here `top` and `bottom`. A tag you leave out
+is adiabatic (`AdiabaticBC()`) and impermeable (`ImpermeableBC()`).
 
 ```julia
 bc_set = BoundaryConditionSet(
@@ -413,8 +413,8 @@ options to `solve`, described next, together with what the material implies
 
 `solve(problem; kwargs...)` integrates the problem forward and returns a
 `PyrolysisSolution`. With no options it runs on a fixed mesh, with the incident
-flux absorbed at the surface, the `Rodas5P` integrator and the `StructuredKLU()`
-linear solver. For a cone run we make three deliberate choices: move the mesh
+flux absorbed at the surface, the `Rodas5P` integrator and the mesh's linear
+solver, `StructuredKLU()` on this line. For a cone run we make three deliberate choices: move the mesh
 with the receding solid, absorb the cone radiation at the surface, and let cells
 deactivate as the sample burns out.
 
@@ -445,7 +445,7 @@ code, also with other parameter values (UG 15).
 | `use_ale` | `false` | moves the mesh with the solid (surface recession); with `false` the condensed phase degrades at constant volume: the porosity rises and the geometry does not recede; `setup` says so, once a session, when a reaction changes the condensed volume |
 | `radiation_model` | `SURFACE_ABSORPTION` | absorbs the cone flux at the surface |
 | `min_thickness` | `1e-6` | on a moving mesh, ends the solve when the thickness falls below it [m] |
-| `deactivation` | `false` | deactivates a cell once its condensed mass falls below `threshold` (default `1e-2`) of its initial condensed mass |
+| `deactivation` | `false` | deactivates a cell once its reactive inventory, the mass of the reactions' condensed reactants, falls below `threshold` (default `1e-2`) of its reference (UG 10) |
 | `progress` | `false` | progress bar |
 
 With `use_ale = true` and `deactivation = true` on a layer that can burn out
@@ -494,12 +494,15 @@ UG 8):
 
 - **`integrator_policy`** (default `default_policy()`, the `Rodas5P` Rosenbrock
   method; `fbdf_policy` and `kencarp4_policy` are the alternatives) — the time
-  integrator. Its argument is the sparse linear solver, by default
-  `StructuredKLU()`, or LinearSolve's `UMFPACKFactorization()` (UG 11).
+  integrator. Its argument is the sparse linear solver; without one the policy
+  takes the mesh's, `StructuredKLU()` on a line, `StructuredUMFPACK()` on a
+  fixed mesh of two or three dimensions and `SplitUMFPACK()` on one that moves
+  with the solid, and with one (any of the three, or LinearSolve's
+  `UMFPACKFactorization()`) it keeps it on every mesh (UG 8.4, UG 11).
 - **`energy_state`** (default `:temperature`) — `:enthalpy` integrates each
   cell's enthalpy inventory instead of its temperature.
 - **`threshold`** (default `1e-2`) — the deactivation threshold `ε_m`, a fraction
-  of each cell's initial condensed mass, which also scales the mass tolerances
+  of each cell's reference inventory, which also scales the mass tolerances
   (UG 10).
 - **`saveat`** (default `problem.output_times`), **`dtmax`**, **`maxiters`** —
   saving and step control.
@@ -531,7 +534,7 @@ UG 8):
 | `solution.surface_T` | `Vector{Float64}` | solved surface temperature per time [K] |
 | `solution.mass_loss_rate` | `Vector{Float64}` | mass leaving through every boundary face, per unit current area of the top face [kg/(m²·s)] |
 | `solution.retcode` | `Symbol` | integrator status (`:Success`, `:Terminated`, `:Failure`, …) |
-| `solution.outcome` | `Symbol` | `:none` unless burnout or the thickness stop ended the solve |
+| `solution.outcome` | `Symbol` | which event of the solve ended it (burnout, the thickness stop, …) or what its domain test was rejecting when it stopped; `:none` otherwise |
 | `solution.events` | `Vector` | the deactivation events, in order |
 | `solution.statistics` | `SolverStatistics` | accepted and rejected steps, Jacobians, deactivation invocations, … |
 | `solution.solve_time` | `Float64` | wall-clock solve time [s] |
@@ -548,6 +551,12 @@ the live inventories, and these series central to cone analysis:
 | `MLR_gauge` | mass-loss rate per *initial* area [kg/(m²·s)] |
 | `live_cells` | number of live cells |
 | `deactivation_times` | the time of every deactivation, one entry per cell [s] |
+
+The surface series (`surface_T`, `mass_loss_rate`, the surface heat fluxes and
+the per-area normalisation of `extras`) read the faces tagged `:top`, and the
+back series (`back_temperature`, `back_heat_flux`) the faces tagged `:bottom`;
+`solve(problem; surface = …, back = …)` names other tags, and
+`solution.surface` and `solution.back` hold the tags a solution used (§9.2).
 
 Always check how the solve ended first:
 

@@ -73,6 +73,7 @@ export ConstantProperty, LinearProperty, PolynomialProperty
 export ArrheniusProperty, TableProperty, CallableProperty
 export SutherlandProperty  # Sutherland gas-viscosity correlation (Material.gas_viscosity default)
 export StateDependentProperty  # For state-dependent heats of reaction
+export PerAxis  # One value per material axis
 export evaluate_param, evaluate_param_T  # Unified parameter evaluation (defined in property_functions.jl)
 export property_temperature  # Argument clamp shared by every temperature-dependent law
 export identically_zero  # Structural zero test of a property law
@@ -114,6 +115,7 @@ export PhaseChange
 
 # Materials
 export Material, MixingRule, PARALLEL, SERIES, WEIGHTED, BRUGGEMAN, CARMAN_KOZENY
+export along_axis, per_axis, conductivity_groups, transport_groups
 export MixingSpec, MaterialMixing
 export n_components, n_reactions, n_phase_changes
 export dry_gas_flags

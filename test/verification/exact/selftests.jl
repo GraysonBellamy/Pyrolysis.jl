@@ -165,6 +165,83 @@
         @test slab_convective_theta(0.3, 0.1, λs_big) ≈ θ_ref rtol = 1e-6
     end
 
+    @testset "slab convective eigenseries: mean and products" begin
+        x, w = _gauss_legendre(64)
+        for Bi in (1.0, 2.0, 4.0)
+            λs = biot_eigenvalues(Bi, 80)
+            # 1. The mean against Gauss–Legendre quadrature of the profile.
+            for Fo in (7.5e-3, 0.03, 0.3)
+                quadrature =
+                    sum(
+                        w[i] * slab_convective_theta((x[i] + 1) / 2, Fo, λs) for
+                        i in eachindex(x)
+                    ) / 2
+                @test slab_convective_theta_mean(Fo, λs) ≈ quadrature atol = 1e-12
+            end
+            # 2. The slab's energy balance: d⟨θ⟩/dFo = −Bi θ(1, Fo).
+            for Fo in (0.01, 0.1, 0.5)
+                δ = 1e-5
+                rate =
+                    (
+                        slab_convective_theta_mean(Fo + δ, λs) -
+                        slab_convective_theta_mean(Fo - δ, λs)
+                    ) / (2δ)
+                @test rate ≈ -Bi * slab_convective_theta(1.0, Fo, λs) rtol = 1e-6
+            end
+        end
+        # 3. The product of two slab series solves the rectangle's conduction,
+        #    ∂T/∂t = α_x ∂²T/∂x² + α_z ∂²T/∂z², with each direction's Biot and
+        #    Fourier number (the rectangle of V-HC-06, both tensors).
+        α, h, k, L_x, L_z = 2e-7, 20.0, 0.2, 0.04, 0.02
+        for (a_x, a_z) in ((1.0, 1.0), (4.0, 1.0))
+            λx = biot_eigenvalues(h * L_x / (k * a_x), 80)
+            λz = biot_eigenvalues(h * L_z / (k * a_z), 80)
+            T(x, z, t) =
+                293.15 +
+                180.0 *
+                slab_convective_theta(x / L_x, α * a_x * t / L_x^2, λx) *
+                slab_convective_theta(z / L_z, α * a_z * t / L_z^2, λz)
+            δx, δt = 2e-5, 0.05
+            for (x, z, t) in
+                ((0.01, 0.005, 150.0), (0.025, 0.012, 150.0), (0.035, 0.017, 300.0))
+                ∂t = (T(x, z, t + δt) - T(x, z, t - δt)) / (2δt)
+                ∂xx = (T(x + δx, z, t) - 2T(x, z, t) + T(x - δx, z, t)) / δx^2
+                ∂zz = (T(x, z + δx, t) - 2T(x, z, t) + T(x, z - δx, t)) / δx^2
+                @test ∂t ≈ α * (a_x * ∂xx + a_z * ∂zz) rtol = 1e-5
+            end
+        end
+    end
+
+    @testset "manufactured steady conduction on the unit square (planar_mms.jl)" begin
+        K = PLANAR_MMS_K
+        # 1. The source against a central difference of ∇·(K∇T).
+        δ = 1e-4
+        for (x1, x2) in ((0.5, 0.5), (0.2, 0.3), (0.7, 0.4), (0.35, 0.85), (0.9, 0.6))
+            T(a, b) = planar_mms_T(SVector(a, b))
+            Txx = (T(x1 + δ, x2) - 2T(x1, x2) + T(x1 - δ, x2)) / δ^2
+            Tyy = (T(x1, x2 + δ) - 2T(x1, x2) + T(x1, x2 - δ)) / δ^2
+            Txy =
+                (
+                    T(x1 + δ, x2 + δ) - T(x1 + δ, x2 - δ) - T(x1 - δ, x2 + δ) +
+                    T(x1 - δ, x2 - δ)
+                ) / (4δ^2)
+            div = K[1, 1] * Txx + 2 * K[1, 2] * Txy + K[2, 2] * Tyy
+            @test planar_mms_source(SVector(x1, x2), 0.0) ≈
+                  -PLANAR_MMS_k * div / (PLANAR_MMS_ρ * PLANAR_MMS_c) rtol = 1e-6
+        end
+        # 2. The tensor: symmetric, eigenvalues 4 and 1, the first along 30°.
+        @test K ≈ K' atol = 1e-15
+        @test K * SVector(cos(π / 6), sin(π / 6)) ≈ 4 * SVector(cos(π / 6), sin(π / 6))
+        @test K * SVector(-sin(π / 6), cos(π / 6)) ≈ SVector(-sin(π / 6), cos(π / 6))
+        # 3. T = 300 K on the outline, and the distortion keeps every side.
+        for s in range(0.0, 1.0; length = 11)
+            for p in (SVector(0.0, s), SVector(1.0, s), SVector(s, 0.0), SVector(s, 1.0))
+                @test planar_mms_T(p) ≈ 300.0 atol = 1e-12
+                @test planar_mms_square(p) ≈ p atol = 1e-15
+            end
+        end
+    end
+
     @testset "isothermal kinetics closed forms" begin
         # 1. nth-order: dξ/dt = −k ξ₀ (ξ/ξ₀)ⁿ verified by central finite
         #    difference, before the burnout of the orders below one.
@@ -1373,5 +1450,683 @@ end
         )
         @test c.K[2] ≈ D_K(args.M) rtol = 1e-14
         @test 1 / (c.t * args.P) ≈ D_m rtol = 1e-14
+    end
+end
+
+# The package's cylindrical line of `n` cells against the cylinder series:
+# the error of the cell centred at r = 0.49 R, at 40, 80 and 160 s.
+function _cylinder_series_line_errors(n::Int, λs::Vector{Float64})
+    R, k, ρ, c, h = 0.02, 0.5, 1000.0, 1000.0, 50.0
+    α = k / (ρ * c)
+    problem = PyrolysisProblem(
+        mesh = line_mesh(
+            collect(range(0.0, R; length = n + 1));
+            coordinates = Cylindrical(),
+        ),
+        material = Material(
+            name = :cylinder_series,
+            components = (SolidComponent(:solid, ρ = ρ, c = c, k = k),),
+            reactions = (),
+        ),
+        bc_set = BoundaryConditionSet(
+            thermal = (top = ConvectiveBC(h = h, T_inf = 300.0),),
+        ),
+        T_initial = r -> 400.0,
+        ξ_initial = [r -> ρ],
+        tspan = (0.0, 160.0),
+        output_times = [0.0, 40.0, 80.0, 160.0],
+    )
+    sol = solve(problem; reltol = 1e-10, abstol = 1e-10)
+    i = round(Int, 0.49n + 0.5)
+    r = (i - 0.5) * R / n
+    return [
+        sol.T[i, j] -
+        (300.0 + 100.0 * cylinder_convective_theta(r / R, α * sol.t[j] / R^2, λs)) for
+        j = 2:4
+    ]
+end
+
+# The series is the limit of the package's cylindrical line: refined by three,
+# the cell centred at 0.49 R keeps its centre and its error falls by nine.
+function _cylinder_series_against_line()
+    @testset "cylinder series against the package's cylindrical line" begin
+        λs = cylinder_biot_eigenvalues(2.0, 80)
+        coarse = _cylinder_series_line_errors(50, λs)
+        fine = _cylinder_series_line_errors(150, λs)
+        orders = log.(abs.(coarse ./ fine)) ./ log(3)
+        @test all(1.9 .< orders .< 2.1)
+        @test maximum(abs, fine) < 1e-3
+    end
+end
+
+@testset "Cylinder convective eigenseries (C&J ch. VII)" begin
+    @testset "zeros of J₀ and J₁, and the eigenvalues" begin
+        # 1. The zeros of J₀ and J₁: the first against their values (DLMF
+        #    10.21), from the tenth on against McMahon's expansion to its
+        #    (8a)⁻⁷ term (DLMF 10.21.19), whose remainder is 1e-12 at the tenth
+        #    zero and falls as a⁻⁹.
+        mcmahon(ν, m) = begin
+            μ, a = 4ν^2, (m + ν / 2 - 1 / 4) * π
+            a - (μ - 1) / (8a) - 4(μ - 1) * (7μ - 31) / (3 * (8a)^3) -
+            32(μ - 1) * (83μ^2 - 982μ + 3779) / (15 * (8a)^5) -
+            64(μ - 1) * (6949μ^3 - 153855μ^2 + 1585743μ - 6277237) / (105 * (8a)^7)
+        end
+        j0 = bessel_j0_zeros(80)
+        j1 = bessel_j1_zeros(80)
+        @test j0[1] ≈ 2.404825557695773 atol = 1e-14
+        @test j1[1] ≈ 3.831705970207512 atol = 1e-14
+        @test all(abs(j0[m] - mcmahon(0, m)) < 1e-11 for m = 10:80)
+        @test all(abs(j1[m] - mcmahon(1, m)) < 1e-11 for m = 10:80)
+
+        # 2. The eigencondition λ J₁(λ) = Bi J₀(λ) at every root, each root
+        #    between the zeros of J₁ and J₀ that bracket it.
+        below = vcat(0.0, j1)
+        for Bi in (0.1, 2.0, 4.0, 100.0)
+            λs = cylinder_biot_eigenvalues(Bi, 80)
+            @test all(
+                abs(λ * besselj1(λ) - Bi * besselj0(λ)) < 1e-13 * max(λ, Bi) for λ in λs
+            )
+            @test all(below[m] < λs[m] < j0[m] for m in eachindex(λs))
+        end
+
+        # 3. Bi → ∞: the roots tend to the zeros of J₀, as j₀,ₘ (1 − 1/Bi).
+        Bi = 1e9
+        λs = cylinder_biot_eigenvalues(Bi, 20)
+        @test all(abs(λs[m] - j0[m] * (1 - 1 / Bi)) < 1e-12 * j0[m] for m in eachindex(λs))
+
+        # 4. Bi → 0: λ₁ → √(2 Bi), the lumped cylinder's decay rate 2 Bi.
+        @test cylinder_biot_eigenvalues(1e-4, 1)[1] ≈ sqrt(2e-4) rtol = 1e-4
+    end
+
+    @testset "start, heat balance and conduction equation" begin
+        # 5. The start: at Fo = 1e-4 the cooling has reached about 0.01 R into
+        #    the cylinder, so up to r̃ = 0.75 the exact Θ is 1 to far below
+        #    round-off, and the series, summed to its truncation, gives 1.
+        λs = cylinder_biot_eigenvalues(2.0, 240)
+        for r̃ in (0.0, 0.25, 0.5, 0.75)
+            @test cylinder_convective_theta(r̃, 1e-4, λs) ≈ 1.0 atol = 1e-13
+        end
+
+        # 6. The disc's heat balance, d⟨Θ⟩/dFo = 2 ∂Θ/∂r̃(1) = −2 Bi Θ(1): the
+        #    mean 2∫₀¹ Θ r̃ dr̃ by Gauss–Legendre quadrature of the profile,
+        #    against the closed-form mean, and its rate against the surface
+        #    condition; the surface gradient against the same condition.
+        x, w = _gauss_legendre(64)
+        for Bi in (0.5, 2.0, 10.0)
+            λs = cylinder_biot_eigenvalues(Bi, 80)
+            quadrature(Fo) = sum(
+                w[i] * (x[i] + 1) / 2 * cylinder_convective_theta((x[i] + 1) / 2, Fo, λs) for i in eachindex(x)
+            )
+            for Fo in (0.02, 0.1, 0.5)
+                Θ_s = cylinder_convective_theta(1.0, Fo, λs)
+                @test cylinder_convective_theta_mean(Fo, λs) ≈ quadrature(Fo) atol = 1e-14
+                δ = 1e-4 * Fo
+                rate = (quadrature(Fo + δ) - quadrature(Fo - δ)) / (2δ)
+                @test rate ≈ -2 * Bi * Θ_s rtol = 1e-7
+                @test cylinder_convective_dtheta(1.0, Fo, λs) ≈ -Bi * Θ_s rtol = 1e-14
+            end
+        end
+
+        # 7. The series solves ∂Θ/∂Fo = ∂²Θ/∂r̃² + (1/r̃) ∂Θ/∂r̃, and its
+        #    radial derivative is the difference quotient's limit (central
+        #    differences).
+        λs = cylinder_biot_eigenvalues(2.0, 80)
+        Θ(r̃, Fo) = cylinder_convective_theta(r̃, Fo, λs)
+        δr, δF = 1e-4, 1e-6
+        for (r̃, Fo) in ((0.2, 0.05), (0.5, 0.1), (0.9, 0.2))
+            ∂F = (Θ(r̃, Fo + δF) - Θ(r̃, Fo - δF)) / (2δF)
+            ∂r = (Θ(r̃ + δr, Fo) - Θ(r̃ - δr, Fo)) / (2δr)
+            ∂rr = (Θ(r̃ + δr, Fo) - 2 * Θ(r̃, Fo) + Θ(r̃ - δr, Fo)) / δr^2
+            @test ∂F ≈ ∂rr + ∂r / r̃ rtol = 1e-6
+            @test cylinder_convective_dtheta(r̃, Fo, λs) ≈ ∂r rtol = 1e-6
+        end
+
+        # 8. The product of the slab series in z and the cylinder series in r
+        #    solves the finite cylinder's conduction,
+        #    ∂T/∂t = α (∂²T/∂r² + (1/r) ∂T/∂r + ∂²T/∂z²), with its end convective
+        #    (Bi_z = 4) or held (the eigenvalues (2n − 1)π/2): V-HC-08's field.
+        α, R, H = 5e-7, 0.02, 0.02
+        for ζs in (biot_eigenvalues(4.0, 80), [(2n - 1) * π / 2 for n = 1:80])
+            T(r, z, t) =
+                slab_convective_theta(z / H, α * t / H^2, ζs) *
+                cylinder_convective_theta(r / R, α * t / R^2, λs)
+            δ, δt = 1e-5, 0.05
+            for (r, z, t) in
+                ((0.004, 0.006, 40.0), (0.01, 0.01, 80.0), (0.017, 0.015, 160.0))
+                ∂t = (T(r, z, t + δt) - T(r, z, t - δt)) / (2δt)
+                ∂r = (T(r + δ, z, t) - T(r - δ, z, t)) / (2δ)
+                ∂rr = (T(r + δ, z, t) - 2 * T(r, z, t) + T(r - δ, z, t)) / δ^2
+                ∂zz = (T(r, z + δ, t) - 2 * T(r, z, t) + T(r, z - δ, t)) / δ^2
+                @test ∂t ≈ α * (∂rr + ∂r / r + ∂zz) rtol = 1e-5
+            end
+        end
+    end
+
+    _cylinder_series_against_line()
+end
+
+# ∫ f over [lo, hi] by n-point Gauss–Legendre.
+function _hollow_cylinder_quadrature(f, lo, hi; n = 40)
+    x, w = _gauss_legendre(n)
+    return (hi - lo) / 2 * sum(w[k] * f((hi - lo) / 2 * x[k] + (lo + hi) / 2) for k = 1:n)
+end
+
+@testset "Steady hollow cylinder of different radial and axial conductivities" begin
+    # V-HC-12's body and conditions, k_z/k_r = 4, Bi_z = h_z H/k_z = 1.5 and
+    # Bi_r = h_r (b − a)/k_r = 4, with both terms weighted so that each is
+    # checked.
+    p = hollow_cylinder_series(
+        a = 0.01,
+        b = 0.03,
+        H = 0.02,
+        k_r = 0.2,
+        k_z = 0.8,
+        h_r = 40.0,
+        h_z = 60.0,
+        T_inf = 300.0,
+        ΔT = 200.0,
+        c = (1.0, 0.5),
+    )
+    Θ = 2π
+    gl = _hollow_cylinder_quadrature
+    @testset "modified Bessel functions" begin
+        # the Wronskian I₀K₁ + I₁K₀ = 1/x (DLMF 10.28.2)
+        for x in (0.1, 0.5, 1.0, 2.96, 3.5, 10.6, 25.0)
+            w = besseli(0, x) * besselk(1, x) + besseli(1, x) * besselk(0, x)
+            @test w ≈ 1 / x rtol = 1e-13
+        end
+        # Abramowitz and Stegun, Table 9.8 at x = 1 (ten digits)
+        @test besseli(0, 1.0) ≈ 1.2660658778 rtol = 1e-9
+        @test besseli(1, 1.0) ≈ 0.5651591040 rtol = 1e-9
+        @test besselk(0, 1.0) ≈ 0.4210244382 rtol = 1e-9
+        @test besselk(1, 1.0) ≈ 0.6019072302 rtol = 1e-9
+    end
+    @testset "eigenvalues" begin
+        # each root of ζ tan ζ = Bi_z on its branch, and μ_j = λ_j √(k_z/k_r)
+        Bi = p.h_z * p.H / p.k_z
+        for j = 1:2
+            ζ = p.λ[j] * p.H
+            @test ζ * tan(ζ) ≈ Bi rtol = 1e-12
+            @test (j - 1) * π < ζ < (j - 1) * π + π / 2
+            @test p.μ[j] ≈ p.λ[j] * sqrt(p.k_z / p.k_r) rtol = 1e-15
+        end
+    end
+    @testset "radial conditions" begin
+        # R_j(a) = 1 and the film at r = b, term by term and for the sum
+        for j = 1:2
+            @test _hc_R(p, j, p.a) ≈ 1 rtol = 1e-13
+            @test -p.k_r * _hc_dR(p, j, p.b) ≈ p.h_r * _hc_R(p, j, p.b) rtol = 1e-12
+        end
+        for z in range(0.0, p.H; length = 7)
+            @test hollow_cylinder_T(p, p.a, z) ≈ hollow_cylinder_inner_T(p, z) rtol = 1e-14
+            @test -p.k_r * hollow_cylinder_dTdr(p, p.b, z) ≈
+                  p.h_r * hollow_cylinder_theta(p, p.b, z) rtol = 1e-11
+        end
+    end
+    @testset "axial conditions" begin
+        # the symmetry at z = 0 and the film at z = H, where the two terms
+        # partly cancel (cos ζ₁ > 0 > cos ζ₂)
+        for r in range(p.a, p.b; length = 7)
+            @test hollow_cylinder_dTdz(p, r, 0.0) == 0
+            @test -p.k_z * hollow_cylinder_dTdz(p, r, p.H) ≈
+                  p.h_z * hollow_cylinder_theta(p, r, p.H) rtol = 1e-11
+        end
+    end
+    @testset "the equation by central differences" begin
+        # k_r (T_rr + T_r/r) + k_z T_zz = 0 against the size of its terms, and
+        # the analytic derivatives against differences
+        δ = 2e-6
+        θ(r, z) = hollow_cylinder_theta(p, r, z)
+        for r in (0.012, 0.017, 0.022, 0.028), z in (0.002, 0.009, 0.0185)
+            T_rr = (θ(r + δ, z) - 2θ(r, z) + θ(r - δ, z)) / δ^2
+            T_zz = (θ(r, z + δ) - 2θ(r, z) + θ(r, z - δ)) / δ^2
+            T_r = hollow_cylinder_dTdr(p, r, z)
+            terms = (p.k_r * T_rr, p.k_r * T_r / r, p.k_z * T_zz)
+            @test abs(sum(terms)) <= 1e-6 * sum(abs, terms)
+            ∂r = (θ(r + δ, z) - θ(r - δ, z)) / 2δ
+            ∂z = (θ(r, z + δ) - θ(r, z - δ)) / 2δ
+            @test T_r ≈ ∂r rtol = 1e-6
+            @test hollow_cylinder_dTdz(p, r, z) ≈ ∂z rtol = 1e-6
+        end
+    end
+    @testset "heat balance" begin
+        Q_in = hollow_cylinder_inner_flow(p, Θ)
+        Q_out = hollow_cylinder_outer_flow(p, Θ)
+        Q_end = hollow_cylinder_end_flow(p, Θ)
+        @test Q_in > 0 && Q_out > 0 && Q_end > 0
+        @test Q_in ≈ Q_out + Q_end rtol = 1e-12
+        # the flows by quadrature of the conducted fluxes over each surface
+        q_in = gl(z -> -p.k_r * hollow_cylinder_dTdr(p, p.a, z) * Θ * p.a, 0.0, p.H)
+        q_out = gl(z -> -p.k_r * hollow_cylinder_dTdr(p, p.b, z) * Θ * p.b, 0.0, p.H)
+        q_end = gl(r -> -p.k_z * hollow_cylinder_dTdz(p, r, p.H) * Θ * r, p.a, p.b)
+        @test q_in ≈ Q_in rtol = 1e-12
+        @test q_out ≈ Q_out rtol = 1e-11
+        @test q_end ≈ Q_end rtol = 1e-11
+        # the outer and end flows as the films' integrals of h (T − T∞)
+        film_out = gl(z -> p.h_r * hollow_cylinder_theta(p, p.b, z) * Θ * p.b, 0.0, p.H)
+        film_end = gl(r -> p.h_z * hollow_cylinder_theta(p, r, p.H) * Θ * r, p.a, p.b)
+        @test film_out ≈ Q_out rtol = 1e-12
+        @test film_end ≈ Q_end rtol = 1e-12
+        # the radial integral against its primitive, term by term
+        for j = 1:2
+            @test gl(r -> r * _hc_R(p, j, r), p.a, p.b) ≈
+                  _hc_rR_primitive(p, j, p.b) - _hc_rR_primitive(p, j, p.a) rtol = 1e-12
+        end
+    end
+end
+
+# −K_1 (∂²u/∂x² [+ (1/x) ∂u/∂x]) − K_2 ∂²u/∂z² by central differences of steps
+# δ and 2δ extrapolated to zero: the left side of the steady Darcy balance.
+function _darcy_balance(u, x, z, K_1, K_2, hx, hz; radial = false)
+    balance(δ) = begin
+        dx, dz = δ * hx, δ * hz
+        u_xx = (u(x + dx, z) - 2 * u(x, z) + u(x - dx, z)) / dx^2
+        u_x = radial ? (u(x + dx, z) - u(x - dx, z)) / (2dx) / x : 0.0
+        u_zz = (u(x, z + dz) - 2 * u(x, z) + u(x, z - dz)) / dz^2
+        -K_1 * (u_xx + u_x) - K_2 * u_zz
+    end
+    return (4 * balance(5e-4) - balance(1e-3)) / 3
+end
+
+function _darcy_rectangle_selftests(K_x, K_z, W, H)
+    s = DarcyRectangle(; S = 3.0, K_x, K_z, W, H, u_0 = 0.0)
+    u(x, z) = darcy_rectangle_u(s, x, z)
+    peak = u(W / 2, 0.0)
+    points =
+        [(a * W, b * H) for a in (0.03, 0.2, 0.5, 0.81), b in (0.0, 0.5, 0.95, 1 - 1 / 256)]
+    # 1. the number of terms against twice it
+    @test all(points) do (x, z)
+        terms = darcy_rectangle_terms(s, z)
+        abs(darcy_rectangle_u(s, x, z; terms = 2terms) - u(x, z)) <= 1e-12 * peak
+    end
+    # 2. u₀ on both sides and on the top, where the remainder is the sine
+    #    series of the line's parabola; no flux through the bottom
+    @test all(z -> abs(u(0.0, z)) + abs(u(W, z)) <= 1e-12 * peak, (0.0, 0.3H, 0.9H))
+    @test all(x -> abs(u(x, H)) <= 1e-13 * peak, (0.1W, 0.37W, 0.5W))
+    @test abs(u(0.31W, 1e-6H) - u(0.31W, 0.0)) <= 1e-11 * peak
+    # 3. the equation
+    for (a, b) in ((0.5, 0.1), (0.2, 0.5), (0.8, 0.9), (0.05, 0.95))
+        @test _darcy_balance(u, a * W, b * H, K_x, K_z, W, H) ≈ s.S rtol = 1e-7
+    end
+    # 4. the outflows: their sum, summed from two series, against the source
+    q = darcy_rectangle_outflow(s)
+    @test q.top > 0 && q.left > 0
+    @test q.top + q.left + q.right ≈ q.total rtol = 1e-13
+    @test q.total ≈ s.S * W * H
+    return nothing
+end
+
+using SpecialFunctions: besselix
+
+# The cylinder's solution expanded along the axis, u = u₀ + S (H² − z²)/(2 K_z)
+# − Σ_k c_k cos(μ_k z) I₀(ν_k r)/I₀(ν_k R), μ_k = (k − ½)π/H,
+# ν_k = μ_k √(K_z/K_r), c_k = 2 S (−1)^{k+1}/(K_z H μ_k³), with u₀ = 0: the
+# axial modes meet the sealed bottom and the open top term by term.
+function _darcy_cylinder_axial(s, r, z)
+    acc = s.S * (s.H^2 - z^2) / (2 * s.K_z)
+    for k = 1:100_000
+        μ = (k - 0.5) * π / s.H
+        ν = μ * sqrt(s.K_z / s.K_r)
+        c = 2 * s.S * (isodd(k) ? 1 : -1) / (s.K_z * s.H * μ^3)
+        decay = exp(ν * (r - s.R))
+        acc -= c * cos(μ * z) * besselix(0, ν * r) / besselix(0, ν * s.R) * decay
+        abs(c) * decay < 1e-17 * s.S * s.H^2 / s.K_z && return acc
+    end
+    error("the axial expansion did not converge at r = $r")
+end
+
+# The side's outflow from the axial expansion,
+# 4π R S √(K_r/K_z)/H Σ_k (I₁/I₀)(ν_k R)/μ_k³, with Σ_k μ_k⁻³ = 7ζ(3) H³/π³.
+function _darcy_cylinder_axial_side(s)
+    acc = 7 * zeta(3) * s.H^3 / π^3
+    for k = 1:200_000
+        μ = (k - 0.5) * π / s.H
+        x = μ * sqrt(s.K_z / s.K_r) * s.R
+        acc += (besselix(1, x) / besselix(0, x) - 1) / μ^3
+    end
+    return 4π * s.R * s.S * sqrt(s.K_r / s.K_z) / s.H * acc
+end
+
+function _darcy_cylinder_selftests(K_r, K_z, R, H)
+    s = DarcyCylinder(; S = 3.0, K_r, K_z, R, H, u_0 = 0.0)
+    u(r, z) = darcy_cylinder_u(s, r, z)
+    peak = u(0.0, 0.0)
+    points =
+        [(a * R, b * H) for a in (0.0, 0.3, 0.6, 0.95), b in (0.0, 0.5, 0.95, 1 - 1 / 64)]
+    # 1. the number of terms against twice it
+    @test all(points) do (r, z)
+        terms = darcy_cylinder_terms(s, z)
+        abs(darcy_cylinder_u(s, r, z; terms = 2terms) - u(r, z)) <= 1e-12 * peak
+    end
+    # 2. u₀ on the side and, with every zero held, on the top; no flux through
+    #    the bottom or across the axis
+    @test all(z -> abs(u(R, z)) <= 1e-12 * peak, (0.0, 0.3H, 0.9H))
+    terms = length(s.β)
+    @test all(r -> abs(darcy_cylinder_u(s, r, H; terms)) <= 1e-9 * peak, (0.2R, 0.4R, 0.9R))
+    @test abs(u(0.4R, 1e-6H) - u(0.4R, 0.0)) <= 1e-11 * peak
+    @test abs(u(1e-6R, 0.5H) - u(0.0, 0.5H)) <= 1e-11 * peak
+    # 3. the equation
+    for (a, b) in ((0.3, 0.2), (0.6, 0.6), (0.9, 0.95), (0.1, 0.9))
+        balance = _darcy_balance(u, a * R, b * H, K_r, K_z, R, H; radial = true)
+        @test balance ≈ s.S rtol = 1e-7
+    end
+    # 4. the expansion along the axis gives the same field
+    for (r, z) in ((0.0, 0.0), (0.3R, 0.4H), (0.8R, 0.9H))
+        @test u(r, z) ≈ _darcy_cylinder_axial(s, r, z) atol = 1e-12 * peak
+    end
+    # 5. the outflows: their sum, summed from two series, against the source,
+    #    and the side's against the axial expansion's
+    q = darcy_cylinder_outflow(s)
+    @test q.top > 0 && q.side > 0
+    @test q.top + q.side ≈ q.total rtol = 1e-12
+    @test q.total ≈ s.S * π * R^2 * H
+    @test q.side ≈ _darcy_cylinder_axial_side(s) rtol = 1e-12
+    return nothing
+end
+
+function _darcy_quadratic_selftests()
+    q = DarcyQuadratic(;
+        c_0 = 20.0,
+        a = 1.5,
+        b = 4.0,
+        c = 2.2,
+        K_xx = 3.0,
+        K_zz = 0.7,
+        K_xz = 0.4,
+        W = 1.6,
+        H = 0.5,
+    )
+    u(x, z) = darcy_quadratic_u(q, x, z)
+    S = darcy_quadratic_source(q)
+    # The derivatives of a quadratic by central differences, exact to round-off.
+    δ = 1e-3
+    u_x(x, z) = (u(x + δ, z) - u(x - δ, z)) / 2δ
+    u_z(x, z) = (u(x, z + δ) - u(x, z - δ)) / 2δ
+    flux_x(x, z) = -(q.K_xx * u_x(x, z) + q.K_xz * u_z(x, z))
+    flux_z(x, z) = -(q.K_xz * u_x(x, z) + q.K_zz * u_z(x, z))
+    for (x, z) in ((0.2, 0.1), (1.1, 0.4))
+        divergence =
+            (flux_x(x + δ, z) - flux_x(x - δ, z)) / 2δ +
+            (flux_z(x, z + δ) - flux_z(x, z - δ)) / 2δ
+        @test divergence ≈ S rtol = 1e-8
+    end
+    # The flux integrated along each side, and the sum of the four.
+    nodes, weights = _gauss_legendre(4)
+    along(f, L) = L / 2 * sum(w * f(L / 2 * (x + 1)) for (x, w) in zip(nodes, weights))
+    out = darcy_quadratic_outflow(q)
+    @test out.left ≈ along(z -> -flux_x(0.0, z), q.H) rtol = 1e-10
+    @test out.right ≈ along(z -> flux_x(q.W, z), q.H) rtol = 1e-10
+    @test out.bottom ≈ along(x -> -flux_z(x, 0.0), q.W) rtol = 1e-10
+    @test out.top ≈ along(x -> flux_z(x, q.H), q.W) rtol = 1e-10
+    @test out.left + out.right + out.bottom + out.top ≈ out.total rtol = 1e-14
+    return nothing
+end
+
+@testset "Steady Darcy flow under a uniform source (exact/darcy_series.jl)" begin
+    # Coefficients, width and height of order one, in the ratios of V-GT-10:
+    # isotropic; 10³ with the width stretched by its root; 10 unstretched.
+    @testset "rectangle, K_x/K_z = $(K_x / 0.5), W/H = $(W / 0.8)" for (K_x, W) in (
+        (0.5, 1.6),
+        (500.0, 1.6 * sqrt(1000.0)),
+        (5.0, 1.6),
+    )
+        _darcy_rectangle_selftests(K_x, 0.5, W, 0.8)
+    end
+    @testset "rectangle: each side of a wide one" begin
+        # Far from the other side the flow near x = 0 is a strip's, expanded
+        # along z: its side carries 14 ζ(3) S H² √(K_x/K_z)/π³.
+        s = DarcyRectangle(; S = 3.0, K_x = 2.0, K_z = 0.5, W = 64.0, H = 0.8, u_0 = 0.0)
+        strip = 14 * zeta(3) * s.S * s.H^2 * sqrt(s.K_x / s.K_z) / π^3
+        @test darcy_rectangle_outflow(s).left ≈ strip rtol = 1e-12
+    end
+    @testset "cylinder, sealed ends" begin
+        S, K_r, R, u_0 = 3.0, 0.5, 0.8, 7.0
+        u(r, z) = darcy_radial_u(r; S, K_r, R, u_0)
+        @test u(R, 0.0) == u_0
+        @test _darcy_balance(u, 0.4R, 0.0, K_r, 100.0, R, R; radial = true) ≈ S rtol = 1e-8
+    end
+    # The ratios of V-GT-11 with an open top: isotropic and 10 along the axis,
+    # the height equal to the radius.
+    @testset "cylinder, K_z/K_r = $(ratio), open top" for ratio in (1.0, 10.0)
+        _darcy_cylinder_selftests(0.5, 0.5 * ratio, 0.8, 0.8)
+    end
+    @testset "quadratic field under a full tensor" begin
+        _darcy_quadratic_selftests()
+    end
+end
+
+# ----------------------------------------------------------------------------
+# Manufactured solutions on a moving meridian section (exact/meridian_mms.jl)
+# ----------------------------------------------------------------------------
+
+# d/dy of a function of one number, and the divergence (1/r) ∂(r v_r)/∂r +
+# ∂v_z/∂z of a field v(r, z), each component differentiated on its own.
+_ddy(f, y) = ForwardDiff.derivative(f, y)
+_section_divergence(v, r, z) = _ddy(ρ -> ρ * v(ρ, z)[1], r) / r + _ddy(ζ -> v(r, ζ)[2], z)
+
+# −k ∇T at (r, z), the conductivity written out: half the parallel and half
+# the series mean of the solids' by their volumes; the solid's own where the
+# other component is a gas.
+function _section_heat_flux(s, r, z, t)
+    ξ = meridian_mms_ξ(s, SVector(r, z), t)
+    k = one(ξ[1])
+    if s isa InertMeridian
+        v = ξ[1] / 800.0 / (ξ[1] / 800.0 + ξ[2] / 1200.0)
+        k = (v * 1.0 + (1 - v) * 0.5) / 2 + 1 / (v / 1.0 + (1 - v) / 0.5) / 2
+    end
+    T(ρ, ζ) = meridian_mms_T(s, SVector(ρ, ζ), t)
+    return -k * _ddy(ρ -> T(ρ, z), r), -k * _ddy(ζ -> T(r, ζ), z)
+end
+
+function _inert_meridian_selftests(s, r, z, t)
+    x = SVector(r, z)
+    ξ = meridian_mms_ξ(s, x, t)
+    mass = meridian_mms_mass_source(s, x, t)
+    for j = 1:2
+        @test mass[j] ≈ _ddy(τ -> meridian_mms_ξ(s, x, τ)[j], t) rtol = 1e-12
+    end
+    ρc = 1000.0 * ξ[1] + 1400.0 * ξ[2]
+    conduction = _section_divergence((ρ, ζ) -> _section_heat_flux(s, ρ, ζ, t), r, z)
+    @test meridian_mms_energy_source(s, x, t) ≈
+          _ddy(τ -> meridian_mms_T(s, x, τ), t) + conduction / ρc rtol = 1e-11
+    return nothing
+end
+
+function _reacting_meridian_selftests(s, r, z, t)
+    x = SVector(r, z)
+    ξ, T = meridian_mms_ξ(s, x, t), meridian_mms_T(s, x, t)
+    w = meridian_mms_velocity(s, x, t)
+    θ = meridian_mms_strain_rate(s, x, t)
+    # The posed strain rate is the divergence of the posed velocity, and what
+    # the kinetics give for the manufactured concentration of the solid.
+    @test _section_divergence((ρ, ζ) -> meridian_mms_velocity(s, SVector(ρ, ζ), t), r, z) ≈
+          θ rtol = 1e-12
+    A, E = 0.08 * exp(5e4 / (8.31446261815324 * 600.0)), 5e4
+    ω = A * exp(-E / (8.31446261815324 * T)) * ξ[1]
+    @test -ω / 800.0 ≈ θ rtol = 1e-12
+    @test Physics.volume_change_rate((-ω, ω), s.material) ≈ θ rtol = 1e-12
+    # The species sources from the balances at rest, ∂tξ + ∇·(ξ w) − ω̇.
+    mass = meridian_mms_mass_source(s, x, t)
+    for (j, sign) in ((1, 1), (2, -1))
+        carried(ρ, ζ) =
+            meridian_mms_ξ(s, SVector(ρ, ζ), t)[j] *
+            meridian_mms_velocity(s, SVector(ρ, ζ), t)
+        balance =
+            _ddy(τ -> meridian_mms_ξ(s, x, τ)[j], t) +
+            _section_divergence(carried, r, z) +
+            sign * ω
+        @test mass[j] ≈ balance rtol = 1e-10
+    end
+    ρc = 1000.0 * (ξ[1] + ξ[2])
+    conduction = _section_divergence((ρ, ζ) -> _section_heat_flux(s, ρ, ζ, t), r, z)
+    moving =
+        _ddy(τ -> meridian_mms_T(s, x, τ), t) +
+        w[1] * _ddy(ρ -> meridian_mms_T(s, SVector(ρ, z), t), r) +
+        w[2] * _ddy(ζ -> meridian_mms_T(s, SVector(r, ζ), t), z)
+    @test meridian_mms_energy_source(s, x, t) ≈ moving + (conduction + 1e5 * ω) / ρc rtol =
+        1e-11
+    return nothing
+end
+
+# The outline: the distortion keeps every side, and after 5 s the nodes'
+# trajectories have it at the closed form's radius and height, the axis's
+# nodes on the axis and the side the columns start from at rest.
+function _meridian_outline_selftests(s)
+    R, H = MERIDIAN_MMS_R, MERIDIAN_MMS_H
+    R_t, H_t = meridian_mms_outline(s, 5.0)
+    shares = range(0.0, 1.0; length = 5)
+    corner(a, b) = SVector(a * R, b * H)
+    outline = vcat(
+        [corner(a, b) for a in shares, b in (0.0, 1.0)][:],
+        [corner(a, b) for a in (0.0, 1.0), b in shares][:],
+    )
+    moved = meridian_mms_nodes(s, map(x -> meridian_mms_distortion(s, x), outline), 5.0)
+    @test all(zip(outline, moved)) do (x, y)
+        (x[1] == 0 ? y[1] == 0 : x[1] < R || abs(y[1] - R_t) <= 1e-13) &&
+            (x[2] == 0 ? abs(y[2]) <= 1e-13 : x[2] < H || abs(y[2] - H_t) <= 1e-13)
+    end
+    return nothing
+end
+
+@testset "Manufactured solutions on a moving meridian section (exact/meridian_mms.jl)" begin
+    points = ((0.0037, 0.0061, 1.3), (0.0008, 0.0022, 4.1), (0.0071, 0.0079, 2.7))
+    @testset "inert solids, $(name)" for name in (:axial, :radial, :general, :stretch)
+        s = meridian_mms(name)
+        for (r, z, t) in points
+            _inert_meridian_selftests(s, r, z, t)
+        end
+        _meridian_outline_selftests(s)
+    end
+    @testset "uniform fields have no source" begin
+        s = meridian_mms(:uniform)
+        for (r, z, t) in points
+            x = SVector(r, z)
+            @test iszero(meridian_mms_mass_source(s, x, t))
+            @test iszero(meridian_mms_energy_source(s, x, t))
+            @test iszero(meridian_mms_heat_flux(s, x, t))
+        end
+        _meridian_outline_selftests(s)
+    end
+    @testset "a reacting solid, $(name)" for name in (:axial_columns, :radial_columns)
+        s = meridian_mms(name)
+        for (r, z, t) in points
+            _reacting_meridian_selftests(s, r, z, t)
+        end
+        _meridian_outline_selftests(s)
+    end
+end
+
+# The slab of V-GT-14, 5 to 1, and its shape before it shrinks.
+const _FE_SLAB = (W = 0.10, H = 0.02)
+_flat_slab() = ShrunkSlab(; _FE_SLAB..., height = X -> 1.0, slope = X -> 0.0)
+
+# The elements on the rectangle with open ends and an open top against the
+# series: the largest error of u over the nodes below the top, the peak's and
+# the largest of the shares' through the ends and the top, all relative.
+function _darcy_fe_rectangle_errors(ratio, n)
+    (; W, H) = _FE_SLAB
+    s = DarcyRectangle(; S = 1.0, K_x = ratio, K_z = 1.0, W, H, u_0 = 0.0)
+    q = darcy_rectangle_outflow(s)
+    r = darcy_fe(
+        _flat_slab(),
+        5n,
+        n;
+        ratio,
+        source = (X, Z) -> 1.0,
+        open_ends = true,
+        open_top = true,
+    )
+    peak = darcy_rectangle_u(s, W / 2, 0.0)
+    u = [darcy_rectangle_u(s, (i - 1) * W / 5n, (j - 1) * H / n) for i = 1:(5n+1), j = 1:n]
+    return (;
+        nodes = maximum(abs, r.u[:, 1:n] .- u) / peak,
+        peak = abs(r.peak / peak - 1),
+        shares = max(
+            abs(r.left - q.left / q.total),
+            abs(r.right - q.right / q.total),
+            abs(sum(r.quarters) - q.top / q.total),
+        ),
+        total = abs(r.total / q.total - 1),
+    )
+end
+
+# On the rectangle with sealed ends the source 1 + cos(kx), k = π/W, adds to
+# (H² − z²)/2 the mode cos(kx) (1 − cosh(γz)/cosh(γH))/(ρk²), γ = k√ρ: the flux
+# through the top is H + cos(kx) tanh(γH)/γ.
+function _darcy_fe_graded_quarters(ratio)
+    (; W, H) = _FE_SLAB
+    k = π / W
+    γ = k * sqrt(ratio)
+    return ntuple(4) do q
+        1 / 4 +
+        (sin(k * q * W / 4) - sin(k * (q - 1) * W / 4)) * tanh(γ * H) / (k * γ * W * H)
+    end
+end
+
+# The peak in the shrunk slab with sealed ends and a uniform source where the
+# grain conducts without limit: u is then a function U(Z) of the row alone, and
+# the balance of the gas below a row is −(A + B Z²) U′ = h̄ Z with A, B and h̄ the
+# means over X of 1/h, h′²/h and h, so U(0) = h̄ ln(1 + B H²/A)/(2B).
+function _darcy_fe_row_limit(slab; n = 20_000)
+    X = [(k - 0.5) * slab.W / n for k = 1:n]
+    A = mean(1 / slab.height(x) for x in X)
+    B = mean(slab.slope(x)^2 / slab.height(x) for x in X)
+    return mean(slab.height, X) * log(1 + B * slab.H^2 / A) / (2B)
+end
+
+@testset "Steady Darcy flow through a shrunk slab (exact/darcy_fe.jl)" begin
+    # The slab before it shrinks, the ends and the top open, on 100 × 20 and
+    # 200 × 40 elements: second order at the nodes.
+    @testset "the rectangle, K_x/K_z = $(ratio)" for ratio in (0.1, 10.0, 100.0)
+        coarse, fine =
+            _darcy_fe_rectangle_errors(ratio, 20), _darcy_fe_rectangle_errors(ratio, 40)
+        @test 1.9 < log2(coarse.nodes / fine.nodes) < 2.1
+        @test fine.nodes < 1e-3     # observed 2.4e-4, 8.2e-5 and 3.6e-4
+        @test fine.peak < 2.5e-4    # observed 7.3e-8, 8.2e-5 and 2.5e-5
+        @test fine.shares < 2e-3    # observed 2.4e-4, 2.9e-4 and 8.3e-4
+        @test fine.total < 1e-11
+    end
+    # A ratio of 10⁴ leaves under the top a layer 1/γ₁ = 0.016 H thick, held by
+    # the 400 × 80 elements of V-GT-14's reference.
+    @testset "the rectangle, K_x/K_z = 10⁴, on the reference's elements" begin
+        r = _darcy_fe_rectangle_errors(1e4, 80)
+        @test r.nodes < 2.5e-2      # observed 8.7e-3, in the layer
+        @test r.peak < 1e-9         # observed 3.8e-12
+        @test r.shares < 4e-3       # observed 1.3e-3, the top's
+    end
+    @testset "the shares of a graded source, sealed ends" begin
+        r = darcy_fe(
+            _flat_slab(),
+            200,
+            40;
+            ratio = 100.0,
+            source = (X, Z) -> 1 + cospi(X / _FE_SLAB.W),
+            open_ends = false,
+            open_top = true,
+        )
+        @test r.left == r.right == 0
+        # observed at most 3.5e-5
+        @test all(isapprox.(r.quarters, _darcy_fe_graded_quarters(100.0); atol = 1e-4))
+    end
+    # The convected tensor: at a ratio of 10³ the pressure along each row of the
+    # shrunk slab is nearly one, however the row is tilted.
+    @testset "a grain that conducts without limit, tilted rows" for a in (0.3, 0.5)
+        (; W, H) = _FE_SLAB
+        slab = ShrunkSlab(;
+            W,
+            H,
+            height = X -> 1 - a * sinpi(X / W),
+            slope = X -> -a * π / W * cospi(X / W),
+        )
+        r = darcy_fe(
+            slab,
+            200,
+            40;
+            ratio = 1000.0,
+            source = (X, Z) -> 1.0,
+            open_ends = false,
+            open_top = true,
+        )
+        @test r.peak ≈ _darcy_fe_row_limit(slab) rtol = 5e-3   # observed 4.8e-4 and 1.4e-3
     end
 end

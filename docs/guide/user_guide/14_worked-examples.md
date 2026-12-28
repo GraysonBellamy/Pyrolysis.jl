@@ -2,7 +2,7 @@
 
 This chapter walks through the example scripts shipped in the `examples/`
 directory of Pyrolysis.jl. Each example is a complete, runnable workflow that
-exercises a different combination of physics (radiation models, lumped gas transport
+exercises a different combination of physics (radiation models, lumped gas
 transport, moisture, ALE shrinkage), solver options, and post-processing. For
 each one we state what is being modeled, which simulation modes and boundary
 conditions are configured, how to run it, what outputs to look at, and which
@@ -11,8 +11,8 @@ fragments here are drawn from the shipped scripts; where a snippet is
 abbreviated, the original file is cited so you can read it in full.
 
 All example code uses the package's coordinate convention: `z = 0` is the back
-face (tag `:bottom`) and `z = L` is the exposed surface (tag `:top`); heat enters
-from the top and the material recedes downward. SI units are used throughout
+face (tag `:bottom` by default) and `z = L` is the exposed surface (tag `:top` by
+default); heat enters from the top and the material recedes downward. SI units are used throughout
 (see Technical Reference §2).
 
 The examples live in `examples/` with their own `Project.toml` environment that
@@ -46,7 +46,8 @@ PYROLYSIS_SMOKE=1 julia --project=examples examples/06_cone_calorimeter.jl
 ```
 
 `examples/README.md` lists every script with its fixtures, its outputs and its
-smoke command.
+smoke command. `examples/douglas_fir_deck.jl` is not a script: it defines the Douglas
+fir deck the convergence study solves (§14.3) and runs nothing of its own.
 
 A roadmap of what each example demonstrates:
 
@@ -54,7 +55,7 @@ A roadmap of what each example demonstrates:
 |---|---|---|---|
 | `06_cone_calorimeter.jl` | PMMA cone, single-step kinetics, incident flux at the surface (`SURFACE_ABSORPTION`) | ALE, deactivation | 14.1 |
 | `07_douglas_fir_cone.jl` | Wood, multi-step kinetics, lumped gas transport, the phase change of the moisture | ALE, SURFACE_ABSORPTION, LumpedTransfer | 14.2 |
-| `convergence_douglas_fir.jl` | Grid-convergence study | as 07 at 50 kW/m², swept over `n_cells` | 14.3 |
+| `convergence_douglas_fir.jl` | Grid-convergence study of the Douglas fir deck of `douglas_fir_deck.jl` | the wood of 07 at 50 kW/m², ALE, swept over `n_cells` | 14.3 |
 | `08_pressure_treated_wood_cone.jl` | Treated wood transcribed from ThermaKin, its one-way drying step, lumped gas transport | ALE, SURFACE_ABSORPTION, LumpedTransfer | 14.4 |
 | `08_gas_transport.jl` | Lumped and dusty-gas transport, finite film | Moving mesh, both transport models | 14.5 |
 | `macfp/macfp_gasification.jl` | MaCFP-4 white-pine gasification targets (10/30/60 kW/m², 6/18 mm), the calibrated model of §14.6 at a constant cross section | ALE, SURFACE_ABSORPTION, threads | — |
@@ -145,34 +146,44 @@ Reference §18.
 
 ### How it is structured
 
-The whole build-and-solve is wrapped in a function taking `n_cells`, so the same
-material and BCs are re-instantiated at each resolution. The material and problem
-are rebuilt inside the function (rather than mutating a shared problem) so workers
-do not share mutable state:
+The deck lives in `examples/douglas_fir_deck.jl`, which loads with `Pyrolysis` alone
+and runs nothing of its own. It defines `douglas_fir_material(; grain = false)`, the
+fourteen-component wood (§14.2's, with the phase change of its moisture);
+`douglas_fir_line(n_cells; t_end = 600.0, output_times)`, the 12 mm line of `n_cells`
+equal cells at 50 kW/m², the top heated, convective and re-radiating and open to the
+ambient air through an explicit film, the back adiabatic and impermeable, the wood at
+6 % moisture on a dry basis with its pore vapour in equilibrium with the bound water
+and the rest of 101325 Pa air;
+`douglas_fir_section(nx, ny; sides = :open, grain = false, fixed = true, t_end = 60.0,
+output_times)`, the same deck on a planar section 5 cm wide and 12 mm deep, its mesh fixed
+or, with `fixed = false`, built to move with the solid; and
+`DOUGLAS_FIR_SOLVE`, the solve keywords beside `use_ale` (`abstol = 1e-9`,
+`reltol = 1e-7`, `dtmin = 1e-14`, `radiation_model = SURFACE_ABSORPTION`,
+`min_thickness = 0.5e-3`). The script includes the file on every worker and wraps the
+build and the solve in a function of the cell count, so each resolution builds its
+problem afresh and the workers share no mutable state:
 
 ```julia
+const DECK = joinpath(@__DIR__, "douglas_fir_deck.jl")
+@everywhere include($DECK)
+
 @everywhere function build_and_solve(n_cells::Int)
-    # ... build material (14 components, 5 reactions, 1 phase change) and BCs,
-    # the reservoir's humidity in equilibrium with the initial moisture ...
-    mesh = uniform_mesh(12.0e-3, n_cells)
-    ξ_DF = 530.0 / (1 + 0.06 * 530.0 / 1000.0)   # wood and 6 % bound water fill the cell (§3.2.2)
-    ξc = (ξ_DF, 0.0, 0.0, 0.0, 0.0, 0.0, 0.06 * ξ_DF, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-    p_v = equilibrium_vapour_pressure(material, ξc, 300.0)
-    ξ_v = equilibrium_vapour_concentration(material, ξc, 300.0)
-    ξ_air = background_gas_concentration(material, :AIR, ξc, 300.0; P = 101325.0 - p_v)
-    ξ_initial_funcs = [z -> ξ_DF, z -> 0.0, z -> 0.0, z -> 0.0, z -> 0.0, z -> 0.0,
-                       z -> 0.06 * ξ_DF,                          # 6 % moisture, dry basis
-                       z -> 0.0, z -> 0.0, z -> 0.0, z -> 0.0, z -> 0.0,
-                       z -> ξ_v, z -> ξ_air]                      # vapour, air
-    problem = PyrolysisProblem(mesh = mesh, material = material, bc_set = bc_set,
-        T_initial = z -> 300.0, ξ_initial = ξ_initial_funcs,
-        tspan = (0.0, 600.0), dt_initial = 1e-3,
-        output_times = collect(range(0.0, 600.0, length = 3601)))
-    return solve(problem;
-        abstol = 1e-9, reltol = 1e-7, dtmin = 1e-14, progress = false,
-        use_ale = true, radiation_model = SURFACE_ABSORPTION, min_thickness = 0.5e-3)
+    t_end = SMOKE ? 10.0 : 600.0   # [s]
+    problem = douglas_fir_line(
+        n_cells;
+        t_end,
+        output_times = collect(range(0.0, t_end, length = SMOKE ? 11 : 3601)),
+    )
+
+    # --- Solve ---
+    solution = solve(problem; DOUGLAS_FIR_SOLVE..., progress = false, use_ale = true)
+
+    return solution
 end
 ```
+
+`SMOKE`, defined on every worker at the top of the script, is whether
+`PYROLYSIS_SMOKE=1` is set.
 
 ### How to run it
 
@@ -213,8 +224,60 @@ mlr_l2 = norm(r.mlr_curve .- ref.mlr_curve) / norm(ref.mlr_curve) * 100   # [%]
 
 Cross-reference: the same kind of distributed sweep is also available through the
 package's `parameter_sweep` helper, with a `modify` that replaces the mesh
-(§12.6 and §14.7); this script calls `pmap` over its own
-`build_and_solve(n_cells)`, which builds the whole problem at each resolution.
+(§12.6 and §14.7); this script calls `pmap` over its own `build_and_solve(n)`, which
+builds the whole problem at each resolution through
+`douglas_fir_line(n; t_end, output_times)` and solves it with `DOUGLAS_FIR_SOLVE` on a
+moving mesh.
+
+The same deck file builds the wood on a planar section: `douglas_fir_section(nx, ny)`
+is the line's deck on a `box_mesh` of `nx × ny` equal cells, fixed at every node, 5 cm wide
+and 12 mm deep, its top and bottom as the line's and its sides open to the ambient air (both
+convective and re-radiating at 300 K and exchanging gas with the line's reservoir
+through the film the heat–mass analogy gives), or with `sides = :sealed` adiabatic and
+impermeable; `grain = true` gives the six solids their gas transfer coefficient ten
+times and their permeability a thousand times larger along the grain than across it,
+under `orientation = grain_along(1; radial = 2)`, the grain along the section's width.
+It is solved on the fixed mesh:
+
+```julia
+include("examples/douglas_fir_deck.jl")
+problem = douglas_fir_section(20, 10; grain = true)
+solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = false)
+```
+
+The first solve of a process compiles the section's residual and Jacobian: with its
+grain, alone on one core, the first `setup` takes about 10 s, the first `residual!`
+about 11 s and the first `jacobian!` about 24 s, at 5,000 cells as at 2×10⁴
+(§15.13.2, §15.13.3).
+
+`fixed = false` builds the same section to move with the solid: the nodes of its bottom are
+pinned, and its columns are the lines of nodes through its depth. It is solved with
+`use_ale = true`:
+
+```julia
+problem = douglas_fir_section(20, 10; grain = true, fixed = false)
+solution = solve(problem; DOUGLAS_FIR_SOLVE..., use_ale = true, pressure_tolerance = 10.0)
+```
+
+No closure is named: a mesh of quadrilaterals that declares its columns takes the column
+closure, which keeps every node to its column (§8.7) and under which the gas moves and the
+grain turns with the rows (§6.8.4, §6.8.5). The deck's `min_thickness` of 0.5 mm is then the
+least length of a column, 12 mm at the start, and not of a cell, so cells thinner than it
+run. `pressure_tolerance` is the call's and not the deck's: 10 Pa is what the section's long
+runs take (§15.13.3). `solution.columns.thickness` holds the length of every line of nodes
+through the depth at each output time and `solution.extras.thickness_history` their mean over
+the width (§9.7). Over 600 s
+(`t_end = 600.0`) the solve reaches its end on 20 × 10 and on 40 × 20 cells, its columns
+0.61 of their 12 mm on average. On the way its columns shrink unevenly and its rows tilt, by
+at most 20.3° on 20 × 10 cells and 31.2° on 40 × 20, between 410 and 425 s: there the
+two-point flux leaves out 0.037 and 0.060 of a face's conductance along the grain, against
+the limit of 0.3 at which a solve ends, a limit that bounds no error of the flux (§6.8.4).
+At 600 s the rows are back to 3.3° and 5.2°.
+These largest tilts are read over every accepted step: output times far apart miss them.
+On 100 × 50 and on 200 × 100 cells the solve reaches its end as well, its columns 0.61 of
+their 12 mm on average: its rows tilt by at most 30.6° and 30.8°, at 428 s and 430 s, where
+the flux leaves out 0.059 and 0.060 of a face's conductance along the grain.
+§15.13.4 sizes such a run.
 
 ---
 
@@ -468,8 +531,10 @@ Reading the examples together, a few idioms recur and are worth internalizing:
 - **Build, do not mutate.** For sweeps and parallel work, wrap material/problem
   construction in a function that takes the varied parameters and returns a fresh
   `PyrolysisProblem`. Each `solve` sets up its own definition, workspace and
-  Jacobian cache from the problem, so nothing is shared between concurrent
-  solves, whether on `Distributed` workers or on threads.
+  Jacobian cache from the problem, so nothing of a solve is shared between
+  concurrent solves, whether on `Distributed` workers or on threads; solves on
+  threads share the process's BLAS thread count, which a factorization of a
+  mesh of two or three dimensions holds at one thread while it runs (§8.4).
 - **Temperature-dependent properties are closures.** `CallableProperty(T -> ...)`
   for `c_p(T)`, `k(T)`; `StateDependentProperty((T, ξ) -> ...)` for properties or
   reaction heats that depend on local composition (e.g. a conversion-dependent heat). A bare

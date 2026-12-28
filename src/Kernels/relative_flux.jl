@@ -62,9 +62,11 @@ reference cell thickness); `η` the concentration tolerance of each cell;
 `far` and `beyond` give, per face and side, the
 cell beyond the face's cell on that side and the face between them (zero
 where there is none); `d_floor` the floors of the center-to-face distances
-of each face's owner and neighbour.
+of each face's owner and neighbour. `area_floor` holds, on a mesh with a
+revolved direction, the floor of each face's area in its relative velocity
+(see [`with_area_floors`](@ref)), `nothing` elsewhere.
 """
-struct RelativeFluxKernel{L<:CaloricLaws,NC} <: Kernel
+struct RelativeFluxKernel{L<:CaloricLaws,NC,F} <: Kernel
     laws::L
     solid::NTuple{NC,Bool}
     history::Bool
@@ -74,7 +76,59 @@ struct RelativeFluxKernel{L<:CaloricLaws,NC} <: Kernel
     beyond::Matrix{Int}
     d_floor::Matrix{Float64}
     mass_scale::Vector{Float64}
+    area_floor::F
 end
+
+# The kernel whose relative velocities divide by the face areas as they are.
+RelativeFluxKernel(
+    laws::L,
+    solid::NTuple{NC,Bool},
+    history,
+    ε,
+    η,
+    far,
+    beyond,
+    d_floor,
+    mass_scale,
+) where {L,NC} = RelativeFluxKernel{L,NC,Nothing}(
+    laws,
+    solid,
+    history,
+    ε,
+    η,
+    far,
+    beyond,
+    d_floor,
+    mass_scale,
+    nothing,
+)
+
+# The fraction of a face's reference area at which its area is floored in the
+# relative velocity of a mesh with a revolved direction.
+const AREA_FLOOR_FRACTION = 1e-8
+
+"""
+	with_area_floors(kernel::RelativeFluxKernel, geometry) -> RelativeFluxKernel
+
+`kernel` for a mesh with a revolved direction, whose face areas vanish with
+the radius: each face's area is floored in its relative velocity at
+`AREA_FLOOR_FRACTION` times its area in `geometry` (the reference metric),
+`u = −Σ_q s_{q,f}·c_q / smooth_floor(A_f, floor_f)`, and a face of no
+reference area (on the axis) carries nothing.
+"""
+with_area_floors(k::RelativeFluxKernel{L,NC}, g::MeshGeometry) where {L,NC} =
+    RelativeFluxKernel{L,NC,Vector{Float64}}(
+        k.laws,
+        k.solid,
+        k.history,
+        k.ε,
+        k.η,
+        k.far,
+        k.beyond,
+        k.d_floor,
+        k.mass_scale,
+        AREA_FLOOR_FRACTION .* abs.(primal.(g.face_area)),
+    )
 
 """
 	RelativeFluxKernel(topology, geometry, material, laws, reference;
@@ -292,6 +346,48 @@ function contribute!(
         end
         iszero(sweep) && continue
         u = -sweep / g.face_area[f]
+        o, nb = topo.faces[f].cells
+        U = nb == 0 || value(u) >= 0 ? o : nb
+        h = component_enthalpies(kernel.laws, ds.T[U])
+        q = zero(eltype(c.F_energy))
+        F_solid = zero(q)
+        for j = 1:NC
+            F = u * positive_part(ds.ξ[j, U], kernel.η[U])
+            c.F_mass[j, f] += F
+            q += F * h[j]
+            kernel.solid[j] && (F_solid += F)
+        end
+        c.F_energy[f] += q
+        kernel.history || continue
+        m = _solid_mass(kernel, ds, U)
+        c.F_carried[1, f] += F_solid * ds.G[U] / m
+        c.F_carried[2, f] += F_solid * ds.M[U] / m
+    end
+    return c
+end
+
+# The relative fluxes of a meridian section, whose face areas vanish with the
+# radius: a face of no reference area carries nothing, and elsewhere the face
+# area is floored in the relative velocity.
+function contribute!(
+    c::Contributions{NC},
+    kernel::RelativeFluxKernel{L,NC,Vector{Float64}},
+    ds::DerivedState{NC},
+    topo::MeshTopology{2},
+    material,
+    t,
+) where {L,NC}
+    g = ds.geometry
+    @inbounds for f = 1:n_faces(topo)
+        kernel.area_floor[f] > 0 || continue
+        nodes = topo.faces[f].nodes
+        sweep = zero(eltype(c.F_energy))
+        for q in eachindex(nodes)
+            cq = SVector{2}(ds.c[2*(nodes[q]-1)+1], ds.c[2*(nodes[q]-1)+2])
+            sweep += dot(g.face_sweep[q, f], cq)
+        end
+        iszero(sweep) && continue
+        u = -sweep / smooth_floor(g.face_area[f], kernel.area_floor[f])
         o, nb = topo.faces[f].cells
         U = nb == 0 || value(u) >= 0 ? o : nb
         h = component_enthalpies(kernel.laws, ds.T[U])
