@@ -670,8 +670,9 @@ function _resisted_gas_line(resistance)
 end
 
 # The set-up line's solve with its resistance's failure at evaluation `at` of the
-# solve; its warnings; and the evaluations of the resistance up to its last accepted
-# step, those after it being the outputs'.
+# solve; its warnings; the evaluations of the resistance up to its last accepted
+# step, those after it being the outputs'; and the time and state of the start and of
+# every accepted step.
 function _resisted_solve(
     cp,
     resistance,
@@ -682,9 +683,13 @@ function _resisted_solve(
 )
     resistance.calls, resistance.at, resistance.on = 0, at, on
     last_step = Ref(0)
+    steps = [(cp.problem.tspan[1], copy(cp.u0))]
     counting = OrdinaryDiffEq.DiscreteCallback(
         (u, t, integrator) -> true,
-        integrator -> (last_step[] = resistance.calls);
+        integrator -> begin
+            last_step[] = resistance.calls
+            push!(steps, (integrator.t, copy(integrator.u)))
+        end;
         save_positions = (false, false),
     )
     logger = TestLogger(min_level = Logging.Warn)
@@ -696,7 +701,7 @@ function _resisted_solve(
             options...,
         )
     end
-    return sol, [string(l.message) for l in logger.logs], last_step[]
+    return sol, [string(l.message) for l in logger.logs], last_step[], steps
 end
 
 # Whether `warnings` say that the solve stopped after a transport failure of `reason`.
@@ -718,31 +723,44 @@ function _failing_line(energy, options, recorded, places)
         energy_state = energy,
     )
     recorder = recorded ? ConservationRecorder() : nothing
-    plain, warnings, within = _resisted_solve(cp, resistance; recorder, options...)
+    plain, warnings, within, steps = _resisted_solve(cp, resistance; recorder, options...)
     @test plain.retcode === :Success
     @test plain.statistics.transport_rejections == 0
+    @test plain.statistics.rejected == plain.raw_solution.stats.nreject
     @test isempty(warnings)
     @test !recorded || isfinite(recorder.energy_inflow) && isfinite(recorder.mass_outflow)
     @test all(<(within), places)
     for at in places, on in (false, true)
         sol, warnings, _ = _resisted_solve(cp, resistance, at, on; recorder, options...)
         failures = sol.statistics.transport_rejections
+        # The steps refused before their error test, by a linear solve that failed.
+        refused = sol.statistics.rejected - sol.raw_solution.stats.nreject
         if get(options, :adaptive, true)
-            # Met once, a failure rejects its step: the solve goes on, or ends where the
-            # Jacobian of an accepted state failed, which the integrator keeps over the
-            # rejections. Met from there on, it leaves no step to accept.
-            @test sol.retcode in (on ? (:DtLessThanMin,) : (:Success, :DtLessThanMin))
+            # Met once, a failure rejects its step, by a stage or the Jacobian through the
+            # linear solve and by the proposal through the domain test, and the solve goes
+            # on. Met from there on, it leaves no step to accept.
+            @test sol.retcode === (on ? :DtLessThanMin : :Success)
+            if on
+                @test refused > 1
+            else
+                @test refused == failures ||
+                      refused == 0 && sol.statistics.domain_rejections > 0
+            end
         else
-            # A fixed step is not retried.
-            @test sol.retcode === :Failure
-            @test any(
+            # A fixed step is not retried. One whose stage or Jacobian fails is not
+            # accepted, and the solve ends at the state before it; one that ends on a state
+            # whose residual fails is accepted, and the solve ends there. That state is the
+            # unfailing solve's either way.
+            inadmissible = any(
                 contains(r"^solve\(\): the fixed step accepted at t = \S+ is inadmissible"),
                 warnings,
             )
+            @test sol.retcode === (inadmissible ? :Failure : :ConvergenceFailure)
+            @test sol.statistics.rejected == refused == (inadmissible ? 0 : 1)
+            @test (sol.raw_solution.t[end], sol.raw_solution.u[end]) ==
+                  steps[sol.statistics.accepted+1]
         end
-        # The closing warning names the last failure: after one met once, that may be the
-        # one of a state the first left not finite.
-        @test sol.retcode === :Success || _stopped_by(warnings, on ? "planted" : "\\w+")
+        @test sol.retcode === :Success || _stopped_by(warnings, "planted")
         if recorded
             unknown =
                 any(contains("the conservation ledger is unknown from t = "), warnings)

@@ -615,9 +615,10 @@ it takes the cells below the threshold at the end of an accepted step, for a
 crossing the downward-root search does not see.
 
 After every event the integrator restarts with the step its policy names:
-the default Rodas5P policy proposes its initial-step estimate at the state
-the event left, the FBDF policy a forced step of 1e-6 s, the KenCarp4 policy
-its own proposal (Chapter 11).
+the default Rodas5P policy proposes the integrator's initial step at the state
+the event left (1e-6 s on a moving mesh or under `RADIATIVE_TRANSFER`, an
+estimate elsewhere; §11.3.1), the FBDF policy a forced step of 1e-6 s, the
+KenCarp4 policy the integrator's own proposal (Chapter 11).
 
 ---
 
@@ -638,7 +639,7 @@ the strict test, `:Success` only.
 | `:Terminated` | `:matrix_exhausted` | `false` | A cell's matrix occupancy reached `blend[2]` of a transport model without an `endpoint`; the solve ends at the crossing and warns naming the cell. A material that leaves no residue has burned through the cell: deactivate cells as they burn out, with a threshold above `blend[2]` (§10.1). An `endpoint` belongs to a cell that stays (§7.5.2). |
 | `:Terminated` | `:unsupported_endpoint_occupancy` | `false` | A cell below `blend[2]` holds more skeleton than its endpoint's `max_skeletal_occupancy`; the solve ends at the crossing and warns naming the cell. |
 | `:DtLessThanMin` | `:pore_closure` | `false` | The domain test kept rejecting a cell whose porosity left the resolved pore domain until the step fell below `dtmin`: its pore volume closed, or fell to its own mass, thermal and geometry uncertainty. Tighter tolerances resolve the second. |
-| `:DtLessThanMin` | `:negative_gas_pressure`, `:negative_surface_pressure` | `false` | The domain test kept rejecting a pore gas below its pressure tolerance, or a negative reconstructed boundary pressure. |
+| `:DtLessThanMin` | `:negative_gas_pressure`, `:negative_surface_pressure` | `false` | The domain test kept rejecting steps that take a pore gas further below zero than its pressure tolerance (§8.3), or a negative reconstructed boundary pressure. |
 | `:Failure` | `:none` | `false` | The state after an event was inadmissible (a receiver outside its own mass tolerances, crossed nodes, a cell at or below absolute zero, under gas transport a porosity outside `[0, 1]` or a cell outside its transport domain), or no consistent node velocities exist after it; the solve warns naming the event's time. |
 
 The state a solve ends on is always saved, whether or not `saveat` names its

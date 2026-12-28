@@ -206,7 +206,7 @@ function main(args)
                     sol.retcode,
                     sol.statistics.rhs_evaluations,
                     e...
-                )
+                ),
             )
             flush(io)
             @printf(

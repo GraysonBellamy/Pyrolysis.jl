@@ -2,6 +2,8 @@
 # below the pressure budget. Trace production must pass through that range
 # without a step-count explosion.
 using Test, Pyrolysis
+using Pyrolysis.Integration: setup, integrate, DomainCheck
+using Pyrolysis.States: mass_index, position_index
 
 virgin = SolidComponent(:virgin; ρ = 1190.0, φ = 0.3, c = 1500.0, k = 0.20, λ = 1e-6)
 gas = GaseousComponent(:MMA; M = 0.100, c = 1500.0, k = 0.02)
@@ -57,6 +59,114 @@ problem =
         @test maximum(abs.(sol.extras.total_mass .- tight.extras.total_mass))<1e-6*0.119
         @test maximum(abs.(sol.gas.pressure .- tight.gas.pressure))<20ptol
     end
+end
+
+# A gas mass may lie below zero by its tolerance, and beside a vacuum nothing
+# brings it back: its pressure falls as the cell heats or its pores close, and
+# where one side is hotter gas crosses to it, so that the colder cells lose more.
+# None of it is a step's error, and the solve goes on through all three. Every
+# gas mass starts at 0.98 of its tolerance below zero, with nothing that makes gas.
+@testset "a negative gas mass within its tolerance stays admissible" begin
+    ramp(rate) = DirichletThermalBC(t -> 300.0 + rate * t)
+    # The dense solid the pores close on: the porosity falls from 0.3 to 0.1.
+    dense = SolidComponent(:dense; ρ = 1190.0, φ = 0.1, c = 1500.0, k = 0.20, λ = 1e-6)
+    decks = (
+        ("heated on both sides", 1.0, 0.0),
+        ("heated on one side", 0.0, 0.0),
+        ("closing pores", 1.0, 0.02),
+    )
+    @testset "$name ($energy)" for (name, bottom, A) in decks,
+        energy in (:temperature, :enthalpy)
+
+        inert = Material(
+            gas_transport = pmma.gas_transport,
+            name = :PMMA,
+            components = (virgin, dense, gas),
+            reactions = (Reaction(:closing, :virgin => :dense; A, E = 0.0, h = 0.0),),
+        )
+        slab = PyrolysisProblem(
+            mesh = mesh,
+            material = inert,
+            bc_set = BoundaryConditionSet(
+                thermal = (top = ramp(1.0), bottom = ramp(bottom)),
+                mass = bc_set.mass,
+            ),
+            tspan = (0.0, 300.0),
+        )
+        cp = setup(slab; energy_state = energy, reltol = 1e-8, abstol = 1e-10)
+        rows = [mass_index(cp.def.layout, i, 3) for i = 1:10]
+        u0 = copy(cp.u0)
+        u0[rows] .= -0.98 .* cp.abstol[rows]
+        sol = integrate(cp; u0, maxiters = 2000)
+        @test completed(sol)
+        @test sol.statistics.accepted < 500
+        @test sum(sol.m[3, :, end]) ≈ sum(sol.m[3, :, 1]) rtol = 1e-9
+        # Past the tolerance the domain test still refuses, and names the gas.
+        check = DomainCheck(cp)
+        u0[rows] .= -1.5 .* cp.abstol[rows]
+        @test check(u0, nothing, 0.0)
+        @test check.monitor.outcome === :negative_gas_pressure
+    end
+end
+
+# A slab at rest at 300 K whose top gives off gas at a prescribed rate it does not
+# hold, 1e-9 kg/(m² s) against tolerances that sum to 1.2e-9 kg/m². The deficit
+# grows by the outflow and not by an error, and stops at the tolerances whatever
+# the relative one lets a step add.
+_drained(flux, tspan) = PyrolysisProblem(
+    mesh = mesh,
+    material = Material(
+        gas_transport = pmma.gas_transport,
+        name = :PMMA,
+        components = (virgin, gas),
+        reactions = (),
+    ),
+    bc_set = BoundaryConditionSet(
+        thermal = (top = DirichletThermalBC(300.0), bottom = DirichletThermalBC(300.0)),
+        mass = (top = MassFluxBC(fluxes = (MMA = flux,)), bottom = ImpermeableBC()),
+    ),
+    tspan = tspan,
+)
+@testset "a prescribed outflow without gas ends by name, reltol $reltol" for reltol in
+                                                                             (1e-2, 1e-3)
+    cp = setup(_drained(1e-9, (0.0, 60.0)); reltol)
+    sol = integrate(cp; maxiters = 5000)
+    @test !succeeded(sol)
+    @test sol.outcome === :negative_gas_pressure
+    allowed = sum(cp.abstol[mass_index(cp.def.layout, i, 2)] for i = 1:10)
+    @test -sum(sol.m[2, :, end]) <= allowed * (1 + 1e-12)
+end
+
+# The outermost cell, spent, merges into the one below it at the end of a step that
+# itself takes gas from the slab: the receiver then holds both cells' deficits,
+# past the tolerance of one, and the mesh more than at the step's start. The
+# transfer adds nothing to the deficit, and the solve goes on.
+@testset "a merge passes on the step that lowered the gas" begin
+    step = 1e-3
+    cp = setup(
+        _drained(4e-12, (0.0, step));
+        use_ale = true,
+        deactivation = true,
+        reltol = 1e-8,
+        abstol = 1e-10,
+    )
+    layout = cp.def.layout
+    rows = [mass_index(layout, i, 2) for i = 1:10]
+    # The top cell at half its threshold, its thickness with its solid.
+    left = 0.5 * cp.deactivation.threshold
+    u0 = copy(cp.u0)
+    u0[mass_index(layout, 10, 1)] *= left
+    z, top = position_index(layout, 10), position_index(layout, 11)
+    u0[top] = u0[z] + left * (u0[top] - u0[z])
+    u0[rows] .= -0.998 .* cp.abstol[rows]
+    u0[rows[10]] *= left
+    sol = integrate(cp; u0, dt = step)
+    @test completed(sol)
+    @test length(sol.events) == 1
+    # What the event merged, saved before it.
+    merged = sol.raw_solution.u[end][rows]
+    @test merged[9] + merged[10] < -cp.abstol[rows[9]]
+    @test sum(merged) < sum(u0[rows]) * (1 + cp.reltol)
 end
 
 # FBDF reuses its Jacobian and iterates Newton on each step, so this start, with

@@ -245,7 +245,7 @@ function metrics_table(decks)
             m = metrics(sub)
             push!(
                 rows,
-                @sprintf("%s,%s,submission,%.4g,%.4g,%.4g,%.4g,%.4g", id, case, m...)
+                @sprintf("%s,%s,submission,%.4g,%.4g,%.4g,%.4g,%.4g", id, case, m...),
             )
         end
         for (code, variant, label, _, _) in SERIES
@@ -261,7 +261,7 @@ function metrics_table(decks)
                     code,
                     variant,
                     m...
-                )
+                ),
             )
         end
     end

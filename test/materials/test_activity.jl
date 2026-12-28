@@ -32,6 +32,8 @@ const AF_CAST =
     ActivityFunction((X, T) -> exp(-1e3 * cast_gibbs(CAST_SPRUCE.β, X, T) / (R_GAS * T)))
 const AF_LINEAR = ActivityFunction((X, T) -> X / 0.2)
 const AF_HEAT = ActivityFunction((X, T) -> X / 0.25 * exp(500 * (1 / 298.15 - 1 / T)))
+# A law whose slope at zero moisture is unbounded.
+const AF_ROOT = ActivityFunction((X, T) -> 2 * X^0.5)
 
 const LAWS = (
     ("CAST_SPRUCE", CAST_SPRUCE),
@@ -47,6 +49,11 @@ raw_activity(law::CASTIsotherm, X, T) =
     exp(-1e3 * cast_gibbs(law.β, max(X, 0.0), T) / (R_GAS * T)) * X / (abs(X) + law.X0)
 raw_activity(law::ActivityFunction, X, T) = law.f(max(X, 0.0), T) * X / (abs(X) + law.X0)
 raw_activity(law::FreeLiquid, X, T) = X / (abs(X) + law.X0)
+
+# The law at zero moisture, what multiplies the vanishing factor's slope 1/X0 there.
+dry_bracket(law::CASTIsotherm, T) = exp(-1e3 * cast_gibbs(law.β, 0.0, T) / (R_GAS * T))
+dry_bracket(law::ActivityFunction, T) = law.f(0.0, T)
+dry_bracket(law::FreeLiquid, T) = 1.0
 
 # The cap at one, 1 − δ ln(1 + e^{(1 − x)/δ}), on the raw activity.
 function capped(law, X, T)
@@ -268,6 +275,47 @@ end
                 g_cast = ForwardDiff.gradient(f(CAST_SPRUCE), [X, T])
                 @test g_fun[i] ≈ g_cast[i] rtol = 1e-9
             end
+        end
+    end
+
+    # At X = 0 the moisture that enters a law is the constant zero, as below it:
+    # the heat does not depend on X, and the activity has the slope of its
+    # vanishing factor alone, whatever the partials X carries. T holds the last
+    # partial.
+    @testset "a moisture of exactly zero takes the derivative of the dry side: $(name)" for (
+        name,
+        law,
+    ) in (
+        LAWS...,
+        ("ActivityFunction, unbounded slope", AF_ROOT),
+    )
+        J = Pyrolysis.ColoredJacobian.JacobianTag
+        partials(y) = collect(ForwardDiff.partials(y))
+        for T in (300.0, 450.0), seed in ((1.0, 0.0), (-1.0, 0.0), (-1.0, 2.0), (1.0, -2.0))
+            X = ForwardDiff.Dual{J}(0.0, seed..., 0.0)
+            Td = ForwardDiff.Dual{J}(T, 0.0, 0.0, 1.0)
+            a, q = activity(law, X, Td), sorption_heat(law, X, Td, M_V)
+            slope = dry_bracket(law, T) / law.X0
+            @test ForwardDiff.value(a) == 0
+            @test partials(a) ≈ [slope .* seed..., 0.0] rtol = 1e-12
+            @test ForwardDiff.value(q) == sorption_heat(law, 0.0, T, M_V)
+            below = ForwardDiff.derivative(t -> sorption_heat(law, -1e-3, t, M_V), T)
+            @test partials(q)[1:2] == [0.0, 0.0]
+            @test partials(q)[3] ≈ below rtol = 1e-12
+        end
+    end
+
+    @testset "a law that is zero at a moisture has no heat there" begin
+        # The heat is zero where the law is, with no derivative, although the
+        # law rises through zero there with the partials of X.
+        J = Pyrolysis.ColoredJacobian.JacobianTag
+        law = ActivityFunction((X, T) -> (X - 0.05) / 0.2)
+        for seed in (1.0, -1.0)
+            X = ForwardDiff.Dual{J}(0.05, seed, 0.0)
+            T = ForwardDiff.Dual{J}(300.0, 0.0, 1.0)
+            @test ForwardDiff.value(law.f(X, T)) == 0
+            @test !iszero(ForwardDiff.partials(law.f(X, T)))
+            @test iszero(sorption_heat(law, X, T, M_V))
         end
     end
 

@@ -450,6 +450,12 @@ coarser and finer time steps and a finer mesh, with mesh spacing and
 observation conventions documented for each case. The same runs are timed,
 and each case compares cost at matched accuracy.
 
+The counts, times, memory peaks and results this guide quotes for Pyrolysis.jl were
+measured up to December 2026 on Julia 1.13.0 with ForwardDiff 1.4.6, OrdinaryDiffEqCore
+4.18.0, OrdinaryDiffEqRosenbrock 2.7.4, OrdinaryDiffEqSDIRK 2.9.6, LinearSolve 5.18.1 and
+SciMLBase 3.56.1; other versions change the step counts and the last digits of the
+results.
+
 
 ---
 
@@ -2953,7 +2959,10 @@ What forward-mode AD returns for each type, inside the property bracket:
 These values are exact derivatives of the evaluated law, with no truncation
 error. A `TableProperty` has a discontinuous derivative at every knot, which the
 integrator sees as a kink in the Jacobian; a smooth law (polynomial, Arrhenius,
-Sutherland) avoids it.
+Sutherland) avoids it. A callable that holds $\max(T,T_0)$ or $\min(T,T_0)$ has a kink
+at $T_0$: at a state exactly on it, as where a solve starts at $T_0$, the Jacobian takes
+one of the two one-sided derivatives, chosen by ForwardDiff's rule for a tie, and the
+residual is not affected.
 
 ### 4.5.2 Concentration derivative $\partial p/\partial \xi_j$
 
@@ -9728,29 +9737,37 @@ not global uniqueness for arbitrary constitutive data.
 
 The stages of an implicit step evaluate the residual at states the step only
 passes through, which can lie far from any accepted state. A failure there, or
-at the step's proposed end state, rejects the step: the residual is returned as
-not finite, the step's error estimate becomes infinite, and the controller
-retries with its smallest step reduction. Every accepted state has had its
+at the step's proposed end state, rejects the step. In a stage the residual is
+returned as not finite, the linear solve that reads it fails (§15.9), and the
+integrator refuses the step and takes it again, shorter; at the proposed end
+state the domain test rejects it (§15.5.4). Every accepted state has had its
 residual evaluated without failure. The solution's statistics count these
-rejections (`transport_rejections`); a solve that stops after one reports the
-failure.
+evaluations (`transport_rejections`) and the refused steps (§15.5.4); a solve
+that stops after one reports the failure.
 
 The Jacobian of a step is evaluated in dual numbers at an accepted state, and
 its dual numbers can lose a face's root where the residual keeps it. That
 failure is counted with the others, and the Jacobian is left with a value that
-is not a number on its diagonal and zero on its other entries: no linear solve
-with it is finite, so the step is rejected. The other entries are zero because
+is not a number on its diagonal and zero on its other entries: the linear solve
+with it fails, so the step is refused. The other entries are zero because
 the structured linear solve keeps a place for every entry that has once
 counted (§15.9). The default integrator keeps the Jacobian of an accepted state
-across the rejections of the step from it, so a solve whose Jacobian fails
-there ends with the return code `DtLessThanMin`.
+across the rejections of its error test, but evaluates one that failed again at
+the next attempt, no error estimate having followed it. A solve whose Jacobian
+fails once therefore goes on. `KenCarp4` and `FBDF` evaluate one Jacobian at the state
+a step starts from and keep it over the step's retries, so one that fails there fails
+them all. A solve whose attempts from a state all fail, by the Jacobian or by a stage,
+ends with the return code `DtLessThanMin`, and at a fixed step, which is not taken
+again, with `ConvergenceFailure` (§15.5.4).
 
-A failure in a stage or in the Jacobian leaves the step's later stages at
-states that are not finite, and their residuals raise failures of their own,
-each counted. The closing warning of a solve that stops names the failure
-raised last, which is then such a later one (a local residual that is not
-finite, or under the dusty-gas law a coefficient beyond its finite envelope)
-and not the first.
+The linear solve that fails ends the step's attempt, so no later stage is
+evaluated at the states a failure would leave not finite. The closing warning of a
+solve that stops names the failure raised last. Under a linear solver that returns
+a solution that is not finite as a success (`UMFPACKFactorization()`), the later
+stages are evaluated, their residuals raise failures of their own, each counted, and
+the last failure is such a later one (a local residual that is not finite, or under
+the dusty-gas law a coefficient beyond its finite envelope) and not the first; the
+step's error estimate is then infinite, and its error test rejects it.
 
 The derivatives used by the global Jacobian follow from the converged local
 equations. If $F(p^*,u)=0$ describes an interface system depending on surrounding
@@ -9886,6 +9903,30 @@ negative total pressure moves no gas viscously. The dusty-gas interface solve
 is posed on nonnegative pressures and the boundary solves on nonnegative
 compositions, so these read the guarded pressures, as do the reported
 pressures, within the bound above.
+
+A negative inventory within its tolerance is a step's local error, and the motion
+that follows does not always bring it back: beside a vacuum the boundary gives
+nothing, and at a fixed $m_j$ the pressure $m_jRT/(M_j\phi V)$ falls as the cell heats
+or its pores close. Across the interior faces gas flows to the cells where the
+pressure is lowest, so a deficit moves away from them, from the hot cells to the cold
+ones, and a viscous flow carries a species' deficit downstream to an open face, which
+lets none of it out. None of this changes the deficit of the mesh,
+
+$$
+N_j=\sum_i\max(-m_{j,i},0),
+$$
+
+which no exchange between two cells raises: the species flux of a face is
+$\alpha m_{j,l}-\beta m_{j,r}$ with $\alpha,\beta\ge0$, or is drawn from a donor's positive
+part. An open face, the relative flux of a moving mesh, a reaction and a merge do not
+raise it either. The domain test (§15.5.4) therefore refuses a gas mass past its budget
+only where $N_j$ has grown by more than a hundredth of itself, or the relative tolerance
+where that is larger, so that a cell heated beside a vacuum keeps an
+admissible continuation, and never admits an $N_j$ above
+$\sum_i\mathrm{atol}_{j,i}$. Three motions raise $N_j$ without an error of the step: a phase
+change whose liquid lies below zero, whose signed activity draws the vapour down with
+it (§6.7.3), a prescribed outflow, and a mass sink. The test refuses these as it refuses
+an error.
 
 This controls a local error estimate, not accumulated global solution error.
 Mesh refinement and comparisons with tighter tolerances remain necessary as
@@ -16581,7 +16622,8 @@ rows and checks the result:
    returns `:inconsistent`;
 4. admissibility (`inadmissible`, §15.5.4) with every live cell, the receiver
    included, held to its own mass tolerances, which are those the domain test
-   applies to every later proposal, and under gas transport a porosity in
+   applies to every later proposal, the gases in the pores apart, whose deficit over
+   the mesh a transfer does not raise (§9.10.2), and under gas transport a porosity in
    $[0,1]$ within the skeletal volume of the mass tolerances and every cell
    inside its transport domain (§9.3.3), whose event sees only a crossing; a
    failure returns `:inadmissible`.
@@ -16597,12 +16639,12 @@ Each status has one consequence:
 | `:inadmissible` | `terminate!(…, ReturnCode.Failure)` | the state after deactivating cells is inadmissible |
 
 The restart after a transfer is the integrator policy's (§15.5.1): the default
-`:heuristic` restart proposes the integrator's own initial-step estimate at the
-state the event left (`auto_dt_reset!`, two right-hand-side evaluations);
-`:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s; `:solver_chosen` keeps the
-integrator's proposal. A transfer moves the receiver off the quasi-steady
-profiles of its neighbours, so a restart from the step the integrator was
-taking before the event would start far from the solution.
+`:heuristic` restart proposes the integrator's own initial step at the state the
+event left (`auto_dt_reset!`), $10^{-6}$ s where the state has algebraic rows and an
+estimate elsewhere; `:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s;
+`:solver_chosen` keeps the integrator's proposal. A transfer moves the receiver off
+the quasi-steady profiles of its neighbours, so a restart from the step the
+integrator was taking before the event would start far from the solution.
 
 The located event writes no extra saved state (`save_positions = (false,
 false)`); the integrator applies an event before it saves the state of the step
@@ -16752,6 +16794,8 @@ A solve ends in one of these ways:
 | on a fixed mesh of more dimensions, the K-orthogonality defect of the gas transport, where its direction changes with the state, exceeded 1° at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | on a moving mesh of two dimensions with gas transport, the largest dropped share $\eta_{\text{dr}}$ of a face exceeded `DROPPED_CONDUCTANCE_LIMIT` $=0.3$, or the alternation of the rows from one column to the next `ROW_ALTERNATION_LIMIT` $=0.2$, at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
+| a fixed step left the physical domain, the state it was accepted at inadmissible (§15.5.4) | `:Failure` | `:none` | `false` |
+| the linear solve or the Newton iteration of a fixed step failed; the solve ends at the state before the step (§15.5.4) | `:ConvergenceFailure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
 The two ends with outcome `:invalid_cell` are told apart by the return code. The stop at the
@@ -16864,7 +16908,8 @@ The deactivation is coupled to the time integration only through its callbacks
    holds the merged cells' masses against its own absolute tolerance, which is
    what the domain test holds every later proposal to (§15.5.4); the event's
    admissibility check uses the same tolerances, so a state the event accepts is
-   one the integrator can continue from.
+   one the integrator can continue from. A gas in the pores is held to its deficit
+   over the mesh (§9.10.2), which the merge leaves as it was or lowers.
 3. **The restart is the policy's** (§14.3.5, §15.5.1).
 4. **Events and saved states.** A saved state is reconstructed under the mask of
    its time (§14.6); a solve that ends at an event saves its last state.
@@ -17440,16 +17485,20 @@ face position and time (a function of the surface temperature does not count;
 $\max(\sqrt{\epsilon}\,|t|,\sqrt{\epsilon})$, backward within the state's
 resolution of the end of the time span. The restarts:
 `:solver_chosen` keeps the integrator's own proposal; `:forced_dt` proposes
-`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's
-initial-step estimate at the state the event left (two right-hand-side
-evaluations). For `Rodas5P` the heuristic restart rejects fewer steps after an
-event than keeping the step and keeps the mass ledger closer than either other
-kind. The flag rules: `:keep` leaves the flag raised, so the integrator
-re-evaluates the derivative at the accepted state; `:clear` clears it, so a
-read-only observer is numerically inert. `Rodas5P` rebuilds its Jacobian every
-step and is indifferent to the flag; `FBDF` with the flag raised restarts at
-order one on every step, and after an event it restarts at order one, hence the
-forced small step. `solve` takes a policy through `integrator_policy`; without
+`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's own initial
+step at the state the event left. Where the state has algebraic rows (§15.4: a moving
+mesh's, the radiation rows, the two of a variable cross section) the integrator's routine
+returns the forced restart's step, $10^{-6}$ s (`dtmin` where that is larger), and
+evaluates no right-hand side. Where every row is differential it estimates the step from
+the right-hand side at that state, which the event has evaluated, and the one at the end
+of an explicit Euler step from it, the one evaluation the estimate costs. This estimate is
+longer than the step the error test accepts after an event: on two burnout decks of 30
+cells on a fixed mesh 4 to 6 rejected steps followed each event. The flag rules: `:keep`
+leaves the flag raised, so the integrator re-evaluates the derivative at the accepted
+state; `:clear` clears it, so a read-only observer is numerically inert. `Rodas5P`
+rebuilds its Jacobian every step and is indifferent to the flag; `FBDF` with the flag
+raised restarts at order one on every step, and after an event it restarts at order one,
+hence the forced small step. `solve` takes a policy through `integrator_policy`; without
 one it uses `default_policy()`, whose linear solver is the mesh's (§15.9).
 
 ### 15.5.2 The W matrix and the stage solves
@@ -17543,7 +17592,8 @@ recorders bisect the same margin to close a step the event cuts (§16).
 controller's smallest factor, when
 
 - it is **inadmissible** (`inadmissible`): a live component mass more negative
-  than its absolute tolerance; a live cell at or below absolute zero (its
+  than its absolute tolerance (a gas in the pores has a rule of its own below); a
+  live cell at or below absolute zero (its
   energy state at or below the value of zero kelvin at its masses,
   `below_absolute_zero`); on a moving mesh a live cell that is not valid, the
   Jacobian determinant of its map not positive at one of its corners
@@ -17553,10 +17603,18 @@ controller's smallest factor, when
   the raw state, never through a guard: the trial clamp keeps such a state
   evaluable, and this test keeps it from being accepted;
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
-  trial divisor floor plus its mass/thermal/geometry uncertainty, or violates
-  its current negative-gas-pressure budget, or a reconstructed boundary pressure
-  is negative (a cell whose region holds no gas, §12.8.4, has no pore state and is
-  not tested);
+  trial divisor floor plus its mass/thermal/geometry uncertainty, or a
+  reconstructed boundary pressure is negative (a cell whose region holds no gas,
+  §12.8.4, has no pore state and is not tested);
+- in such a cell the mass of a gas $j$ lies below $-\min(\delta_j,\mathrm{atol}_j)$, its
+  share of the pressure budget at the proposed state or at the initial one, **and**
+  the gas's deficit over the mesh $N_j$ (§9.10.2) exceeds
+
+  $$
+  \min\Big(\big(1+\max(\mathrm{rtol},10^{-2})\big)\,N_j^{\text{last}},\ \sum_i\mathrm{atol}_{j,i}\Big),
+  $$
+
+  with $N_j^{\text{last}}$ that of the state the step starts from;
 - an algebraic row's scaled residual exceeds one (`constraint_residual`):
 
   $$
@@ -17609,13 +17667,21 @@ the step fell below `dtmin`.
 
 A fixed-step solve (`adaptive = false`) never reaches the domain test; the step
 observer holds each accepted state to admissibility and ends the solve with
-`ReturnCode.Failure` at the first inadmissible one. The counts are in
-`sol.statistics`: `domain_rejections` and `largest_constraint_residual` (one or
-below passes; zero for a fixed-step solve), beside the integrator's accepted
-and rejected steps, right-hand-side evaluations, Jacobians, linear solves and
-nonlinear failures, and the two counts of the split linear solve (§15.9), zero
+`ReturnCode.Failure` at the first inadmissible one. A fixed step whose linear solve
+or Newton iteration fails is not accepted, and with no shorter step to take the
+integrator ends the solve with `ReturnCode.ConvergenceFailure` at the state before it.
+The counts are in `sol.statistics`: `domain_rejections` and
+`largest_constraint_residual` (one or below passes; zero for a fixed-step solve),
+beside the accepted and rejected steps, right-hand-side evaluations, Jacobians, linear
+solves and nonlinear failures, and the two counts of the split linear solve (§15.9), zero
 under any other: `linear_products`, its products with $W$, and
-`whole_factorizations`, the matrices it factored whole.
+`whole_factorizations`, the matrices it factored whole. Every step attempted is counted
+once, in one of three: `accepted`; `nonlinear_failures`, the steps refused because their
+Newton iteration failed, a failed linear solve within it included; and `rejected`, every
+other step refused, by the error test, by the domain test, or under a method without a
+Newton iteration because a linear solve failed. The integrator's own `nreject` leaves the
+last out, so the package takes the number of steps the integrator attempted less those it
+accepted and those whose Newton iteration failed.
 
 ### 15.5.5 The Newton-failure step cap
 
@@ -17972,8 +18038,8 @@ solve, with the diagonal, and copies each fresh $W$ into a matrix of that
 structure. An entry outside the union that counts grows it. The union only grows,
 so its size alone tells the factorization that the structure changed, and the
 growths stop once every entry that counts has appeared. A $W$ that stores part of the
-prototype's entries, as the integrator forms one for a mass matrix without a method of
-its own, is taken as it is by a filter that keeps its copy of the structure; an entry
+prototype's entries, as one formed by a sparse broadcast stores only those that compute
+to nonzero, is taken as it is by a filter that keeps its copy of the structure; an entry
 outside the prototype is an error, and so is a $W$ with another number of stored entries
 under the default split solve, whose filter reads $W$'s own structure (below).
 
@@ -18101,8 +18167,11 @@ beside a $W$ of 9.5 MB.
 Where the factorization is singular (the whole union's, under the split), or the
 right-hand side is not finite, each of the three structured solvers fills the solution
 with NaN and returns `Infeasible` (UMFPACK's singular factor is not
-back-solved). The integrator reads no return code; a solution that is not finite
-is the failure signal it sees, and it rejects the step.
+back-solved). The integrator reads that code. `Rodas5P` refuses the step at the first
+linear solve that fails, without an error estimate. Under `KenCarp4` and `FBDF` the Newton
+iteration fails: it starts again on a fresh Jacobian where the one it held was of an
+earlier step, and otherwise the step is refused. A refused step is taken again, shorter;
+at a fixed step the solve ends (§15.5.4).
 
 On a reacting deck most of the entries that reach $W$ are products of a rate and a
 mass far below anything the solve resolves, and a union of every nonzero would
@@ -21477,7 +21546,7 @@ $1.2\times10^{-4}$ and $1.6\times10^{-6}$ K in either energy form) and within $1
 $10^{-6}$ the position of the heated face over the 10 mm, $A/A_0$ against the line's and
 every node's stretch across the columns against $(A/A_0)^{1/2}$ (at most
 $1.2\times10^{-8}$ and $1.7\times10^{-10}$); the columns agree with one another within
-$10^{-10}$ K and their heated ends within $10^{-12}$ m at both.
+$10^{-10}$ K ($10^{-9}$ K in e) and their heated ends within $10^{-12}$ m at both.
 
 V-CPL-08 is the 12 mm Douglas fir board of `examples/douglas_fir_deck.jl` over 600 s at
 50 kW m⁻²: fourteen components, five pyrolysis steps, the two-way phase change of the bound
@@ -22631,7 +22700,7 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   public API surface (User Guide chapter 16) is consistent.
 - **JET.jl** — `julia --project=test/quality test/quality/jet.jl` runs the whole-package
   analysis restricted to the package's own modules, which the script gates to zero
-  reports (the CI job is advisory). The test suite's type analysis
+  reports, in CI too. The test suite's type analysis
   (`test/type_analysis/`, run in a fresh process by `Pkg.test()`) applies JET's
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a

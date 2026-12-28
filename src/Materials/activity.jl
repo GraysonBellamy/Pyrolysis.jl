@@ -156,11 +156,16 @@ wetting of Hearmon and Burcham and of Nopens et al. The hardwood set.
 """
 const CAST_BEECH = CASTIsotherm(46.33, 777.6, 2.028, 0.2210, 1.725, 0.3664)
 
+# The moisture content max(X, 0) that enters a law, chosen by the value of X: at
+# and below zero it is the constant zero, which carries no derivative, so that a
+# dry state has one Jacobian whatever seeds the dual numbers carry.
+@inline _held_moisture(X) = ForwardDiff.value(X) <= 0 ? zero(X) : X
+
 # The moisture content max(X, 0) that enters the bracket, the Arrhenius factor
 # e^{−β₂/T}, the bracket u (β₁ e^{−β₂/T} + β₃) + β₄ and Δg [J/mol].
 @inline function _cast_terms(law::CASTIsotherm, X, T)
     β₁, β₂, β₃, β₄, β₅, β₆ = law.β
-    u = max(X, zero(X))
+    u = _held_moisture(X)
     e = exp(-β₂ / T)
     B = u * (β₁ * e + β₃) + β₄
     return u, e, B, 1e3 * (B^(-β₅) - β₆)
@@ -254,12 +259,12 @@ struct ActivityFunction{F} <: AbstractActivity
 end
 
 @inline activity(law::ActivityFunction, X, T) =
-    _soft_cap(law.f(max(X, zero(X)), T) * _vanishing_factor(X, law.X0), law.δ)
+    _soft_cap(law.f(_held_moisture(X), T) * _vanishing_factor(X, law.X0), law.δ)
 
 @inline function sorption_heat(law::ActivityFunction, X, T, M)
-    u = max(X, zero(X))
+    u = _held_moisture(X)
     f = law.f(u, T)
     w = R_GAS * T^2 / M * ForwardDiff.derivative(t -> law.f(u, t), T)
-    q = f > 0 ? w / f : zero(w) * zero(f)
+    q = ForwardDiff.value(f) > 0 ? w / f : zero(w) * zero(f)
     return _capped_heat(q, f * _vanishing_factor(X, law.X0), law.δ)
 end

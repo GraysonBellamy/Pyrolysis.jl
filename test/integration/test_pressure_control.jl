@@ -483,12 +483,13 @@ end
                 e,
                 cp.abstol,
                 cp.reltol;
-                volume = 1+eps(),
+                volume = 1+1e-12,
             )
         end
     end
     @test equal==n==72
-    # The comparison sees a volume one unit in the last place larger.
+    # The comparison sees volumes larger by 1e-12 of themselves, which the rounding of
+    # the norm cannot absorb.
     @test seen==n
 end
 

@@ -22,13 +22,13 @@ using Pkg
 Pkg.test("Pyrolysis")
 ```
 
-The test environment needs Julia 1.12 or newer: its type analysis loads JET
-0.12, which no earlier Julia admits. `test/runtests.jl` runs every `test_*.jl`
-file under the module directories, each in a module of its own, the type
-analysis in a fresh process, and the verification cases
-(`test/verification/runcases.jl`). The module suites test both energy forms
-themselves; `PYROLYSIS_ENERGY_STATE=enthalpy` runs the verification cases in the
-enthalpy form. `PYROLYSIS_TEST_GROUP` selects one part (`jacobian`, `multid`,
+The test environment needs Julia 1.12 or newer: its type analysis loads JET, and
+the versions of JET the environment admits run on no earlier Julia.
+`test/runtests.jl` runs every `test_*.jl` file under the module directories, each
+in a module of its own, the type analysis in a fresh process, and the
+verification cases (`test/verification/runcases.jl`). The module suites test both
+energy forms themselves; `PYROLYSIS_ENERGY_STATE=enthalpy` runs the verification
+cases in the enthalpy form. `PYROLYSIS_TEST_GROUP` selects one part (`jacobian`, `multid`,
 `solves`, `moving`, `kernels`, `burnout`, `policies`, `outputs`, `other`,
 `domains` for the verification cases on a line, `domains_multid` for those of
 two and three dimensions, or `all`, the default) and `PYROLYSIS_TEST_FAST=1`
@@ -49,11 +49,40 @@ Formatting and static-quality checks run in isolated environments (the CI
 ```bash
 julia --project=scripts scripts/format.jl --check   # JuliaFormatter (gating)
 julia --project=test/quality test/quality/aqua.jl   # Aqua package hygiene
-julia --project=test/quality test/quality/jet.jl    # JET analysis (advisory)
+julia --project=test/quality test/quality/jet.jl    # JET analysis (gating)
 julia --project=test/vtk test/vtk/runtests.jl        # the VTK writer's extension, with WriteVTK
 ```
 
 Run `scripts/format.jl` without `--check` to apply formatting.
+
+## Dependencies
+
+The manifests are updated by hand, between milestones and never inside one: every
+environment of the repository together, in one pull request of its own, for which
+the changelogs are read and the full test suite and the verification cases are
+run. One command, from the repository's root, updates the environments:
+
+```bash
+julia scripts/update_environments.jl
+```
+
+It updates each of the twelve environments in turn, the root's first, each in a
+process of its own, then prints the versions every manifest holds and whether the
+environments that hold the solver sit on one set of its packages' versions.
+`docs/Manifest.toml` is not tracked, so the documentation's environment is
+resolved afresh by each checkout.
+
+The floors of the `[compat]` entries are the versions that pull request tested, so
+that no floor claims a version CI never ran; the upper bounds stay caret bounds.
+The two jobs on Julia 1.10 take the versions of `test/Manifest.toml` too
+(`.github/oldest_environment.jl`). A version Julia 1.10 does not admit is left to
+the resolver there, and the floor of that dependency is the version it chose.
+
+Between two updates the weekly workflow `latest-dependencies.yml` runs the parts
+of the test suite a pull request runs (`PYROLYSIS_TEST_FAST=1`) on the newest
+versions the `[compat]` bounds admit, in place of the manifests'. It gates
+nothing: a failure there warns that the next update will need work. Dependabot
+updates the GitHub Actions only.
 
 ## Benchmarks
 

@@ -1071,7 +1071,7 @@ $1.2\times10^{-4}$ and $1.6\times10^{-6}$ K in either energy form) and within $1
 $10^{-6}$ the position of the heated face over the 10 mm, $A/A_0$ against the line's and
 every node's stretch across the columns against $(A/A_0)^{1/2}$ (at most
 $1.2\times10^{-8}$ and $1.7\times10^{-10}$); the columns agree with one another within
-$10^{-10}$ K and their heated ends within $10^{-12}$ m at both.
+$10^{-10}$ K ($10^{-9}$ K in e) and their heated ends within $10^{-12}$ m at both.
 
 V-CPL-08 is the 12 mm Douglas fir board of `examples/douglas_fir_deck.jl` over 600 s at
 50 kW m⁻²: fourteen components, five pyrolysis steps, the two-way phase change of the bound
@@ -2225,7 +2225,7 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   public API surface (User Guide chapter 16) is consistent.
 - **JET.jl** — `julia --project=test/quality test/quality/jet.jl` runs the whole-package
   analysis restricted to the package's own modules, which the script gates to zero
-  reports (the CI job is advisory). The test suite's type analysis
+  reports, in CI too. The test suite's type analysis
   (`test/type_analysis/`, run in a fresh process by `Pkg.test()`) applies JET's
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a

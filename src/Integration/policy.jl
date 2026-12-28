@@ -9,8 +9,10 @@ An integrator together with the two policies that are part of its contract:
 
 - `restart`: the step size after an event that modifies the state —
   `:solver_chosen` keeps the integrator's own proposal, `:forced_dt` proposes
-  `restart_dt`, `:heuristic` proposes the integrator's initial-step estimate
-  at the state the event left (two right-hand sides);
+  `restart_dt`, `:heuristic` proposes the integrator's initial step at the
+  state the event left: 1e-6 s on a layout with algebraic rows (a moving mesh,
+  radiation rows), with no right-hand side evaluated, and elsewhere an estimate
+  that evaluates one right-hand side beside the one the event has evaluated;
 - `observer_flag`: what a per-step observer does with the integrator's
   derivative-discontinuity flag, which the callback machinery raises before
   every callback — `:keep` leaves it raised (the integrator re-evaluates the
@@ -65,11 +67,9 @@ kencarp4_policy(linsolve = MeshDefaultSolver()) = IntegratorPolicy(
 `Rodas5P`, a Rosenbrock method that evaluates the exact colored Jacobian and
 the time derivative of the right-hand side at every step, with any restart. The
 derivative in time is zero for a residual that does not read the time and a
-finite difference otherwise. The heuristic restart rejects fewer steps after
-an event than keeping the step and keeps the mass ledger closer than either
-other kind. It rebuilds its Jacobian every step, so the observer flag changes
-nothing; the policy clears it. Without a `linear_solver`, the mesh's
-[`default_linear_solver`](@ref), chosen when the integrator is built.
+finite difference otherwise. It rebuilds its Jacobian every step, so the
+observer flag changes nothing; the policy clears it. Without a `linear_solver`,
+the mesh's [`default_linear_solver`](@ref), chosen when the integrator is built.
 """
 rodas5p_policy(linsolve = MeshDefaultSolver(); restart::Symbol = :heuristic) =
     IntegratorPolicy(

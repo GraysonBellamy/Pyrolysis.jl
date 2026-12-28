@@ -384,6 +384,12 @@ same evaluation: the slope of the piecewise-linear interpolant for a
 `TableProperty`, the derivative of your function for a `CallableProperty`, and
 both `dp/dT` and `∂p/∂ξ_j` for a `StateDependentProperty`. A callable must
 therefore be generic Julia code — do not restrict its arguments to `Float64`.
+A law that holds `max(T, T₀)` or `min(T, T₀)` has a kink at `T₀`: at a state exactly
+on it, as where a solve starts at `T₀` (`examples/06_cone_calorimeter.jl`, whose heat
+capacity holds `max(T, 300.0)`, starts at 300 K), the Jacobian takes one of the two
+one-sided derivatives, chosen by ForwardDiff's rule for a tie, and the residual is
+not affected.
+
 Every law evaluates on the property bracket
 `[200, 3000]` K (its argument is clamped to it, so a nonphysical Newton trial
 temperature cannot reach a fractional power), and the derivatives are zero

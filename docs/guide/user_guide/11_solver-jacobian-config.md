@@ -238,10 +238,15 @@ An event that modifies the state (a deactivation, Chapter 10) leaves the
 integrator at a state its last step size knows nothing about. The policy
 names the step it proposes there:
 
-- `:heuristic` proposes the integrator's own initial-step estimate at the
-  state the event left (two right-hand-side evaluations). It rejects fewer
-  steps after an event than keeping the step, and keeps the mass ledger
-  closer than either other rule; it is the default policy's.
+- `:heuristic`, the default policy's, proposes the integrator's own initial step
+  at the state the event left. Where the state has algebraic rows (on a moving
+  mesh, under `RADIATIVE_TRANSFER`) that is the step `:forced_dt` proposes,
+  1e-6 s (`dtmin` where that is larger), and no right-hand side is evaluated for
+  it. On a fixed mesh without radiative transfer it is an estimate from two
+  right-hand sides: the one at that state, which the event has evaluated, and
+  one more. The estimate is longer than the step the error test accepts after an
+  event: 4 to 6 rejected steps followed each event of two burnout decks of 30
+  cells (measured).
 - `:forced_dt` proposes `DT_AFTER_EVENT` (1e-6 s), the FBDF policy's, since
   FBDF restarts at order one after an event.
 - `:solver_chosen` keeps the integrator's own proposal, the KenCarp4
@@ -386,7 +391,10 @@ it found, so its results do not depend on the machine's thread count (§8.4).
 
 Where a factorization finds `W` singular, or the right-hand side is not finite,
 each of the structured solvers, `SplitUMFPACK` too, returns a solution that is not
-finite, the one failure signal the integrator reads: it rejects the step.
+finite with the code `Infeasible`. On that code the integrator refuses the step and
+takes it again, shorter; a fixed step is not taken again, and the solve ends (§8.3).
+Under `Rodas5P` the refused step is one of `sol.statistics.rejected`, under `KenCarp4` and
+`FBDF`, whose Newton iteration fails with the solve, one of `nonlinear_failures`.
 
 Whether KLU or UMFPACK is faster follows the union. Under KLU's block triangular
 form the early unions split into many blocks, which KLU factors apart and
@@ -562,14 +570,16 @@ cell at or below absolute zero, on a moving mesh a cell whose map has a
 non-positive Jacobian determinant at a corner, crossed nodes on a line, a
 non-positive cross section),
 when under gas transport a cell's porosity leaves `[0, 1]` by more
-than its mass tolerances allow, or when an algebraic row's residual exceeds
+than its mass tolerances allow or the step takes a pore gas further below zero
+than its pressure tolerance (§8.3), or when an algebraic row's residual exceeds
 `reltol` times its own equation's scale plus its unknown's absolute
 tolerance. After more than 50 consecutive constraint rejections
 (`MAX_CONSTRAINT_REJECTIONS`) the solve ends with `:Failure` and a warning. The largest
 scaled constraint residual of the accepted states is reported as
 `sol.statistics.largest_constraint_residual` (one or below passes). A
 fixed-step solve (`adaptive = false`) runs no domain test; its first accepted
-state that is inadmissible ends it with `:Failure`.
+state that is inadmissible ends it with `:Failure`, and a step whose linear solve
+fails ends it with `:ConvergenceFailure` at the state before that step.
 
 Loosening tolerances (`reltol = 1e-4`) speeds up exploratory runs; tighten
 them for convergence and validation studies (Technical Reference §18). The

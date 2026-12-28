@@ -2,12 +2,12 @@
 #
 # Run standalone:  julia --project=test/quality test/quality/jet.jl
 #
-# Policy (gating, owned-only): JET's *whole-package* analysis is dominated by
-# dependency-internal noise we can't fix here — ProgressMeter version-skew
-# FieldErrors, SciMLBase closure introspection (`numargs`/`isinplace` probing our
-# solver closures for a field `r`), and Distributed/`asyncmap` `asyncrun` undefs.
-# `target_modules=(Pyrolysis,)` restricts reports to code we own; we gate that set
-# to zero. To inspect the full (noisy) report, drop `target_modules`.
+# Policy (gating, owned-only): JET's *whole-package* analysis also reports on code we
+# can't fix here — locals of the solver packages it takes for possibly undefined, and
+# field reads, conversions and broadcasts in Base on types that do not reach them.
+# `target_modules=(Pyrolysis,)` keeps the reports whose innermost frame is in code we
+# own; we gate that set to zero. A misspelt field fails inside `Base.getproperty`, so
+# the filter drops it. To inspect the full (noisy) report, drop `target_modules`.
 using JET
 using Pyrolysis
 using Test

@@ -278,7 +278,20 @@ end
 
 _bits_equal(a, b) = size(a) == size(b) && all(map(===, a, b))
 
-@testset "above its floors the metric is the unguarded formulas' in every bit: $(D)D $name" for (
+# Whether two fields of dual numbers agree to a few units in the last place of the terms
+# they are sums of: the values, and each partial, within `8 eps` of the largest of its
+# kind in the field times `cancelled`, how far those terms exceed their sum. The last bits
+# of a sum of products depend on how the compiler contracts them.
+function _rounding_equal(a, b, cancelled)
+    size(a) == size(b) || return false
+    flat(x) = collect(Iterators.flatten(x))
+    kinds(x) = (ForwardDiff.value.(x), eachrow(stack(collect ∘ ForwardDiff.partials, x))...)
+    return all(zip(kinds(flat(a)), kinds(flat(b)))) do (p, q)
+        maximum(abs, p .- q) <= 8eps(maximum(abs, q)) * cancelled
+    end
+end
+
+@testset "above its floors the metric is the unguarded formulas', in every bit for plain numbers: $(D)D $name" for (
         D,
         meshes,
     ) in (
@@ -301,11 +314,16 @@ _bits_equal(a, b) = size(a) == size(b) && all(map(===, a, b))
             ) for (k, v) in enumerate(x)
         ],
     )
+    # A centre is a sum of coordinates times sweeps over an area, a volume a sum of
+    # coordinates times sweeps: terms of the coordinates' size leave one of an edge's.
+    cancelled = maximum(abs, x) / topo.reference_length
     for y in (x, duals...)
         g = _geometry(mesh, y)
         h = _unguarded!(MeshGeometry{eltype(y)}(topo), y, topo)
+        equal(a, b) =
+            eltype(y) === Float64 ? _bits_equal(a, b) : _rounding_equal(a, b, cancelled)
         for field in fieldnames(MeshGeometry)
-            @test _bits_equal(getfield(g, field), getfield(h, field))
+            @test equal(getfield(g, field), getfield(h, field))
         end
     end
 end

@@ -1,11 +1,13 @@
 using Test
 using StaticArrays
+using ForwardDiff
 using Pyrolysis
 using Pyrolysis.Materials: DepletionLimiter, R_GAS
 using Pyrolysis.Outputs
 using Pyrolysis.Outputs: _extension
 using Pyrolysis.Integration
 using Pyrolysis.Integration: setup, integrate
+using Pyrolysis.Integration: _StageTag, _recorded_rates!, _recorded_slopes!
 using Pyrolysis.Assembly: residual!, buffers, ResidualWorkspace
 using Pyrolysis.Meshes: n_cells, n_nodes
 using Pyrolysis.States:
@@ -16,10 +18,11 @@ using Logging
 # The char-layer column of V-CPL-06 with a reaction heat (the energy-ledger
 # test's lumped wall deck): a reactive band low in a hot, gas-permeable matrix
 # gasifies, and the gas diffuses up through the hot layer to leave through a
-# film at the top, carrying its enthalpy out.
+# film at the top, carrying its enthalpy out into `reservoir`.
 function _column(
     n;
     top = ConvectiveBC(h = 1000.0, T_inf = 900.0),
+    reservoir = GasReservoir(P = 0.0, T = 300.0),
     t_end = 20.0,
     every = 2.0,
 )
@@ -49,10 +52,7 @@ function _column(
         material = mat,
         bc_set = BoundaryConditionSet(
             thermal = (top = top, bottom = ConvectiveBC(h = 1000.0, T_inf = 300.0)),
-            mass = (
-                top = AmbientGasBC(GasReservoir(P = 0.0, T = 300.0)),
-                bottom = ImpermeableBC(),
-            ),
+            mass = (top = AmbientGasBC(reservoir), bottom = ImpermeableBC()),
         ),
         T_initial = z -> 550.0 + 3e4 * z,
         ξ_initial = [z -> 400.0, band, z -> 0.05],
@@ -240,6 +240,54 @@ end
     @test saved.energy.change ≈ audit.energy.change rtol = 1e-12
     # The saving interval's error is the trapezoid's, far above the recorder's.
     @test abs(saved.energy.relative) > abs(audit.energy.relative)
+end
+
+# The recorder differentiates its rates along a step's stage increments, which
+# have either sign. The reservoir stands at the pressure of the gas in the cell
+# beside it, so the flux through the open face is exactly zero while its
+# derivatives are not.
+@testset "a boundary flux of exactly zero adds no slope to the recorded escape and ingress" begin
+    n, gas = 6, 3
+    beside(P) = setup(
+        _column(
+            n;
+            reservoir = GasReservoir(P = P, T = 900.0, mole_fractions = (gas = 1.0,)),
+        );
+        energy_state = :enthalpy,
+        _TOL...,
+    )
+    D = ForwardDiff.Dual{_StageTag,Float64,2}
+    # The slopes along two increments in proportion to the state, by row: the
+    # live region's enthalpy rate, its mass outflow, then the gas's production,
+    # escape and ingress. With them the gas flux through the top face and the
+    # pressure in the cell beneath it.
+    function slopes(cp, s)
+        G = zeros(5, 2)
+        ks = [s .* cp.u0, -2s .* cp.u0]
+        _recorded_slopes!(G, cp.u0, 0.0, ks, cp.def, cp.ws, (gas,), Val(2))
+        ds, c = buffers(cp.ws, cp.def, D)
+        return (; G, flux = c.F_mass[gas, n+1], P = ForwardDiff.value(ds.p[gas, n]))
+    end
+    cp = beside(slopes(beside(1.0), 1e-3).P)
+    rising, falling = slopes(cp, 1e-3), slopes(cp, -1e-3)
+    for r in (rising, falling)
+        @test ForwardDiff.value(r.flux) == 0
+        @test all(!iszero, ForwardDiff.partials(r.flux))
+        # The outflow takes the flux whole, the escape and the ingress none of it.
+        @test all(!iszero, r.G[2, :])
+        @test all(iszero, r.G[4:5, :])
+    end
+    # The slopes are linear in the increments.
+    @test rising.G == -falling.G
+
+    # The same for a flux that is a zero of either sign.
+    _, c = buffers(cp.ws, cp.def, D)
+    for zero_flux in (0.0, -0.0), slope in (1.0, -1.0)
+        c.F_mass[gas, n+1] = D(zero_flux, ForwardDiff.Partials((slope, -2slope)))
+        R = _recorded_rates!(Vector{D}(undef, 5), cp.def, cp.ws, (gas,))
+        @test !iszero(R[2])
+        @test all(iszero, R[4:5])
+    end
 end
 
 # A failure only the recorder meets: the column's heated top whose flux raises

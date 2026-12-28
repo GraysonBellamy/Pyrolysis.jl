@@ -625,7 +625,10 @@ What forward-mode AD returns for each type, inside the property bracket:
 These values are exact derivatives of the evaluated law, with no truncation
 error. A `TableProperty` has a discontinuous derivative at every knot, which the
 integrator sees as a kink in the Jacobian; a smooth law (polynomial, Arrhenius,
-Sutherland) avoids it.
+Sutherland) avoids it. A callable that holds $\max(T,T_0)$ or $\min(T,T_0)$ has a kink
+at $T_0$: at a state exactly on it, as where a solve starts at $T_0$, the Jacobian takes
+one of the two one-sided derivatives, chosen by ForwardDiff's rule for a tie, and the
+residual is not affected.
 
 ### 4.5.2 Concentration derivative $\partial p/\partial \xi_j$
 

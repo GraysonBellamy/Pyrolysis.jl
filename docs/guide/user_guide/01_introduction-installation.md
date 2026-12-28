@@ -65,6 +65,12 @@ differences between manuals and active implementations. ThermaKin2Ds
 comparisons describe its documented formulation; its source is not available
 in this checkout.
 
+The counts, times, memory peaks and results this guide quotes for Pyrolysis.jl were
+measured up to December 2026 on Julia 1.13.0 with ForwardDiff 1.4.6,
+OrdinaryDiffEqCore 4.18.0, OrdinaryDiffEqRosenbrock 2.7.4, OrdinaryDiffEqSDIRK
+2.9.6, LinearSolve 5.18.1 and SciMLBase 3.56.1; other versions change the step
+counts and the last digits of the results.
+
 When transferring an existing model, work through the checks in this order:
 
 | Check | User Guide setup | Technical Reference comparison |
@@ -451,12 +457,12 @@ using Pkg
 Pkg.test("Pyrolysis")
 ```
 
-The test environment needs Julia 1.12 or newer: its type analysis loads JET 0.12,
-which no earlier Julia admits. The whole suite takes a while. The environment
-variable `PYROLYSIS_TEST_GROUP` runs one part of it (`jacobian`, `multid`,
-`solves`, `moving`, `kernels`, `burnout`, `policies`, `outputs`, `other`,
-`domains`, `domains_multid`, or `all`, the default), and
-`PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
+The test environment needs Julia 1.12 or newer: its type analysis loads JET, and
+the versions of JET the environment admits run on no earlier Julia. The whole
+suite takes a while. The environment variable `PYROLYSIS_TEST_GROUP` runs one
+part of it (`jacobian`, `multid`, `solves`, `moving`, `kernels`, `burnout`,
+`policies`, `outputs`, `other`, `domains`, `domains_multid`, or `all`, the
+default), and `PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
 spot checks and the module suites' longest solves (the Development page of the
 documentation).
 

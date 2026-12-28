@@ -395,16 +395,20 @@ face position and time (a function of the surface temperature does not count;
 $\max(\sqrt{\epsilon}\,|t|,\sqrt{\epsilon})$, backward within the state's
 resolution of the end of the time span. The restarts:
 `:solver_chosen` keeps the integrator's own proposal; `:forced_dt` proposes
-`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's
-initial-step estimate at the state the event left (two right-hand-side
-evaluations). For `Rodas5P` the heuristic restart rejects fewer steps after an
-event than keeping the step and keeps the mass ledger closer than either other
-kind. The flag rules: `:keep` leaves the flag raised, so the integrator
-re-evaluates the derivative at the accepted state; `:clear` clears it, so a
-read-only observer is numerically inert. `Rodas5P` rebuilds its Jacobian every
-step and is indifferent to the flag; `FBDF` with the flag raised restarts at
-order one on every step, and after an event it restarts at order one, hence the
-forced small step. `solve` takes a policy through `integrator_policy`; without
+`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's own initial
+step at the state the event left. Where the state has algebraic rows (§15.4: a moving
+mesh's, the radiation rows, the two of a variable cross section) the integrator's routine
+returns the forced restart's step, $10^{-6}$ s (`dtmin` where that is larger), and
+evaluates no right-hand side. Where every row is differential it estimates the step from
+the right-hand side at that state, which the event has evaluated, and the one at the end
+of an explicit Euler step from it, the one evaluation the estimate costs. This estimate is
+longer than the step the error test accepts after an event: on two burnout decks of 30
+cells on a fixed mesh 4 to 6 rejected steps followed each event. The flag rules: `:keep`
+leaves the flag raised, so the integrator re-evaluates the derivative at the accepted
+state; `:clear` clears it, so a read-only observer is numerically inert. `Rodas5P`
+rebuilds its Jacobian every step and is indifferent to the flag; `FBDF` with the flag
+raised restarts at order one on every step, and after an event it restarts at order one,
+hence the forced small step. `solve` takes a policy through `integrator_policy`; without
 one it uses `default_policy()`, whose linear solver is the mesh's (§15.9).
 
 ### 15.5.2 The W matrix and the stage solves
@@ -498,7 +502,8 @@ recorders bisect the same margin to close a step the event cuts (§16).
 controller's smallest factor, when
 
 - it is **inadmissible** (`inadmissible`): a live component mass more negative
-  than its absolute tolerance; a live cell at or below absolute zero (its
+  than its absolute tolerance (a gas in the pores has a rule of its own below); a
+  live cell at or below absolute zero (its
   energy state at or below the value of zero kelvin at its masses,
   `below_absolute_zero`); on a moving mesh a live cell that is not valid, the
   Jacobian determinant of its map not positive at one of its corners
@@ -508,10 +513,18 @@ controller's smallest factor, when
   the raw state, never through a guard: the trial clamp keeps such a state
   evaluable, and this test keeps it from being accepted;
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
-  trial divisor floor plus its mass/thermal/geometry uncertainty, or violates
-  its current negative-gas-pressure budget, or a reconstructed boundary pressure
-  is negative (a cell whose region holds no gas, §12.8.4, has no pore state and is
-  not tested);
+  trial divisor floor plus its mass/thermal/geometry uncertainty, or a
+  reconstructed boundary pressure is negative (a cell whose region holds no gas,
+  §12.8.4, has no pore state and is not tested);
+- in such a cell the mass of a gas $j$ lies below $-\min(\delta_j,\mathrm{atol}_j)$, its
+  share of the pressure budget at the proposed state or at the initial one, **and**
+  the gas's deficit over the mesh $N_j$ (§9.10.2) exceeds
+
+  $$
+  \min\Big(\big(1+\max(\mathrm{rtol},10^{-2})\big)\,N_j^{\text{last}},\ \sum_i\mathrm{atol}_{j,i}\Big),
+  $$
+
+  with $N_j^{\text{last}}$ that of the state the step starts from;
 - an algebraic row's scaled residual exceeds one (`constraint_residual`):
 
   $$
@@ -564,13 +577,21 @@ the step fell below `dtmin`.
 
 A fixed-step solve (`adaptive = false`) never reaches the domain test; the step
 observer holds each accepted state to admissibility and ends the solve with
-`ReturnCode.Failure` at the first inadmissible one. The counts are in
-`sol.statistics`: `domain_rejections` and `largest_constraint_residual` (one or
-below passes; zero for a fixed-step solve), beside the integrator's accepted
-and rejected steps, right-hand-side evaluations, Jacobians, linear solves and
-nonlinear failures, and the two counts of the split linear solve (§15.9), zero
+`ReturnCode.Failure` at the first inadmissible one. A fixed step whose linear solve
+or Newton iteration fails is not accepted, and with no shorter step to take the
+integrator ends the solve with `ReturnCode.ConvergenceFailure` at the state before it.
+The counts are in `sol.statistics`: `domain_rejections` and
+`largest_constraint_residual` (one or below passes; zero for a fixed-step solve),
+beside the accepted and rejected steps, right-hand-side evaluations, Jacobians, linear
+solves and nonlinear failures, and the two counts of the split linear solve (§15.9), zero
 under any other: `linear_products`, its products with $W$, and
-`whole_factorizations`, the matrices it factored whole.
+`whole_factorizations`, the matrices it factored whole. Every step attempted is counted
+once, in one of three: `accepted`; `nonlinear_failures`, the steps refused because their
+Newton iteration failed, a failed linear solve within it included; and `rejected`, every
+other step refused, by the error test, by the domain test, or under a method without a
+Newton iteration because a linear solve failed. The integrator's own `nreject` leaves the
+last out, so the package takes the number of steps the integrator attempted less those it
+accepted and those whose Newton iteration failed.
 
 ### 15.5.5 The Newton-failure step cap
 
@@ -927,8 +948,8 @@ solve, with the diagonal, and copies each fresh $W$ into a matrix of that
 structure. An entry outside the union that counts grows it. The union only grows,
 so its size alone tells the factorization that the structure changed, and the
 growths stop once every entry that counts has appeared. A $W$ that stores part of the
-prototype's entries, as the integrator forms one for a mass matrix without a method of
-its own, is taken as it is by a filter that keeps its copy of the structure; an entry
+prototype's entries, as one formed by a sparse broadcast stores only those that compute
+to nonzero, is taken as it is by a filter that keeps its copy of the structure; an entry
 outside the prototype is an error, and so is a $W$ with another number of stored entries
 under the default split solve, whose filter reads $W$'s own structure (below).
 
@@ -1056,8 +1077,11 @@ beside a $W$ of 9.5 MB.
 Where the factorization is singular (the whole union's, under the split), or the
 right-hand side is not finite, each of the three structured solvers fills the solution
 with NaN and returns `Infeasible` (UMFPACK's singular factor is not
-back-solved). The integrator reads no return code; a solution that is not finite
-is the failure signal it sees, and it rejects the step.
+back-solved). The integrator reads that code. `Rodas5P` refuses the step at the first
+linear solve that fails, without an error estimate. Under `KenCarp4` and `FBDF` the Newton
+iteration fails: it starts again on a fresh Jacobian where the one it held was of an
+earlier step, and otherwise the step is refused. A refused step is taken again, shorter;
+at a fixed step the solve ends (§15.5.4).
 
 On a reacting deck most of the entries that reach $W$ are products of a rate and a
 mass far below anything the solve resolves, and a union of every nonzero would

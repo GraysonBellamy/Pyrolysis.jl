@@ -2085,7 +2085,8 @@ function setup(
         use_ale,
     )
     check=DomainCheck(cp)
-    _porosity_out(check, ws.derived, gas) && throw(ArgumentError(check.monitor.message))
+    (_porosity_out(check, ws.derived, gas) || _negative_gas_out(check, ws.derived, gas)) &&
+        throw(ArgumentError(check.monitor.message))
     margin, cell = transport_margin(check, ws.derived, gas)
     margin < 0 &&
         throw(ArgumentError("cell $cell starts outside the declared transport domain"))

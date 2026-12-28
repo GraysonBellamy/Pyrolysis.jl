@@ -1301,7 +1301,7 @@ _step_from(steps, t) = steps[findfirst(s -> s[1] == t, steps)]
 end
 
 # The two runs are the same step for step up to the first event, where the
-# heuristic restart proposes its initial-step estimate in place of the step
+# heuristic restart proposes the integrator's initial step in place of the step
 # the solver would carry through it.
 @testset "the heuristic restart replaces the step the solver would keep after an event" begin
     kept, kept_steps =

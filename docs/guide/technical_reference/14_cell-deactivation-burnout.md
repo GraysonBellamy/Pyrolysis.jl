@@ -693,7 +693,8 @@ rows and checks the result:
    returns `:inconsistent`;
 4. admissibility (`inadmissible`, §15.5.4) with every live cell, the receiver
    included, held to its own mass tolerances, which are those the domain test
-   applies to every later proposal, and under gas transport a porosity in
+   applies to every later proposal, the gases in the pores apart, whose deficit over
+   the mesh a transfer does not raise (§9.10.2), and under gas transport a porosity in
    $[0,1]$ within the skeletal volume of the mass tolerances and every cell
    inside its transport domain (§9.3.3), whose event sees only a crossing; a
    failure returns `:inadmissible`.
@@ -709,12 +710,12 @@ Each status has one consequence:
 | `:inadmissible` | `terminate!(…, ReturnCode.Failure)` | the state after deactivating cells is inadmissible |
 
 The restart after a transfer is the integrator policy's (§15.5.1): the default
-`:heuristic` restart proposes the integrator's own initial-step estimate at the
-state the event left (`auto_dt_reset!`, two right-hand-side evaluations);
-`:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s; `:solver_chosen` keeps the
-integrator's proposal. A transfer moves the receiver off the quasi-steady
-profiles of its neighbours, so a restart from the step the integrator was
-taking before the event would start far from the solution.
+`:heuristic` restart proposes the integrator's own initial step at the state the
+event left (`auto_dt_reset!`), $10^{-6}$ s where the state has algebraic rows and an
+estimate elsewhere; `:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s;
+`:solver_chosen` keeps the integrator's proposal. A transfer moves the receiver off
+the quasi-steady profiles of its neighbours, so a restart from the step the
+integrator was taking before the event would start far from the solution.
 
 The located event writes no extra saved state (`save_positions = (false,
 false)`); the integrator applies an event before it saves the state of the step
@@ -864,6 +865,8 @@ A solve ends in one of these ways:
 | on a fixed mesh of more dimensions, the K-orthogonality defect of the gas transport, where its direction changes with the state, exceeded 1° at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | on a moving mesh of two dimensions with gas transport, the largest dropped share $\eta_{\text{dr}}$ of a face exceeded `DROPPED_CONDUCTANCE_LIMIT` $=0.3$, or the alternation of the rows from one column to the next `ROW_ALTERNATION_LIMIT` $=0.2$, at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
+| a fixed step left the physical domain, the state it was accepted at inadmissible (§15.5.4) | `:Failure` | `:none` | `false` |
+| the linear solve or the Newton iteration of a fixed step failed; the solve ends at the state before the step (§15.5.4) | `:ConvergenceFailure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
 The two ends with outcome `:invalid_cell` are told apart by the return code. The stop at the
@@ -976,7 +979,8 @@ The deactivation is coupled to the time integration only through its callbacks
    holds the merged cells' masses against its own absolute tolerance, which is
    what the domain test holds every later proposal to (§15.5.4); the event's
    admissibility check uses the same tolerances, so a state the event accepts is
-   one the integrator can continue from.
+   one the integrator can continue from. A gas in the pores is held to its deficit
+   over the mesh (§9.10.2), which the merge leaves as it was or lowers.
 3. **The restart is the policy's** (§14.3.5, §15.5.1).
 4. **Events and saved states.** A saved state is reconstructed under the mask of
    its time (§14.6); a solve that ends at an event saves its last state.

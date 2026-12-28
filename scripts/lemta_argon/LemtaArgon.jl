@@ -300,7 +300,7 @@ function load_temperature(name::AbstractString; root = lemta_argon_data())
                 push!(cuts[j], (t[i], Inf))
                 push!(
                     notes,
-                    @sprintf("%d mm: glue line, cut above 400 °C (from %g s)", mm, t[i])
+                    @sprintf("%d mm: glue line, cut above 400 °C (from %g s)", mm, t[i]),
                 )
             end
         end

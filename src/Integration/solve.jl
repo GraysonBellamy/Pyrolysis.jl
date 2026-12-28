@@ -227,7 +227,9 @@ one outside the declared transport domain, or on a moving mesh of more than one
 dimension one no thicker than `min_thickness` or with a cell about to fold
 ([`CORNER_FRACTION_LIMIT`](@ref)); a fixed-step solve,
 which the domain test never sees, ends with `ReturnCode.Failure` at the
-first accepted state that is inadmissible. A solve that fails ends on the
+first accepted state that is inadmissible, and with
+`ReturnCode.ConvergenceFailure` at the state before a step whose linear solve or
+Newton iteration fails, which is not taken again. A solve that fails ends on the
 last state it accepted. Every call starts with every cell live and, in the inventory
 form, the caloric inversion from the set-up temperatures, so repeated
 integrations of one problem are bit-identical; every sparse factorization of a mesh
@@ -349,6 +351,7 @@ function _integrate(
                 ds=_derived(check, u, t)
                 ds===nothing && return -1
                 return _porosity_out(check, ds, setup.gas) ||
+                       _negative_gas_out(check, ds, setup.gas) ||
                        any(x->x<0, check.ws.contributions.surface_pressure_raw) ?
                        -1 : 0
             end
@@ -471,7 +474,7 @@ function _integrate(
     products, wholes = _split_counts(integrator)
     stats = SolverStatistics(
         accepted = s.naccept,
-        rejected = s.nreject,
+        rejected = _rejected_steps(integrator),
         rhs_evaluations = check.evaluations[],
         jacobians = s.njacs,
         linear_solves = s.nsolve,
@@ -503,6 +506,18 @@ function _integrate(
         outflow,
     )
     return _observed_solution(outputs, cp, raw, cells, ended, elapsed, stats)
+end
+
+# The steps the integrator attempted less those it accepted and those whose Newton
+# iteration failed (`nonlinear_failures`): the ones its error test and the domain test
+# refused, which it counts itself (`nreject`), and the ones a method without a Newton
+# iteration refused on a failed linear solve, which it does not count. Its loop numbers
+# a step before the error check that can end the solve, so a solve ended there, whose
+# time stops are still ahead, has numbered one step it did not attempt.
+function _rejected_steps(integrator)
+    attempted = integrator.iter - !isempty(integrator.opts.tstops)
+    stats = integrator.stats
+    return attempted - stats.naccept - stats.nnonlinconvfail
 end
 
 # The solution the output observer kept: its series at the output times, its
@@ -858,10 +873,10 @@ function thinnest_cell(u, layout::StateLayout, topo::MeshTopology)
     return e, 0
 end
 
-# Zero for an admissible state; otherwise the first live cell at or below
-# absolute zero, or -1 when the state is inadmissible otherwise.
+# Zero for an admissible state, the gases in the pores apart; otherwise the first
+# live cell at or below absolute zero, or -1 when the state is inadmissible otherwise.
 function _violation(u, layout, setup, abstol)
-    inadmissible(u, layout, setup, abstol) || return 0
+    inadmissible(u, layout, setup, abstol; pore_gas = false) || return 0
     cold = below_absolute_zero(u, layout, setup)
     return cold == 0 ? -1 : cold
 end
@@ -872,7 +887,8 @@ end
 # policy's flag rule. The domain test runs on adaptive steps only, so a
 # fixed-step solve records no residual and its accepted states are held to
 # admissibility here, a state whose residual raises a transport failure being
-# inadmissible.
+# inadmissible. A fixed step whose linear solve fails is not accepted: the
+# integrator ends the solve before it.
 function _observe!(integrator, m::ConstraintMonitor, cap::NewtonCap, policy, violation)
     m.largest = max(m.largest, m.last)
     if !integrator.opts.adaptive
@@ -1253,8 +1269,9 @@ end
 # there), then the consistent
 # sweep of the algebraic rows, the admissibility of the result (a merge's
 # receiver against its own mass tolerances, those the domain test applies to
-# the proposals after the event, and inside the transport domain, whose event
-# sees only a crossing), and the policy's restart step. A
+# the proposals after the event, a pore gas apart, whose negative inventory
+# over the mesh a transfer does not raise, and inside the transport domain,
+# whose event sees only a crossing), and the policy's restart step. A
 # sweep that leaves a velocity row above round-off or an inadmissible result
 # ends the solve with `ReturnCode.Failure`. The margin is tested for downward
 # crossings, and location takes a cell at its first crossing, so a cell under
@@ -1289,7 +1306,8 @@ function _deactivation_callback(cp::PreparedProblem, check::DomainCheck, policy)
                 return :inadmissible
             end
             left === nothing || return :inconsistent
-            inadmissible(u, layout, def.setup, check.abstol) && return :inadmissible
+            inadmissible(u, layout, def.setup, check.abstol; pore_gas = false) &&
+                return :inadmissible
             ds = _derived(check, u, t)
             ds === nothing && return :inadmissible
             _porosity_out(check, ds, def.setup.gas) && return :inadmissible

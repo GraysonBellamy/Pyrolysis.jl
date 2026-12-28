@@ -737,7 +737,7 @@ function _allocations(cp; t = 0.0)
     jacobian!(J, cp.jacobian, u, t)
     return (
         @allocated(residual!(du, u, cp.def, t, cp.ws)),
-        @allocated(jacobian!(J, cp.jacobian, u, t))
+        @allocated(jacobian!(J, cp.jacobian, u, t)),
     )
 end
 

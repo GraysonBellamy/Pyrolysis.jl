@@ -205,7 +205,10 @@ end
     @test all(u -> all(iszero, view(u, rows)), sol.raw_solution.u)
     @test all(iszero, sol.m[1:3, 1:10, :])
     @test all(iszero, sol.m[4, 11:end, :])
-    @test all(==(sol.m[4, 1, 1]), sol.m[4, 1, :])
+    # The board's mass is constant, to the rounding of the interpolation that gives an
+    # output between two steps.
+    board = sol.m[4, 1, :]
+    @test all(m -> abs(m - board[1]) <= 4eps(board[1]), board)
     kernel = find_kernel(GasTransportKernel, cp.def.kernels)
     @test findall(kernel.sealed) == collect(2:11)
     boundary = find_kernel(ThermalBoundaryKernel, cp.def.kernels)

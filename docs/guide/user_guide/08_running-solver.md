@@ -107,8 +107,9 @@ OrdinaryDiffEq algorithm together with two rules that belong to its contract.
 - **The restart rule** fixes the step proposed after an event that modifies the
   state (a deactivation, §8.9): `:solver_chosen` keeps the integrator's own
   proposal, `:forced_dt` proposes `DT_AFTER_EVENT = 1e-6` s, and `:heuristic`
-  proposes the integrator's initial-step estimate at the state the event left
-  (two right-hand-side evaluations).
+  proposes the integrator's initial step at the state the event left: 1e-6 s
+  where the state has algebraic rows (a moving mesh, `RADIATIVE_TRANSFER`), an
+  estimate from the right-hand side elsewhere (§11.3.1).
 - **The observer-flag rule** fixes what happens to the integrator's
   derivative-discontinuity flag, which the callback machinery raises before
   every callback: `:keep` leaves it raised, `:clear` clears it. Under either
@@ -145,11 +146,9 @@ How the methods differ in use:
 
 - **`Rodas5P`** (the default) is linearly implicit: it evaluates the colored
   Jacobian at every step and solves linear systems, with no Newton iteration
-  and therefore no Newton failures. Its heuristic restart rejects fewer steps
-  after an event than keeping the step and keeps the mass ledger closer than
-  either other restart. The verification suite runs on it, and the precompile
-  workloads compile it on lines, so on a line it is also the policy with the
-  shortest time to first solve.
+  and therefore no Newton failures. The verification suite runs on it, and the
+  precompile workloads compile it on lines, so on a line it is also the policy
+  with the shortest time to first solve.
 - **`FBDF`** reuses its Jacobian across steps and iterates Newton on each. It
   restarts at order one after an event, hence its forced small restart step;
   with the flag raised it would restart at order one on every step, hence the
@@ -293,7 +292,10 @@ function), which an adaptive integrator can otherwise step over.
 
 With `adaptive = false` the solve takes fixed steps of `dt`. The domain test
 below does not run on fixed steps; instead the solve ends with return code
-`:Failure` at the first accepted state that leaves the physical domain.
+`:Failure` at the first accepted state that leaves the physical domain. A fixed
+step whose linear solve fails, as where a boundary's surface solve fails in one of
+its stages (§15.10), is neither accepted nor retried: the solve ends with return
+code `:ConvergenceFailure` at the state before it.
 
 ### The domain test
 
@@ -302,19 +304,34 @@ Besides its error test, the integrator applies a **domain test**
 rejected, and the step cut by the controller's smallest factor, when
 
 - it is inadmissible: a live component mass more negative than its absolute
-  tolerance, a live cell at or below absolute zero, or on a moving mesh a live
+  tolerance (a gas in the pores has a rule of its own below), a live cell at or
+  below absolute zero, or on a moving mesh a live
   cell that is not valid (the Jacobian determinant of its map not positive at a
   corner; on a line, crossed nodes), on a moving meridian section a node whose
   radius lies below minus its position tolerance, or a non-positive
   cross-section area;
 - under gas transport a live cell's porosity leaves `[0, 1]` by more
   than the skeletal volume of its mass tolerances (outcome `:pore_closure`), a
-  pore gas is more negative than its pressure tolerance
-  (`:negative_gas_pressure`), or a reconstructed boundary pressure is negative
-  (`:negative_surface_pressure`);
+  pore gas is more negative than its pressure tolerance and its deficit over the
+  mesh has grown (`:negative_gas_pressure`, below), or a reconstructed boundary
+  pressure is negative (`:negative_surface_pressure`);
 - an algebraic row (a node velocity, a cell's multiplier, a radiative face flux,
   the cross-section area or its lateral rate) misses its own equation by more than
   `reltol` times the equation's scale plus the unknown's absolute tolerance.
+
+A gas mass slightly below zero is a step's error within its tolerance, and beside a
+vacuum nothing refills the cell. Its pressure falls further below zero as the cell
+heats or its pores close, and gas crosses to the cells where the pressure is lowest.
+None of that adds to the gas's **deficit**, its negative masses summed over the mesh,
+nor does an open face, a mesh that moves relative to the solid, a reaction or a
+merge. So a cell past its tolerance is refused only where the step has also raised
+the deficit by more than a hundredth of itself (or `reltol`, where that is larger), or
+past the sum of the gas's absolute tolerances. A phase change whose liquid lies below
+zero, a prescribed outflow
+(`MassFluxBC`) and a mass sink can raise it with no error of the step: where they take
+gas a cell does not hold, the steps shrink and the solve ends with
+`:negative_gas_pressure`, or at `maxiters`. A gas below zero is reported at zero
+pressure.
 
 The test is part of every policy and has no keyword. Its counters are in
 `solution.statistics`: `domain_rejections` (the proposals it rejected) and
@@ -1141,6 +1158,7 @@ Common return codes:
 | `:Success` | Integrated to `tspan[2]` | — |
 | `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), a live cell about to fold on a moving mesh of two or three dimensions (`:invalid_cell`, §6.8.4), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's two-point flux past a limit on a mesh of two or three dimensions (`:misaligned`, §6.8.4: on a fixed mesh a flux direction more than 1° off the line of a face's flux, on a moving one a dropped conductance above 0.3 or rows that alternate by a slope above 0.2) or a callback of yours (`:none`) | Read `solution.outcome`; lower `min_thickness` if the stop is premature; for `:invalid_cell` see §15.8.1 and for `:misaligned` §15.1.1 |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
+| `:ConvergenceFailure` | The linear solve or the Newton iteration of a fixed step (`adaptive = false`) failed; the step is not retried, and the solve ends at the state before it | Read the warning that names the transport failure, if there is one (§15.10); take adaptive steps, or a shorter `dt` |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
 | `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3); a boundary's surface solve that fails in every proposal ends a solve so too (§5.5) | Read the warning that names the cell, the node or the transport failure; check the problem before lowering `dtmin` |
 
@@ -1150,18 +1168,21 @@ other outcomes of `:Terminated`, for `:Failure`, and for a termination by your o
 callback. `completed(solution)` is the strict test, `:Success` only. A failed solve ends on the last state it
 accepted, which is saved.
 
-`solution.statistics` holds the solve's counters: `accepted` and `rejected`
-steps, `rhs_evaluations`, `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections`, `transport_rejections` (the evaluations of the residual and
-of its Jacobian in which a face's transport solve failed, each of which rejected
-its step, §5.5), `largest_constraint_residual`,
+`solution.statistics` holds the solve's counters. Every step attempted is counted once:
+as `accepted`, as one of the `nonlinear_failures` (refused because its Newton iteration
+failed, under `kencarp4_policy` or `fbdf_policy`), or as `rejected` (refused by the error
+test, by the domain test, or under `Rodas5P` because a linear solve failed). Beside them
+stand `rhs_evaluations`, `jacobians`, `linear_solves`, `domain_rejections`,
+`transport_rejections` (the evaluations of the residual and of its Jacobian in which a
+face's transport solve failed, each of which refused its step unless a Newton
+iteration started again past it, §5.5), `largest_constraint_residual`,
 `invocations` (the deactivation callback's invocations that deactivated cells),
 and two counts of the split linear solve (`SplitUMFPACK`, §11.4), zero under any
 other: `linear_products`, its products with the integrator's matrix `W`, and
 `whole_factorizations`, the matrices it factored whole.
 `solution.solve_time` is the wall time in seconds. For `:Failure`,
-`:MaxIters` or `:DtLessThanMin`, see the troubleshooting guidance in
-Chapter 15.
+`:ConvergenceFailure`, `:MaxIters` or `:DtLessThanMin`, see the troubleshooting
+guidance in Chapter 15.
 
 ---
 

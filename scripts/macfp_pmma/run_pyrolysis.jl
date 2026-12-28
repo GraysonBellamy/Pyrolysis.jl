@@ -154,7 +154,7 @@ function run_set(deck; tga_only = false, cells_per_mm = 20)
                 sol.solve_time,
                 events_row(sol),
                 stats_row(sol)
-            )
+            ),
         )
         flush(io)
     end

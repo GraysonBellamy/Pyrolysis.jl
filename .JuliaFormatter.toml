@@ -1,7 +1,7 @@
 # JuliaFormatter configuration for Pyrolysis.jl
 #
-# Format the codebase:   julia --project=test scripts/format.jl
-# Verify only (CI):       julia --project=test scripts/format.jl --check
+# Format the codebase:   julia --project=scripts scripts/format.jl
+# Verify only (CI):       julia --project=scripts scripts/format.jl --check
 #
 # Conservative default style — minimal semantic risk, tracks JuliaFormatter
 # defaults except for the knobs pinned below.

@@ -275,6 +275,26 @@ end
     @test half(-1e-12)≈half(0.0) rtol=1e-12
 end
 
+@testset "a downstream cell that holds no gas takes the flux's derivative from below" begin
+    # A downstream end enters the mean pressure of its half at max(P,0), so the
+    # flux has a kink where the cell is empty: its derivative there is the one
+    # from below, whatever the partials the pressure carries, in either cell
+    # order.
+    for λ in (0.0, 1e-6, 1e-4), reverse in (false, true)
+        flux(P) =
+            reverse ? _lumped(P, 1e5, 300.0, 600.0, 1e-3, 4e-4, λ, λ, 1e-9, 1e-9) :
+            _lumped(1e5, P, 300.0, 600.0, 1e-3, 4e-4, λ, λ, 1e-9, 1e-9)
+        below=ForwardDiff.derivative(flux, -1e-6)
+        above=ForwardDiff.derivative(flux, 1e-6)
+        @test !isapprox(below, above; rtol = 1e-2)
+        for seed in ((1.0, 0.0), (-1.0, 0.0), (-1.0, 2.0), (1.0, -2.0))
+            n=flux(ForwardDiff.Dual(0.0, seed...))
+            @test ForwardDiff.value(n)==flux(0.0)
+            @test collect(ForwardDiff.partials(n))≈below .* collect(seed) rtol=1e-9
+        end
+    end
+end
+
 @testset "a half that conducts nothing beside a viscous half passes nothing" begin
     exact=0
     evaluated=0

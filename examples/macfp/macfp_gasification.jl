@@ -305,7 +305,7 @@ function summary_plot(sols, out_dir::AbstractString)
                 sol.t,
                 sol.extras.total_mass .* A_SAMPLE_M2 .* 1000,
                 lw = 2,
-                label = @sprintf("%g mm", th)
+                label = @sprintf("%g mm", th),
             )
         end
         push!(panels, p)
@@ -329,7 +329,7 @@ function summary_plot(sols, out_dir::AbstractString)
                 sol.t,
                 sol.extras.surface_mass_flux .* 1000,
                 lw = 2,
-                label = @sprintf("%g mm", th)
+                label = @sprintf("%g mm", th),
             )
         end
         push!(panels, p)
@@ -384,7 +384,7 @@ function summary_plot(sols, out_dir::AbstractString)
                 sol.t,
                 sol.extras.thickness_history .* 1000,
                 lw = 2,
-                label = @sprintf("%g mm", th)
+                label = @sprintf("%g mm", th),
             )
         end
         push!(panels, p)

@@ -241,7 +241,7 @@ function regression(a)
     say("relative residual", @sprintf("%.3e (bound %.0e)", relres, RELATIVE_RESIDUAL_BOUND))
     relres <= RELATIVE_RESIDUAL_BOUND || push!(
         differences,
-        @sprintf("relative residual %.3e above %.0e", relres, RELATIVE_RESIDUAL_BOUND)
+        @sprintf("relative residual %.3e above %.0e", relres, RELATIVE_RESIDUAL_BOUND),
     )
 
     # The unit costs at the last state
