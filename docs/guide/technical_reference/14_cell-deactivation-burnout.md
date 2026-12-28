@@ -693,7 +693,8 @@ rows and checks the result:
    returns `:inconsistent`;
 4. admissibility (`inadmissible`, §15.5.4) with every live cell, the receiver
    included, held to its own mass tolerances, which are those the domain test
-   applies to every later proposal, and under gas transport a porosity in
+   applies to every later proposal, the gases in the pores apart, whose deficit over
+   the mesh a transfer does not raise (§9.10.2), and under gas transport a porosity in
    $[0,1]$ within the skeletal volume of the mass tolerances and every cell
    inside its transport domain (§9.3.3), whose event sees only a crossing; a
    failure returns `:inadmissible`.
@@ -976,7 +977,8 @@ The deactivation is coupled to the time integration only through its callbacks
    holds the merged cells' masses against its own absolute tolerance, which is
    what the domain test holds every later proposal to (§15.5.4); the event's
    admissibility check uses the same tolerances, so a state the event accepts is
-   one the integrator can continue from.
+   one the integrator can continue from. A gas in the pores is held to its deficit
+   over the mesh (§9.10.2), which the merge leaves as it was or lowers.
 3. **The restart is the policy's** (§14.3.5, §15.5.1).
 4. **Events and saved states.** A saved state is reconstructed under the mask of
    its time (§14.6); a solve that ends at an event saves its last state.

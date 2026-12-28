@@ -1227,6 +1227,30 @@ is posed on nonnegative pressures and the boundary solves on nonnegative
 compositions, so these read the guarded pressures, as do the reported
 pressures, within the bound above.
 
+A negative inventory within its tolerance is a step's local error, and the motion
+that follows does not always bring it back: beside a vacuum the boundary gives
+nothing, and at a fixed $m_j$ the pressure $m_jRT/(M_j\phi V)$ falls as the cell heats
+or its pores close. Across the interior faces gas flows to the cells where the
+pressure is lowest, so a deficit moves away from them, from the hot cells to the cold
+ones, and a viscous flow carries a species' deficit downstream to an open face, which
+lets none of it out. None of this changes the deficit of the mesh,
+
+$$
+N_j=\sum_i\max(-m_{j,i},0),
+$$
+
+which no exchange between two cells raises: the species flux of a face is
+$\alpha m_{j,l}-\beta m_{j,r}$ with $\alpha,\beta\ge0$, or is drawn from a donor's positive
+part. An open face, the relative flux of a moving mesh, a reaction and a merge do not
+raise it either. The domain test (§15.5.4) therefore refuses a gas mass past its budget
+only where $N_j$ has grown by more than a hundredth of itself, or the relative tolerance
+where that is larger, so that a cell heated beside a vacuum keeps an
+admissible continuation, and never admits an $N_j$ above
+$\sum_i\mathrm{atol}_{j,i}$. Three motions raise $N_j$ without an error of the step: a phase
+change whose liquid lies below zero, whose signed activity draws the vapour down with
+it (§6.7.3), a prescribed outflow, and a mass sink. The test refuses these as it refuses
+an error.
+
 This controls a local error estimate, not accumulated global solution error.
 Mesh refinement and comparisons with tighter tolerances remain necessary as
 pores evolve. In particular, nominal porosity in a dense melt is material

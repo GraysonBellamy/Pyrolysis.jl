@@ -225,7 +225,8 @@ const _configurations = (
 )
 
 # Allocations of one residual, one colored Jacobian and one domain test after
-# warm-up, measured inside a function.
+# warm-up, and of a domain test where a gas lies below zero within its tolerance,
+# measured inside a function.
 function _allocations(cp)
     u = copy(cp.u0)
     du = similar(u)
@@ -238,7 +239,11 @@ function _allocations(cp)
     r = @allocated residual!(du, u, cp.def, 1.0, cp.ws)
     j = @allocated jacobian!(J, cp.jacobian, u, 1.0)
     d = @allocated check(u, nothing, 1.0)
-    return r, j, d
+    row = mass_index(cp.def.layout, 3, length(cp.def.setup.material.components))
+    u[row] = -0.5 * cp.abstol[row]
+    refused = check(u, nothing, 1.0)
+    g = @allocated check(u, nothing, 1.0)
+    return r, j, d, refused ? typemax(g) : g
 end
 
 @testset "allocations: $(name), $(energy) form" for name in keys(_configurations),
@@ -251,10 +256,11 @@ end
         corr.initial_shift .= 0.5 .* corr.initial_gain
         slot_gains!(corr)
     end
-    r, j, d = _allocations(cp)
+    r, j, d, g = _allocations(cp)
     @test r == 0
     @test j <= JACOBIAN_BUDGET
     @test d == 0
+    @test g == 0
     # The measured state moves the mesh relative to the solid at every
     # interior node.
     name === :equidistribution && @test count(!iszero, cp.ws.derived.c) == N_CELLS - 1

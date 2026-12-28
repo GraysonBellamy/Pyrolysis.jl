@@ -27,10 +27,10 @@
 # temperature at K = 1000 per second, which leaves the wet zone at
 # T_b and the second phase of the problem out. In c the pores start with
 # vapour alone at 1 atm, and the air, absent but for round-off, is held only
-# to the solve's tolerance on the cell's mass: at a relative tolerance of 1e-6
-# it sits near −0.2 Pa in the cell at the face, close to the −0.5 Pa the
-# domain test allows a gas, and in the enthalpy form a step takes it past
-# that. Just behind the front, where a cell's last water passes the knee of
+# to its share of the pressure tolerance: at a relative tolerance of 1e-6 the
+# vapour's stream sweeps the little of it that lies below zero to the cell at the
+# face, where it comes to about −1 Pa in the enthalpy form. Just behind the
+# front, where a cell's last water passes the knee of
 # the law's vanishing factor, the temperature follows the solve's tolerance
 # closely only from 1e-9. Member c therefore solves at 1e-9, the others at
 # 1e-6.

@@ -562,7 +562,8 @@ cell at or below absolute zero, on a moving mesh a cell whose map has a
 non-positive Jacobian determinant at a corner, crossed nodes on a line, a
 non-positive cross section),
 when under gas transport a cell's porosity leaves `[0, 1]` by more
-than its mass tolerances allow, or when an algebraic row's residual exceeds
+than its mass tolerances allow or the step takes a pore gas further below zero
+than its pressure tolerance (§8.3), or when an algebraic row's residual exceeds
 `reltol` times its own equation's scale plus its unknown's absolute
 tolerance. After more than 50 consecutive constraint rejections
 (`MAX_CONSTRAINT_REJECTIONS`) the solve ends with `:Failure` and a warning. The largest

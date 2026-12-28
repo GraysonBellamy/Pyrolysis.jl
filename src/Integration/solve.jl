@@ -349,6 +349,7 @@ function _integrate(
                 ds=_derived(check, u, t)
                 ds===nothing && return -1
                 return _porosity_out(check, ds, setup.gas) ||
+                       _negative_gas_out(check, ds, setup.gas) ||
                        any(x->x<0, check.ws.contributions.surface_pressure_raw) ?
                        -1 : 0
             end
@@ -858,10 +859,10 @@ function thinnest_cell(u, layout::StateLayout, topo::MeshTopology)
     return e, 0
 end
 
-# Zero for an admissible state; otherwise the first live cell at or below
-# absolute zero, or -1 when the state is inadmissible otherwise.
+# Zero for an admissible state, the gases in the pores apart; otherwise the first
+# live cell at or below absolute zero, or -1 when the state is inadmissible otherwise.
 function _violation(u, layout, setup, abstol)
-    inadmissible(u, layout, setup, abstol) || return 0
+    inadmissible(u, layout, setup, abstol; pore_gas = false) || return 0
     cold = below_absolute_zero(u, layout, setup)
     return cold == 0 ? -1 : cold
 end
@@ -1253,8 +1254,9 @@ end
 # there), then the consistent
 # sweep of the algebraic rows, the admissibility of the result (a merge's
 # receiver against its own mass tolerances, those the domain test applies to
-# the proposals after the event, and inside the transport domain, whose event
-# sees only a crossing), and the policy's restart step. A
+# the proposals after the event, a pore gas apart, whose negative inventory
+# over the mesh a transfer does not raise, and inside the transport domain,
+# whose event sees only a crossing), and the policy's restart step. A
 # sweep that leaves a velocity row above round-off or an inadmissible result
 # ends the solve with `ReturnCode.Failure`. The margin is tested for downward
 # crossings, and location takes a cell at its first crossing, so a cell under
@@ -1289,7 +1291,8 @@ function _deactivation_callback(cp::PreparedProblem, check::DomainCheck, policy)
                 return :inadmissible
             end
             left === nothing || return :inconsistent
-            inadmissible(u, layout, def.setup, check.abstol) && return :inadmissible
+            inadmissible(u, layout, def.setup, check.abstol; pore_gas = false) &&
+                return :inadmissible
             ds = _derived(check, u, t)
             ds === nothing && return :inadmissible
             _porosity_out(check, ds, def.setup.gas) && return :inadmissible

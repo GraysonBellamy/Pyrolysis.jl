@@ -302,19 +302,34 @@ Besides its error test, the integrator applies a **domain test**
 rejected, and the step cut by the controller's smallest factor, when
 
 - it is inadmissible: a live component mass more negative than its absolute
-  tolerance, a live cell at or below absolute zero, or on a moving mesh a live
+  tolerance (a gas in the pores has a rule of its own below), a live cell at or
+  below absolute zero, or on a moving mesh a live
   cell that is not valid (the Jacobian determinant of its map not positive at a
   corner; on a line, crossed nodes), on a moving meridian section a node whose
   radius lies below minus its position tolerance, or a non-positive
   cross-section area;
 - under gas transport a live cell's porosity leaves `[0, 1]` by more
   than the skeletal volume of its mass tolerances (outcome `:pore_closure`), a
-  pore gas is more negative than its pressure tolerance
-  (`:negative_gas_pressure`), or a reconstructed boundary pressure is negative
-  (`:negative_surface_pressure`);
+  pore gas is more negative than its pressure tolerance and its deficit over the
+  mesh has grown (`:negative_gas_pressure`, below), or a reconstructed boundary
+  pressure is negative (`:negative_surface_pressure`);
 - an algebraic row (a node velocity, a cell's multiplier, a radiative face flux,
   the cross-section area or its lateral rate) misses its own equation by more than
   `reltol` times the equation's scale plus the unknown's absolute tolerance.
+
+A gas mass slightly below zero is a step's error within its tolerance, and beside a
+vacuum nothing refills the cell. Its pressure falls further below zero as the cell
+heats or its pores close, and gas crosses to the cells where the pressure is lowest.
+None of that adds to the gas's **deficit**, its negative masses summed over the mesh,
+nor does an open face, a mesh that moves relative to the solid, a reaction or a
+merge. So a cell past its tolerance is refused only where the step has also raised
+the deficit by more than a hundredth of itself (or `reltol`, where that is larger), or
+past the sum of the gas's absolute tolerances. A phase change whose liquid lies below
+zero, a prescribed outflow
+(`MassFluxBC`) and a mass sink can raise it with no error of the step: where they take
+gas a cell does not hold, the steps shrink and the solve ends with
+`:negative_gas_pressure`, or at `maxiters`. A gas below zero is reported at zero
+pressure.
 
 The test is part of every policy and has no keyword. Its counters are in
 `solution.statistics`: `domain_rejections` (the proposals it rejected) and

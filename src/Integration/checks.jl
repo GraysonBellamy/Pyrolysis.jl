@@ -3,7 +3,7 @@
 # ============================================================================
 
 """
-	inadmissible(u, layout, setup, abstol) -> Bool
+	inadmissible(u, layout, setup, abstol; pore_gas = true) -> Bool
 
 Whether the state `u` lies outside the physical domain: a live component mass
 more negative than its absolute tolerance, a live cell at or below absolute
@@ -19,18 +19,23 @@ Each live cell is held to its own tolerances, a merge's receiver included:
 it holds the merged cells' masses against its own `abstol`, which is what the
 domain test holds every later proposal to ([`DomainCheck`](@ref)), so a state
 after an event that this test accepts is one the integrator can continue
-from.
+from. With `pore_gas = false` the masses of the gases in the pores are left
+out: the domain test judges those by a gas's negative inventory over the mesh
+([`DomainCheck`](@ref)), which an event does not raise.
 """
 function inadmissible(
     u::AbstractVector,
     layout::StateLayout{NC},
     setup,
-    abstol::Vector{Float64},
+    abstol::Vector{Float64};
+    pore_gas::Bool = true,
 ) where {NC}
     topo = setup.topology
+    gases = _pore_gases(setup.material.components, setup.gas)
     @inbounds for i = 1:n_cells(layout)
         layout.mask[energy_index(layout, i)] || continue
         for j = 1:NC
+            pore_gas || !(gases[j] && holds_gas(setup.mask, i)) || continue
             k = mass_index(layout, i, j)
             u[k] < -abstol[k] && return true
         end
@@ -42,6 +47,12 @@ function inadmissible(
     has_chi(layout) && u[area_index(layout)] <= 0 && return true
     return below_absolute_zero(u, layout, setup) != 0
 end
+
+# Which components are gases that move through the pores, one flag each. The
+# components differ in type, so the loops over the cells read these flags:
+# indexing the tuple of components at run time would dispatch at every cell.
+@inline _pore_gases(components::Tuple, ::NoGasTransport) = map(_ -> false, components)
+@inline _pore_gases(components::Tuple, ::GasTransport) = map(is_gas, components)
 
 # The corner positions of cell `i` in the state `u` of a moving mesh.
 @inline _state_corners(u, layout::StateLayout, topo::MeshTopology{D}, i::Int) where {D} =
@@ -172,8 +183,9 @@ end
 """
 	MAX_CONSTRAINT_REJECTIONS
 
-Consecutive steps rejected on a constraint residual, the pore volume or a
-boundary pressure after which the solve ends with `ReturnCode.Failure`.
+Consecutive steps rejected on a constraint residual, the pore volume, a gas
+below zero or a boundary pressure after which the solve ends with
+`ReturnCode.Failure`.
 """
 const MAX_CONSTRAINT_REJECTIONS = 50
 
@@ -186,12 +198,21 @@ const _ErrorTestWrapper = FunctionWrapper{Bool,Tuple{}}
 The integrator's `isoutofdomain` test. A proposed state is rejected, and the
 step shrunk by the controller's minimum factor, when
 
-- it is [`inadmissible`](@ref), a live cell at or below absolute zero
-  included (recorded in the monitor, so a solve that cannot pass it says
-  so);
+- it is [`inadmissible`](@ref), the gases in the pores apart, a live cell at
+  or below absolute zero included (recorded in the monitor, so a solve that
+  cannot pass it says so);
 - a gas-bearing cell lacks resolved physical pore volume above twice the
-  divisor floor plus its mass/thermal/geometry uncertainty, or violates its
-  current negative-gas-pressure budget;
+  divisor floor plus its mass/thermal/geometry uncertainty;
+- a gas mass of such a cell lies below zero by more than its share of the
+  pressure tolerance, at the proposed state or at the initial one (its
+  absolute tolerance), and the gas's negative inventory, its negative masses
+  summed over the mesh, exceeds the smaller of the inventory of the state the
+  step starts from, plus a hundredth of itself (or `rtol`, where that is
+  larger), and the sum of the gas's absolute tolerances. The pressure of a
+  fixed negative mass falls as its cell heats or its pores close, and gas
+  crosses to the cells where it is lowest, so a cell can pass its limit without
+  an error of any step, and no smaller step would keep it from there; the
+  inventory does not grow by any of it;
 - a reconstructed boundary pressure is negative;
 - the residual's evaluation raises a `TransportFailure`, a face's transport
   solve having no qualified root there;
@@ -205,8 +226,8 @@ it after the error estimate, and a step it rejects is cut by the controller's
 smallest factor, so a proposal the error test rejects is left to that test
 and its controller's own cut. The residual is evaluated once per tested
 state. After more than `max_consecutive` consecutive rejections on the pore
-volume, the boundary pressure or a constraint the state is accepted and the
-monitor marked failed, and the step observer ends the solve.
+volume, a gas below zero, the boundary pressure or a constraint the state is
+accepted and the monitor marked failed, and the step observer ends the solve.
 
 The end of the declared transport domain is not a rejection: the solve ends
 there, at the crossing located by an event on [`transport_margin`](@ref),
@@ -233,6 +254,7 @@ struct DomainCheck{D<:ResidualDefinition,W<:ResidualWorkspace,M<:DerivedState,A<
     read_margin::Base.RefValue{Tuple{Float64,Int}}
     mapped::M
     materials::A
+    accepted::Base.RefValue{Vector{Float64}}
 end
 
 # The gas components' indices and molar masses. The components differ in type, so
@@ -281,6 +303,7 @@ function DomainCheck(cp; max_consecutive::Int = MAX_CONSTRAINT_REJECTIONS)
             def.setup.topology,
             _gas_frames(def.kernels),
         ),
+        Ref(Float64[]),
     )
 end
 
@@ -493,12 +516,14 @@ forget!(check::DomainCheck) = (check.time[] = NaN; check.read_valid[] = false; c
 	bind_error_test!(check::DomainCheck, integrator) -> check
 
 Read the error test of `integrator` (`accept_step_controller`) before
-testing a proposal; unbound, every proposal is tested.
+testing a proposal, and the state its step starts from; unbound, every
+proposal is tested, as after a state with no gas below zero.
 """
 function bind_error_test!(check::DomainCheck, integrator)
     check.error_test[] = _ErrorTestWrapper(
         () -> OrdinaryDiffEqCore.accept_step_controller(integrator, integrator.alg),
     )
+    check.accepted[] = integrator.uprev
     return check
 end
 
@@ -506,7 +531,7 @@ function (check::DomainCheck)(u, p, t)
     check.error_test[]() || return false
     layout, setup = check.def.layout, check.def.setup
     m = check.monitor
-    if inadmissible(u, layout, setup, check.abstol)
+    if inadmissible(u, layout, setup, check.abstol; pore_gas = false)
         m.cold = below_absolute_zero(u, layout, setup)
         m.cold_t = t
         _record_invalid_cell!(m, u, layout, setup.topology)
@@ -524,7 +549,7 @@ function (check::DomainCheck)(u, p, t)
         return _reject!(m)
     end
     ds, c = check.ws.derived, check.ws.contributions
-    if _porosity_out(check, ds, setup.gas)
+    if _porosity_out(check, ds, setup.gas) || _negative_gas_out(check, ds, setup.gas)
         m.consecutive+=1
         if m.consecutive>check.max_consecutive
             m.failed=true
@@ -667,15 +692,52 @@ function _porosity_out(check::DomainCheck, ds::DerivedState{NC}, ::GasTransport)
             check.monitor.message="cell $i: raw porosity $φ is outside the resolved pore domain (uncertainty $δφ)"
             return true
         end
-        ng=length(check.gas)
-        for k = 1:ng
-            j=check.gas[k]
+    end
+    return false
+end
+
+# Whether the state `ds` holds a gas too far below zero: in a cell the mass lies
+# below minus its share of the pressure tolerance, at this state or at the initial
+# one, and the gas's negative inventory over the mesh exceeds the smaller of that of
+# the state the step starts from, plus a hundredth of itself (or the relative
+# tolerance, where that is larger), and the sum of the gas's absolute tolerances. An
+# exchange between cells, an open face, the relative flux of a moving mesh, a reaction
+# and a merge do not raise the inventory. A phase change whose liquid lies below zero,
+# a prescribed outflow and a mass sink can, and are refused as a step's error is.
+@inline _negative_gas_out(check::DomainCheck, ds::DerivedState, ::NoGasTransport) = false
+function _negative_gas_out(
+    check::DomainCheck,
+    ds::DerivedState{NC},
+    ::GasTransport,
+) where {NC}
+    layout=check.def.layout
+    mat=check.def.setup.material
+    mask=check.def.setup.mask
+    accepted=check.accepted[]
+    ng=length(check.gas)
+    for k = 1:ng
+        j=check.gas[k]
+        before=after=allowed=0.0
+        # A dead cell holds no mass; its tolerance stays in the sum, since a merge
+        # leaves the inventory as it is.
+        for i = 1:n_cells(layout)
+            holds_gas(mask, i) || continue
+            row=mass_index(layout, i, j)
+            allowed+=check.abstol[row]
+            isempty(accepted) || (before-=min(accepted[row], 0.0))
+            ds.active[i] && (after-=min(ds.m[j, i], 0.0))
+        end
+        after>min(before*(1+max(check.reltol, 1e-2)), allowed) || continue
+        for i = 1:n_cells(layout)
+            ds.active[i] && holds_gas(mask, i) && ds.m[j, i]<0 || continue
+            ξ=ntuple(c->ds.m[c, i]/ds.V[i], Val(NC))
+            φ=1-skeletal_volume_fraction(ξ, ds.T[i], mat)
             budget=check.def.setup.reference.pressure_tolerance/ng*check.gas_masses[k]*φ*ds.V[i]/(
                 R_GAS*ds.T[i]
             )
-            if ds.m[j, i]<-budget
+            if ds.m[j, i]<-min(budget, check.abstol[mass_index(layout, i, j)])
                 check.monitor.outcome=:negative_gas_pressure
-                check.monitor.message="cell $i: gas :$(mat.components[j].name) exceeds the negative-pressure tolerance at its current pore state"
+                check.monitor.message="cell $i: gas :$(mat.components[j].name) lies below zero by more than its pressure tolerance"
                 return true
             end
         end

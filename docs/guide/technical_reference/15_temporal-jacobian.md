@@ -498,7 +498,8 @@ recorders bisect the same margin to close a step the event cuts (§16).
 controller's smallest factor, when
 
 - it is **inadmissible** (`inadmissible`): a live component mass more negative
-  than its absolute tolerance; a live cell at or below absolute zero (its
+  than its absolute tolerance (a gas in the pores has a rule of its own below); a
+  live cell at or below absolute zero (its
   energy state at or below the value of zero kelvin at its masses,
   `below_absolute_zero`); on a moving mesh a live cell that is not valid, the
   Jacobian determinant of its map not positive at one of its corners
@@ -508,10 +509,18 @@ controller's smallest factor, when
   the raw state, never through a guard: the trial clamp keeps such a state
   evaluable, and this test keeps it from being accepted;
 - a gas-bearing live cell lacks resolved physical pore volume above twice the
-  trial divisor floor plus its mass/thermal/geometry uncertainty, or violates
-  its current negative-gas-pressure budget, or a reconstructed boundary pressure
-  is negative (a cell whose region holds no gas, §12.8.4, has no pore state and is
-  not tested);
+  trial divisor floor plus its mass/thermal/geometry uncertainty, or a
+  reconstructed boundary pressure is negative (a cell whose region holds no gas,
+  §12.8.4, has no pore state and is not tested);
+- in such a cell the mass of a gas $j$ lies below $-\min(\delta_j,\mathrm{atol}_j)$, its
+  share of the pressure budget at the proposed state or at the initial one, **and**
+  the gas's deficit over the mesh $N_j$ (§9.10.2) exceeds
+
+  $$
+  \min\Big(\big(1+\max(\mathrm{rtol},10^{-2})\big)\,N_j^{\text{last}},\ \sum_i\mathrm{atol}_{j,i}\Big),
+  $$
+
+  with $N_j^{\text{last}}$ that of the state the step starts from;
 - an algebraic row's scaled residual exceeds one (`constraint_residual`):
 
   $$

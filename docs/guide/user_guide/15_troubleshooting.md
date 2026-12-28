@@ -435,7 +435,8 @@ smallest factor, when
   non-positive cross-section area;
 - under **lumped gas transport**, a live cell's porosity
   `1 − Σⱼ mⱼ/(ρⱼ(T) V)` lies outside `[0, 1]` by more than the skeletal volume of
-  its mass tolerances;
+  its mass tolerances, or a gas mass lies below zero by more than its pressure
+  tolerance and the gas's deficit over the mesh has grown (§8.3);
 - an **algebraic row's** scaled residual exceeds one: the node-velocity balance
   rows on a moving line, on more dimensions the cells' multiplier rows of either
   closure (§8.7) or the rows of a prescribed mesh velocity, the radiation rows under
@@ -970,11 +971,6 @@ progress bar unless `progress = true`.
   mass scale, and the exchange multiplies its integration error by `K`: at the default
   `reltol` the closures of a wet deck are the tolerance's, not a conservation defect.
   Read a closure at `reltol = 1e-8` or tighter (§4.14.4).
-- **The enthalpy form stops on the domain test.** A gas that starts absent, as the
-  air of a deck started at the boiling point or in steam, is held only to the cell's
-  mass tolerance and can go negative enough to fail the domain test. Tighten
-  `reltol`: the drying front of V-PC-04 started at the boiling point solves at
-  `1e-9`.
 - **The steps are many.** A wet deck takes about twice the steps of the same deck dried
   by a one-way reaction, and a larger `exchange_rate` takes more (1.29 times at `1e4`
   against the default). Raise `K` only where a convergence check asks for it.

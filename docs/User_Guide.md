@@ -7600,19 +7600,34 @@ Besides its error test, the integrator applies a **domain test**
 rejected, and the step cut by the controller's smallest factor, when
 
 - it is inadmissible: a live component mass more negative than its absolute
-  tolerance, a live cell at or below absolute zero, or on a moving mesh a live
+  tolerance (a gas in the pores has a rule of its own below), a live cell at or
+  below absolute zero, or on a moving mesh a live
   cell that is not valid (the Jacobian determinant of its map not positive at a
   corner; on a line, crossed nodes), on a moving meridian section a node whose
   radius lies below minus its position tolerance, or a non-positive
   cross-section area;
 - under gas transport a live cell's porosity leaves `[0, 1]` by more
   than the skeletal volume of its mass tolerances (outcome `:pore_closure`), a
-  pore gas is more negative than its pressure tolerance
-  (`:negative_gas_pressure`), or a reconstructed boundary pressure is negative
-  (`:negative_surface_pressure`);
+  pore gas is more negative than its pressure tolerance and its deficit over the
+  mesh has grown (`:negative_gas_pressure`, below), or a reconstructed boundary
+  pressure is negative (`:negative_surface_pressure`);
 - an algebraic row (a node velocity, a cell's multiplier, a radiative face flux,
   the cross-section area or its lateral rate) misses its own equation by more than
   `reltol` times the equation's scale plus the unknown's absolute tolerance.
+
+A gas mass slightly below zero is a step's error within its tolerance, and beside a
+vacuum nothing refills the cell. Its pressure falls further below zero as the cell
+heats or its pores close, and gas crosses to the cells where the pressure is lowest.
+None of that adds to the gas's **deficit**, its negative masses summed over the mesh,
+nor does an open face, a mesh that moves relative to the solid, a reaction or a
+merge. So a cell past its tolerance is refused only where the step has also raised
+the deficit by more than a hundredth of itself (or `reltol`, where that is larger), or
+past the sum of the gas's absolute tolerances. A phase change whose liquid lies below
+zero, a prescribed outflow
+(`MassFluxBC`) and a mass sink can raise it with no error of the step: where they take
+gas a cell does not hold, the steps shrink and the solve ends with
+`:negative_gas_pressure`, or at `maxiters`. A gas below zero is reported at zero
+pressure.
 
 The test is part of every policy and has no keyword. Its counters are in
 `solution.statistics`: `domain_rejections` (the proposals it rejected) and
@@ -10259,7 +10274,7 @@ the strict test, `:Success` only.
 | `:Terminated` | `:matrix_exhausted` | `false` | A cell's matrix occupancy reached `blend[2]` of a transport model without an `endpoint`; the solve ends at the crossing and warns naming the cell. A material that leaves no residue has burned through the cell: deactivate cells as they burn out, with a threshold above `blend[2]` (§10.1). An `endpoint` belongs to a cell that stays (§7.5.2). |
 | `:Terminated` | `:unsupported_endpoint_occupancy` | `false` | A cell below `blend[2]` holds more skeleton than its endpoint's `max_skeletal_occupancy`; the solve ends at the crossing and warns naming the cell. |
 | `:DtLessThanMin` | `:pore_closure` | `false` | The domain test kept rejecting a cell whose porosity left the resolved pore domain until the step fell below `dtmin`: its pore volume closed, or fell to its own mass, thermal and geometry uncertainty. Tighter tolerances resolve the second. |
-| `:DtLessThanMin` | `:negative_gas_pressure`, `:negative_surface_pressure` | `false` | The domain test kept rejecting a pore gas below its pressure tolerance, or a negative reconstructed boundary pressure. |
+| `:DtLessThanMin` | `:negative_gas_pressure`, `:negative_surface_pressure` | `false` | The domain test kept rejecting steps that take a pore gas further below zero than its pressure tolerance (§8.3), or a negative reconstructed boundary pressure. |
 | `:Failure` | `:none` | `false` | The state after an event was inadmissible (a receiver outside its own mass tolerances, crossed nodes, a cell at or below absolute zero, under gas transport a porosity outside `[0, 1]` or a cell outside its transport domain), or no consistent node velocities exist after it; the solve warns naming the event's time. |
 
 The state a solve ends on is always saved, whether or not `saveat` names its
@@ -10998,7 +11013,8 @@ cell at or below absolute zero, on a moving mesh a cell whose map has a
 non-positive Jacobian determinant at a corner, crossed nodes on a line, a
 non-positive cross section),
 when under gas transport a cell's porosity leaves `[0, 1]` by more
-than its mass tolerances allow, or when an algebraic row's residual exceeds
+than its mass tolerances allow or the step takes a pore gas further below zero
+than its pressure tolerance (§8.3), or when an algebraic row's residual exceeds
 `reltol` times its own equation's scale plus its unknown's absolute
 tolerance. After more than 50 consecutive constraint rejections
 (`MAX_CONSTRAINT_REJECTIONS`) the solve ends with `:Failure` and a warning. The largest
@@ -13812,7 +13828,8 @@ smallest factor, when
   non-positive cross-section area;
 - under **lumped gas transport**, a live cell's porosity
   `1 − Σⱼ mⱼ/(ρⱼ(T) V)` lies outside `[0, 1]` by more than the skeletal volume of
-  its mass tolerances;
+  its mass tolerances, or a gas mass lies below zero by more than its pressure
+  tolerance and the gas's deficit over the mesh has grown (§8.3);
 - an **algebraic row's** scaled residual exceeds one: the node-velocity balance
   rows on a moving line, on more dimensions the cells' multiplier rows of either
   closure (§8.7) or the rows of a prescribed mesh velocity, the radiation rows under
@@ -14347,11 +14364,6 @@ progress bar unless `progress = true`.
   mass scale, and the exchange multiplies its integration error by `K`: at the default
   `reltol` the closures of a wet deck are the tolerance's, not a conservation defect.
   Read a closure at `reltol = 1e-8` or tighter (§4.14.4).
-- **The enthalpy form stops on the domain test.** A gas that starts absent, as the
-  air of a deck started at the boiling point or in steam, is held only to the cell's
-  mass tolerance and can go negative enough to fail the domain test. Tighten
-  `reltol`: the drying front of V-PC-04 started at the boiling point solves at
-  `1e-9`.
 - **The steps are many.** A wet deck takes about twice the steps of the same deck dried
   by a one-way reaction, and a larger `exchange_rate` takes more (1.29 times at `1e4`
   against the default). Raise `K` only where a convergence check asks for it.
