@@ -107,8 +107,9 @@ OrdinaryDiffEq algorithm together with two rules that belong to its contract.
 - **The restart rule** fixes the step proposed after an event that modifies the
   state (a deactivation, §8.9): `:solver_chosen` keeps the integrator's own
   proposal, `:forced_dt` proposes `DT_AFTER_EVENT = 1e-6` s, and `:heuristic`
-  proposes the integrator's initial-step estimate at the state the event left
-  (two right-hand-side evaluations).
+  proposes the integrator's initial step at the state the event left: 1e-6 s
+  where the state has algebraic rows (a moving mesh, `RADIATIVE_TRANSFER`), an
+  estimate from the right-hand side elsewhere (§11.3.1).
 - **The observer-flag rule** fixes what happens to the integrator's
   derivative-discontinuity flag, which the callback machinery raises before
   every callback: `:keep` leaves it raised, `:clear` clears it. Under either
@@ -145,11 +146,9 @@ How the methods differ in use:
 
 - **`Rodas5P`** (the default) is linearly implicit: it evaluates the colored
   Jacobian at every step and solves linear systems, with no Newton iteration
-  and therefore no Newton failures. Its heuristic restart rejects fewer steps
-  after an event than keeping the step and keeps the mass ledger closer than
-  either other restart. The verification suite runs on it, and the precompile
-  workloads compile it on lines, so on a line it is also the policy with the
-  shortest time to first solve.
+  and therefore no Newton failures. The verification suite runs on it, and the
+  precompile workloads compile it on lines, so on a line it is also the policy
+  with the shortest time to first solve.
 - **`FBDF`** reuses its Jacobian across steps and iterates Newton on each. It
   restarts at order one after an event, hence its forced small restart step;
   with the flag raised it would restart at order one on every step, hence the

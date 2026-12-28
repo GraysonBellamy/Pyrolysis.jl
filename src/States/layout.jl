@@ -470,9 +470,10 @@ end
 
 The diagonal of the integrator's mass matrix, with the place of its nonzero
 entries in the Jacobian's stored values, filled when the first `W` is formed.
-The matrix is a `Diagonal` of this vector, for which the integrator forms
-`W = J − M/(γΔt)` in place on the Jacobian's own structure: the sparse broadcast
-a general mass matrix takes allocates a matrix and searches it on every step.
+The matrix is a `Diagonal` of this vector, for which the package's method of the
+integrator's `jacobian2W!` forms `W = J − M/(γΔt)` in place on the Jacobian's own
+structure: it copies the stored values and shifts the recorded places, without a
+search or an allocation.
 """
 struct LumpedMass <: AbstractVector{Float64}
     diagonal::Vector{Float64}

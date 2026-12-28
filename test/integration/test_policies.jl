@@ -2026,8 +2026,8 @@ end
     @test_throws ErrorException("$name: W is not the size of the Jacobian's prototype") LinearSolve.solve!(
         cache,
     )
-    # A plain diagonal mass matrix has no method of its own, so the integrator forms
-    # W by a sparse broadcast, which drops the stored zeros of a full prototype.
+    # For a plain diagonal mass matrix the integrator's own method forms W, in place
+    # on the structure of a full prototype, whose stored zeros it keeps.
     f!(du, u, p, t) = begin
         du[1] = -u[1]
         du[2] = u[1] - u[2]

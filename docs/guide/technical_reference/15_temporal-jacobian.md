@@ -395,16 +395,20 @@ face position and time (a function of the surface temperature does not count;
 $\max(\sqrt{\epsilon}\,|t|,\sqrt{\epsilon})$, backward within the state's
 resolution of the end of the time span. The restarts:
 `:solver_chosen` keeps the integrator's own proposal; `:forced_dt` proposes
-`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's
-initial-step estimate at the state the event left (two right-hand-side
-evaluations). For `Rodas5P` the heuristic restart rejects fewer steps after an
-event than keeping the step and keeps the mass ledger closer than either other
-kind. The flag rules: `:keep` leaves the flag raised, so the integrator
-re-evaluates the derivative at the accepted state; `:clear` clears it, so a
-read-only observer is numerically inert. `Rodas5P` rebuilds its Jacobian every
-step and is indifferent to the flag; `FBDF` with the flag raised restarts at
-order one on every step, and after an event it restarts at order one, hence the
-forced small step. `solve` takes a policy through `integrator_policy`; without
+`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's own initial
+step at the state the event left. Where the state has algebraic rows (§15.4: a moving
+mesh's, the radiation rows, the two of a variable cross section) the integrator's routine
+returns the forced restart's step, $10^{-6}$ s (`dtmin` where that is larger), and
+evaluates no right-hand side. Where every row is differential it estimates the step from
+the right-hand side at that state, which the event has evaluated, and the one at the end
+of an explicit Euler step from it, the one evaluation the estimate costs. This estimate is
+longer than the step the error test accepts after an event: on two burnout decks of 30
+cells on a fixed mesh 4 to 6 rejected steps followed each event. The flag rules: `:keep`
+leaves the flag raised, so the integrator re-evaluates the derivative at the accepted
+state; `:clear` clears it, so a read-only observer is numerically inert. `Rodas5P`
+rebuilds its Jacobian every step and is indifferent to the flag; `FBDF` with the flag
+raised restarts at order one on every step, and after an event it restarts at order one,
+hence the forced small step. `solve` takes a policy through `integrator_policy`; without
 one it uses `default_policy()`, whose linear solver is the mesh's (§15.9).
 
 ### 15.5.2 The W matrix and the stage solves
@@ -944,8 +948,8 @@ solve, with the diagonal, and copies each fresh $W$ into a matrix of that
 structure. An entry outside the union that counts grows it. The union only grows,
 so its size alone tells the factorization that the structure changed, and the
 growths stop once every entry that counts has appeared. A $W$ that stores part of the
-prototype's entries, as the integrator forms one for a mass matrix without a method of
-its own, is taken as it is by a filter that keeps its copy of the structure; an entry
+prototype's entries, as one formed by a sparse broadcast stores only those that compute
+to nonzero, is taken as it is by a filter that keeps its copy of the structure; an entry
 outside the prototype is an error, and so is a $W$ with another number of stored entries
 under the default split solve, whose filter reads $W$'s own structure (below).
 

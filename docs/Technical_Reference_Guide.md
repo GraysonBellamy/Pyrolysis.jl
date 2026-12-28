@@ -2953,7 +2953,10 @@ What forward-mode AD returns for each type, inside the property bracket:
 These values are exact derivatives of the evaluated law, with no truncation
 error. A `TableProperty` has a discontinuous derivative at every knot, which the
 integrator sees as a kink in the Jacobian; a smooth law (polynomial, Arrhenius,
-Sutherland) avoids it.
+Sutherland) avoids it. A callable that holds $\max(T,T_0)$ or $\min(T,T_0)$ has a kink
+at $T_0$: at a state exactly on it, as where a solve starts at $T_0$, the Jacobian takes
+one of the two one-sided derivatives, chosen by ForwardDiff's rule for a tie, and the
+residual is not affected.
 
 ### 4.5.2 Concentration derivative $\partial p/\partial \xi_j$
 
@@ -16630,12 +16633,12 @@ Each status has one consequence:
 | `:inadmissible` | `terminate!(…, ReturnCode.Failure)` | the state after deactivating cells is inadmissible |
 
 The restart after a transfer is the integrator policy's (§15.5.1): the default
-`:heuristic` restart proposes the integrator's own initial-step estimate at the
-state the event left (`auto_dt_reset!`, two right-hand-side evaluations);
-`:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s; `:solver_chosen` keeps the
-integrator's proposal. A transfer moves the receiver off the quasi-steady
-profiles of its neighbours, so a restart from the step the integrator was
-taking before the event would start far from the solution.
+`:heuristic` restart proposes the integrator's own initial step at the state the
+event left (`auto_dt_reset!`), $10^{-6}$ s where the state has algebraic rows and an
+estimate elsewhere; `:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s;
+`:solver_chosen` keeps the integrator's proposal. A transfer moves the receiver off
+the quasi-steady profiles of its neighbours, so a restart from the step the
+integrator was taking before the event would start far from the solution.
 
 The located event writes no extra saved state (`save_positions = (false,
 false)`); the integrator applies an event before it saves the state of the step
@@ -17476,16 +17479,20 @@ face position and time (a function of the surface temperature does not count;
 $\max(\sqrt{\epsilon}\,|t|,\sqrt{\epsilon})$, backward within the state's
 resolution of the end of the time span. The restarts:
 `:solver_chosen` keeps the integrator's own proposal; `:forced_dt` proposes
-`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's
-initial-step estimate at the state the event left (two right-hand-side
-evaluations). For `Rodas5P` the heuristic restart rejects fewer steps after an
-event than keeping the step and keeps the mass ledger closer than either other
-kind. The flag rules: `:keep` leaves the flag raised, so the integrator
-re-evaluates the derivative at the accepted state; `:clear` clears it, so a
-read-only observer is numerically inert. `Rodas5P` rebuilds its Jacobian every
-step and is indifferent to the flag; `FBDF` with the flag raised restarts at
-order one on every step, and after an event it restarts at order one, hence the
-forced small step. `solve` takes a policy through `integrator_policy`; without
+`DT_AFTER_EVENT` $=10^{-6}$ s; `:heuristic` proposes the integrator's own initial
+step at the state the event left. Where the state has algebraic rows (§15.4: a moving
+mesh's, the radiation rows, the two of a variable cross section) the integrator's routine
+returns the forced restart's step, $10^{-6}$ s (`dtmin` where that is larger), and
+evaluates no right-hand side. Where every row is differential it estimates the step from
+the right-hand side at that state, which the event has evaluated, and the one at the end
+of an explicit Euler step from it, the one evaluation the estimate costs. This estimate is
+longer than the step the error test accepts after an event: on two burnout decks of 30
+cells on a fixed mesh 4 to 6 rejected steps followed each event. The flag rules: `:keep`
+leaves the flag raised, so the integrator re-evaluates the derivative at the accepted
+state; `:clear` clears it, so a read-only observer is numerically inert. `Rodas5P`
+rebuilds its Jacobian every step and is indifferent to the flag; `FBDF` with the flag
+raised restarts at order one on every step, and after an event it restarts at order one,
+hence the forced small step. `solve` takes a policy through `integrator_policy`; without
 one it uses `default_policy()`, whose linear solver is the mesh's (§15.9).
 
 ### 15.5.2 The W matrix and the stage solves
@@ -18025,8 +18032,8 @@ solve, with the diagonal, and copies each fresh $W$ into a matrix of that
 structure. An entry outside the union that counts grows it. The union only grows,
 so its size alone tells the factorization that the structure changed, and the
 growths stop once every entry that counts has appeared. A $W$ that stores part of the
-prototype's entries, as the integrator forms one for a mass matrix without a method of
-its own, is taken as it is by a filter that keeps its copy of the structure; an entry
+prototype's entries, as one formed by a sparse broadcast stores only those that compute
+to nonzero, is taken as it is by a filter that keeps its copy of the structure; an entry
 outside the prototype is an error, and so is a $W$ with another number of stored entries
 under the default split solve, whose filter reads $W$'s own structure (below).
 
@@ -22687,7 +22694,7 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   public API surface (User Guide chapter 16) is consistent.
 - **JET.jl** — `julia --project=test/quality test/quality/jet.jl` runs the whole-package
   analysis restricted to the package's own modules, which the script gates to zero
-  reports (the CI job is advisory). The test suite's type analysis
+  reports, in CI too. The test suite's type analysis
   (`test/type_analysis/`, run in a fresh process by `Pkg.test()`) applies JET's
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a

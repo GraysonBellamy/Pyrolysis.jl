@@ -480,12 +480,12 @@ using Pkg
 Pkg.test("Pyrolysis")
 ```
 
-The test environment needs Julia 1.12 or newer: its type analysis loads JET 0.12,
-which no earlier Julia admits. The whole suite takes a while. The environment
-variable `PYROLYSIS_TEST_GROUP` runs one part of it (`jacobian`, `multid`,
-`solves`, `moving`, `kernels`, `burnout`, `policies`, `outputs`, `other`,
-`domains`, `domains_multid`, or `all`, the default), and
-`PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
+The test environment needs Julia 1.12 or newer: its type analysis loads JET, and
+the versions of JET the environment admits run on no earlier Julia. The whole
+suite takes a while. The environment variable `PYROLYSIS_TEST_GROUP` runs one
+part of it (`jacobian`, `multid`, `solves`, `moving`, `kernels`, `burnout`,
+`policies`, `outputs`, `other`, `domains`, `domains_multid`, or `all`, the
+default), and `PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
 spot checks and the module suites' longest solves (the Development page of the
 documentation).
 
@@ -1955,6 +1955,12 @@ same evaluation: the slope of the piecewise-linear interpolant for a
 `TableProperty`, the derivative of your function for a `CallableProperty`, and
 both `dp/dT` and `∂p/∂ξ_j` for a `StateDependentProperty`. A callable must
 therefore be generic Julia code — do not restrict its arguments to `Float64`.
+A law that holds `max(T, T₀)` or `min(T, T₀)` has a kink at `T₀`: at a state exactly
+on it, as where a solve starts at `T₀` (`examples/06_cone_calorimeter.jl`, whose heat
+capacity holds `max(T, 300.0)`, starts at 300 K), the Jacobian takes one of the two
+one-sided derivatives, chosen by ForwardDiff's rule for a tie, and the residual is
+not affected.
+
 Every law evaluates on the property bracket
 `[200, 3000]` K (its argument is clamped to it, so a nonphysical Newton trial
 temperature cannot reach a fractional power), and the derivatives are zero
@@ -7405,8 +7411,9 @@ OrdinaryDiffEq algorithm together with two rules that belong to its contract.
 - **The restart rule** fixes the step proposed after an event that modifies the
   state (a deactivation, §8.9): `:solver_chosen` keeps the integrator's own
   proposal, `:forced_dt` proposes `DT_AFTER_EVENT = 1e-6` s, and `:heuristic`
-  proposes the integrator's initial-step estimate at the state the event left
-  (two right-hand-side evaluations).
+  proposes the integrator's initial step at the state the event left: 1e-6 s
+  where the state has algebraic rows (a moving mesh, `RADIATIVE_TRANSFER`), an
+  estimate from the right-hand side elsewhere (§11.3.1).
 - **The observer-flag rule** fixes what happens to the integrator's
   derivative-discontinuity flag, which the callback machinery raises before
   every callback: `:keep` leaves it raised, `:clear` clears it. Under either
@@ -7443,11 +7450,9 @@ How the methods differ in use:
 
 - **`Rodas5P`** (the default) is linearly implicit: it evaluates the colored
   Jacobian at every step and solves linear systems, with no Newton iteration
-  and therefore no Newton failures. Its heuristic restart rejects fewer steps
-  after an event than keeping the step and keeps the mass ledger closer than
-  either other restart. The verification suite runs on it, and the precompile
-  workloads compile it on lines, so on a line it is also the policy with the
-  shortest time to first solve.
+  and therefore no Newton failures. The verification suite runs on it, and the
+  precompile workloads compile it on lines, so on a line it is also the policy
+  with the shortest time to first solve.
 - **`FBDF`** reuses its Jacobian across steps and iterates Newton on each. It
   restarts at order one after an event, hence its forced small restart step;
   with the flag raised it would restart at order one on every step, hence the
@@ -10261,9 +10266,10 @@ it takes the cells below the threshold at the end of an accepted step, for a
 crossing the downward-root search does not see.
 
 After every event the integrator restarts with the step its policy names:
-the default Rodas5P policy proposes its initial-step estimate at the state
-the event left, the FBDF policy a forced step of 1e-6 s, the KenCarp4 policy
-its own proposal (Chapter 11).
+the default Rodas5P policy proposes the integrator's initial step at the state
+the event left (1e-6 s on a moving mesh or under `RADIATIVE_TRANSFER`, an
+estimate elsewhere; §11.3.1), the FBDF policy a forced step of 1e-6 s, the
+KenCarp4 policy the integrator's own proposal (Chapter 11).
 
 ---
 
@@ -10699,10 +10705,15 @@ An event that modifies the state (a deactivation, Chapter 10) leaves the
 integrator at a state its last step size knows nothing about. The policy
 names the step it proposes there:
 
-- `:heuristic` proposes the integrator's own initial-step estimate at the
-  state the event left (two right-hand-side evaluations). It rejects fewer
-  steps after an event than keeping the step, and keeps the mass ledger
-  closer than either other rule; it is the default policy's.
+- `:heuristic`, the default policy's, proposes the integrator's own initial step
+  at the state the event left. Where the state has algebraic rows (on a moving
+  mesh, under `RADIATIVE_TRANSFER`) that is the step `:forced_dt` proposes,
+  1e-6 s (`dtmin` where that is larger), and no right-hand side is evaluated for
+  it. On a fixed mesh without radiative transfer it is an estimate from two
+  right-hand sides: the one at that state, which the event has evaluated, and
+  one more. The estimate is longer than the step the error test accepts after an
+  event: 4 to 6 rejected steps followed each event of two burnout decks of 30
+  cells (measured).
 - `:forced_dt` proposes `DT_AFTER_EVENT` (1e-6 s), the FBDF policy's, since
   FBDF restarts at order one after an event.
 - `:solver_chosen` keeps the integrator's own proposal, the KenCarp4
@@ -16165,8 +16176,9 @@ An integrator policy is an OrdinaryDiffEq method together with two rules of
 its contract: the **restart** rule, the step proposed after an event that
 modifies the state (`:solver_chosen` keeps the integrator's proposal,
 `:forced_dt` proposes `DT_AFTER_EVENT = 1e-6` s, `:heuristic` proposes the
-integrator's initial-step estimate at the state the event left), and the
-**observer-flag** rule, what a read-only observer does with the integrator's
+integrator's initial step at the state the event left, 1e-6 s where the state has
+algebraic rows and an estimate elsewhere, §11.3.1), and the **observer-flag**
+rule, what a read-only observer does with the integrator's
 derivative-discontinuity flag (`:keep` leaves it raised, `:clear` clears it).
 Each constructor takes the linear solver `ls` as its argument. Without it the
 policy takes that of the mesh and its state when the integrator is built,

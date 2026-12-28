@@ -54,10 +54,10 @@ once, with KLU's block triangular form of each union. The ordering is symmetric
 and the union holds the diagonal, so it suits every union, and nothing is ordered
 again as the union grows. The union only grows, so its size alone tells the inner
 KLU that the structure changed, and the growths stop once every entry that counts
-has appeared. `W` holds the prototype's structure, which the integrator hands
-`init` as an all-ones `W`, or part of it: for a mass matrix without a method of its
-own the integrator forms `W` by a sparse broadcast that stores only the entries
-that compute to nonzero. An entry outside the prototype is an error.
+has appeared. `init` reads the prototype's structure off the `W` the integrator
+hands it, whose stored values are zeros. A later `W` holds that structure or part
+of it: a `W` formed by a sparse broadcast stores only the entries that compute to
+nonzero. An entry outside the prototype is an error.
 
 Every nonzero counts until `integrate` binds the solve's per-row `abstol` `τ`.
 From then on an entry stays out while `|w_ij| τ_j ≤ ε |w_ii| τ_i`, with `ε` the

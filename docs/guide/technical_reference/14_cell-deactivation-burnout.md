@@ -710,12 +710,12 @@ Each status has one consequence:
 | `:inadmissible` | `terminate!(…, ReturnCode.Failure)` | the state after deactivating cells is inadmissible |
 
 The restart after a transfer is the integrator policy's (§15.5.1): the default
-`:heuristic` restart proposes the integrator's own initial-step estimate at the
-state the event left (`auto_dt_reset!`, two right-hand-side evaluations);
-`:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s; `:solver_chosen` keeps the
-integrator's proposal. A transfer moves the receiver off the quasi-steady
-profiles of its neighbours, so a restart from the step the integrator was
-taking before the event would start far from the solution.
+`:heuristic` restart proposes the integrator's own initial step at the state the
+event left (`auto_dt_reset!`), $10^{-6}$ s where the state has algebraic rows and an
+estimate elsewhere; `:forced_dt` proposes `DT_AFTER_EVENT` $=10^{-6}$ s;
+`:solver_chosen` keeps the integrator's proposal. A transfer moves the receiver off
+the quasi-steady profiles of its neighbours, so a restart from the step the
+integrator was taking before the event would start far from the solution.
 
 The located event writes no extra saved state (`save_positions = (false,
 false)`); the integrator applies an event before it saves the state of the step

@@ -238,10 +238,15 @@ An event that modifies the state (a deactivation, Chapter 10) leaves the
 integrator at a state its last step size knows nothing about. The policy
 names the step it proposes there:
 
-- `:heuristic` proposes the integrator's own initial-step estimate at the
-  state the event left (two right-hand-side evaluations). It rejects fewer
-  steps after an event than keeping the step, and keeps the mass ledger
-  closer than either other rule; it is the default policy's.
+- `:heuristic`, the default policy's, proposes the integrator's own initial step
+  at the state the event left. Where the state has algebraic rows (on a moving
+  mesh, under `RADIATIVE_TRANSFER`) that is the step `:forced_dt` proposes,
+  1e-6 s (`dtmin` where that is larger), and no right-hand side is evaluated for
+  it. On a fixed mesh without radiative transfer it is an estimate from two
+  right-hand sides: the one at that state, which the event has evaluated, and
+  one more. The estimate is longer than the step the error test accepts after an
+  event: 4 to 6 rejected steps followed each event of two burnout decks of 30
+  cells (measured).
 - `:forced_dt` proposes `DT_AFTER_EVENT` (1e-6 s), the FBDF policy's, since
   FBDF restarts at order one after an event.
 - `:solver_chosen` keeps the integrator's own proposal, the KenCarp4

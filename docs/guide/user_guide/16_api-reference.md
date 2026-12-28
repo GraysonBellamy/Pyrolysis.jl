@@ -1501,8 +1501,9 @@ An integrator policy is an OrdinaryDiffEq method together with two rules of
 its contract: the **restart** rule, the step proposed after an event that
 modifies the state (`:solver_chosen` keeps the integrator's proposal,
 `:forced_dt` proposes `DT_AFTER_EVENT = 1e-6` s, `:heuristic` proposes the
-integrator's initial-step estimate at the state the event left), and the
-**observer-flag** rule, what a read-only observer does with the integrator's
+integrator's initial step at the state the event left, 1e-6 s where the state has
+algebraic rows and an estimate elsewhere, §11.3.1), and the **observer-flag**
+rule, what a read-only observer does with the integrator's
 derivative-discontinuity flag (`:keep` leaves it raised, `:clear` clears it).
 Each constructor takes the linear solver `ls` as its argument. Without it the
 policy takes that of the mesh and its state when the integrator is built,

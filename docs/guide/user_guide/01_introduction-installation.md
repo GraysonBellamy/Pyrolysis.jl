@@ -451,12 +451,12 @@ using Pkg
 Pkg.test("Pyrolysis")
 ```
 
-The test environment needs Julia 1.12 or newer: its type analysis loads JET 0.12,
-which no earlier Julia admits. The whole suite takes a while. The environment
-variable `PYROLYSIS_TEST_GROUP` runs one part of it (`jacobian`, `multid`,
-`solves`, `moving`, `kernels`, `burnout`, `policies`, `outputs`, `other`,
-`domains`, `domains_multid`, or `all`, the default), and
-`PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
+The test environment needs Julia 1.12 or newer: its type analysis loads JET, and
+the versions of JET the environment admits run on no earlier Julia. The whole
+suite takes a while. The environment variable `PYROLYSIS_TEST_GROUP` runs one
+part of it (`jacobian`, `multid`, `solves`, `moving`, `kernels`, `burnout`,
+`policies`, `outputs`, `other`, `domains`, `domains_multid`, or `all`, the
+default), and `PYROLYSIS_TEST_FAST=1` skips the verification cases' convergence
 spot checks and the module suites' longest solves (the Development page of the
 documentation).
 

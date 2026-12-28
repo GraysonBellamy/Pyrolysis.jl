@@ -2225,7 +2225,7 @@ manifest is not pinned to their dependencies (`.github/workflows/quality.yml`):
   public API surface (User Guide chapter 16) is consistent.
 - **JET.jl** — `julia --project=test/quality test/quality/jet.jl` runs the whole-package
   analysis restricted to the package's own modules, which the script gates to zero
-  reports (the CI job is advisory). The test suite's type analysis
+  reports, in CI too. The test suite's type analysis
   (`test/type_analysis/`, run in a fresh process by `Pkg.test()`) applies JET's
   `@test_call` to `residual!` and the colored `jacobian!` at the concrete types `setup`
   builds (a fixed mesh; a moving mesh with in-depth radiation and gas transport; a

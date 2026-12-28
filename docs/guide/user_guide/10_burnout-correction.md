@@ -615,9 +615,10 @@ it takes the cells below the threshold at the end of an accepted step, for a
 crossing the downward-root search does not see.
 
 After every event the integrator restarts with the step its policy names:
-the default Rodas5P policy proposes its initial-step estimate at the state
-the event left, the FBDF policy a forced step of 1e-6 s, the KenCarp4 policy
-its own proposal (Chapter 11).
+the default Rodas5P policy proposes the integrator's initial step at the state
+the event left (1e-6 s on a moving mesh or under `RADIATIVE_TRANSFER`, an
+estimate elsewhere; §11.3.1), the FBDF policy a forced step of 1e-6 s, the
+KenCarp4 policy the integrator's own proposal (Chapter 11).
 
 ---
 
