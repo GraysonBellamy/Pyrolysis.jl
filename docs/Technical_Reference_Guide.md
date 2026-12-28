@@ -9728,29 +9728,37 @@ not global uniqueness for arbitrary constitutive data.
 
 The stages of an implicit step evaluate the residual at states the step only
 passes through, which can lie far from any accepted state. A failure there, or
-at the step's proposed end state, rejects the step: the residual is returned as
-not finite, the step's error estimate becomes infinite, and the controller
-retries with its smallest step reduction. Every accepted state has had its
+at the step's proposed end state, rejects the step. In a stage the residual is
+returned as not finite, the linear solve that reads it fails (§15.9), and the
+integrator refuses the step and takes it again, shorter; at the proposed end
+state the domain test rejects it (§15.5.4). Every accepted state has had its
 residual evaluated without failure. The solution's statistics count these
-rejections (`transport_rejections`); a solve that stops after one reports the
-failure.
+evaluations (`transport_rejections`) and the refused steps (§15.5.4); a solve
+that stops after one reports the failure.
 
 The Jacobian of a step is evaluated in dual numbers at an accepted state, and
 its dual numbers can lose a face's root where the residual keeps it. That
 failure is counted with the others, and the Jacobian is left with a value that
-is not a number on its diagonal and zero on its other entries: no linear solve
-with it is finite, so the step is rejected. The other entries are zero because
+is not a number on its diagonal and zero on its other entries: the linear solve
+with it fails, so the step is refused. The other entries are zero because
 the structured linear solve keeps a place for every entry that has once
 counted (§15.9). The default integrator keeps the Jacobian of an accepted state
-across the rejections of the step from it, so a solve whose Jacobian fails
-there ends with the return code `DtLessThanMin`.
+across the rejections of its error test, but evaluates one that failed again at
+the next attempt, no error estimate having followed it. A solve whose Jacobian
+fails once therefore goes on. `KenCarp4` and `FBDF` evaluate one Jacobian at the state
+a step starts from and keep it over the step's retries, so one that fails there fails
+them all. A solve whose attempts from a state all fail, by the Jacobian or by a stage,
+ends with the return code `DtLessThanMin`, and at a fixed step, which is not taken
+again, with `ConvergenceFailure` (§15.5.4).
 
-A failure in a stage or in the Jacobian leaves the step's later stages at
-states that are not finite, and their residuals raise failures of their own,
-each counted. The closing warning of a solve that stops names the failure
-raised last, which is then such a later one (a local residual that is not
-finite, or under the dusty-gas law a coefficient beyond its finite envelope)
-and not the first.
+The linear solve that fails ends the step's attempt, so no later stage is
+evaluated at the states a failure would leave not finite. The closing warning of a
+solve that stops names the failure raised last. Under a linear solver that returns
+a solution that is not finite as a success (`UMFPACKFactorization()`), the later
+stages are evaluated, their residuals raise failures of their own, each counted, and
+the last failure is such a later one (a local residual that is not finite, or under
+the dusty-gas law a coefficient beyond its finite envelope) and not the first; the
+step's error estimate is then infinite, and its error test rejects it.
 
 The derivatives used by the global Jacobian follow from the converged local
 equations. If $F(p^*,u)=0$ describes an interface system depending on surrounding
@@ -16777,6 +16785,8 @@ A solve ends in one of these ways:
 | on a fixed mesh of more dimensions, the K-orthogonality defect of the gas transport, where its direction changes with the state, exceeded 1° at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | on a moving mesh of two dimensions with gas transport, the largest dropped share $\eta_{\text{dr}}$ of a face exceeded `DROPPED_CONDUCTANCE_LIMIT` $=0.3$, or the alternation of the rows from one column to the next `ROW_ALTERNATION_LIMIT` $=0.2$, at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
+| a fixed step left the physical domain, the state it was accepted at inadmissible (§15.5.4) | `:Failure` | `:none` | `false` |
+| the linear solve or the Newton iteration of a fixed step failed; the solve ends at the state before the step (§15.5.4) | `:ConvergenceFailure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
 The two ends with outcome `:invalid_cell` are told apart by the return code. The stop at the
@@ -17644,13 +17654,21 @@ the step fell below `dtmin`.
 
 A fixed-step solve (`adaptive = false`) never reaches the domain test; the step
 observer holds each accepted state to admissibility and ends the solve with
-`ReturnCode.Failure` at the first inadmissible one. The counts are in
-`sol.statistics`: `domain_rejections` and `largest_constraint_residual` (one or
-below passes; zero for a fixed-step solve), beside the integrator's accepted
-and rejected steps, right-hand-side evaluations, Jacobians, linear solves and
-nonlinear failures, and the two counts of the split linear solve (§15.9), zero
+`ReturnCode.Failure` at the first inadmissible one. A fixed step whose linear solve
+or Newton iteration fails is not accepted, and with no shorter step to take the
+integrator ends the solve with `ReturnCode.ConvergenceFailure` at the state before it.
+The counts are in `sol.statistics`: `domain_rejections` and
+`largest_constraint_residual` (one or below passes; zero for a fixed-step solve),
+beside the accepted and rejected steps, right-hand-side evaluations, Jacobians, linear
+solves and nonlinear failures, and the two counts of the split linear solve (§15.9), zero
 under any other: `linear_products`, its products with $W$, and
-`whole_factorizations`, the matrices it factored whole.
+`whole_factorizations`, the matrices it factored whole. Every step attempted is counted
+once, in one of three: `accepted`; `nonlinear_failures`, the steps refused because their
+Newton iteration failed, a failed linear solve within it included; and `rejected`, every
+other step refused, by the error test, by the domain test, or under a method without a
+Newton iteration because a linear solve failed. The integrator's own `nreject` leaves the
+last out, so the package takes the number of steps the integrator attempted less those it
+accepted and those whose Newton iteration failed.
 
 ### 15.5.5 The Newton-failure step cap
 
@@ -18136,8 +18154,11 @@ beside a $W$ of 9.5 MB.
 Where the factorization is singular (the whole union's, under the split), or the
 right-hand side is not finite, each of the three structured solvers fills the solution
 with NaN and returns `Infeasible` (UMFPACK's singular factor is not
-back-solved). The integrator reads no return code; a solution that is not finite
-is the failure signal it sees, and it rejects the step.
+back-solved). The integrator reads that code. `Rodas5P` refuses the step at the first
+linear solve that fails, without an error estimate. Under `KenCarp4` and `FBDF` the Newton
+iteration fails: it starts again on a fresh Jacobian where the one it held was of an
+earlier step, and otherwise the step is refused. A refused step is taken again, shorter;
+at a fixed step the solve ends (§15.5.4).
 
 On a reacting deck most of the entries that reach $W$ are products of a rate and a
 mass far below anything the solve resolves, and a union of every nonzero would
@@ -21512,7 +21533,7 @@ $1.2\times10^{-4}$ and $1.6\times10^{-6}$ K in either energy form) and within $1
 $10^{-6}$ the position of the heated face over the 10 mm, $A/A_0$ against the line's and
 every node's stretch across the columns against $(A/A_0)^{1/2}$ (at most
 $1.2\times10^{-8}$ and $1.7\times10^{-10}$); the columns agree with one another within
-$10^{-10}$ K and their heated ends within $10^{-12}$ m at both.
+$10^{-10}$ K ($10^{-9}$ K in e) and their heated ends within $10^{-12}$ m at both.
 
 V-CPL-08 is the 12 mm Douglas fir board of `examples/douglas_fir_deck.jl` over 600 s at
 50 kW m⁻²: fourteen components, five pyrolysis steps, the two-way phase change of the bound

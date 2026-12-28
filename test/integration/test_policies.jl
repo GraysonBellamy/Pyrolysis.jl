@@ -1778,15 +1778,15 @@ _snapshot_T(sol) =
     @test all(abs.(T_named .- T) .<= options.abstol .+ options.reltol .* abs.(T))
 end
 
-# The structured UMFPACK with one back-solve made to fail, at its `at`-th call,
-# or every back-solve from it when `every`: what the integrator sees of a linear
-# solve that fails, a solution of NaN with an infeasible return code.
+# The structured UMFPACK with the back-solves made to fail whose number `fails`
+# holds of: what the integrator sees of a linear solve that fails, a solution of NaN
+# with an infeasible return code. Its calls and the failed ones are counted.
 struct _FailingSolve <: LinearSolve.AbstractSparseFactorization
-    at::Int
-    every::Bool
+    fails::Function
     calls::Base.RefValue{Int}
+    failed::Base.RefValue{Int}
 end
-_FailingSolve(at = typemax(Int); every = false) = _FailingSolve(at, every, Ref(0))
+_FailingSolve(fails = Returns(false)) = _FailingSolve(fails, Ref(0), Ref(0))
 LinearSolve.init_cacheval(
     ::_FailingSolve,
     A::SparseMatrixCSC{Float64,Int},
@@ -1819,7 +1819,8 @@ function OrdinaryDiffEq.SciMLBase.solve!(
 )
     sol = OrdinaryDiffEq.SciMLBase.solve!(cache, StructuredUMFPACK(); kwargs...)
     alg.calls[] += 1
-    (alg.calls[] == alg.at || alg.every && alg.calls[] > alg.at) || return sol
+    alg.fails(alg.calls[]) || return sol
+    alg.failed[] += 1
     fill!(cache.u, NaN)
     return OrdinaryDiffEq.SciMLBase.build_linear_solution(
         alg,
@@ -1828,6 +1829,20 @@ function OrdinaryDiffEq.SciMLBase.solve!(
         cache;
         retcode = OrdinaryDiffEq.ReturnCode.Infeasible,
     )
+end
+
+# The steps of `rejected` beside those the error and domain tests refused, which the
+# integrator counts itself: the ones refused by a linear solve that failed.
+_refused(sol) = sol.statistics.rejected - sol.raw_solution.stats.nreject
+
+# Whether the counters part the steps that `failed` back-solves refused as they must.
+# Rodas5P refuses a step at its first back-solve that fails, and each is one of
+# `rejected`. Under KenCarp4 and FBDF the Newton iteration fails with the back-solve,
+# starts again on a fresh Jacobian or refuses the step, and such a step is one of
+# `nonlinear_failures` and none of `rejected`.
+function _parts_the_steps(sol, failed, policy_name)
+    policy_name == "Rodas5P" || return _refused(sol) == 0
+    return _refused(sol) == failed && sol.statistics.nonlinear_failures == 0
 end
 
 @testset "a back-solve that is not finite is rejected and never returned: $(name), $(policy_name)" for (
@@ -1844,21 +1859,26 @@ end
     counted = _FailingSolve()
     clean = Integration.solve(problem; integrator_policy = policy(counted), options...)
     @test clean.retcode === :Success
+    @test _parts_the_steps(clean, 0, policy_name)
     at = counted.calls[] ÷ 2
     # One back-solve fails midway: the step is rejected and the solve recovers.
-    once = _FailingSolve(at)
+    once = _FailingSolve(==(at))
     recovered = Integration.solve(problem; integrator_policy = policy(once), options...)
     @test once.calls[] > at
+    @test once.failed[] == 1
     @test recovered.retcode === :Success
+    @test _parts_the_steps(recovered, 1, policy_name)
     T, T_clean =
         snapshot(recovered, length(recovered.t)).T, snapshot(clean, length(clean.t)).T
     @test maximum(abs, T .- T_clean) <= 1e-5 * maximum(abs, T_clean)
     # Every back-solve fails from midway: the solve stops short, with no state
     # that is not finite.
-    from = _FailingSolve(at; every = true)
+    from = _FailingSolve(>=(at))
     stopped = Integration.solve(problem; integrator_policy = policy(from), options...)
     @test from.calls[] > at
-    @test stopped.retcode !== :Success
+    @test stopped.retcode === :DtLessThanMin
+    @test _parts_the_steps(stopped, from.failed[], policy_name)
+    @test policy_name == "Rodas5P" || stopped.statistics.nonlinear_failures > 1
     @test stopped.t[end] < problem.tspan[2]
     @test all(u -> all(isfinite, u), stopped.raw_solution.u)
     @test all(k -> all(isfinite, snapshot(stopped, k).T), eachindex(stopped.t))
@@ -1866,6 +1886,81 @@ end
           "the clean solve's back-solves $(counted.calls[]), the recovered " *
           "solve's last temperatures within $(maximum(abs, T .- T_clean) / maximum(abs, T_clean)) " *
           "of the clean ones; the stopped solve $(stopped.retcode) at $(stopped.t[end]) s"
+end
+
+@testset "a fixed step whose linear solve fails ends the solve at the state before it: $(policy_name)" for (
+    policy_name,
+    policy,
+) in (
+    ("Rodas5P", default_policy),
+    ("KenCarp4", kencarp4_policy),
+    ("FBDF", fbdf_policy),
+)
+    problem = _inert_section(4, 3)
+    dt = problem.tspan[2] / 20
+    saveat = range(0.0, problem.tspan[2]; length = 21)
+    options = (; adaptive = false, dt, saveat)
+    counted = _FailingSolve()
+    clean = Integration.solve(problem; integrator_policy = policy(counted), options...)
+    @test clean.retcode === :Success
+    counts(sol) = map(
+        count -> getfield(sol.statistics, count),
+        (:accepted, :rejected, :nonlinear_failures),
+    )
+    @test counts(clean) == (20, 0, 0)
+    from = _FailingSolve(>=(counted.calls[] ÷ 2))
+    stopped = Integration.solve(problem; integrator_policy = policy(from), options...)
+    @test stopped.retcode === :ConvergenceFailure
+    accepted, rejected, nonlinear_failures = counts(stopped)
+    @test 0 < accepted < 20
+    @test (rejected, nonlinear_failures) == (policy_name == "Rodas5P" ? (1, 0) : (0, 1))
+    @test stopped.t[end] ≈ accepted * dt
+    @test snapshot(stopped, length(stopped.t)).T ≈ snapshot(clean, accepted + 1).T rtol =
+        1e-12
+end
+
+@testset "a step a failed linear solve refused is counted once across the deactivations: $(policy_name)" for (
+    policy_name,
+    policy,
+) in (
+    ("Rodas5P", default_policy),
+    ("KenCarp4", kencarp4_policy),
+    ("FBDF", fbdf_policy),
+)
+    # The first two back-solves after every sixtieth accepted step from the twentieth on
+    # fail: two attempts of Rodas5P; under a Newton method one attempt, where its iteration
+    # starts again on a fresh Jacobian after the first, or two. The failures are three
+    # times as far apart as the steps over which a Newton failure caps the step. The solves
+    # an event takes for the interpolant of the step it cuts belong to no attempt, and none
+    # fails.
+    due, accepted, from = Ref(0), Ref(0), Float64[]
+    failing = _FailingSolve(_ -> due[] > 0 && (due[] -= 1; true))
+    sol = Integration.solve(
+        _ablating(30);
+        use_ale = false,
+        deactivation = true,
+        integrator_policy = policy(failing),
+        callback = DiscreteCallback(
+            (u, t, integrator) ->
+                (accepted[] += 1) % 3FAILURE_MEMORY_STEPS == FAILURE_MEMORY_STEPS,
+            integrator -> begin
+                due[] = 2
+                push!(from, integrator.t)
+            end;
+            save_positions = (false, false),
+        ),
+        saveat = Float64[],
+    )
+    @test sol.retcode === :Success
+    @test failing.failed[] == 2length(from) - due[]
+    # Attempts fail before, between and after the deactivations.
+    first_event, last_event = first(sol.events).t, last(sol.events).t
+    @test sol.statistics.invocations > 10
+    @test minimum(from) < first_event
+    @test any(t -> first_event < t < last_event, from)
+    @test _parts_the_steps(sol, failing.failed[], policy_name)
+    @test policy_name == "Rodas5P" ||
+          length(from) - 1 <= sol.statistics.nonlinear_failures <= failing.failed[]
 end
 
 @testset "the lumped mass forms W in place on the Jacobian's structure" begin
@@ -2928,19 +3023,18 @@ function _solve_failing_jacobian(at)
     return sol, held[], emissivity.raised
 end
 
-@testset "a solve whose Jacobian fails once ends by a return code, its union no larger" begin
+@testset "a solve whose Jacobian fails once refuses that step and goes on, its union no larger" begin
     clean, c_clean, raised = _solve_failing_jacobian(0)
     @test clean.retcode === :Success
     @test clean.statistics.transport_rejections == raised == 0
     @test nnz(c_clean.union) < nnz(c_clean.prototype)
-    failed, c, raised =
-        @test_logs (:warn, r"^solve\(\): stopped at t = .* raised gas transport ") match_mode =
-            :any _solve_failing_jacobian(clean.statistics.accepted ÷ 2)
+    @test _refused(clean) == 0
+    failed, c, raised = _solve_failing_jacobian(clean.statistics.accepted ÷ 2)
     @test raised == 1
-    # The integrator keeps the Jacobian of an accepted state over the rejections of the
-    # step from it.
-    @test failed.retcode === :DtLessThanMin
-    @test failed.statistics.transport_rejections > 0
+    # The integrator evaluates a Jacobian that failed again when it takes the step again.
+    @test failed.retcode === :Success
+    @test failed.statistics.transport_rejections == 1
+    @test _refused(failed) == 1
     @test nnz(c.union) == count(c.in_union) <= nnz(c_clean.union)
     @test c.growths <= c_clean.growths
 end

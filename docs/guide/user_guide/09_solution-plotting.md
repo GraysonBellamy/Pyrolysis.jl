@@ -454,10 +454,13 @@ unique(e.invocation for e in solution.events)
 
 ### The solver statistics
 
-`solution.statistics` is a `SolverStatistics` with the fields `accepted`, `rejected`
-(steps), `rhs_evaluations` (the residuals that ran for the integrator, its time
-derivative and the domain test), `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections` (proposals the domain test rejected), `transport_rejections`
+`solution.statistics` is a `SolverStatistics` with the fields `accepted`, `rejected` and
+`nonlinear_failures` (steps, each step attempted counted in one of the three: a step of
+`nonlinear_failures` was refused because its Newton iteration failed, one of `rejected`
+by the error test, by the domain test, or under `Rodas5P` because a linear solve
+failed), `rhs_evaluations` (the residuals that ran for the integrator, its time
+derivative and the domain test), `jacobians`, `linear_solves`, `domain_rejections`
+(proposals the domain test rejected), `transport_rejections`
 (evaluations of the residual and of its Jacobian in which a face's transport solve
 failed, §5.5), `pressure_error_evaluations` (the error tests that weighed the pore
 pressure, §7.5.2; zero without gas), `largest_constraint_residual`

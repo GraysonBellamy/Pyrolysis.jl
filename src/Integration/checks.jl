@@ -150,9 +150,10 @@ current run of consecutive constraint rejections, the live cell at or below
 absolute zero in the last proposal if it was rejected for one (`cold`, zero
 otherwise) and its time, and, once the solve cannot go on, the diagnostic the
 step observer ends it with. `transport` counts the evaluations of the residual
-and of its Jacobian that raised a `TransportFailure`: each rejected its step,
-or ended the solve where it tested a fixed step or the state a deactivation
-left; `transport_message` and `transport_t` describe the last of them.
+and of its Jacobian that raised a `TransportFailure`: each refused its step,
+unless a Newton iteration started again past it, or ended the solve where it
+tested a fixed step or the state a deactivation left; `transport_message` and
+`transport_t` describe the last of them.
 """
 mutable struct ConstraintMonitor
     last::Float64
@@ -452,9 +453,11 @@ end
 The residual at `(u, t)` into `du`, evaluated and counted: the check's
 `evaluations` are the solve's right-hand sides, its own included. A stage of a
 step can reach a state where a face's transport solve has no qualified root;
-that `TransportFailure` is recorded and `du` filled with NaN, so the step's
-error estimate is not finite and the step is rejected (`bind_pressure_norm!`).
-No flux of a failed solve is assembled.
+that `TransportFailure` is recorded and `du` filled with NaN, so the linear solve
+that reads it fails and the integrator refuses the step ([`StructuredKLU`](@ref)
+and its siblings return `Infeasible`; under a linear solver that returns no
+failure the step's error estimate is not finite, and the error test rejects it,
+`bind_pressure_norm!`). No flux of a failed solve is assembled.
 """
 @inline function evaluate_right_hand_side!(du, check::DomainCheck, u, t)
     check.evaluations[] += 1
@@ -474,7 +477,8 @@ end
 The Jacobian at `(u, t)` into `J`. Its dual numbers can lose a face's transport
 root at a state whose residual keeps it. That `TransportFailure` is recorded as
 the residual's is, and `J` is left with NaN on its stored diagonal and zero
-elsewhere: no linear solve with it is finite, so the step is rejected. The
+elsewhere: the linear solve with it fails, so the integrator refuses the step, and
+the default one evaluates the Jacobian again when it takes the step again. The
 other entries are zero because a structured linear solve keeps, for the rest
 of the solve, a place for every entry that has once counted, and a NaN counts.
 """

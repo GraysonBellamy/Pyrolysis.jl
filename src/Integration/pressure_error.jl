@@ -97,9 +97,10 @@ function bind_pressure_norm!(norm::PressureErrorNorm, integrator)
                 integrator.opts.abstol,
                 integrator.opts.reltol,
             )
-            # A stage whose right-hand side failed leaves a non-finite error;
-            # as infinite it rejects the step by the controller's smallest
-            # factor, where NaN would make the next step size NaN.
+            # An error that is not finite, as a failed stage leaves under a linear
+            # solver that returns no failure, counts as infinite: it rejects the
+            # step by the controller's smallest factor, where NaN would make the
+            # next step size NaN.
             isfinite(base) || return Inf
             gas || return base
             norm.evaluations[]+=1

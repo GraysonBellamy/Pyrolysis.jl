@@ -5,15 +5,19 @@
 """
 	SolverStatistics
 
-Counters of a solve: accepted and rejected steps, right-hand-side evaluations
-(the integrator's, its time derivative's and the domain test's that ran, so a
-residual served from the domain test's memory is not one), Jacobian evaluations,
-linear solves, nonlinear-solver failures, the steps the domain test rejected, the
-evaluations of the residual and of its Jacobian that raised a `TransportFailure`
-(each rejected its step, or ended the solve where it tested a fixed step or the
-state a deactivation left), the largest scaled constraint residual of the accepted
-states (one or below passes; zero for a fixed-step solve), the evaluations of
-the pressure error in the integrator's error norm, the deactivation
+Counters of a solve. Every step the integrator attempts is counted once, in one of
+three: `accepted`; `nonlinear_failures`, the steps refused because their Newton
+iteration failed, one whose linear solve failed included; and `rejected`, every other
+step refused, by the error test, by the domain test, or under a method without a
+Newton iteration because a linear solve failed. The others: right-hand-side
+evaluations (the integrator's, its time derivative's and the domain test's that ran, so
+a residual served from the domain test's memory is not one), Jacobian evaluations,
+linear solves, the steps the domain test rejected, the evaluations of the residual
+and of its Jacobian that raised a `TransportFailure` (each refused its step,
+unless a Newton iteration started again past it, or ended the solve where it tested a
+fixed step or the state a deactivation left), the largest scaled constraint residual
+of the accepted states (one or below passes; zero for a fixed-step solve), the
+evaluations of the pressure error in the integrator's error norm, the deactivation
 callback's invocations that deactivated cells, and two counts of a split linear
 solve ([`SplitUMFPACK`](@ref Pyrolysis.Integration.SplitUMFPACK)), zero under
 any other: `linear_products`, the products with `W` its solves took, each

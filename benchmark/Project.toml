@@ -7,5 +7,5 @@ Pyrolysis = "910b54fb-7370-4696-a92c-2242b531a32e"
 Pyrolysis = {path = ".."}
 
 [compat]
-BenchmarkTools = "1"
-PkgBenchmark = "0.2"
+BenchmarkTools = "1.8.0"
+PkgBenchmark = "0.2.15"

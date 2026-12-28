@@ -49,6 +49,7 @@ completed(sol)     # :Success only: the solve reached tspan[2]
 | `:Terminated` | an event ended the solve | the last live cell deactivated (outcome `:burned_out`); a moving mesh thinner than `min_thickness` (`:min_thickness`); on a moving mesh of two or three dimensions, a live cell about to fold (`:invalid_cell`); a cell below the deactivation threshold beneath live cells it cannot leave through (`:interior`); a cell at the end of its transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`); on a mesh of two or three dimensions, the gas transport's two-point flux past a limit at an accepted state (`:misaligned`); a `terminate!` in a callback of yours (outcome `:none`) | §15.4, §10.7, §15.8.1, below |
 | `:Failure` | the solve's own checks ended it | more than 50 consecutive proposals rejected on a constraint residual; an inadmissible state, or no consistent node velocities, after a deactivation event; an inadmissible state accepted by a fixed-step solve | §15.3, §15.4.4 |
 | `:DtLessThanMin` | the step fell below `dtmin` (default `1e-12` s) | every proposal rejected: a cell driven to absolute zero, a trajectory leaving the physical domain, a folded cell of a moving mesh of more dimensions or a node of a moving meridian section at negative radius (`:invalid_cell`), a boundary's surface solve that fails in every proposal (`statistics.transport_rejections`) | §15.3.2, §15.8.1, §15.10 |
+| `:ConvergenceFailure` | a fixed step's linear solve or Newton iteration failed, and the solve ended at the state before the step | a boundary's surface solve that fails in a stage or in the Jacobian of a step under `adaptive = false` (`statistics.transport_rejections`) | §15.3.4, §15.10 |
 | `:MaxIters` | the step count reached `maxiters` (default `1_000_000`) | a step size that collapsed long before the end | §15.3 |
 | `:Unstable`, `:DtNaN` | a non-finite state or step | a property law, rate or boundary function of yours returning `NaN` or `Inf` | §15.6.3 |
 
@@ -121,9 +122,9 @@ the solve [s].
 
 | Field | Counts | A large value points at |
 |---|---|---|
-| `accepted`, `rejected` | accepted and rejected steps | a stiff transient, or proposals the domain test rejects |
+| `accepted`, `rejected` | accepted steps, and steps refused by the error test, by the domain test, or under `Rodas5P` because a linear solve failed; with `nonlinear_failures` they are the steps attempted, each counted once | a stiff transient, proposals the domain test rejects, or a transport solve that fails (§15.10) |
 | `rhs_evaluations`, `jacobians`, `linear_solves` | residual evaluations, colored Jacobian evaluations, linear solves | the cost of the solve |
-| `nonlinear_failures` | nonlinear-solver failures; always zero under the default Rosenbrock policy, which has no nonlinear iteration | a front the Newton of `fbdf_policy` or `kencarp4_policy` cannot converge on (§15.5) |
+| `nonlinear_failures` | steps refused because their Newton iteration failed, none of them in `rejected`; always zero under the default Rosenbrock policy, which has no nonlinear iteration | a front the Newton of `fbdf_policy` or `kencarp4_policy` cannot converge on (§15.5) |
 | `domain_rejections` | proposals the domain test rejected | §15.3.1 |
 | `transport_rejections` | evaluations of the residual and of its Jacobian in which a face's transport solve failed | §15.10 |
 | `largest_constraint_residual` | the largest scaled residual of the algebraic rows over the accepted states; one or below passes; zero without algebraic rows or with a fixed step | §15.3.3 |
@@ -452,7 +453,8 @@ the trajectory itself is heading out of the domain.
 ### 15.3.2 `:DtLessThanMin` and the absolute-zero warning
 
 The step falls below `dtmin` when the integrator cannot find a proposal that
-both tests accept. Read `sol.outcome` first: a gas-transport domain outcome
+both tests accept, or when the linear solve of every attempt fails (§15.10). Read
+`sol.outcome` first: a gas-transport domain outcome
 (`:pore_closure`, `:negative_gas_pressure`, `:negative_surface_pressure`, §10.7)
 comes with a warning naming the cell and the quantity that left the domain,
 and a smaller `dtmin` does not help it. When the last rejection was a cell at or below
@@ -494,7 +496,10 @@ With `adaptive = false` the integrator steps at `dt` and the domain test never
 runs, since it reads only the proposals of an adaptive error test. Each
 accepted state is held to admissibility instead, and the first inadmissible one
 ends the solve with `:Failure` and the warning "the fixed step accepted at t = …
-is inadmissible". `largest_constraint_residual` is zero for a fixed-step solve.
+is inadmissible". A step whose linear solve fails, or whose Newton iteration does
+under `kencarp4_policy` or `fbdf_policy`, is not accepted: there is no shorter step to
+retry, and the solve ends with `:ConvergenceFailure` at the state before it.
+`largest_constraint_residual` is zero for a fixed-step solve.
 Fixed steps serve convergence studies of the time discretization; production
 runs use the adaptive default.
 
@@ -888,13 +893,20 @@ passes its limit, and neither limit bounds the error (§6.8.4).
 
 A local `TransportFailure` identifies an unresolved interface or surface root.
 Raised in a residual of a step's intermediate states or in the step's Jacobian,
-it rejects the step, which is retried smaller;
-`sol.statistics.transport_rejections` counts these evaluations, those of the
-step's later stages at the state a first failure left not finite among them. A
-solve whose every proposal fails so ends `:DtLessThanMin`, and a solve that
-stops after a failure warns with the reason of the failure raised last, which
-can be such a later stage's (`nonfinite_local_residual`, or
-`coefficient_overflow` under the dusty-gas law) and not the first. Check coefficient support, complete
+it fails the linear solve that reads it, and the integrator refuses the step and
+retries it smaller; `sol.statistics.transport_rejections` counts these evaluations. The
+refused steps are among `sol.statistics.rejected`, under `kencarp4_policy` and
+`fbdf_policy` among `sol.statistics.nonlinear_failures`. The default integrator evaluates
+a Jacobian that failed again at the retry, so a failure met once is passed;
+under `kencarp4_policy` and `fbdf_policy`, which keep the Jacobian of the state a step
+starts from, one that fails there fails every retry. A solve whose every attempt fails
+ends `:DtLessThanMin`; a fixed step (`adaptive = false`) is not retried, and the solve
+ends `:ConvergenceFailure` at the state before it. A solve that stops after a failure
+warns with the reason of the failure raised last. Under `UMFPACKFactorization()`, which
+reports no such failure, the step's later stages are evaluated at the state a first
+failure left not finite, and the reason can be such a later stage's
+(`nonfinite_local_residual`, or `coefficient_overflow` under the dusty-gas law) and not
+the first. Check coefficient support, complete
 reservoir data, physical pore volume and the reported failure reason. Very strong nearly isobaric coupling may exceed
 Float64 pressure resolution. A failed root is not an accepted boundary flux. A hydraulic
 resistance (`ConvectivePressureBC`) on a face whose permeability along its normal is

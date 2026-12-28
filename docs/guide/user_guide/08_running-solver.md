@@ -293,7 +293,10 @@ function), which an adaptive integrator can otherwise step over.
 
 With `adaptive = false` the solve takes fixed steps of `dt`. The domain test
 below does not run on fixed steps; instead the solve ends with return code
-`:Failure` at the first accepted state that leaves the physical domain.
+`:Failure` at the first accepted state that leaves the physical domain. A fixed
+step whose linear solve fails, as where a boundary's surface solve fails in one of
+its stages (§15.10), is neither accepted nor retried: the solve ends with return
+code `:ConvergenceFailure` at the state before it.
 
 ### The domain test
 
@@ -1156,6 +1159,7 @@ Common return codes:
 | `:Success` | Integrated to `tspan[2]` | — |
 | `:Terminated` | Stopped by the deactivation (`:burned_out`, `:interior`), the thickness stop (`:min_thickness`), a live cell about to fold on a moving mesh of two or three dimensions (`:invalid_cell`, §6.8.4), the end of the transport domain (`:matrix_exhausted`, `:unsupported_endpoint_occupancy`, §7.5.2), the gas transport's two-point flux past a limit on a mesh of two or three dimensions (`:misaligned`, §6.8.4: on a fixed mesh a flux direction more than 1° off the line of a face's flux, on a moving one a dropped conductance above 0.3 or rows that alternate by a slope above 0.2) or a callback of yours (`:none`) | Read `solution.outcome`; lower `min_thickness` if the stop is premature; for `:invalid_cell` see §15.8.1 and for `:misaligned` §15.1.1 |
 | `:Failure` | The domain test gave up (§8.3), a fixed step left the physical domain, or a deactivation event left an inadmissible or inconsistent state (§8.9); `solve` warns with the reason | Read the warning; see Chapter 15 |
+| `:ConvergenceFailure` | The linear solve or the Newton iteration of a fixed step (`adaptive = false`) failed; the step is not retried, and the solve ends at the state before it | Read the warning that names the transport failure, if there is one (§15.10); take adaptive steps, or a shorter `dt` |
 | `:MaxIters` | Hit `maxiters` before the end | Raise `maxiters` or loosen the tolerances |
 | `:DtLessThanMin` | The step fell below `dtmin` (with outcome `:invalid_cell` on a moving mesh of two or three dimensions whose last proposals folded a cell or, on a meridian section, took a node to negative radius, §8.3); a boundary's surface solve that fails in every proposal ends a solve so too (§5.5) | Read the warning that names the cell, the node or the transport failure; check the problem before lowering `dtmin` |
 
@@ -1165,18 +1169,21 @@ other outcomes of `:Terminated`, for `:Failure`, and for a termination by your o
 callback. `completed(solution)` is the strict test, `:Success` only. A failed solve ends on the last state it
 accepted, which is saved.
 
-`solution.statistics` holds the solve's counters: `accepted` and `rejected`
-steps, `rhs_evaluations`, `jacobians`, `linear_solves`, `nonlinear_failures`,
-`domain_rejections`, `transport_rejections` (the evaluations of the residual and
-of its Jacobian in which a face's transport solve failed, each of which rejected
-its step, §5.5), `largest_constraint_residual`,
+`solution.statistics` holds the solve's counters. Every step attempted is counted once:
+as `accepted`, as one of the `nonlinear_failures` (refused because its Newton iteration
+failed, under `kencarp4_policy` or `fbdf_policy`), or as `rejected` (refused by the error
+test, by the domain test, or under `Rodas5P` because a linear solve failed). Beside them
+stand `rhs_evaluations`, `jacobians`, `linear_solves`, `domain_rejections`,
+`transport_rejections` (the evaluations of the residual and of its Jacobian in which a
+face's transport solve failed, each of which refused its step unless a Newton
+iteration started again past it, §5.5), `largest_constraint_residual`,
 `invocations` (the deactivation callback's invocations that deactivated cells),
 and two counts of the split linear solve (`SplitUMFPACK`, §11.4), zero under any
 other: `linear_products`, its products with the integrator's matrix `W`, and
 `whole_factorizations`, the matrices it factored whole.
 `solution.solve_time` is the wall time in seconds. For `:Failure`,
-`:MaxIters` or `:DtLessThanMin`, see the troubleshooting guidance in
-Chapter 15.
+`:ConvergenceFailure`, `:MaxIters` or `:DtLessThanMin`, see the troubleshooting
+guidance in Chapter 15.
 
 ---
 

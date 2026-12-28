@@ -353,8 +353,8 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::StructuredKLU; kw
         cache.isfresh = false
     end
     # A right-hand side that is not finite comes from a stage whose transport
-    # solve failed (`evaluate_right_hand_side!`): its solution is not finite
-    # either, and the factorization is not asked to explain it.
+    # solve failed (`evaluate_right_hand_side!`): it has no solution, and the
+    # factorization is not asked to explain it.
     if !all(isfinite, cache.b)
         fill!(cache.u, NaN)
         return SciMLBase.build_linear_solution(
@@ -367,10 +367,10 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::StructuredKLU; kw
     end
     c.inner.b = cache.b
     sol = SciMLBase.solve!(c.inner)
-    # A solve KLU fails, on a singular union, reaches the integrator as a solution
-    # that is not finite: the integrator reads no return code. It is reported as
-    # infeasible, as the structured UMFPACK reports a failed solve, whichever code
-    # the inner solve gives.
+    # A solve KLU fails, on a singular union, is reported as infeasible, as the
+    # structured UMFPACK reports a failed solve, whichever code the inner solve
+    # gives: on that code the integrator refuses the step. The solution is left not
+    # finite, so that no caller takes it for one.
     solved = sol.retcode === ReturnCode.Success
     if solved
         copyto!(cache.u, sol.u)
@@ -428,9 +428,9 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::StructuredUMFPACK
         cache.isfresh = false
     end
     # A right-hand side that is not finite comes from a stage whose transport
-    # solve failed, and a singular union has no solution: the integrator sees
-    # either by a solution that is not finite, as it sees one the back-solve
-    # returns.
+    # solve failed, and a singular union has no solution: either is infeasible, the
+    # code on which the integrator refuses the step, and so is a solution the
+    # back-solve returns that is not finite.
     F = c.inner.factor
     solved = all(isfinite, cache.b) && issuccess(F)
     solved && ldiv!(cache.u, F, cache.b)
@@ -966,9 +966,9 @@ function SciMLBase.solve!(cache::LinearSolve.LinearCache, alg::SplitUMFPACK; kwa
         cache.isfresh = false
     end
     # A right-hand side that is not finite comes from a stage whose transport
-    # solve failed, and a singular union has no solution: the integrator sees
-    # either by a solution that is not finite, as it sees one the back-solve
-    # returns.
+    # solve failed, and a singular union has no solution: either is infeasible, the
+    # code on which the integrator refuses the step, and so is a solution the
+    # back-solve returns that is not finite.
     b, x = cache.b, cache.u
     solved = all(isfinite, b)
     if solved && !s.whole_serves

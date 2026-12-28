@@ -573,13 +573,21 @@ the step fell below `dtmin`.
 
 A fixed-step solve (`adaptive = false`) never reaches the domain test; the step
 observer holds each accepted state to admissibility and ends the solve with
-`ReturnCode.Failure` at the first inadmissible one. The counts are in
-`sol.statistics`: `domain_rejections` and `largest_constraint_residual` (one or
-below passes; zero for a fixed-step solve), beside the integrator's accepted
-and rejected steps, right-hand-side evaluations, Jacobians, linear solves and
-nonlinear failures, and the two counts of the split linear solve (§15.9), zero
+`ReturnCode.Failure` at the first inadmissible one. A fixed step whose linear solve
+or Newton iteration fails is not accepted, and with no shorter step to take the
+integrator ends the solve with `ReturnCode.ConvergenceFailure` at the state before it.
+The counts are in `sol.statistics`: `domain_rejections` and
+`largest_constraint_residual` (one or below passes; zero for a fixed-step solve),
+beside the accepted and rejected steps, right-hand-side evaluations, Jacobians, linear
+solves and nonlinear failures, and the two counts of the split linear solve (§15.9), zero
 under any other: `linear_products`, its products with $W$, and
-`whole_factorizations`, the matrices it factored whole.
+`whole_factorizations`, the matrices it factored whole. Every step attempted is counted
+once, in one of three: `accepted`; `nonlinear_failures`, the steps refused because their
+Newton iteration failed, a failed linear solve within it included; and `rejected`, every
+other step refused, by the error test, by the domain test, or under a method without a
+Newton iteration because a linear solve failed. The integrator's own `nreject` leaves the
+last out, so the package takes the number of steps the integrator attempted less those it
+accepted and those whose Newton iteration failed.
 
 ### 15.5.5 The Newton-failure step cap
 
@@ -1065,8 +1073,11 @@ beside a $W$ of 9.5 MB.
 Where the factorization is singular (the whole union's, under the split), or the
 right-hand side is not finite, each of the three structured solvers fills the solution
 with NaN and returns `Infeasible` (UMFPACK's singular factor is not
-back-solved). The integrator reads no return code; a solution that is not finite
-is the failure signal it sees, and it rejects the step.
+back-solved). The integrator reads that code. `Rodas5P` refuses the step at the first
+linear solve that fails, without an error estimate. Under `KenCarp4` and `FBDF` the Newton
+iteration fails: it starts again on a fresh Jacobian where the one it held was of an
+earlier step, and otherwise the step is refused. A refused step is taken again, shorter;
+at a fixed step the solve ends (§15.5.4).
 
 On a reacting deck most of the entries that reach $W$ are products of a rate and a
 mass far below anything the solve resolves, and a union of every nonzero would

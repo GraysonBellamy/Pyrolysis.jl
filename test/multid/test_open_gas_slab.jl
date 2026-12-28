@@ -3,6 +3,7 @@ using Logging
 using Pyrolysis
 using Pyrolysis.Physics: TransportFailure
 using Pyrolysis.Integration: setup, integrate, kencarp4_policy, fbdf_policy
+using OrdinaryDiffEq: DiscreteCallback
 
 # A slab of charring wood whose gas leaves through three kinds of open boundary, on a
 # fixed mesh: under each transport model it reaches its end without losing the root of a
@@ -163,7 +164,8 @@ end
 
 # One solve of the slab at 6 × 4 cells to 0.02 s as `case` states it, its resistance
 # failing at the evaluations `failing` after the set-up: the solution, the conservation
-# recorder where the case has one, the warnings, and the resistance's evaluations.
+# recorder where the case has one, the warnings, the resistance's evaluations, and the
+# time and state of the start and of every accepted step.
 function _solve_failing(case, failing)
     law = _FailingResistance()
     problem = _slab(
@@ -178,12 +180,19 @@ function _solve_failing(case, failing)
     law.evaluations[] = 0
     law.failing[] = failing
     recorder = case.recorded ? ConservationRecorder() : nothing
+    steps = [(problem.tspan[1], copy(prepared.u0))]
+    stepped = DiscreteCallback(
+        (u, t, integrator) -> true,
+        integrator -> push!(steps, (integrator.t, copy(integrator.u)));
+        save_positions = (false, false),
+    )
+    callback = case.recorded ? (recorder, stepped) : stepped
     logger = Test.TestLogger(min_level = Logging.Warn)
     solution = with_logger(logger) do
-        integrate(prepared; callback = recorder, case.options...)
+        integrate(prepared; callback, case.options...)
     end
     warnings = [string(log.message) for log in logger.logs]
-    return (; solution, recorder, warnings, evaluations = law.evaluations[])
+    return (; solution, recorder, warnings, evaluations = law.evaluations[], steps)
 end
 
 # What the integrator made of a solve: its step counts and the state it ended on.
@@ -198,20 +207,41 @@ _trajectory(solution) = (
 # on, beside `plain`, the solve whose resistance holds. Whatever that evaluation is for,
 # the solve returns. A failure the integrator meets, in a residual or a Jacobian of a step
 # or in the test of its proposal, is counted; it ends the solve where it stays, and always
-# at a fixed step. A failure that a reader of the solution alone meets, an output or the
-# recorder, is reported with a warning and leaves the trajectory as it is.
+# at a fixed step: at the state before a step whose linear solve it fails, at the accepted
+# state whose own residual it fails. A failure that a reader of the solution alone meets,
+# an output or the recorder, is reported with a warning and leaves the trajectory as it is.
 function _ends_by_a_return_code(case, place, onward, plain)
     run = _solve_failing(case, place:(onward ? typemax(Int) : place))
     solution = run.solution
     adaptive = get(case.options, :adaptive, true)
-    stopped = adaptive ? :DtLessThanMin : :Failure
     reported(text) = count(contains(text), run.warnings)
+    # A fixed step accepted at a state whose residual fails, against one refused by its
+    # linear solve.
+    inadmissible = reported("solve(): the fixed step accepted at t = ")
+    stopped = adaptive ? :DtLessThanMin : inadmissible == 1 ? :Failure : :ConvergenceFailure
     unknown_ledger = reported("integrate(): the conservation ledger is unknown from t = ")
     unknown_outputs = reported("integrate(): the outputs at t = ")
     @test solution.retcode in (:Success, stopped)
     met = solution.statistics.transport_rejections > 0
     if met
-        (onward || !adaptive) && @test solution.retcode === stopped
+        # Met once under Rodas5P, a failure rejects its step, and the solve goes on, a
+        # Jacobian that failed evaluated again. KenCarp4 and FBDF keep the Jacobian of the
+        # state a step starts from, and end where it failed.
+        ending = onward || !adaptive ? stopped : :Success
+        newton = haskey(case.options, :integrator_policy)
+        (onward || !newton) && @test solution.retcode === ending
+        # A step the failure refuses through its linear solve is one of `rejected` under
+        # Rodas5P, beside those the integrator counts itself, and under a Newton method
+        # one of `nonlinear_failures` alone.
+        (; accepted, rejected, nonlinear_failures) = solution.statistics
+        refused = rejected - solution.raw_solution.stats.nreject
+        @test newton ? refused == 0 : nonlinear_failures == 0
+        onward && adaptive && @test (newton ? nonlinear_failures : refused) > 1
+        if !adaptive
+            @test rejected == 1 - inadmissible
+            @test (solution.raw_solution.t[end], solution.raw_solution.u[end]) ==
+                  plain.steps[accepted+1]
+        end
     else
         @test solution.retcode === :Success
         @test isequal(_trajectory(solution), _trajectory(plain.solution))

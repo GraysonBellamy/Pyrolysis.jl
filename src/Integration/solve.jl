@@ -227,7 +227,9 @@ one outside the declared transport domain, or on a moving mesh of more than one
 dimension one no thicker than `min_thickness` or with a cell about to fold
 ([`CORNER_FRACTION_LIMIT`](@ref)); a fixed-step solve,
 which the domain test never sees, ends with `ReturnCode.Failure` at the
-first accepted state that is inadmissible. A solve that fails ends on the
+first accepted state that is inadmissible, and with
+`ReturnCode.ConvergenceFailure` at the state before a step whose linear solve or
+Newton iteration fails, which is not taken again. A solve that fails ends on the
 last state it accepted. Every call starts with every cell live and, in the inventory
 form, the caloric inversion from the set-up temperatures, so repeated
 integrations of one problem are bit-identical; every sparse factorization of a mesh
@@ -472,7 +474,7 @@ function _integrate(
     products, wholes = _split_counts(integrator)
     stats = SolverStatistics(
         accepted = s.naccept,
-        rejected = s.nreject,
+        rejected = _rejected_steps(integrator),
         rhs_evaluations = check.evaluations[],
         jacobians = s.njacs,
         linear_solves = s.nsolve,
@@ -504,6 +506,18 @@ function _integrate(
         outflow,
     )
     return _observed_solution(outputs, cp, raw, cells, ended, elapsed, stats)
+end
+
+# The steps the integrator attempted less those it accepted and those whose Newton
+# iteration failed (`nonlinear_failures`): the ones its error test and the domain test
+# refused, which it counts itself (`nreject`), and the ones a method without a Newton
+# iteration refused on a failed linear solve, which it does not count. Its loop numbers
+# a step before the error check that can end the solve, so a solve ended there, whose
+# time stops are still ahead, has numbered one step it did not attempt.
+function _rejected_steps(integrator)
+    attempted = integrator.iter - !isempty(integrator.opts.tstops)
+    stats = integrator.stats
+    return attempted - stats.naccept - stats.nnonlinconvfail
 end
 
 # The solution the output observer kept: its series at the output times, its
@@ -873,7 +887,8 @@ end
 # policy's flag rule. The domain test runs on adaptive steps only, so a
 # fixed-step solve records no residual and its accepted states are held to
 # admissibility here, a state whose residual raises a transport failure being
-# inadmissible.
+# inadmissible. A fixed step whose linear solve fails is not accepted: the
+# integrator ends the solve before it.
 function _observe!(integrator, m::ConstraintMonitor, cap::NewtonCap, policy, violation)
     m.largest = max(m.largest, m.last)
     if !integrator.opts.adaptive

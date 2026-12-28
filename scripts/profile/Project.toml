@@ -13,4 +13,4 @@ Pyrolysis = "910b54fb-7370-4696-a92c-2242b531a32e"
 Pyrolysis = {path = "../.."}
 
 [compat]
-PProf = "2, 3"
+PProf = "3.2.2"

@@ -386,7 +386,10 @@ it found, so its results do not depend on the machine's thread count (§8.4).
 
 Where a factorization finds `W` singular, or the right-hand side is not finite,
 each of the structured solvers, `SplitUMFPACK` too, returns a solution that is not
-finite, the one failure signal the integrator reads: it rejects the step.
+finite with the code `Infeasible`. On that code the integrator refuses the step and
+takes it again, shorter; a fixed step is not taken again, and the solve ends (§8.3).
+Under `Rodas5P` the refused step is one of `sol.statistics.rejected`, under `KenCarp4` and
+`FBDF`, whose Newton iteration fails with the solve, one of `nonlinear_failures`.
 
 Whether KLU or UMFPACK is faster follows the union. Under KLU's block triangular
 form the early unions split into many blocks, which KLU factors apart and
@@ -570,7 +573,8 @@ tolerance. After more than 50 consecutive constraint rejections
 scaled constraint residual of the accepted states is reported as
 `sol.statistics.largest_constraint_residual` (one or below passes). A
 fixed-step solve (`adaptive = false`) runs no domain test; its first accepted
-state that is inadmissible ends it with `:Failure`.
+state that is inadmissible ends it with `:Failure`, and a step whose linear solve
+fails ends it with `:ConvergenceFailure` at the state before that step.
 
 Loosening tolerances (`reltol = 1e-4`) speeds up exploratory runs; tighten
 them for convergence and validation studies (Technical Reference §18). The

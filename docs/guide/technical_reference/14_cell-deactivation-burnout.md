@@ -865,6 +865,8 @@ A solve ends in one of these ways:
 | on a fixed mesh of more dimensions, the K-orthogonality defect of the gas transport, where its direction changes with the state, exceeded 1° at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | on a moving mesh of two dimensions with gas transport, the largest dropped share $\eta_{\text{dr}}$ of a face exceeded `DROPPED_CONDUCTANCE_LIMIT` $=0.3$, or the alternation of the rows from one column to the next `ROW_ALTERNATION_LIMIT` $=0.2$, at an accepted step (§13.6.1) | `:Terminated` | `:misaligned` | `false` |
 | no consistent node velocities after an event, or an inadmissible state after it | `:Failure` | `:none` | `false` |
+| a fixed step left the physical domain, the state it was accepted at inadmissible (§15.5.4) | `:Failure` | `:none` | `false` |
+| the linear solve or the Newton iteration of a fixed step failed; the solve ends at the state before the step (§15.5.4) | `:ConvergenceFailure` | `:none` | `false` |
 | any other integrator failure | its return code | `:none` | `false` |
 
 The two ends with outcome `:invalid_cell` are told apart by the return code. The stop at the

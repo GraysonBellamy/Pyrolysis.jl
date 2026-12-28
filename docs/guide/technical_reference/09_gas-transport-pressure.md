@@ -1068,29 +1068,37 @@ not global uniqueness for arbitrary constitutive data.
 
 The stages of an implicit step evaluate the residual at states the step only
 passes through, which can lie far from any accepted state. A failure there, or
-at the step's proposed end state, rejects the step: the residual is returned as
-not finite, the step's error estimate becomes infinite, and the controller
-retries with its smallest step reduction. Every accepted state has had its
+at the step's proposed end state, rejects the step. In a stage the residual is
+returned as not finite, the linear solve that reads it fails (§15.9), and the
+integrator refuses the step and takes it again, shorter; at the proposed end
+state the domain test rejects it (§15.5.4). Every accepted state has had its
 residual evaluated without failure. The solution's statistics count these
-rejections (`transport_rejections`); a solve that stops after one reports the
-failure.
+evaluations (`transport_rejections`) and the refused steps (§15.5.4); a solve
+that stops after one reports the failure.
 
 The Jacobian of a step is evaluated in dual numbers at an accepted state, and
 its dual numbers can lose a face's root where the residual keeps it. That
 failure is counted with the others, and the Jacobian is left with a value that
-is not a number on its diagonal and zero on its other entries: no linear solve
-with it is finite, so the step is rejected. The other entries are zero because
+is not a number on its diagonal and zero on its other entries: the linear solve
+with it fails, so the step is refused. The other entries are zero because
 the structured linear solve keeps a place for every entry that has once
 counted (§15.9). The default integrator keeps the Jacobian of an accepted state
-across the rejections of the step from it, so a solve whose Jacobian fails
-there ends with the return code `DtLessThanMin`.
+across the rejections of its error test, but evaluates one that failed again at
+the next attempt, no error estimate having followed it. A solve whose Jacobian
+fails once therefore goes on. `KenCarp4` and `FBDF` evaluate one Jacobian at the state
+a step starts from and keep it over the step's retries, so one that fails there fails
+them all. A solve whose attempts from a state all fail, by the Jacobian or by a stage,
+ends with the return code `DtLessThanMin`, and at a fixed step, which is not taken
+again, with `ConvergenceFailure` (§15.5.4).
 
-A failure in a stage or in the Jacobian leaves the step's later stages at
-states that are not finite, and their residuals raise failures of their own,
-each counted. The closing warning of a solve that stops names the failure
-raised last, which is then such a later one (a local residual that is not
-finite, or under the dusty-gas law a coefficient beyond its finite envelope)
-and not the first.
+The linear solve that fails ends the step's attempt, so no later stage is
+evaluated at the states a failure would leave not finite. The closing warning of a
+solve that stops names the failure raised last. Under a linear solver that returns
+a solution that is not finite as a success (`UMFPACKFactorization()`), the later
+stages are evaluated, their residuals raise failures of their own, each counted, and
+the last failure is such a later one (a local residual that is not finite, or under
+the dusty-gas law a coefficient beyond its finite envelope) and not the first; the
+step's error estimate is then infinite, and its error test rejects it.
 
 The derivatives used by the global Jacobian follow from the converged local
 equations. If $F(p^*,u)=0$ describes an interface system depending on surrounding

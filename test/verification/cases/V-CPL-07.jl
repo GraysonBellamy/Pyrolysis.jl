@@ -51,11 +51,12 @@
 # the stretch x/x₀ of every node across the columns, taken from the plane or the
 # axis the section shrinks towards, against (A/A₀)^½. That the columns move as
 # one does not depend on the tolerance: their temperatures agree within 10⁻¹⁰ K
-# and the positions of their heated ends within 10⁻¹² m at both. The algebraic
-# rows, which hold the motion and under the law the cross section, stay within
-# their tolerances over the whole run (a scaled residual below 1, the solver's
-# own test of every step). How far each difference falls from one tolerance to
-# the other, and the steps of section and line, are reported and not asserted.
+# (10⁻⁹ K in member e) and the positions of their heated ends within 10⁻¹² m at
+# both. The algebraic rows, which hold the motion and under the law the cross
+# section, stay within their tolerances over the whole run (a scaled residual
+# below 1, the solver's own test of every step). How far each difference falls
+# from one tolerance to the other, and the steps of section and line, are
+# reported and not asserted.
 
 using Pyrolysis.States: area_index
 
@@ -226,6 +227,12 @@ function _verification_case_vcpl07(label::String)
     heated_end = radial ? "outer radius" : "top"
     uniform = radial ? "the two rows" : meridian ? "the two rings" : "the four columns"
 
+    # The bound on the spread of the temperatures across the uniform direction [K],
+    # which is round-off. Twelve solves of member e gave 3.98e-12, 6.82e-12, 1.09e-11,
+    # 1.33e-11, 1.42e-11, 1.66e-11, 1.84e-11, 3.27e-11, 3.27e-11, 3.30e-11, 9.21e-11
+    # and 1.03e-10 K, in no order of the tolerance or the energy form.
+    spread_bound = label == "e" ? 1e-9 : 1e-10
+
     # Observed figures (n = 20), at the first tolerance and at the second: the
     # temperature form, then the enthalpy form; the steps, the section's against
     # the line's.
@@ -365,7 +372,7 @@ function _verification_case_vcpl07(label::String)
             bounded(
                 "largest spread of the temperatures across $uniform",
                 d[i].spread,
-                1e-10,
+                spread_bound,
                 :spread,
             )
             bounded(
