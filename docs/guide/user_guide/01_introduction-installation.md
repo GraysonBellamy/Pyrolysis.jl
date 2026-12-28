@@ -65,6 +65,12 @@ differences between manuals and active implementations. ThermaKin2Ds
 comparisons describe its documented formulation; its source is not available
 in this checkout.
 
+The counts, times, memory peaks and results this guide quotes for Pyrolysis.jl were
+measured up to December 2026 on Julia 1.13.0 with ForwardDiff 1.4.6,
+OrdinaryDiffEqCore 4.18.0, OrdinaryDiffEqRosenbrock 2.7.4, OrdinaryDiffEqSDIRK
+2.9.6, LinearSolve 5.18.1 and SciMLBase 3.56.1; other versions change the step
+counts and the last digits of the results.
+
 When transferring an existing model, work through the checks in this order:
 
 | Check | User Guide setup | Technical Reference comparison |
