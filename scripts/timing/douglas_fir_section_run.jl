@@ -884,7 +884,7 @@ function unit_cost(f)
 end
 say_cost(label, c) = say(
     label,
-    @sprintf("%.4e s at least, %.4e s the median of %d", c.least, c.middle, c.calls)
+    @sprintf("%.4e s at least, %.4e s the median of %d", c.least, c.middle, c.calls),
 )
 
 # The cache that holds the integrator's `J`, `W` and linear solve: its own or its

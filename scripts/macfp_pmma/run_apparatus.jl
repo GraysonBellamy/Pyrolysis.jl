@@ -52,7 +52,7 @@ function run_set(deck)
                     s.accepted,
                     s.rejected,
                     s.rhs_evaluations
-                )
+                ),
             )
             flush(io)
             @printf(

@@ -192,7 +192,7 @@ function starts_bracketed_in_one_unknown()
             @test x[k]≈root atol=1e-9 rtol=0
             @test isequal(
                 x,
-                @inferred(bracketed_transport_start(f, x0, k, reverse(ends); options...))
+                @inferred(bracketed_transport_start(f, x0, k, reverse(ends); options...)),
             )
             # The start is within the tolerance of both equations, which the
             # search over both unknowns then qualifies.

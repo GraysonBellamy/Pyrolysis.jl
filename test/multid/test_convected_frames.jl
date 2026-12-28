@@ -646,7 +646,7 @@ function _cf_allocations(cp, u)
     jacobian!(J, cp.jacobian, u, 0.0)
     return (
         @allocated(residual!(du, u, cp.def, 0.0, cp.ws)),
-        @allocated(jacobian!(J, cp.jacobian, u, 0.0))
+        @allocated(jacobian!(J, cp.jacobian, u, 0.0)),
     )
 end
 

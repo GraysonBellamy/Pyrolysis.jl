@@ -163,7 +163,7 @@ function save_results(results::Vector{ConvergenceResult}, dir::String)
                     r.final_thickness_mm,
                     r.solve_time,
                     string(r.retcode)
-                )
+                ),
             )
         end
     end
@@ -183,7 +183,7 @@ function save_results(results::Vector{ConvergenceResult}, dir::String)
                         r.mlr_curve[j] * 1000,
                         r.surface_temp_curve[j],
                         r.back_temp_curve[j]
-                    )
+                    ),
                 )
             end
         end
@@ -234,7 +234,7 @@ function main()
                     r.retcode,
                     r.peak_mlr * 1000,
                     r.solve_time
-                )
+                ),
             )
         end
     else
@@ -249,7 +249,7 @@ function main()
                     length(GRID_SIZES),
                     n,
                     cell_mm
-                )
+                ),
             )
 
             t_start = time()
@@ -265,7 +265,7 @@ function main()
                     elapsed,
                     r.retcode,
                     r.peak_mlr * 1000
-                )
+                ),
             )
         end
     end
@@ -300,7 +300,7 @@ function main()
             "Mass Loss",
             "T_surf,max",
             "Solve [s]"
-        )
+        ),
     )
     println(
         @sprintf(
@@ -313,7 +313,7 @@ function main()
             "[%]",
             "[K]",
             ""
-        )
+        ),
     )
     println("  " * "-"^96)
 
@@ -329,7 +329,7 @@ function main()
                 r.total_mass_loss_pct,
                 r.peak_surface_temp,
                 r.solve_time
-            )
+            ),
         )
     end
 
@@ -345,7 +345,7 @@ function main()
             "Δ Mass Loss",
             "Δ T_surf",
             "Speedup"
-        )
+        ),
     )
     println("  " * "-"^96)
 
@@ -374,7 +374,7 @@ function main()
                 Δ_ml,
                 Δ_ts,
                 speedup
-            )
+            ),
         )
     end
 
@@ -391,7 +391,7 @@ function main()
             "MLR L2 [%]",
             "T_surf L2 [%]",
             "T_back L2 [%]"
-        )
+        ),
     )
     println("  " * "-"^60)
 
@@ -411,7 +411,7 @@ function main()
                 mlr_l2,
                 tsurf_l2,
                 tback_l2
-            )
+            ),
         )
     end
 
